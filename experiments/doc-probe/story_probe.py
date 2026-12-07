@@ -388,6 +388,8 @@ def main():
     if not os.path.isdir(folder):
         sys.exit(f"Папку не знайдено: {folder}")
     cache = load_cache(folder)
+    n_desc = sum(1 for k in cache if k.startswith("describe:"))
+    print(f"У кеші вже {n_desc} описів зображень ({CACHE_NAME}).")
     t_start = time.time()
 
     # 1. розповідь
