@@ -77,24 +77,68 @@ CLASSIFY_SCHEMA = {
     "required": ["files"],
 }
 
-CLASSIFY_PROMPT = """Ти ведеш особистий архів користувача. Користувач розповів історію.
-Нижче — його розповідь і частина файлів з архіву (описи зображень, зроблені іншою моделлю, і дати файлів).
-Частина файлів стосується розповіді, частина — ні. Твоє завдання — розібратися.
+CARD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "topic": {"type": "string"},
+        "include": {"type": "array", "items": {"type": "string"}},
+        "exclude": {"type": "array", "items": {"type": "string"}},
+        "names": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"},
+                               "variants": {"type": "array", "items": {"type": "string"}}},
+                "required": ["name", "variants"],
+            },
+        },
+    },
+    "required": ["topic", "include", "exclude", "names"],
+}
 
-РОЗПОВІДЬ КОРИСТУВАЧА:
+CARD_PROMPT = """Користувач надиктував або швидко написав розповідь до добірки файлів свого архіву.
+Текст може бути коротким, з помилками й без розділових знаків — зрозумій, що він МАВ НА УВАЗІ.
+
+РОЗПОВІДЬ:
 \"\"\"{story}\"\"\"
+
+Склади картку розповіді. Поверни ЛИШЕ JSON:
+- topic: одним реченням, про що ця добірка (виправ помилки, розшифруй сленг)
+- include: 4–10 конкретних видів файлів, які сюди НАЛЕЖАТЬ. Думай широко: якщо людина каже «це все вироби
+  шкіряного виробництва», то сюди належить КОЖНЕ фото сумки, гаманця, ременя чи іншого шкіряного виробу,
+  навіть якщо на фото не видно назви. Перелічи предмети, види фото (фотосесія, предметне фото, постер,
+  макет, ескіз, скрін програми) і будь-що, прямо назване в розповіді.
+- exclude: 2–5 видів файлів, які сюди НЕ належать, хоч і схожі (наприклад, вироби або логотипи ІНШИХ брендів
+  з чужою назвою на бірці, випадкові фото без виробів)
+- names: важливі назви з розповіді (бренди, люди, проєкти). Для кожної — variants: усі ймовірні написання:
+  латиницею і кирилицею, з префіксом і без (by, @), з типовими помилками розпізнавання (напр. LEUS → byLEUS,
+  Леус, ЛЕУС, L3US)."""
+
+CLASSIFY_PROMPT = """Ти розбираєш особистий архів користувача. Він дав розповідь до добірки файлів,
+з неї складено картку. Деякі файли належать до цієї добірки, деякі — ні.
+Ти бачиш не самі зображення, а їхні описи від іншої моделі. Описи часто не називають бренду
+й матеріалу — оцінюй за ПРЕДМЕТОМ і видом фото.
+
+РОЗПОВІДЬ (як є): \"\"\"{story}\"\"\"
+
+КАРТКА РОЗПОВІДІ:
+Тема: {topic}
+Належить: {include}
+НЕ належить: {exclude}
 
 ФАЙЛИ:
 {files}
 
-Поверни ЛИШЕ JSON з полем files — для КОЖНОГО файлу зі списку:
-- id
-- related: true, якщо файл стосується цієї розповіді; false — якщо ні. Не приєднуй файл лише тому, що він приблизно того ж часу — потрібен зміст.
-- reason: одне коротке речення — чому так вирішив
-- new_title: нова людська назва файлу українською з урахуванням контексту розповіді (для непов'язаних — просто назва за описом)
-- sphere: одна з: {spheres}
+Позначка [ЗГАДКА: …] означає, що в тексті файлу знайдено назву з розповіді — такий файл майже напевно належить.
 
-Пам'ятай: слова користувача важливіші за описи моделі. Якщо опис суперечить розповіді — вір розповіді."""
+Поверни ЛИШЕ JSON з полем files — для КОЖНОГО файлу:
+- id
+- related: true, якщо файл підходить під будь-який пункт «Належить» (навіть без назви бренду в описі);
+  false, якщо підпадає під «НЕ належить» або не підходить ні під що. Відсутність назви бренду — НЕ причина відкинути.
+  Дата файлу сама по собі не доказ ні «за», ні «проти».
+- reason: одне коротке речення: під який пункт картки підходить або чому ні
+- new_title: людська назва файлу українською з урахуванням розповіді
+- sphere: одна з: {spheres}"""
 
 NOTE_SCHEMA = {
     "type": "object",
@@ -266,7 +310,7 @@ NO_TEXT_NOTE = ("\nУВАГА: на зображенні багато текст
 def describe_once(host, model, path, side, timeout, no_text=False):
     body = {
         "model": model, "stream": False, "format": DESCRIBE_SCHEMA,
-        "options": {"temperature": 0, "num_predict": 1024},
+        "options": {"temperature": 0, "num_predict": 1024, "repeat_penalty": 1.15},
         "messages": [{"role": "user", "content": DESCRIBE_PROMPT + (NO_TEXT_NOTE if no_text else ""),
                       "images": [load_image_b64(path, side)]}],
     }
@@ -342,6 +386,34 @@ def unload(host, model):
         urllib.request.urlopen(req, timeout=60).read()
     except Exception:
         pass
+
+
+_TRANSLIT = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "h", "ґ": "g", "д": "d", "е": "e", "є": "ie",
+                            "ж": "zh", "з": "z", "и": "y", "і": "i", "ї": "i", "й": "i", "к": "k", "л": "l",
+                            "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+                            "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch", "ь": "",
+                            "ю": "iu", "я": "ia", "ы": "y", "э": "e", "ё": "io", "ъ": ""})
+
+
+def norm_text(t):
+    """Нижній регістр, кирилиця → латиниця, лише літери й цифри (L3US і leus лишаються різними — це варіанти)."""
+    t = (t or "").lower().translate(_TRANSLIT)
+    return "".join(ch for ch in t if ch.isalnum())
+
+
+def name_hits(card, it):
+    """Пошук назв з картки в тексті файлу — кодом, не моделлю."""
+    hay = norm_text(f"{it['desc'].get('visible_text')} {it['desc'].get('description')}")
+    hits = []
+    for n in card.get("names", []):
+        if not isinstance(n, dict):
+            continue
+        for v in [n.get("name", "")] + list(n.get("variants", [])):
+            nv = norm_text(v)
+            if len(nv) >= 3 and nv in hay:
+                hits.append(n.get("name"))
+                break
+    return hits
 
 
 def stream_chat(host, body, timeout, label):
@@ -476,6 +548,7 @@ def write_outputs(folder, story_text, story_src, items, result, args, timings):
  <td><div class="verdict">{txt}</div>
      <div>Насправді: <b>{truth}</b> · модель: <b>{'так' if it['model'].get('related') else 'ні'}</b></div>
      <div class="reason">{esc(it['model'].get('reason'))}</div>
+     {'<div class="small">Згадка назви (знайдено кодом): ' + html.escape(', '.join(it.get('hits', []))) + '</div>' if it.get('hits') else ''}
      <div class="title">{esc(it['model'].get('new_title'))}</div>
      <div class="small">Сфера: {esc(it['model'].get('sphere'))} · дата файлу: {esc(it['date'])} ({esc(it['date_src'])})</div>
      <div class="small">Опис моделі зору: {esc(it['desc'].get('description'))}</div>
@@ -487,6 +560,7 @@ def write_outputs(folder, story_text, story_src, items, result, args, timings):
         score = (f"<div class='score'>Правильно: <b>{tp + tn} з {total}</b> · "
                  f"своє знайдено: {tp} з {tp + fn} · пропущено своє: {fn} · "
                  f"приліплено чуже: {fp}</div>")
+    card = result.get("card", {})
     ents = ", ".join(html.escape(f"{e.get('name')} ({e.get('type')})")
                      for e in result.get("entities", []) if isinstance(e, dict)) or "—"
     note_html = html.escape(result.get("note_markdown", "")).replace("\n", "<br>")
@@ -510,6 +584,10 @@ def write_outputs(folder, story_text, story_src, items, result, args, timings):
 {score}
 <div class="box"><b>Розповідь:</b><br>{html.escape(story_text)}</div>
 <div class="box"><b>Нотатка від моделі</b> (повна — у історія.md):<br>{note_html}</div>
+<div class="box"><b>Картка розповіді</b> (як модель зрозуміла розповідь):<br>
+ <b>Тема:</b> {esc(card.get('topic'))}<br><b>Належить:</b> {html.escape('; '.join(card.get('include', [])))}<br>
+ <b>Не належить:</b> {html.escape('; '.join(card.get('exclude', [])))}<br>
+ <b>Назви:</b> {html.escape('; '.join(n.get('name', '') + ' (' + ', '.join(n.get('variants', [])) + ')' for n in card.get('names', []) if isinstance(n, dict)))}</div>
 <div class="box"><b>Сутності:</b> {ents}<br><b>Коли:</b> {esc(result.get('story_period'))}</div>
 <table><tbody>{''.join(rows)}</tbody></table>
 </body></html>"""
@@ -600,16 +678,29 @@ def main():
     unload(args.host, args.vision_model)
 
     # 3. розбір розповіді — порціями, з видимим прогресом і кешем кожної порції
+    print(f"\nКартка розповіді (модель {args.text_model}):")
+    card = ask_text(args, CARD_PROMPT.format(story=story_text), CARD_SCHEMA, cache, "картка")
+    save_cache(folder, cache)
+    print(f"  Тема: {card.get('topic')}\n  Належить: {'; '.join(card.get('include', []))}"
+          f"\n  Не належить: {'; '.join(card.get('exclude', []))}"
+          f"\n  Назви: {'; '.join(n.get('name', '') + ' (' + ', '.join(n.get('variants', [])) + ')' for n in card.get('names', []) if isinstance(n, dict))}")
+    for it in items:
+        it["hits"] = name_hits(card, it)
+    print(f"  Знайдено згадок назв кодом: {sum(1 for it in items if it['hits'])} файлів")
+
     def line(it):
-        return (f"[{it['id']}] тип: {it['desc'].get('kind')}; дата файлу: {it['date']} ({it['date_src']}); "
+        mark = f" [ЗГАДКА: {', '.join(it['hits'])}]" if it.get("hits") else ""
+        return (f"[{it['id']}]{mark} тип: {it['desc'].get('kind')}; дата файлу: {it['date']} ({it['date_src']}); "
                 f"опис: {it['desc'].get('description')}; текст на зображенні: {it['desc'].get('visible_text') or '—'}")
 
     batches = [items[i:i + args.batch] for i in range(0, len(items), args.batch)]
     print(f"\nРозбір розповіді (модель {args.text_model}), порцій: {len(batches)} по ≤{args.batch} файлів")
     decisions = []
     for n, chunk in enumerate(batches, 1):
-        prompt = CLASSIFY_PROMPT.format(story=story_text, files="\n".join(line(it) for it in chunk),
-                                        spheres=", ".join(SPHERES))
+        prompt = CLASSIFY_PROMPT.format(story=story_text, topic=card.get("topic", ""),
+                                        include="; ".join(card.get("include", [])),
+                                        exclude="; ".join(card.get("exclude", [])),
+                                        files="\n".join(line(it) for it in chunk), spheres=", ".join(SPHERES))
         res = ask_text(args, prompt, CLASSIFY_SCHEMA, cache, f"порція {n}/{len(batches)}")
         save_cache(folder, cache)
         got = {f.get("id") for f in res.get("files", []) if isinstance(f, dict)}
@@ -624,7 +715,7 @@ def main():
                                 files="\n".join(line(it) for it in story_files) or "(жодного файлу не віднесено)")
     note = ask_text(args, prompt, NOTE_SCHEMA, cache, "нотатка")
     save_cache(folder, cache)
-    result = dict(note, files=decisions)
+    result = dict(note, files=decisions, card=card)
     t_llm = time.time()
 
     timings = (f"розповідь {t_story - t_start:.0f} с · описи {t_desc - t_story:.0f} с · "
