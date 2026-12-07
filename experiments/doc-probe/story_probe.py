@@ -140,9 +140,19 @@ def save_cache(folder, cache):
     os.replace(tmp, path)
 
 
+_HASHES = {}
+
+
 def cache_key(path, extra=""):
-    st = os.stat(path)
-    return hashlib.sha1(f"{path}|{st.st_size}|{st.st_mtime}|{extra}".encode("utf-8")).hexdigest()
+    """Ключ за ВМІСТОМ файлу (як ID у Скрині): не залежить від шляху, регістру літер,
+    перейменування чи переміщення файлу."""
+    if path not in _HASHES:
+        h = hashlib.sha1()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        _HASHES[path] = h.hexdigest()
+    return f"{_HASHES[path]}|{extra}"
 
 
 # ---------- розповідь ----------
