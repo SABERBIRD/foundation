@@ -141,6 +141,20 @@ def cache_key(path, extra=""):
 
 # ---------- розповідь ----------
 
+def read_text_any(path):
+    """Читає текстовий файл у будь-якому поширеному кодуванні (UTF-8, UTF-16 з Блокнота/PowerShell, cp1251)."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    for enc in ("utf-8-sig", "cp1251"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def find_story(folder):
     """Шукає розповідь у корені папки: текст або голосове. Повертає (шлях, 'text'|'audio')."""
     names = sorted(os.listdir(folder))
@@ -371,8 +385,7 @@ def main():
         save_cache(folder, cache)
         print(f"  Розпізнано: {story_text[:200]}{'...' if len(story_text) > 200 else ''}")
     else:
-        with open(story_path, encoding="utf-8-sig") as f:
-            story_text = f.read().strip()
+        story_text = read_text_any(story_path).strip()
     if not story_text:
         sys.exit("Розповідь порожня.")
     t_story = time.time()
