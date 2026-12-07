@@ -56,10 +56,47 @@ DESCRIBE_SCHEMA = {
 DESCRIBE_PROMPT = """Опиши зображення для пошукового архіву. Поверни ЛИШЕ JSON.
 - kind: документ, чек, фото, скріншот, листівка, малюнок або інше
 - description: 2–3 речення українською: що саме зображено, стиль, кольори, предмети, що відбувається
-- visible_text: текст, який видно на зображенні, як є (коротко; порожньо, якщо тексту нема)
+- visible_text: головний текст, який видно на зображенні (до 300 символів; не переписуй довгі тексти повністю; порожньо, якщо тексту нема)
 Нічого не вигадуй."""
 
-STORY_SCHEMA = {
+FILE_DECISION = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "related": {"type": "boolean"},
+        "reason": {"type": "string"},
+        "new_title": {"type": "string"},
+        "sphere": {"type": "string", "enum": SPHERES},
+    },
+    "required": ["id", "related", "reason", "new_title", "sphere"],
+}
+
+CLASSIFY_SCHEMA = {
+    "type": "object",
+    "properties": {"files": {"type": "array", "items": FILE_DECISION}},
+    "required": ["files"],
+}
+
+CLASSIFY_PROMPT = """Ти ведеш особистий архів користувача. Користувач розповів історію.
+Нижче — його розповідь і частина файлів з архіву (описи зображень, зроблені іншою моделлю, і дати файлів).
+Частина файлів стосується розповіді, частина — ні. Твоє завдання — розібратися.
+
+РОЗПОВІДЬ КОРИСТУВАЧА:
+\"\"\"{story}\"\"\"
+
+ФАЙЛИ:
+{files}
+
+Поверни ЛИШЕ JSON з полем files — для КОЖНОГО файлу зі списку:
+- id
+- related: true, якщо файл стосується цієї розповіді; false — якщо ні. Не приєднуй файл лише тому, що він приблизно того ж часу — потрібен зміст.
+- reason: одне коротке речення — чому так вирішив
+- new_title: нова людська назва файлу українською з урахуванням контексту розповіді (для непов'язаних — просто назва за описом)
+- sphere: одна з: {spheres}
+
+Пам'ятай: слова користувача важливіші за описи моделі. Якщо опис суперечить розповіді — вір розповіді."""
+
+NOTE_SCHEMA = {
     "type": "object",
     "properties": {
         "story_title": {"type": "string"},
@@ -73,47 +110,24 @@ STORY_SCHEMA = {
                 "required": ["name", "type"],
             },
         },
-        "files": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string"},
-                    "related": {"type": "boolean"},
-                    "reason": {"type": "string"},
-                    "new_title": {"type": "string"},
-                    "sphere": {"type": "string", "enum": SPHERES},
-                },
-                "required": ["id", "related", "reason", "new_title", "sphere"],
-            },
-        },
     },
-    "required": ["story_title", "story_period", "note_markdown", "entities", "files"],
+    "required": ["story_title", "story_period", "note_markdown", "entities"],
 }
 
-STORY_PROMPT = """Ти ведеш особистий архів користувача. Користувач розповів історію.
-Нижче — його розповідь і список файлів з архіву (описи зображень, зроблені іншою моделлю, і дати файлів).
-Частина файлів стосується розповіді, частина — ні. Твоє завдання — розібратися.
+NOTE_PROMPT = """Ти ведеш особистий архів користувача. Користувач розповів історію.
+Нижче — його розповідь і файли, які до неї віднесено (описи зображень і дати).
 
 РОЗПОВІДЬ КОРИСТУВАЧА:
 \"\"\"{story}\"\"\"
 
-ФАЙЛИ:
+ФАЙЛИ ІСТОРІЇ:
 {files}
 
 Поверни ЛИШЕ JSON:
 - story_title: коротка назва історії українською
 - story_period: коли це було (рік, місяць, проміжок), якщо зрозуміло з розповіді або дат файлів; інакше null
 - note_markdown: нотатка-історія українською у markdown: короткий виклад, ключові моменти списком. Посилайся на файли їхніми id у квадратних дужках, напр. [F3]. Не вигадуй фактів, яких нема в розповіді чи описах.
-- entities: важливі сутності з розповіді (люди, персонажі, вироби, проєкти, татуювання, тварини, місця) з типом
-- files: для КОЖНОГО файлу зі списку:
-    - id
-    - related: true, якщо файл стосується цієї розповіді; false — якщо ні. Не приєднуй файл лише тому, що він приблизно того ж часу — потрібен зміст.
-    - reason: одне речення — чому так вирішив
-    - new_title: нова людська назва файлу українською з урахуванням контексту розповіді (для непов'язаних — просто назва за описом)
-    - sphere: одна з: {spheres}
-
-Пам'ятай: слова користувача важливіші за описи моделі. Якщо опис суперечить розповіді — вір розповіді."""
+- entities: важливі сутності з розповіді (люди, персонажі, вироби, проєкти, татуювання, тварини, місця) з типом"""
 
 
 # ---------- кеш ----------
@@ -235,7 +249,7 @@ def describe(host, model, path, max_side, timeout, cache):
         return cache[key], True
     body = {
         "model": model, "stream": False, "format": DESCRIBE_SCHEMA,
-        "options": {"temperature": 0},
+        "options": {"temperature": 0, "num_predict": 1024},
         "messages": [{"role": "user", "content": DESCRIBE_PROMPT,
                       "images": [load_image_b64(path, max_side)]}],
     }
@@ -265,6 +279,75 @@ def unload(host, model):
         urllib.request.urlopen(req, timeout=60).read()
     except Exception:
         pass
+
+
+def stream_chat(host, body, timeout, label):
+    """Як _post_chat, але потоково: щосекунди показує, скільки токенів уже написано."""
+    import urllib.request
+    import urllib.error
+    body = dict(body, stream=True)
+    req = urllib.request.Request(host.rstrip("/") + "/api/chat",
+                                 data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    parts, n, t0, last = [], 0, time.time(), 0.0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw in resp:
+                if not raw.strip():
+                    continue
+                msg = json.loads(raw.decode("utf-8"))
+                if msg.get("error"):
+                    raise OllamaError(msg["error"])
+                parts.append(msg.get("message", {}).get("content", ""))
+                n += 1
+                now = time.time()
+                if now - last > 1 or msg.get("done"):
+                    last = now
+                    phase = "читає" if n <= 1 else f"пише: {n} токенів"
+                    print(f"\r  {label}: {phase}, {now - t0:.0f} с   ", end="", flush=True)
+                if msg.get("done"):
+                    if msg.get("done_reason") == "length":
+                        print("\n  ! відповідь обрізано (забракло контексту) — зменш --batch", end="")
+                    break
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace").strip()
+        raise OllamaError(f"Ollama відповіла HTTP {e.code}: {detail or e.reason}") from None
+    print()
+    return "".join(parts)
+
+
+def ask_text(args, prompt, schema, cache, label):
+    """Запит до текстової моделі з кешем за текстом запиту і одним повтором при битому JSON."""
+    key = "llm:" + args.text_model + ":" + hashlib.sha1(
+        (prompt + json.dumps(schema, sort_keys=True) + str(args.ctx)).encode("utf-8")).hexdigest()
+    if key in cache:
+        print(f"  {label}: з кешу")
+        return cache[key]
+    body = {
+        "model": args.text_model, "format": schema, "think": False,
+        "options": {"temperature": 0, "num_ctx": args.ctx},
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    for attempt in (1, 2):
+        try:
+            text = stream_chat(args.host, body, args.timeout, label)
+            res = json.loads(text)
+            cache[key] = res
+            return res
+        except OllamaError as e:
+            if "not found" in str(e).lower():
+                sys.exit(f"\nМоделі {args.text_model} нема. Виконай:  ollama pull {args.text_model}")
+            if "think" in str(e).lower() and "think" in body:
+                body.pop("think")
+                continue
+            if attempt == 2:
+                raise
+            print(f"  збій ({e}), повтор...")
+        except json.JSONDecodeError:
+            if attempt == 2:
+                sys.exit(f"\n{label}: модель двічі повернула битий JSON. Спробуй менші порції: --batch 10")
+            print("  битий JSON, повтор...")
+    raise RuntimeError("недосяжно")
 
 
 # ---------- звіт ----------
@@ -391,6 +474,7 @@ def main():
     ap.add_argument("--max-side", type=int, default=1600)
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--ctx", type=int, default=12288, help="розмір контексту текстової моделі")
+    ap.add_argument("--batch", type=int, default=20, help="скільки файлів розбирати за один запит")
     ap.add_argument("--no-open", action="store_true")
     args = ap.parse_args()
 
@@ -453,28 +537,33 @@ def main():
     t_desc = time.time()
     unload(args.host, args.vision_model)
 
-    # 3. розбір розповіді
-    files_txt = "\n".join(
-        f"[{it['id']}] тип: {it['desc'].get('kind')}; дата файлу: {it['date']} ({it['date_src']}); "
-        f"опис: {it['desc'].get('description')}; текст на зображенні: {it['desc'].get('visible_text') or '—'}"
-        for it in items)
-    prompt = STORY_PROMPT.format(story=story_text, files=files_txt, spheres=", ".join(SPHERES))
-    print(f"\nРозбір розповіді (модель {args.text_model}) ...", end=" ", flush=True)
-    body = {
-        "model": args.text_model, "stream": False, "format": STORY_SCHEMA, "think": False,
-        "options": {"temperature": 0, "num_ctx": args.ctx},
-        "messages": [{"role": "user", "content": prompt}],
-    }
-    try:
-        payload = _post_chat(args.host, body, args.timeout)
-    except OllamaError as e:
-        if "not found" in str(e).lower():
-            sys.exit(f"\nМоделі {args.text_model} нема. Виконай:  ollama pull {args.text_model}")
-        body.pop("think", None)
-        payload = _post_chat(args.host, body, args.timeout)
-    result = json.loads(payload.get("message", {}).get("content", ""))
+    # 3. розбір розповіді — порціями, з видимим прогресом і кешем кожної порції
+    def line(it):
+        return (f"[{it['id']}] тип: {it['desc'].get('kind')}; дата файлу: {it['date']} ({it['date_src']}); "
+                f"опис: {it['desc'].get('description')}; текст на зображенні: {it['desc'].get('visible_text') or '—'}")
+
+    batches = [items[i:i + args.batch] for i in range(0, len(items), args.batch)]
+    print(f"\nРозбір розповіді (модель {args.text_model}), порцій: {len(batches)} по ≤{args.batch} файлів")
+    decisions = []
+    for n, chunk in enumerate(batches, 1):
+        prompt = CLASSIFY_PROMPT.format(story=story_text, files="\n".join(line(it) for it in chunk),
+                                        spheres=", ".join(SPHERES))
+        res = ask_text(args, prompt, CLASSIFY_SCHEMA, cache, f"порція {n}/{len(batches)}")
+        save_cache(folder, cache)
+        got = {f.get("id") for f in res.get("files", []) if isinstance(f, dict)}
+        decisions += [f for f in res.get("files", []) if isinstance(f, dict)]
+        missed = [it["id"] for it in chunk if it["id"] not in got]
+        if missed:
+            print(f"    модель пропустила: {', '.join(missed)}")
+
+    related_ids = {f.get("id") for f in decisions if f.get("related")}
+    story_files = [it for it in items if it["id"] in related_ids]
+    prompt = NOTE_PROMPT.format(story=story_text,
+                                files="\n".join(line(it) for it in story_files) or "(жодного файлу не віднесено)")
+    note = ask_text(args, prompt, NOTE_SCHEMA, cache, "нотатка")
+    save_cache(folder, cache)
+    result = dict(note, files=decisions)
     t_llm = time.time()
-    print(f"ok ({t_llm - t_desc:.0f} с)")
 
     timings = (f"розповідь {t_story - t_start:.0f} с · описи {t_desc - t_story:.0f} с · "
                f"розбір {t_llm - t_desc:.0f} с")
