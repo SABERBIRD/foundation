@@ -24,13 +24,32 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from datetime import datetime
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
-SPHERES = ["Медицина", "Житло", "Авто", "Фінанси", "Робота", "Освіта",
-           "Документи особи", "Покупки", "Ігри та розваги", "Хобі",
-           "Спілкування", "Подорожі", "Особисте", "Інше"]
+DEFAULT_SPHERES = ["Медицина", "Житло", "Авто", "Фінанси", "Робота", "Освіта",
+                   "Документи особи", "Покупки", "Ігри та розваги", "Хобі",
+                   "Спілкування", "Подорожі", "Особисте", "Інше"]
+
+SPHERES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spheres.txt")
+
+
+def load_spheres():
+    """Список сфер з spheres.txt (одна на рядок). Якщо файлу нема — створює зі стандартним списком."""
+    if not os.path.exists(SPHERES_FILE):
+        with open(SPHERES_FILE, "w", encoding="utf-8") as f:
+            f.write("# Сфери для класифікації — одна на рядок. Редагуй як хочеш.\n")
+            f.write("\n".join(DEFAULT_SPHERES) + "\n")
+    with open(SPHERES_FILE, encoding="utf-8-sig") as f:
+        items = [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith("#")]
+    if "Інше" not in items:
+        items.append("Інше")
+    return items
+
+
+SPHERES = load_spheres()
 
 SCHEMA = {
     "type": "object",
@@ -233,6 +252,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="обробити лише перші N файлів")
     ap.add_argument("--max-side", type=int, default=1600, help="зменшувати фото до N px (потрібен Pillow)")
     ap.add_argument("--timeout", type=int, default=600, help="секунд на один файл")
+    ap.add_argument("--no-open", action="store_true", help="не відкривати звіт у браузері після завершення")
     args = ap.parse_args()
 
     folder = os.path.abspath(args.folder)
@@ -275,6 +295,14 @@ def main():
         write_report(results, out, args.model)
 
     print(f"\nГотово. Звіт: {out}\nJSON: {json_out}")
+    if not args.no_open:
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(out)  # Windows: відкриває браузером за замовчуванням
+            else:
+                webbrowser.open("file://" + os.path.abspath(out))
+        except Exception as e:
+            print(f"Не вдалося відкрити звіт автоматично: {e}")
 
 
 if __name__ == "__main__":
