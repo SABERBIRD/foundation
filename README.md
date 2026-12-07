@@ -23,6 +23,7 @@ Self-hosted сімейний архів фото й документів з ло
 | [docs/roadmap.md](docs/roadmap.md) | Етапи, залізо, найближчі кроки |
 | [docs/decisions.md](docs/decisions.md) | Журнал рішень і відкриті питання |
 | [docs/research.md](docs/research.md) | Наявні проєкти й що з них брати |
+| [docs/install-skill.md](docs/install-skill.md) | Майбутній скіл встановлення для ШІ-агентів |
 
 ## Ліцензія
 
