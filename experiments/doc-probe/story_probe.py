@@ -92,8 +92,9 @@ CARD_SCHEMA = {
                 "required": ["name", "variants"],
             },
         },
+        "odd_attached": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["topic", "include", "exclude", "names"],
+    "required": ["topic", "include", "exclude", "names", "odd_attached"],
 }
 
 CARD_PROMPT = """Користувач надиктував або швидко написав розповідь до добірки файлів свого архіву.
@@ -102,7 +103,11 @@ CARD_PROMPT = """Користувач надиктував або швидко �
 РОЗПОВІДЬ:
 \"\"\"{story}\"\"\"
 
-Склади картку розповіді. Поверни ЛИШЕ JSON:
+РАЗОМ З РОЗПОВІДДЮ КОРИСТУВАЧ ДОДАВ ЦІ ФАЙЛИ (описи від моделі зору). Вони — головна підказка,
+про що мова: розповідь пояснює саме їх. Серед них може випадково трапитися зайвий файл.
+{attached}
+
+Склади картку розповіді, спираючись і на текст, і на додані файли. Поверни ЛИШЕ JSON:
 - topic: одним реченням, про що ця добірка (виправ помилки, розшифруй сленг)
 - include: 4–10 конкретних видів файлів, які сюди НАЛЕЖАТЬ. Думай широко: якщо людина каже «це все вироби
   шкіряного виробництва», то сюди належить КОЖНЕ фото сумки, гаманця, ременя чи іншого шкіряного виробу,
@@ -112,7 +117,9 @@ CARD_PROMPT = """Користувач надиктував або швидко �
   з чужою назвою на бірці, випадкові фото без виробів)
 - names: важливі назви з розповіді (бренди, люди, проєкти). Для кожної — variants: усі ймовірні написання:
   латиницею і кирилицею, з префіксом і без (by, @), з типовими помилками розпізнавання (напр. LEUS → byLEUS,
-  Леус, ЛЕУС, L3US)."""
+  Леус, ЛЕУС, L3US).
+- odd_attached: id доданих файлів, які явно НЕ пасують до решти доданих і до розповіді (схоже, додані
+  випадково). Якщо таких нема — порожній список."""
 
 CLASSIFY_PROMPT = """Ти розбираєш особистий архів користувача. Він дав розповідь до добірки файлів,
 з неї складено картку. Деякі файли належать до цієї добірки, деякі — ні.
@@ -120,6 +127,9 @@ CLASSIFY_PROMPT = """Ти розбираєш особистий архів ко�
 й матеріалу — оцінюй за ПРЕДМЕТОМ і видом фото.
 
 РОЗПОВІДЬ (як є): \"\"\"{story}\"\"\"
+
+ФАЙЛИ, ЯКІ КОРИСТУВАЧ САМ ДОДАВ ДО РОЗПОВІДІ (приклади того, що належить):
+{attached}
 
 КАРТКА РОЗПОВІДІ:
 Тема: {topic}
@@ -129,16 +139,43 @@ CLASSIFY_PROMPT = """Ти розбираєш особистий архів ко�
 ФАЙЛИ:
 {files}
 
+«Схожість з доданими» порахована окремою моделлю (CLIP) за самим зображенням: висока — файл
+зовні схожий на додані (той самий предмет, стиль, зйомка), низька — зовсім інший.
 Позначка [ЗГАДКА: …] означає, що в тексті файлу знайдено назву з розповіді — такий файл майже напевно належить.
 
 Поверни ЛИШЕ JSON з полем files — для КОЖНОГО файлу:
 - id
 - related: true, якщо файл підходить під будь-який пункт «Належить» (навіть без назви бренду в описі);
   false, якщо підпадає під «НЕ належить» або не підходить ні під що. Відсутність назви бренду — НЕ причина відкинути.
+  Чужа назва бренду на бірці — привід засумніватися, а не доказ зв'язку.
   Дата файлу сама по собі не доказ ні «за», ні «проти».
 - reason: одне коротке речення: під який пункт картки підходить або чому ні
 - new_title: людська назва файлу українською з урахуванням розповіді
 - sphere: одна з: {spheres}"""
+
+
+RECHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "related": {"type": "boolean"},
+        "brand_seen": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": ["related", "brand_seen", "reason"],
+}
+
+RECHECK_PROMPT = """Користувач збирає добірку файлів свого архіву.
+Його розповідь: \"\"\"{story}\"\"\"
+Тема добірки: {topic}
+Належить: {include}
+НЕ належить: {exclude}
+
+Подивись на зображення уважно. Чи належить воно до цієї добірки?
+Поверни ЛИШЕ JSON:
+- related: true або false
+- brand_seen: назва бренду/логотипу, яку видно на зображенні (бірка, напис, логотип); порожньо, якщо не видно
+- reason: одне коротке речення українською — чому"""
+
 
 NOTE_SCHEMA = {
     "type": "object",
@@ -485,35 +522,149 @@ def ask_text(args, prompt, schema, cache, label):
     raise RuntimeError("недосяжно")
 
 
+# ---------- додані файли (опора), CLIP, друга перевірка ----------
+
+def pick_attached(items, args):
+    """Імітація «користувач додав файли до розповіді»: частина «так» + кілька зайвих з «ні».
+    Решту «так» система має знайти сама. Вибір детермінований (--seed)."""
+    import random
+    rng = random.Random(args.seed)
+    yes = [it for it in items if it["truth"] is True]
+    no = [it for it in items if it["truth"] is False]
+    if not yes:  # без розмітки так/ні — нема що імітувати
+        return []
+    k = max(1, round(len(yes) * args.attached_share))
+    chosen = rng.sample(yes, min(k, len(yes))) + rng.sample(no, min(args.attached_noise, len(no)))
+    for it in chosen:
+        it["attached"] = True
+    return sorted(chosen, key=lambda it: int(it["id"][1:]))
+
+
+CLIP_MODEL = ("xlm-roberta-base-ViT-B-32", "laion5b_s13b_b90k")  # мультимовна: розуміє український текст
+
+
+def clip_vectors(items, cache, folder):
+    """Ембединги CLIP для всіх зображень (на процесорі, кеш за вмістом файлу). None, якщо CLIP не встановлено."""
+    name, pre = CLIP_MODEL
+    keys = {it["id"]: f"clip:{name}:{cache_key(it['path'])}" for it in items}
+    missing = [it for it in items if keys[it["id"]] not in cache]
+    if missing:
+        try:
+            import torch  # type: ignore
+            import open_clip  # type: ignore
+            from PIL import Image, ImageOps
+        except ImportError:
+            print("  CLIP не встановлено — крок схожості пропущено. Встановити: див. README (розділ CLIP).")
+            return None
+        print(f"  Завантаження CLIP ({name}) — перший раз качається ~1,5 ГБ...")
+        torch.set_num_threads(max(1, os.cpu_count() or 1))
+        model, _, preprocess = open_clip.create_model_and_transforms(name, pretrained=pre, device="cpu")
+        model.eval()
+        t0 = time.time()
+        for n, it in enumerate(missing, 1):
+            print(f"\r  CLIP: {n}/{len(missing)}", end="", flush=True)
+            try:
+                with Image.open(it["path"]) as im:
+                    img = preprocess(ImageOps.exif_transpose(im).convert("RGB")).unsqueeze(0)
+                with torch.no_grad():
+                    v = model.encode_image(img)[0]
+                v = v / v.norm()
+                cache[keys[it["id"]]] = [round(float(x), 5) for x in v]
+            except Exception as e:
+                print(f"\n  ! CLIP не зміг обробити {it['id']}: {e}")
+        print(f" ({time.time() - t0:.0f} с)")
+        save_cache(folder, cache)
+    return {it["id"]: cache[keys[it["id"]]] for it in items if keys[it["id"]] in cache}
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def clip_scores(items, attached, vecs, odd_ids):
+    """Схожість кожного файлу з доданими. Зайві додані (позначені карткою або явно не схожі на решту доданих)
+    не враховуються. Оцінка = середнє двох найбільших схожостей (один випадковий збіг не вирішує)."""
+    good = [a for a in attached if a["id"] in vecs and a["id"] not in odd_ids]
+    # додані, що не схожі на інші додані, — підозрілі
+    clip_odd = set()
+    if len(good) >= 3:
+        inner = {}
+        for a in good:
+            sims = sorted((_dot(vecs[a["id"]], vecs[b["id"]]) for b in good if b is not a), reverse=True)
+            inner[a["id"]] = sum(sims[:2]) / len(sims[:2])
+        med = sorted(inner.values())[len(inner) // 2]
+        clip_odd = {i for i, v in inner.items() if v < med - 0.12}
+        good = [a for a in good if a["id"] not in clip_odd]
+    for it in items:
+        if it["id"] not in vecs or not good:
+            continue
+        sims = sorted((_dot(vecs[it["id"]], vecs[a["id"]]) for a in good if a is not it), reverse=True)
+        it["clip"] = round(sum(sims[:2]) / len(sims[:2]), 3)
+    # рівні — за місцем серед недоданих (поки нема калібрування абсолютних порогів)
+    rest = sorted((it for it in items if not it.get("attached") and "clip" in it), key=lambda it: -it["clip"])
+    for r, it in enumerate(rest):
+        q = r / max(1, len(rest))
+        it["clip_level"] = "висока" if q < 0.3 else ("низька" if q >= 0.6 else "середня")
+    for a in attached:
+        if "clip" in a:
+            a["clip_level"] = "висока"
+    return clip_odd
+
+
+def recheck(args, it, story_text, card, cache):
+    """Друга перевірка: модель зору дивиться на саме зображення разом з розповіддю."""
+    prompt = RECHECK_PROMPT.format(story=story_text, topic=card.get("topic", ""),
+                                   include="; ".join(card.get("include", [])),
+                                   exclude="; ".join(card.get("exclude", [])))
+    key = (f"recheck:{args.vision_model}:{cache_key(it['path'])}:"
+           f"{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:12]}")
+    if key in cache:
+        return cache[key], True
+    for side in (args.max_side, max(448, args.max_side // 2)):
+        try:
+            body = {"model": args.vision_model, "stream": False, "format": RECHECK_SCHEMA,
+                    "options": {"temperature": 0, "num_predict": 400, "repeat_penalty": 1.15},
+                    "messages": [{"role": "user", "content": prompt,
+                                  "images": [load_image_b64(it["path"], side)]}]}
+            res = json.loads(_post_chat(args.host, body, args.timeout).get("message", {}).get("content", ""))
+            cache[key] = res
+            return res, False
+        except Exception as e:
+            err = e
+            time.sleep(3)
+    raise err
+
+
 # ---------- звіт ----------
 
-def write_outputs(folder, story_text, story_src, items, result, args, timings):
-    by_id = {f.get("id"): f for f in result.get("files", []) if isinstance(f, dict)}
-    for it in items:
-        it["model"] = by_id.get(it["id"], {"related": False, "reason": "модель пропустила цей файл",
-                                           "new_title": "", "sphere": ""})
+def _score(items, pick):
+    """Рахунок лише по НЕдоданих файлах — їх система мала знайти сама."""
+    xs = [it for it in items if not it.get("attached") and it["truth"] is not None]
+    tp = sum(1 for it in xs if it["truth"] and pick(it))
+    fn = sum(1 for it in xs if it["truth"] and not pick(it))
+    fp = sum(1 for it in xs if not it["truth"] and pick(it))
+    tn = len(xs) - tp - fn - fp
+    return tp, fn, fp, tn
 
-    # точність
-    tp = sum(1 for it in items if it["truth"] is True and it["model"].get("related"))
-    fn = sum(1 for it in items if it["truth"] is True and not it["model"].get("related"))
-    fp = sum(1 for it in items if it["truth"] is False and it["model"].get("related"))
-    tn = sum(1 for it in items if it["truth"] is False and not it["model"].get("related"))
+
+def write_outputs(folder, story_text, story_src, items, result, args, timings):
     has_truth = any(it["truth"] is not None for it in items)
+    rel_of = {it["id"]: os.path.relpath(it["path"], folder).replace("\\", "/") for it in items}
 
     # історія.md
     note = result.get("note_markdown", "")
     for it in items:
-        rel = os.path.relpath(it["path"], folder).replace("\\", "/")
-        note = note.replace(f"[{it['id']}]", f"[{it['id']}]({rel.replace(' ', '%20')})")
-    related = [it for it in items if it["model"].get("related")]
+        note = note.replace(f"[{it['id']}]", f"[{it['id']}]({rel_of[it['id']].replace(' ', '%20')})")
     md = [f"# {result.get('story_title', 'Історія')}", ""]
     if result.get("story_period"):
         md += [f"**Коли:** {result['story_period']}", ""]
     md += [note, "", "## Файли", ""]
-    for it in related:
-        rel = os.path.relpath(it["path"], folder).replace("\\", "/")
-        md.append(f"- **{it['model'].get('new_title') or it['id']}** — `{rel}`")
-        md.append(f"  ![]({rel.replace(' ', '%20')})")
+    for it in items:
+        if it["final"].get("related"):
+            rel = rel_of[it["id"]]
+            md.append(f"- **{it['final'].get('new_title') or it['id']}**"
+                      f"{' (додано з розповіддю)' if it.get('attached') else ''} — `{rel}`")
+            md.append(f"  ![]({rel.replace(' ', '%20')})")
     if result.get("entities"):
         md += ["", "## Сутності", ""]
         md += [f"- {e.get('name')} ({e.get('type')})" for e in result["entities"] if isinstance(e, dict)]
@@ -522,10 +673,29 @@ def write_outputs(folder, story_text, story_src, items, result, args, timings):
     with open(note_path, "w", encoding="utf-8") as f:
         f.write("\n".join(md))
 
-    # HTML
+    # рахунок по етапах
+    scores = []
+    odd = set(result.get("odd", {}).get("card", [])) | set(result.get("odd", {}).get("clip", []))
+    if has_truth:
+        stages = [("лише CLIP (висока схожість = так)", lambda it: it.get("clip_level") == "висока")
+                  if any("clip_level" in it for it in items) else None,
+                  ("текстова модель", lambda it: bool(it["llm"].get("related"))),
+                  ("ПІДСУМОК (з другою перевіркою)", lambda it: bool(it["final"].get("related")))]
+        for st in stages:
+            if st is None:
+                continue
+            tp, fn, fp, tn = _score(items, st[1])
+            scores.append(f"{st[0]}: правильно {tp + tn} з {tp + fn + fp + tn} · своє знайдено {tp} з {tp + fn}"
+                          f" · приліплено чуже {fp}")
+        att = [it for it in items if it.get("attached")]
+        noise = [it for it in att if not it["truth"]]
+        caught = [it for it in noise if not it["final"].get("related")]
+        wrong = [it for it in att if it["truth"] and not it["final"].get("related")]
+        scores.append(f"додані з розповіддю: {len(att)} (зайвих {len(noise)}) · зайвих помічено {len(caught)} з {len(noise)}"
+                      f" · своїх доданих хибно відкинуто {len(wrong)}")
+
     def verdict(it):
-        m = bool(it["model"].get("related"))
-        t = it["truth"]
+        m, t = bool(it["final"].get("related")), it["truth"]
         if t is None:
             return ("", "так" if m else "ні")
         if m and t:
@@ -537,43 +707,58 @@ def write_outputs(folder, story_text, story_src, items, result, args, timings):
         return ("bad", "✘ пропустила своє")
 
     rows = []
-    for it in items:
+    order = sorted(items, key=lambda it: (not it.get("attached"), int(it["id"][1:])))
+    for it in order:
         cls, txt = verdict(it)
-        rel = os.path.relpath(it["path"], folder).replace("\\", "/")
+        rel = rel_of[it["id"]]
         truth = "—" if it["truth"] is None else ("так" if it["truth"] else "ні")
+        tags = []
+        if it.get("attached"):
+            tags.append("<span class='tag att'>ДОДАНО З РОЗПОВІДДЮ</span>")
+            if it["id"] in odd:
+                tags.append("<span class='tag'>помічено як зайвий</span>")
+        if it.get("clip_level"):
+            tags.append(f"<span class='tag'>CLIP: {it['clip_level']} ({it['clip']:.2f})</span>")
+        if it.get("hits"):
+            tags.append(f"<span class='tag'>назва: {html.escape(', '.join(it['hits']))}</span>")
+        rc = ""
+        if "recheck" in it:
+            r = it["recheck"]
+            rc = (f"<div class='small'><b>Друга перевірка</b> ({esc(r.get('why'))}): "
+                  f"{'так' if r.get('related') else 'ні'} — {esc(r.get('reason'))}"
+                  f"{' · бренд: ' + esc(r.get('brand_seen')) if r.get('brand_seen') else ''}</div>")
         rows.append(f"""
 <tr class="{cls}">
  <td><a href="{html.escape(rel)}" target="_blank"><img src="{html.escape(rel)}" loading="lazy"></a>
      <div class="fname">{it['id']} · {html.escape(rel)}</div></td>
- <td><div class="verdict">{txt}</div>
-     <div>Насправді: <b>{truth}</b> · модель: <b>{'так' if it['model'].get('related') else 'ні'}</b></div>
-     <div class="reason">{esc(it['model'].get('reason'))}</div>
-     {'<div class="small">Згадка назви (знайдено кодом): ' + html.escape(', '.join(it.get('hits', []))) + '</div>' if it.get('hits') else ''}
-     <div class="title">{esc(it['model'].get('new_title'))}</div>
-     <div class="small">Сфера: {esc(it['model'].get('sphere'))} · дата файлу: {esc(it['date'])} ({esc(it['date_src'])})</div>
+ <td><div class="verdict">{txt}</div> {' '.join(tags)}
+     <div>Насправді: <b>{truth}</b> · текстова модель: <b>{'так' if it['llm'].get('related') else 'ні'}</b>
+      · підсумок: <b>{'так' if it['final'].get('related') else 'ні'}</b></div>
+     <div class="reason">{esc(it['llm'].get('reason'))}</div>{rc}
+     <div class="title">{esc(it['llm'].get('new_title'))}</div>
+     <div class="small">Сфера: {esc(it['llm'].get('sphere'))} · дата файлу: {esc(it['date'])} ({esc(it['date_src'])})</div>
      <div class="small">Опис моделі зору: {esc(it['desc'].get('description'))}</div>
  </td></tr>""")
 
-    score = ""
-    if has_truth:
-        total = tp + fn + fp + tn
-        score = (f"<div class='score'>Правильно: <b>{tp + tn} з {total}</b> · "
-                 f"своє знайдено: {tp} з {tp + fn} · пропущено своє: {fn} · "
-                 f"приліплено чуже: {fp}</div>")
     card = result.get("card", {})
+    score = "".join(f"<div class='{'score' if 'ПІДСУМОК' in x else 'small'}'>{html.escape(x)}</div>" for x in scores)
     ents = ", ".join(html.escape(f"{e.get('name')} ({e.get('type')})")
                      for e in result.get("entities", []) if isinstance(e, dict)) or "—"
     note_html = html.escape(result.get("note_markdown", "")).replace("\n", "<br>")
+    names = "; ".join(n.get("name", "") + " (" + ", ".join(n.get("variants", [])) + ")"
+                      for n in card.get("names", []) if isinstance(n, dict))
     doc = f"""<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8"><title>story-probe</title>
 <style>
  body {{ font-family: system-ui, sans-serif; margin: 20px; background:#fafafa; color:#222; max-width: 1100px; }}
- .score {{ font-size: 20px; margin: 10px 0 16px; }}
+ .score {{ font-size: 20px; margin: 6px 0 16px; }}
  .box {{ background:#fff; border:1px solid #ddd; padding:12px 16px; margin-bottom:16px; }}
  table {{ border-collapse: collapse; width: 100%; }}
  td {{ border-bottom: 1px solid #ddd; padding: 10px; vertical-align: top; }}
  img {{ max-width: 220px; max-height: 220px; border:1px solid #ccc; }}
  .fname, .small {{ font-size: 12px; color:#777; word-break: break-all; }}
- .verdict {{ font-weight: 600; font-size: 16px; }}
+ .verdict {{ font-weight: 600; font-size: 16px; display:inline; }}
+ .tag {{ font-size: 11px; background:#eee; border-radius:3px; padding:1px 5px; margin-left:4px; }}
+ .tag.att {{ background:#dde8ff; }}
  .title {{ font-size: 16px; margin: 6px 0; }}
  .reason {{ color:#444; margin-top:4px; }}
  tr.ok > td {{ background:#effaf0; }} tr.bad > td {{ background:#fdecec; }}
@@ -583,22 +768,22 @@ def write_outputs(folder, story_text, story_src, items, result, args, timings):
  · джерело розповіді: {html.escape(story_src)} · {timings}</div>
 {score}
 <div class="box"><b>Розповідь:</b><br>{html.escape(story_text)}</div>
-<div class="box"><b>Нотатка від моделі</b> (повна — у історія.md):<br>{note_html}</div>
-<div class="box"><b>Картка розповіді</b> (як модель зрозуміла розповідь):<br>
+<div class="box"><b>Картка розповіді</b> (як модель зрозуміла розповідь і додані файли):<br>
  <b>Тема:</b> {esc(card.get('topic'))}<br><b>Належить:</b> {html.escape('; '.join(card.get('include', [])))}<br>
- <b>Не належить:</b> {html.escape('; '.join(card.get('exclude', [])))}<br>
- <b>Назви:</b> {html.escape('; '.join(n.get('name', '') + ' (' + ', '.join(n.get('variants', [])) + ')' for n in card.get('names', []) if isinstance(n, dict)))}</div>
+ <b>Не належить:</b> {html.escape('; '.join(card.get('exclude', [])))}<br><b>Назви:</b> {html.escape(names)}</div>
+<div class="box"><b>Нотатка від моделі</b> (повна — у історія.md):<br>{note_html}</div>
 <div class="box"><b>Сутності:</b> {ents}<br><b>Коли:</b> {esc(result.get('story_period'))}</div>
+<p class="small">Спершу — файли, додані з розповіддю; рахунок вгорі — лише по решті (тих, що система мала знайти сама).</p>
 <table><tbody>{''.join(rows)}</tbody></table>
 </body></html>"""
     report_path = os.path.join(folder, "story-probe-report.html")
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(doc)
     with open(os.path.join(folder, "story-probe-result.json"), "w", encoding="utf-8") as f:
-        json.dump({"story": story_text, "result": result,
+        json.dump({"story": story_text, "result": result, "scores": scores,
                    "files": [{k: v for k, v in it.items() if k != "path"} | {"path": it["path"]}
                              for it in items]}, f, ensure_ascii=False, indent=2)
-    return report_path, note_path, has_truth, (tp, fn, fp, tn)
+    return report_path, note_path, scores
 
 
 # ---------- головне ----------
@@ -618,6 +803,12 @@ def main():
     ap.add_argument("--retry-degraded", action="store_true",
                     help="ще раз спробувати на повній якості файли, описані гірше (зменшені/без тексту)")
     ap.add_argument("--batch", type=int, default=20, help="скільки файлів розбирати за один запит")
+    ap.add_argument("--attached-share", type=float, default=0.33,
+                    help="яку частку «так» вважати доданими до розповіді (опора)")
+    ap.add_argument("--attached-noise", type=int, default=1, help="скільки зайвих з «ні» «випадково» додано")
+    ap.add_argument("--seed", type=int, default=1, help="який саме набір доданих (інше число — інший набір)")
+    ap.add_argument("--no-clip", dest="clip", action="store_false", help="без схожості CLIP")
+    ap.add_argument("--no-recheck", dest="recheck", action="store_false", help="без другої перевірки")
     ap.add_argument("--no-open", action="store_true")
     args = ap.parse_args()
 
@@ -677,56 +868,127 @@ def main():
     t_desc = time.time()
     unload(args.host, args.vision_model)
 
-    # 3. розбір розповіді — порціями, з видимим прогресом і кешем кожної порції
-    print(f"\nКартка розповіді (модель {args.text_model}):")
-    card = ask_text(args, CARD_PROMPT.format(story=story_text), CARD_SCHEMA, cache, "картка")
-    save_cache(folder, cache)
-    print(f"  Тема: {card.get('topic')}\n  Належить: {'; '.join(card.get('include', []))}"
-          f"\n  Не належить: {'; '.join(card.get('exclude', []))}"
-          f"\n  Назви: {'; '.join(n.get('name', '') + ' (' + ', '.join(n.get('variants', [])) + ')' for n in card.get('names', []) if isinstance(n, dict))}")
-    for it in items:
-        it["hits"] = name_hits(card, it)
-    print(f"  Знайдено згадок назв кодом: {sum(1 for it in items if it['hits'])} файлів")
+    # 3. додані до розповіді файли (опора)
+    attached = pick_attached(items, args)
+    if attached:
+        print(f"\nДодані до розповіді (імітація): {', '.join(a['id'] for a in attached)} "
+              f"— {sum(1 for a in attached if a['truth'])} з «так», {sum(1 for a in attached if not a['truth'])} зайвих з «ні»")
 
-    def line(it):
+    def line(it, short=False):
         mark = f" [ЗГАДКА: {', '.join(it['hits'])}]" if it.get("hits") else ""
-        return (f"[{it['id']}]{mark} тип: {it['desc'].get('kind')}; дата файлу: {it['date']} ({it['date_src']}); "
+        sim = f" схожість з доданими: {it['clip_level']} ({it['clip']:.2f});" if it.get("clip_level") and not short else ""
+        return (f"[{it['id']}]{mark}{sim} тип: {it['desc'].get('kind')}; дата файлу: {it['date']}; "
                 f"опис: {it['desc'].get('description')}; текст на зображенні: {it['desc'].get('visible_text') or '—'}")
 
-    batches = [items[i:i + args.batch] for i in range(0, len(items), args.batch)]
-    print(f"\nРозбір розповіді (модель {args.text_model}), порцій: {len(batches)} по ≤{args.batch} файлів")
-    decisions = []
+    attached_txt = "\n".join(line(a, short=True) for a in attached) or "(нічого не додано)"
+
+    # 4. картка розповіді
+    print(f"\nКартка розповіді (модель {args.text_model}):")
+    card = ask_text(args, CARD_PROMPT.format(story=story_text, attached=attached_txt), CARD_SCHEMA, cache, "картка")
+    save_cache(folder, cache)
+    names_txt = "; ".join(n.get("name", "") + " (" + ", ".join(n.get("variants", [])) + ")"
+                          for n in card.get("names", []) if isinstance(n, dict))
+    print(f"  Тема: {card.get('topic')}\n  Належить: {'; '.join(card.get('include', []))}"
+          f"\n  Не належить: {'; '.join(card.get('exclude', []))}\n  Назви: {names_txt}")
+    att_ids = {a["id"] for a in attached}
+    card_odd = {i for i in card.get("odd_attached", []) if i in att_ids}
+    for it in items:
+        it["hits"] = name_hits(card, it)
+    print(f"  Згадки назв (кодом): {sum(1 for it in items if it['hits'])} файлів"
+          + (f"\n  Модель вважає випадково доданими: {', '.join(sorted(card_odd))}" if card_odd else ""))
+
+    # 5. схожість CLIP
+    clip_odd = set()
+    if args.clip and attached:
+        print("\nСхожість зображень (CLIP, процесор):")
+        vecs = clip_vectors(items, cache, folder)
+        if vecs:
+            clip_odd = clip_scores(items, attached, vecs, card_odd)
+            if clip_odd:
+                print(f"  Не схожі на решту доданих: {', '.join(sorted(clip_odd))}")
+    odd_ids = card_odd | clip_odd
+
+    # 6. розбір текстовою моделлю — лише недодані файли
+    rest = [it for it in items if not it.get("attached")]
+    batches = [rest[i:i + args.batch] for i in range(0, len(rest), args.batch)]
+    print(f"\nРозбір (модель {args.text_model}), порцій: {len(batches)} по ≤{args.batch} файлів")
+    decisions = {}
     for n, chunk in enumerate(batches, 1):
-        prompt = CLASSIFY_PROMPT.format(story=story_text, topic=card.get("topic", ""),
+        prompt = CLASSIFY_PROMPT.format(story=story_text, attached=attached_txt, topic=card.get("topic", ""),
                                         include="; ".join(card.get("include", [])),
                                         exclude="; ".join(card.get("exclude", [])),
                                         files="\n".join(line(it) for it in chunk), spheres=", ".join(SPHERES))
         res = ask_text(args, prompt, CLASSIFY_SCHEMA, cache, f"порція {n}/{len(batches)}")
         save_cache(folder, cache)
-        got = {f.get("id") for f in res.get("files", []) if isinstance(f, dict)}
-        decisions += [f for f in res.get("files", []) if isinstance(f, dict)]
-        missed = [it["id"] for it in chunk if it["id"] not in got]
+        for f in res.get("files", []):
+            if isinstance(f, dict) and f.get("id"):
+                decisions[f["id"]] = f
+        missed = [it["id"] for it in chunk if it["id"] not in decisions]
         if missed:
             print(f"    модель пропустила: {', '.join(missed)}")
+    for it in items:
+        if it.get("attached"):
+            it["llm"] = {"id": it["id"], "related": True, "reason": "додано користувачем до розповіді",
+                         "new_title": "", "sphere": ""}
+        else:
+            it["llm"] = decisions.get(it["id"], {"id": it["id"], "related": False,
+                                                 "reason": "модель пропустила цей файл", "new_title": "", "sphere": ""})
+    t_llm = time.time()
+    unload(args.host, args.text_model)
 
-    related_ids = {f.get("id") for f in decisions if f.get("related")}
-    story_files = [it for it in items if it["id"] in related_ids]
+    # 7. друга перевірка моделлю зору — лише сумнівні
+    doubtful = []
+    for it in items:
+        lvl, yes = it.get("clip_level"), bool(it["llm"].get("related"))
+        if it.get("attached"):
+            if it["id"] in odd_ids:
+                doubtful.append((it, "доданий, але не пасує до решти"))
+        elif yes and lvl == "низька":
+            doubtful.append((it, "текст каже «так», зображення не схоже"))
+        elif not yes and lvl == "висока":
+            doubtful.append((it, "текст каже «ні», зображення схоже"))
+        elif yes and not it["hits"] and lvl is None:
+            doubtful.append((it, "«так» без назви й без CLIP"))
+    if args.recheck and doubtful:
+        print(f"\nДруга перевірка (модель {args.vision_model}), сумнівних: {len(doubtful)}")
+        for n, (it, why) in enumerate(doubtful, 1):
+            print(f"  [{n}/{len(doubtful)}] {it['id']} ({why}) ...", end=" ", flush=True)
+            try:
+                r, cached = recheck(args, it, story_text, card, cache)
+                save_cache(folder, cache)
+                it["recheck"] = dict(r, why=why)
+                print(("з кешу: " if cached else "") + ("так" if r.get("related") else "ні")
+                      + (f", бренд: {r.get('brand_seen')}" if r.get("brand_seen") else ""))
+            except Exception as e:
+                print(f"збій: {e}")
+        unload(args.host, args.vision_model)
+    t_rc = time.time()
+
+    # підсумкове рішення
+    for it in items:
+        final = dict(it["llm"])
+        if "recheck" in it:
+            final["related"] = bool(it["recheck"].get("related"))
+            final["reason"] = f"друга перевірка: {it['recheck'].get('reason')}"
+        it["final"] = final
+
+    # 8. нотатка
+    story_files = [it for it in items if it["final"].get("related")]
     prompt = NOTE_PROMPT.format(story=story_text,
-                                files="\n".join(line(it) for it in story_files) or "(жодного файлу не віднесено)")
+                                files="\n".join(line(it, short=True) for it in story_files) or "(жодного файлу)")
     note = ask_text(args, prompt, NOTE_SCHEMA, cache, "нотатка")
     save_cache(folder, cache)
-    result = dict(note, files=decisions, card=card)
-    t_llm = time.time()
+    result = dict(note, files=[it["final"] for it in items], card=card,
+                  odd={"card": sorted(card_odd), "clip": sorted(clip_odd)})
+    t_end = time.time()
 
     timings = (f"розповідь {t_story - t_start:.0f} с · описи {t_desc - t_story:.0f} с · "
-               f"розбір {t_llm - t_desc:.0f} с")
-    report, note, has_truth, (tp, fn, fp, tn) = write_outputs(
-        folder, story_text, os.path.basename(story_path), items, result, args, timings)
+               f"розбір {t_llm - t_desc:.0f} с · друга перевірка {t_rc - t_llm:.0f} с · нотатка {t_end - t_rc:.0f} с")
+    report, note, scores = write_outputs(folder, story_text, os.path.basename(story_path), items, result, args, timings)
 
     print(f"\nІсторія: {result.get('story_title')}")
-    if has_truth:
-        print(f"Правильно {tp + tn} з {tp + fn + fp + tn}: своє знайдено {tp}/{tp + fn}, "
-              f"пропущено {fn}, приліплено чуже {fp}")
+    for line_ in scores:
+        print("  " + line_)
     print(f"Звіт: {report}\nНотатка: {note}")
     if not args.no_open:
         try:
