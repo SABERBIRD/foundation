@@ -229,6 +229,15 @@ def describe(host, model, path, max_side, timeout, cache):
     return res, False
 
 
+def ollama_alive(host):
+    import urllib.request
+    try:
+        urllib.request.urlopen(host.rstrip("/") + "/api/version", timeout=10).read()
+        return True
+    except Exception:
+        return False
+
+
 def unload(host, model):
     """Вивантажує модель з відеопам'яті, щоб звільнити місце для наступної."""
     import urllib.request
@@ -408,6 +417,10 @@ def main():
                 print("з кешу" if cached else f"ok ({time.time() - t0:.0f} с)")
                 break
             except Exception as e:  # OllamaError, ConnectionResetError, таймаут, битий JSON...
+                if attempt == 2 and not ollama_alive(args.host):
+                    save_cache(folder, cache)
+                    sys.exit("\n\nOllama не відповідає (схоже, вимкнулася). Запусти Ollama з меню «Пуск», "
+                             "перевір `ollama ps` і запусти скрипт знову — готові описи візьмуться з кешу.")
                 if attempt == 1:
                     print(f"збій ({type(e).__name__}), повтор...", end=" ", flush=True)
                     time.sleep(8)
