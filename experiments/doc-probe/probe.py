@@ -88,6 +88,25 @@ def load_image_b64(path, max_side):
     return base64.b64encode(data).decode("ascii")
 
 
+class OllamaError(Exception):
+    pass
+
+
+def _post_chat(host, body, timeout):
+    req = urllib.request.Request(
+        host.rstrip("/") + "/api/chat",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        # Ollama працює, але повернула помилку — показуємо її текст
+        detail = e.read().decode("utf-8", "replace").strip()
+        raise OllamaError(f"Ollama відповіла HTTP {e.code}: {detail or e.reason}") from None
+
+
 def ask_model(host, model, image_b64, timeout):
     body = {
         "model": model,
@@ -96,13 +115,15 @@ def ask_model(host, model, image_b64, timeout):
         "options": {"temperature": 0},
         "messages": [{"role": "user", "content": PROMPT, "images": [image_b64]}],
     }
-    req = urllib.request.Request(
-        host.rstrip("/") + "/api/chat",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    try:
+        payload = _post_chat(host, body, timeout)
+    except OllamaError as first:
+        # Деякі версії/моделі не приймають складну JSON-схему — пробуємо простий JSON-режим
+        body["format"] = "json"
+        try:
+            payload = _post_chat(host, body, timeout)
+        except OllamaError as second:
+            raise OllamaError(f"{first} | повтор без схеми: {second}") from None
     content = payload.get("message", {}).get("content", "")
     return json.loads(content)
 
@@ -213,6 +234,9 @@ def main():
             entry["result"] = ask_model(args.host, args.model,
                                         load_image_b64(path, args.max_side), args.timeout)
             print(f"ok ({time.time() - t0:.1f} с)")
+        except OllamaError as e:
+            entry["error"] = str(e)
+            print(f"помилка: {e}")
         except urllib.error.URLError as e:
             entry["error"] = f"немає зв'язку з Ollama ({e}). Чи запущено Ollama?"
             print("помилка зв'язку")
