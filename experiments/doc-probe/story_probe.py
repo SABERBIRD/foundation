@@ -137,12 +137,26 @@ def load_cache(folder):
     if os.path.exists(path):
         try:
             with open(path, encoding="utf-8") as f:
-                return json.load(f)
+                return migrate_cache(json.load(f))
         except Exception:
             bad = path + ".broken"
             os.replace(path, bad)
             print(f"Кеш пошкоджено — збережено як {os.path.basename(bad)}, починаю з нуля.")
     return {}
+
+
+def migrate_cache(cache):
+    """Старі ключі опису містили розмір зображення («...|1600», «...|800»).
+    Переводимо в новий формат: один запис на файл+модель, розмір — у самому записі."""
+    for k in [k for k in cache if k.startswith("describe:") and "|" in k]:
+        base, side = k.rsplit("|", 1)
+        side = int(side) if side.isdigit() else 0
+        old = cache.pop(k)
+        cur = cache.get(base)
+        if cur is None or cur.get("side", 0) < side:
+            cache[base] = {"result": old, "side": side, "mode": "звичайний",
+                           "prompt_v": 0, "degraded": None}
+    return cache
 
 
 def save_cache(folder, cache):
@@ -166,7 +180,7 @@ def cache_key(path, extra=""):
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 h.update(chunk)
         _HASHES[path] = h.hexdigest()
-    return f"{_HASHES[path]}|{extra}"
+    return f"{_HASHES[path]}|{extra}" if extra else _HASHES[path]
 
 
 # ---------- розповідь ----------
@@ -243,20 +257,69 @@ def truth_of(path, folder):
     return None
 
 
-def describe(host, model, path, max_side, timeout, cache):
-    key = "describe:" + model + ":" + cache_key(path, str(max_side))
-    if key in cache:
-        return cache[key], True
+DESCRIBE_PROMPT_V = 2  # збільшувати, коли змінюється DESCRIBE_PROMPT
+
+NO_TEXT_NOTE = ("\nУВАГА: на зображенні багато тексту. НЕ переписуй його: visible_text — лише заголовок "
+                "або перший рядок (до 100 символів). Опиши, що це за документ.")
+
+
+def describe_once(host, model, path, side, timeout, no_text=False):
     body = {
         "model": model, "stream": False, "format": DESCRIBE_SCHEMA,
         "options": {"temperature": 0, "num_predict": 1024},
-        "messages": [{"role": "user", "content": DESCRIBE_PROMPT,
-                      "images": [load_image_b64(path, max_side)]}],
+        "messages": [{"role": "user", "content": DESCRIBE_PROMPT + (NO_TEXT_NOTE if no_text else ""),
+                      "images": [load_image_b64(path, side)]}],
     }
     payload = _post_chat(host, body, timeout)
-    res = json.loads(payload.get("message", {}).get("content", ""))
-    cache[key] = res
-    return res, False
+    return json.loads(payload.get("message", {}).get("content", ""))
+
+
+def describe(args, path, cache):
+    """Опис зображення з кешем. Ключ — лише вміст файлу + модель (як ID у Скрині).
+    Як саме зроблено опис (розмір, режим), записано в самому записі, а не в ключі,
+    тому вдалий опис будь-якого варіанту не робиться повторно.
+
+    Сходинки при збоях — від найкращої якості до гіршої:
+      1. повний розмір, звичайний промпт;
+      2. битий JSON (модель «захлинулась» текстом) → той самий розмір, промпт «не переписуй текст»;
+      3. інший збій (впала Ollama, таймаут) → пауза, зменшене зображення.
+    Записи 2–3 позначаються degraded; --retry-degraded пробує їх знову на повній якості.
+    Повертає (результат, звідки: 'кеш' | 'новий' | 'новий-гірший')."""
+    key = f"describe:{args.vision_model}:{cache_key(path)}"
+    rec = cache.get(key)
+    if rec is not None:
+        if rec.get("degraded") is None:  # мігрований запис — оцінюємо тепер, коли знаємо max_side
+            rec["degraded"] = rec.get("side", 0) < args.max_side
+        if not (rec["degraded"] and args.retry_degraded):
+            return rec["result"], "кеш"
+
+    small = max(448, args.max_side // 2)
+    steps = [("звичайний", args.max_side, False)]
+    last_err = None
+    while steps:
+        mode, side, no_text = steps.pop(0)
+        try:
+            res = describe_once(args.host, args.vision_model, path, side, args.timeout, no_text)
+            degraded = mode != "звичайний"
+            if rec is not None and degraded:  # уже був гірший запис — новий не кращий
+                return rec["result"], "кеш"
+            cache[key] = {"result": res, "side": side, "mode": mode,
+                          "prompt_v": DESCRIBE_PROMPT_V, "degraded": degraded}
+            return res, ("новий-гірший" if degraded else "новий")
+        except json.JSONDecodeError as e:
+            last_err = e
+            if not no_text:
+                print("битий JSON → без тексту...", end=" ", flush=True)
+                steps.insert(0, ("без тексту", side, True))
+        except Exception as e:  # OllamaError, обрив з'єднання, таймаут
+            last_err = e
+            if side > small:
+                print(f"збій ({type(e).__name__}) → менше зображення...", end=" ", flush=True)
+                time.sleep(8)
+                steps.insert(0, ("зменшене", small, no_text))
+    if rec is not None:  # повтор не вдався — лишаємо старий запис
+        return rec["result"], "кеш"
+    raise last_err
 
 
 def ollama_alive(host):
@@ -474,6 +537,8 @@ def main():
     ap.add_argument("--max-side", type=int, default=1600)
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--ctx", type=int, default=12288, help="розмір контексту текстової моделі")
+    ap.add_argument("--retry-degraded", action="store_true",
+                    help="ще раз спробувати на повній якості файли, описані гірше (зменшені/без тексту)")
     ap.add_argument("--batch", type=int, default=20, help="скільки файлів розбирати за один запит")
     ap.add_argument("--no-open", action="store_true")
     args = ap.parse_args()
@@ -483,7 +548,10 @@ def main():
         sys.exit(f"Папку не знайдено: {folder}")
     cache = load_cache(folder)
     n_desc = sum(1 for k in cache if k.startswith("describe:"))
-    print(f"У кеші вже {n_desc} описів зображень ({CACHE_NAME}).")
+    n_bad = sum(1 for k, v in cache.items() if k.startswith("describe:") and isinstance(v, dict)
+                and (v.get("degraded") or (v.get("degraded") is None and v.get("side", 0) < args.max_side)))
+    print(f"У кеші вже {n_desc} описів зображень ({CACHE_NAME})"
+          + (f", з них {n_bad} гіршої якості (повторити: --retry-degraded)." if n_bad else "."))
     t_start = time.time()
 
     # 1. розповідь
@@ -512,22 +580,16 @@ def main():
         print(f"  [{i}/{len(paths)}] {os.path.relpath(p, folder)} ...", end=" ", flush=True)
         t0 = time.time()
         desc = None
-        # при збої (впала Ollama, обірвалось з'єднання) — пауза і повтор зі зменшеним зображенням
-        for attempt, side in enumerate((args.max_side, max(448, args.max_side // 2)), 1):
-            try:
-                desc, cached = describe(args.host, args.vision_model, p, side, args.timeout, cache)
-                print("з кешу" if cached else f"ok ({time.time() - t0:.0f} с)")
-                break
-            except Exception as e:  # OllamaError, ConnectionResetError, таймаут, битий JSON...
-                if attempt == 2 and not ollama_alive(args.host):
-                    save_cache(folder, cache)
-                    sys.exit("\n\nOllama не відповідає (схоже, вимкнулася). Запусти Ollama з меню «Пуск», "
-                             "перевір `ollama ps` і запусти скрипт знову — готові описи візьмуться з кешу.")
-                if attempt == 1:
-                    print(f"збій ({type(e).__name__}), повтор...", end=" ", flush=True)
-                    time.sleep(8)
-                else:
-                    print(f"пропущено: {e}")
+        try:
+            desc, how = describe(args, p, cache)
+            print({"кеш": "з кешу", "новий": f"ok ({time.time() - t0:.0f} с)",
+                   "новий-гірший": f"ok, гірша якість ({time.time() - t0:.0f} с)"}[how])
+        except Exception as e:
+            if not ollama_alive(args.host):
+                save_cache(folder, cache)
+                sys.exit("\n\nOllama не відповідає (схоже, вимкнулася). Запусти Ollama з меню «Пуск», "
+                         "перевір `ollama ps` і запусти скрипт знову — готові описи візьмуться з кешу.")
+            print(f"пропущено: {e}")
         if desc is None:
             desc = {"kind": "інше", "description": "(не вдалося описати)", "visible_text": ""}
         save_cache(folder, cache)
