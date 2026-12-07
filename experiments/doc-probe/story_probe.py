@@ -125,13 +125,19 @@ def load_cache(folder):
             with open(path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
-            pass
+            bad = path + ".broken"
+            os.replace(path, bad)
+            print(f"Кеш пошкоджено — збережено як {os.path.basename(bad)}, починаю з нуля.")
     return {}
 
 
 def save_cache(folder, cache):
-    with open(os.path.join(folder, CACHE_NAME), "w", encoding="utf-8") as f:
+    """Атомарний запис: спершу у тимчасовий файл, потім підміна — Ctrl+C не зіпсує кеш."""
+    path = os.path.join(folder, CACHE_NAME)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cache, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
 
 
 def cache_key(path, extra=""):
