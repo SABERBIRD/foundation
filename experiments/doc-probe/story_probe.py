@@ -400,11 +400,20 @@ def main():
     for i, p in enumerate(paths, 1):
         print(f"  [{i}/{len(paths)}] {os.path.relpath(p, folder)} ...", end=" ", flush=True)
         t0 = time.time()
-        try:
-            desc, cached = describe(args.host, args.vision_model, p, args.max_side, args.timeout, cache)
-            print("з кешу" if cached else f"ok ({time.time() - t0:.0f} с)")
-        except OllamaError as e:
-            print(f"помилка: {e}")
+        desc = None
+        # при збої (впала Ollama, обірвалось з'єднання) — пауза і повтор зі зменшеним зображенням
+        for attempt, side in enumerate((args.max_side, max(448, args.max_side // 2)), 1):
+            try:
+                desc, cached = describe(args.host, args.vision_model, p, side, args.timeout, cache)
+                print("з кешу" if cached else f"ok ({time.time() - t0:.0f} с)")
+                break
+            except Exception as e:  # OllamaError, ConnectionResetError, таймаут, битий JSON...
+                if attempt == 1:
+                    print(f"збій ({type(e).__name__}), повтор...", end=" ", flush=True)
+                    time.sleep(8)
+                else:
+                    print(f"пропущено: {e}")
+        if desc is None:
             desc = {"kind": "інше", "description": "(не вдалося описати)", "visible_text": ""}
         save_cache(folder, cache)
         d, src = file_date(p)
