@@ -19,6 +19,7 @@ import html
 import io
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -28,7 +29,8 @@ from datetime import datetime
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 SPHERES = ["Медицина", "Житло", "Авто", "Фінанси", "Робота", "Освіта",
-           "Документи особи", "Покупки", "Особисте", "Інше"]
+           "Документи особи", "Покупки", "Ігри та розваги", "Хобі",
+           "Спілкування", "Подорожі", "Особисте", "Інше"]
 
 SCHEMA = {
     "type": "object",
@@ -38,31 +40,30 @@ SCHEMA = {
         "title": {"type": "string"},
         "date": {"type": ["string", "null"]},
         "organization": {"type": ["string", "null"]},
-        "people": {"type": "array", "items": {"type": "string"}},
+        "names": {"type": "array", "items": {"type": "string"}},
         "sphere": {"type": "string", "enum": SPHERES},
         "identifiers": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "string"},
-        "language": {"type": "string"},
-        "confidence": {"type": "number"},
+        "languages": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["kind", "title", "date", "organization", "people", "sphere",
-                 "identifiers", "summary", "language", "confidence"],
+    "required": ["kind", "title", "date", "organization", "names", "sphere",
+                 "identifiers", "summary", "languages"],
 }
 
 PROMPT = """Ти розбираєш особистий архів. Подивись на зображення і поверни ЛИШЕ JSON.
 
 Поля:
 - kind: що це (документ, чек, фото, скріншот, листівка, інше)
-- title: коротка людська назва українською, напр. «Висновок травматолога — ліва нога» або «Чек АТБ»
-- date: дата документа або події у форматі РРРР-ММ-ДД, якщо її видно; інакше null
+- title: коротка людська назва українською, напр. «Висновок травматолога — ліва нога», «Чек АТБ», «Скріншот гри — таблиця рахунку»
+- date: дата, яку ВИДНО на самому зображенні (у тексті документа, на екрані), у форматі РРРР-ММ-ДД; якщо не видно — null
 - organization: установа/компанія, якщо є; інакше null
-- people: імена людей, згадані в документі (може бути порожньо)
+- names: імена, прізвища або нікнейми, які написані на зображенні, точно як написано (може бути порожньо)
 - sphere: одна з: """ + ", ".join(SPHERES) + """
-- identifiers: номери, що можуть пов'язати документи між собою (номер авто, полісу, справи, договору, рахунку). Не вигадуй.
+- identifiers: номери документів, що можуть пов'язати документи між собою (номер авто, полісу, справи, договору, рахунку, телефону). Не вигадуй.
 - summary: 1–2 речення українською, про що це
-- language: мова тексту на зображенні
-- confidence: від 0 до 1, наскільки ти впевнений у розборі
+- languages: УСІ мови тексту, який видно на зображенні, кодами: uk, ru, en, de тощо. Визначай за самим текстом, а не за мовою цього запиту. Якщо тексту нема — порожній список.
 
+Назви ігор, програм, сайтів пиши лише якщо їх прямо видно або ти точно впізнав; інакше описуй загально («шутер», «месенджер»).
 Якщо чогось не видно — null або порожній список. Нічого не вигадуй."""
 
 
@@ -107,6 +108,29 @@ def _post_chat(host, body, timeout):
         raise OllamaError(f"Ollama відповіла HTTP {e.code}: {detail or e.reason}") from None
 
 
+FILENAME_DATE = re.compile(r"(?<!\d)(20\d{2}|19\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?!\d)")
+
+
+def file_date(path):
+    """Дата файлу без моделі: EXIF → назва файлу → дата зміни. Повертає (дата, джерело)."""
+    try:
+        from PIL import Image  # type: ignore
+        with Image.open(path) as img:
+            exif = img.getexif()
+            raw = exif.get_ifd(0x8769).get(36867) or exif.get(306)
+        if raw:
+            d = str(raw).strip()[:10].replace(":", "-")
+            if re.match(r"\d{4}-\d{2}-\d{2}$", d) and not d.startswith("0000"):
+                return d, "EXIF"
+    except Exception:
+        pass
+    m = FILENAME_DATE.search(os.path.basename(path))
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}", "назва файлу"
+    ts = os.path.getmtime(path)
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d"), "дата зміни файлу"
+
+
 def ask_model(host, model, image_b64, timeout):
     body = {
         "model": model,
@@ -149,11 +173,9 @@ def write_report(results, out_path, model):
     for r in results:
         rel = os.path.relpath(r["file"], out_dir).replace("\\", "/")
         res = r.get("result") or {}
-        conf = res.get("confidence")
-        low = isinstance(conf, (int, float)) and conf < 0.6
         err = r.get("error")
         rows.append(f"""
-<tr class="{'low' if low or err else ''}">
+<tr class="{'low' if err else ''}">
   <td><a href="{html.escape(rel)}" target="_blank"><img src="{html.escape(rel)}" loading="lazy"></a>
       <div class="fname">{html.escape(os.path.basename(r['file']))}</div></td>
   <td>{('<b class="err">Помилка: ' + html.escape(err) + '</b>') if err else ''}
@@ -161,12 +183,12 @@ def write_report(results, out_path, model):
     <table class="kv">
       <tr><th>Тип</th><td>{esc(res.get('kind'))}</td></tr>
       <tr><th>Сфера</th><td>{esc(res.get('sphere'))}</td></tr>
-      <tr><th>Дата</th><td>{esc(res.get('date'))}</td></tr>
+      <tr><th>Дата на зображенні</th><td>{esc(res.get('date'))}</td></tr>
+      <tr><th>Дата файлу</th><td>{esc(r.get('file_date'))} <span class="src">({esc(r.get('file_date_source'))})</span></td></tr>
       <tr><th>Організація</th><td>{esc(res.get('organization'))}</td></tr>
-      <tr><th>Люди</th><td>{esc(res.get('people'))}</td></tr>
-      <tr><th>Номери</th><td>{esc(res.get('identifiers'))}</td></tr>
-      <tr><th>Мова</th><td>{esc(res.get('language'))}</td></tr>
-      <tr><th>Впевненість</th><td>{esc(conf)}</td></tr>
+      <tr><th>Згадані імена</th><td>{esc(res.get('names'))}</td></tr>
+      <tr><th>Номери документів</th><td>{esc(res.get('identifiers'))}</td></tr>
+      <tr><th>Мови</th><td>{esc(res.get('languages'))}</td></tr>
     </table>
     <div class="summary">{esc(res.get('summary'))}</div>
     <div class="time">{r['seconds']:.1f} с</div>
@@ -188,13 +210,14 @@ def write_report(results, out_path, model):
  .summary {{ margin-top: 6px; }}
  .time {{ font-size: 12px; color: #999; margin-top: 4px; }}
  .none {{ color: #bbb; }}
+ .src {{ color: #999; font-size: 12px; }}
  tr.low > td {{ background: #fff6e0; }}
  .err {{ color: #b00; }}
 </style></head><body>
 <h1>doc-probe — звіт</h1>
 <p>Модель: <b>{html.escape(model)}</b> · файлів: {len(results)} · помилок: {len(results) - len(ok)}
  · у середньому {avg:.1f} с/файл · {datetime.now():%Y-%m-%d %H:%M}</p>
-<p>Жовтим — низька впевненість або помилка.</p>
+<p>Жовтим — помилка обробки.</p>
 <table class="main"><tbody>{''.join(rows)}</tbody></table>
 </body></html>"""
     with open(out_path, "w", encoding="utf-8") as f:
@@ -230,6 +253,7 @@ def main():
         print(f"[{i}/{len(files)}] {os.path.relpath(path, folder)} ...", end=" ", flush=True)
         t0 = time.time()
         entry = {"file": path}
+        entry["file_date"], entry["file_date_source"] = file_date(path)
         try:
             entry["result"] = ask_model(args.host, args.model,
                                         load_image_b64(path, args.max_side), args.timeout)
