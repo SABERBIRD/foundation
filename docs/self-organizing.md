@@ -116,6 +116,19 @@ The user still cannot say what an "event" is: is the yearly family gathering in 
 
 Before any model: file name (words, sequence numbers — consecutive numbers are strong evidence of one session), folder and its name, format (one JPEG among PNGs — weakly "made separately or got here by accident"), camera make/model and lens (very strong for sessions), resolution/orientation, size, GPS, all date candidates. Each is one more LLR term in `evidence`; nothing gets a rule of its own.
 
+## More data must make it sharper, not noisier (user, 2026-12-08; research notes)
+
+User's requirement: every new source (another relative's phone, a voice note, a hint "these two are one") must make the boundaries clearer, like adding dimensions. Counter-examples seen: two different shoots on one date, files named in order and interleaved, were glued because "time is close"; a family party shot by three relatives has long gaps per camera but short gaps all together.
+
+What the literature says and what we take:
+- **Multi-camera events are a known problem** (multi-user galleries; camera clocks are not synchronized; content-based synchronization estimates each camera's clock offset from visually matching frames — Broilo 2011, Sansone et al. 2016). → **Each camera is its own clock.** Time-gap evidence is strong only within one camera (make/model/serial or phone); across cameras we first estimate the offset from near-identical / very similar frames, then compare. Interleaved shoots from two cameras on one date are then two sequences, not one.
+- **Probabilistic multimodal fusion for home photo events** (Mei et al., MSR: time + content + camera settings) — what our evidence graph does.
+- **Record linkage (Fellegi–Sunter)**: our LLR sum is exactly this model; the match weights can be **learned from the data without labels by EM** (Winkler; Splink). → Replace hand-set LLR numbers with weights learned per archive: on this archive, how often do frames of one shoot share a camera, a folder, a 1-minute gap, a look percentile, vs. random pairs. More data → better-estimated weights → sharper boundaries. The user's few hundred own labels serve as anchors and as a check of the learned weights.
+- **Multi-view fusion (SNF/ANF)**: separate similarity graphs per view (time, look, background, thing, people, place, text) fused by exchanging neighbourhoods, so a link supported by several views is reinforced and a link from one noisy view fades — the "2D → 3D" effect.
+- **Few labels**: ask only the most informative questions (pairs on the boundary between two groups), one decision fixes many frames.
+
+Order of work after the v4 verdict: (1) camera as source + per-camera clock offset; (2) EM-learned weights instead of constants; (3) user decisions as must/cannot links; (4) view-wise graphs fused instead of one sum, if (1)–(3) are not enough.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
