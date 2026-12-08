@@ -260,8 +260,10 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
     """Записати групи як мітки-події під parent_id: приєднати до наявних (перетин ≥ 30%),
     нові створити, зниклі прибрати. groups: [(members, name, lo, hi)]."""
     existing = {}
+    # склад події — і що зібрала система, і що позначив ти (твоя подія «Ювілей 50 років» підхоплює свою зйомку)
     for r in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
-                            WHERE l.type='event' AND l.parent_id=? AND fl.source='model' AND fl.model=?""",
+                            WHERE l.type='event' AND l.parent_id=? AND fl.sign=1
+                            AND ((fl.source='model' AND fl.model=?) OR fl.source='user')""",
                          (parent_id, MODEL)):
         existing.setdefault(r["label_id"], set()).add(r["file_id"])
     for r in con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=?", (parent_id,)):

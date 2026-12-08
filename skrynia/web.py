@@ -20,6 +20,15 @@ from .importer import file_path
 SOURCE_UA = db.SOURCES
 TYPE_UA = db.LABEL_TYPES
 USER_TYPES = ("tag", "entity", "collection", "smart")
+# групи міток на картці файлу (порядок = порядок показу); згорнуті — технічне й знайдене в тексті
+CATEGORIES = ["Подія", "Мої мітки", "Хто", "Коли", "Де", "Вигляд", "Звідки", "У тексті", "Технічне"]
+COLLAPSED = {"У тексті", "Технічне"}
+FACET_CATEGORY = {
+    "Дата": "Коли", "Місце (GPS)": "Де", "Папка": "Звідки", "Колір": "Вигляд",
+    "Автор": "Хто", "Від кого": "Хто",
+    "Телефон": "У тексті", "Email": "У тексті", "IBAN": "У тексті", "Номер авто": "У тексті", "Номер": "У тексті",
+    "ЄДРПОУ": "У тексті",
+}
 
 
 def is_mine(type_, extra) -> bool:
@@ -30,6 +39,16 @@ def is_mine(type_, extra) -> bool:
         return bool(json.loads(extra or "{}").get("renamed"))
     except ValueError:
         return False
+
+
+def stem(word: str) -> str:
+    """Грубе відсікання закінчень для пошуку: «тумбочка» знайде й «тумбочки», «сумку» — «сумка»."""
+    w = word.lower()
+    if len(w) >= 6:
+        return w[:-2]
+    if len(w) >= 4:
+        return w[:-1]
+    return w
 
 
 def md_links(text: str) -> str:
@@ -100,7 +119,13 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .sub{border-left:3px solid var(--line);padding-left:12px;margin:18px 0}.sub h3{margin:0 0 8px;font-size:15px}
 .bar select{padding:5px;border-radius:6px;border:0}
 .q-inline{display:inline-block;width:16px;height:16px;border-radius:50%;background:var(--warn);color:#fff;font-size:11px;font-weight:700;text-align:center;line-height:16px;margin-right:5px}
-details.near{margin:8px 0 14px}details.near summary{cursor:pointer;margin-bottom:8px}
+details.near{margin:8px 0 14px}
+.lcat{margin:0 0 10px}.lcat-h{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px}
+details.lcat summary{cursor:pointer;font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.5px}
+.lchip{display:inline-flex;align-items:center;gap:4px;border:1px solid #cfc8bb;border-radius:14px;padding:2px 4px 2px 10px;margin:0 6px 6px 0;font-size:13px;background:var(--card)}
+.lchip.mine{background:#f3e7da;border-color:var(--acc)}.lchip a{color:var(--ink)}
+.lchip button.x{border:0;background:none;padding:0 4px;font-size:14px;cursor:pointer;color:var(--mute)}
+.lchip button.x.yes{color:var(--ok)}.lchip button.x.no{color:var(--no)}details.near summary{cursor:pointer;margin-bottom:8px}
 .busy{background:#c88a12;color:#fff;border-radius:12px;padding:2px 10px;font-size:13px}
 .chip{display:inline-block;font-size:11px;padding:0 7px;border-radius:10px;margin-left:6px;vertical-align:middle}
 .chip.mine{background:var(--acc);color:#fff}.chip.auto{border:1px solid #b9b2a5;color:var(--mute)}
@@ -386,13 +411,22 @@ class App:
         merge = ""
         if lab["type"] not in ("service", "space", "copies", "similar"):
             merge = (f'<form class="inline" method="post" action="/merge"><input type="hidden" name="id" value="{lab["id"]}">'
-                     f'Це одне й те саме, що <input name="into" placeholder="назва іншої мітки" style="width:200px" list="labnames"> '
-                     f'<button>Об\'єднати</button></form><datalist id="labnames">'
+                     f'Це одне й те саме, що <input name="into" placeholder="назва іншої мітки або події" style="width:220px" '
+                     f'list="labnames"> <button title="лишиться одна мітка зі спільною назвою; її можна потім перейменувати">'
+                     f'Об\'єднати</button></form><datalist id="labnames">'
                      + "".join(f'<option value="{esc(r[0])}">' for r in con.execute(
-                         "SELECT name FROM labels WHERE type IN ('tag','entity','collection') ORDER BY name LIMIT 500"))
+                         """SELECT name FROM labels WHERE type IN ('tag','entity','collection')
+                            OR (type='event' AND parent_id=0) ORDER BY name LIMIT 800"""))
                      + "</datalist>")
-        if aliases:
-            merge += f' <span class="muted">Також відома як: {esc(", ".join(aliases))}</span>'
+        _ = aliases
+        if lab["type"] == "event" and lab["parent_id"] == 0:
+            merge += (f' <form class="inline" method="post" action="/to_tag"><input type="hidden" name="id" value="{lab["id"]}">'
+                      f'<button title="це не окрема зйомка, а просто мітка (напр. назва сумки) — файли лишаться з цією міткою">'
+                      f'🏷 Зробити звичайною міткою</button></form>')
+        if lab["type"] in ("tag", "entity", "collection"):
+            merge += (f' <form class="inline" method="post" action="/to_event"><input type="hidden" name="id" value="{lab["id"]}">'
+                      f'<button title="зробити з мітки подію (зйомку) з цією назвою — напр. якщо подію раніше злито в мітку">'
+                      f'📅 Це подія</button></form>')
         if lab["type"] in ("tag", "entity", "collection", "smart", "event"):
             what = ("Це не подія" if lab["type"] == "event" and not is_mine(lab["type"], lab["extra"])
                     else "Видалити мітку")
@@ -491,41 +525,53 @@ class App:
 
     def labels(self, con, q):
         def items(rows):
-            return "".join(f'<span class="facet"><a href="/label/{r["id"]}">{esc(r["name"])}</a> '
-                           f'<span class="muted">{r["n"]}</span></span>' for r in rows)
+            return "".join(f'<span class="lchip{" mine" if is_mine(r["type"], r["extra"]) else ""}">'
+                           f'<a href="/label/{r["id"]}">{esc(r["name"])}</a> <span class="muted">{r["n"]}</span>&nbsp;</span>'
+                           for r in rows)
         count = """SELECT l.id, l.name, l.type, l.extra, COUNT(DISTINCT fl.file_id) AS n FROM labels l
                    LEFT JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1"""
-        out = ["<h1>Мітки</h1>"]
-        allrows = con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart','event') AND l.parent_id=0 "
-                              "GROUP BY l.id ORDER BY l.name").fetchall()
-        mine = [r for r in allrows if is_mine(r["type"], r["extra"]) and r["n"] > 0]
-        out.append(f"<h2>Твої мітки {chip(True)}</h2>" + (f"<p>{items(mine)}</p>" if mine else
-                   "<p class='muted'>Ще нема. Виділи файли й впиши назву мітки внизу сторінки.</p>"))
+        out = ["<h1>Мітки</h1><p class='muted'>Групами. Технічне згорнуто. Пошук угорі шукає й за словами з назв міток.</p>"]
+        tags = con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart') GROUP BY l.id HAVING n > 0 "
+                                   "ORDER BY n DESC, l.name").fetchall()
+        out.append(f'<div class="lcat"><div class="lcat-h">Мої мітки</div>'
+                   + (items(tags) or "<span class='muted'>Ще нема. Виділи файли й впиши назву мітки внизу сторінки.</span>")
+                   + "</div>")
+        evs = con.execute(count + " WHERE l.type='event' AND l.parent_id=0 GROUP BY l.id HAVING n > 0 "
+                                  "ORDER BY json_extract(l.extra,'$.start') DESC").fetchall()
+        if evs:
+            out.append(f'<div class="lcat"><div class="lcat-h">Події <span class="muted">({len(evs)})</span> — '
+                       f'<a href="/events">з прев\'ю</a></div>{items(evs)}</div>')
         from . import labelops
         pairs = labelops.similar_pairs(con)
         if pairs:
-            out.append("<h2>Можливо, одне й те саме</h2><p class='muted'>Ці мітки стоять майже на тих самих файлах.</p>")
+            out.append("<h2>Можливо, одне й те саме</h2><p class='muted'>Ці мітки стоять майже на тих самих файлах. "
+                       "Після об'єднання лишиться одна мітка зі спільною назвою.</p>")
             for a, b, share in pairs:
                 out.append(f'<div class="event"><a href="/label/{a["id"]}">{esc(a["name"])}</a> і '
                            f'<a href="/label/{b["id"]}">{esc(b["name"])}</a> <span class="muted">— спільних файлів {share:.0%}</span> '
                            f'<form class="inline" method="post" action="/merge"><input type="hidden" name="id" value="{a["id"]}">'
                            f'<input type="hidden" name="into" value="{esc(b["name"])}"><input type="hidden" name="back" value="/labels">'
-                           f'<button>Об\'єднати в «{esc(b["name"])}»</button></form></div>')
-        auto = [r for r in allrows if not is_mine(r["type"], r["extra"])]
-        out.append(f"<h2>Автоматичні {chip(False)}</h2>")
-        if auto:
-            out.append(f"<p><b>Події</b></p><p>{items(auto)}</p>")
+                           f'<button>Об\'єднати</button></form></div>')
+        # ознаки — за групами, як на картці файлу
         facets = con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall()
-        out.append("<ul class='tree'>")
+        by_cat = {}
         for fct in facets:
             kids = con.execute(count + " WHERE l.parent_id=? GROUP BY l.id HAVING n > 0 ORDER BY n DESC, l.name LIMIT 200",
                                (fct["id"],)).fetchall()
             if kids:
-                out.append(f"<li><b>{esc(fct['name'])}</b><ul><li>{items(kids)}</li></ul></li>")
-        out.append("</ul>")
+                by_cat.setdefault(FACET_CATEGORY.get(fct["name"], "Технічне"), []).append((fct["name"], kids))
+        for cat in CATEGORIES:
+            if cat not in by_cat:
+                continue
+            body = "".join(f'<div style="margin:4px 0"><span class="muted">{esc(n)}:</span> {items(k)}</div>'
+                           for n, k in by_cat[cat])
+            if cat in COLLAPSED:
+                out.append(f'<details class="lcat"><summary>{cat}</summary>{body}</details>')
+            else:
+                out.append(f'<div class="lcat"><div class="lcat-h">{cat}</div>{body}</div>')
         letters = con.execute(count + " WHERE l.type='letter' GROUP BY l.id ORDER BY l.name").fetchall()
         if letters:
-            out.append(f"<p><b>Листи</b></p><p>{items(letters)}</p>")
+            out.append(f'<details class="lcat"><summary>Листи</summary>{items(letters)}</details>')
         return page("Мітки", "".join(out))
 
     def dups(self, con, q):
@@ -600,56 +646,55 @@ class App:
         for r in rows:
             grouped.setdefault(r["label_id"], []).append(r)
 
-        def buttons(lid_, user):
-            hidden = (f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="label_id" value="{lid_}">'
-                      f'<input type="hidden" name="back" value="/file/{fid}">')
-            if user:
-                return (f'<form class="inline" method="post" action="/unmark">{hidden}'
-                        f'<button title="зняти своє рішення — знову вирішує система">зняти</button></form>')
-            return (f'<form class="inline" method="post" action="/mark">{hidden}'
-                    f'<button class="yes" name="sign" value="1" title="так, правильно">✓</button> '
-                    f'<button class="no" name="sign" value="-1" title="ні, неправильно">✗</button></form>')
-
-        def row(lid_, rs, shown_name):
-            r0 = rs[0]
-            user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
-            badge, notes = "", []
-            if user:
-                badge = (f'<span class="badge {"solid" if user["sign"] == 1 else "no"}">'
-                         f'{"твоє: так" if user["sign"] == 1 else "твоє: ні"}</span>')
-            for r in rs:
-                if r["value"] and r is not user:
-                    v = json.loads(r["value"])
-                    if isinstance(v, dict) and v.get("роль") == "акцент":
-                        notes.append("акцентний колір")
-            q_ = ""
-            if lid_ in doubts and not user:
-                q_ = '<span class="q-inline" title="система не впевнена">?</span>'
-                notes += doubts[lid_]
-            return (f'<tr><td>{q_}<a href="/label/{lid_}">{esc(shown_name)}</a>'
-                    f'{chip(is_mine(r0["type"], r0["lextra"]) or bool(user))}{badge}'
-                    f'<div class="muted" style="font-size:12px">{esc("; ".join(dict.fromkeys(notes)))}</div></td>'
-                    f'<td>{buttons(lid_, user)}</td></tr>')
-
-        # подія — окремим блоком угорі: це «що за зйомка/день», а не просто ознака
-        ev_rows, lrows = [], []
+        # мітки — групами; технічне згорнуто; службове не показується зовсім
+        groups_ = {k: [] for k in CATEGORIES}
         for lid_, rs in grouped.items():
             r0 = rs[0]
             if r0["type"] in ("space", "service", "copies", "similar", "letter"):
                 continue
+            user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
+            if user and user["sign"] == -1:
+                continue                                      # «точно ні» — не показувати як мітку
             if r0["type"] == "event":
+                cat = "Подія"
                 shown = (r0["pname"] + " › " if r0["ptype"] == "event" and r0["pname"] else "") + r0["name"]
-                ev_rows.append(row(lid_, rs, shown))
+            elif r0["type"] in ("tag", "entity", "collection"):
+                cat, shown = "Мої мітки", r0["name"]
             else:
-                lrows.append(row(lid_, rs, (r0["pname"] + " › " if r0["pname"] else "") + r0["name"]))
-        # звідки прийшов — службові мітки: не знімаються, бо це історія файлу (потрібна для експорту назад у папки)
-        for o in origins:
-            lrows.append(f'<tr><td><span class="muted">Звідки ›</span> {esc(o["rel"])}'
-                         f'<span class="chip auto" title="історія файлу — не змінюється">службова</span>'
-                         f'<div class="muted" style="font-size:12px">{esc((o["mtime"] or "")[:16].replace("T", " "))}</div></td><td></td></tr>')
-        evh = (f'<h2>Подія</h2><p class="muted" style="font-size:13px">Подія — файли, що зняті разом '
-               f'(одна зйомка чи день): система знаходить їх за часом, виглядом, папкою, камерою.</p>'
-               f'<table>{"".join(ev_rows)}</table>') if ev_rows else ""
+                cat = FACET_CATEGORY.get(r0["pname"] or "", "Технічне")
+                shown = (r0["pname"] + ": " if cat in ("Технічне", "У тексті", "Хто") else "") + r0["name"]
+            mine_ = is_mine(r0["type"], r0["lextra"]) or bool(user)
+            notes = list(doubts.get(lid_, [])) if not user else []
+            if any(r["value"] and '"акцент"' in (r["value"] or "") for r in rs):
+                shown += " (акцент)"
+            q_ = '<span class="q-inline">?</span>' if notes else ""
+            hidden = (f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="label_id" value="{lid_}">'
+                      f'<input type="hidden" name="back" value="/file/{fid}">')
+            ctl = ""
+            if user:
+                ctl = (f'<form class="inline" method="post" action="/unmark">{hidden}'
+                       f'<button class="x" title="зняти">×</button></form>')
+            elif notes or cat in ("Подія", "Мої мітки"):
+                ctl = (f'<form class="inline" method="post" action="/mark">{hidden}'
+                       f'<button class="x yes" name="sign" value="1" title="так, правильно">✓</button>'
+                       f'<button class="x no" name="sign" value="-1" title="ні, неправильно">✗</button></form>')
+            groups_[cat].append(
+                f'<span class="lchip{" mine" if mine_ else ""}" title="{esc("; ".join(notes))}">{q_}'
+                f'<a href="/label/{lid_}">{esc(shown)}</a>{ctl}</span>'
+                + (f'<div class="why" style="margin:2px 0 6px">{esc("; ".join(notes))}</div>' if notes else ""))
+        for o in origins:                                     # історія файлу — для експорту назад у папки
+            groups_["Звідки"].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])}</div>')
+        blocks = []
+        for cat, items in groups_.items():
+            if not items:
+                continue
+            body = "".join(items)
+            if cat in COLLAPSED:
+                blocks.append(f'<details class="lcat"><summary>{cat} <span class="muted">({len(items)})</span></summary>'
+                              f'{body}</details>')
+            else:
+                blocks.append(f'<div class="lcat"><div class="lcat-h">{cat}</div>{body}</div>')
+        labels_html = "".join(blocks)
         dsrc = DATE_SRC_UA.get(f["date_source"], f["date_source"] or "")
         date_cell = (f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">(з: {esc(dsrc)})</span>'
                      + (f'<div style="color:#7a5306;font-size:13px"><span class="q-inline">?</span>{esc(date_doubt)}</div>'
@@ -684,7 +729,9 @@ class App:
                         WHERE a.file_id=? AND a.sign=1 AND b.file_id<>? ORDER BY f.taken_at LIMIT {n}"""
         near = (section("Копії й версії цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
                 + section("Та сама подія", same_label.format(t="'event'", n=120), (fid, fid))
-                + section("З того самого листа", same_label.format(t="'letter'", n=60), (fid, fid)))
+                + section("З того самого листа", same_label.format(t="'letter'", n=60), (fid, fid))
+                + section("З твоїми мітками", same_label.format(t="'tag','entity','collection'", n=120), (fid, fid),
+                          open_=False))
         similar_link = (f'<p><a href="/similar/{fid}">Знайти схожі за виглядом →</a></p>'
                         if con.execute("SELECT 1 FROM embeddings WHERE file_id=?", (fid,)).fetchone() else "")
         add = f"""<form method="post" action="/mark" style="margin-top:10px"><input type="hidden" name="f" value="{fid}">
@@ -704,7 +751,7 @@ class App:
                      f'<button title="файл лишається на диску, можна відновити">🗑 У кошик</button></form>')
         return page(name, f"""<h1>{esc(name)}</h1>{trash if f["trashed_at"] else ""}<div class="two"><div class="big">{big}
 <p><a href="/orig/{fid}">Відкрити оригінал</a> {"" if f["trashed_at"] else trash}</p>{similar_link}<table>{mtab}</table></div>
-<div>{desch}{evh}<h2>Мітки</h2><table>{''.join(lrows)}</table>{add}
+<div>{desch}<h2>Мітки</h2>{labels_html}{add}
 {text}</div></div><h2>Поруч</h2>{near or '<p class="muted">Нічого.</p>'}""")
 
     def search(self, con, q):
@@ -715,7 +762,7 @@ class App:
         toks = [t for t in re.findall(r"[^\W_]+", query, re.U)]
         if not toks:
             return page("Пошук", "<h1>Пошук</h1><p>Порожній запит.</p>")
-        fts = " ".join(f'"{t}"*' for t in toks)
+        fts = " ".join(f'"{stem(t)}"*' for t in toks)
         rows = con.execute("""SELECT f.*, snippet(search, 3, '[', ']', '…', 12) AS snip FROM search
                               JOIN files f ON f.id=search.file_id WHERE search MATCH ? ORDER BY rank LIMIT 300""",
                            (fts,)).fetchall()
@@ -846,10 +893,13 @@ class App:
             src = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
             if not src:
                 return None
-            tgt = find_label(con, into) or db.label_id(con, "tag", into)
+            row = con.execute("""SELECT id FROM labels WHERE name=? AND (type IN ('tag','entity','collection')
+                                 OR (type='event' AND parent_id=0)) ORDER BY type='event' DESC LIMIT 1""", (into,)).fetchone()
+            tgt = row[0] if row else (find_label(con, into) or db.label_id(con, "tag", into))
             if tgt == src["id"]:
                 return None
-            for fid in labelops.merge(con, src["id"], tgt):
+            tgt, fids = labelops.merge(con, src["id"], tgt)
+            for fid in fids:
                 process.reindex_labels(con, fid)
         return f"/label/{tgt}"
 
@@ -1073,6 +1123,18 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/to_tag":
+                    from . import labelops
+                    lid_ = (form.get("id") or [""])[0]
+                    with con:
+                        tg = labelops.to_tag(con, int(lid_)) if lid_.isdigit() else None
+                    form["back"] = [f"/label/{tg}" if tg else "/events"]
+                elif path == "/to_event":
+                    from . import labelops
+                    lid_ = (form.get("id") or [""])[0]
+                    with con:
+                        ev = labelops.to_event(con, int(lid_)) if lid_.isdigit() else None
+                    form["back"] = [f"/label/{ev}" if ev else "/labels"]
                 elif path == "/label_delete":
                     form["back"] = [app.delete_label(con, form)]
                 elif path == "/unlabel":

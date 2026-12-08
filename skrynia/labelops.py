@@ -1,24 +1,46 @@
-"""Операції з мітками: об'єднання й пошук «однакових» міток.
+"""Операції з мітками: об'єднання, «подія чи мітка», однакові назви.
 
-- merge(src → tgt): файли (і твої «так/ні») переходять до цільової, стара назва — псевдонім.
-  Подія, злита з міткою, перестає бути подією (набір запам'ятовується).
-- Однакові назви з точністю до розділових знаків і регістру («Енн/Вуді», «Енн|Вуді», «енн вуді»)
-  зливаються автоматично — це очевидно одне й те саме.
-- Мітки, що стоять майже на тих самих файлах (≥ 80% спільних), пропонуються до об'єднання
-  на сторінці «Мітки» — тут рішення за тобою (може бути «WAR» і «Сумка Енн» на тих самих фото).
+Принципи (від користувача):
+- Злили дві мітки — лишається ОДНА, зі спільною назвою з обох («Вася» + «Мій кіт» → «Мій кіт Вася»),
+  старі видаляються. Жодних прихованих псевдонімів, що копичаться: знайти можна пошуком за будь-яким
+  словом назви («кіт», «Вася», «мій»).
+- Подія чи мітка — система вирішує сама (файли з однієї зйомки/кількох днів → подія; розкидані
+  за роками → мітка), а користувач може перемкнути одним натиском.
+- Однакові назви з точністю до розділових знаків і регістру — одне й те саме, зливаються самі.
 """
 
 import json
 import re
+from datetime import datetime
 
 from . import db
 
 SAME_FILES = 0.8
 USER_TYPES = ("tag", "entity", "collection")
+EVENT_DAYS = 3          # файли мітки вкладаються в стільки днів (надійні дати) — це, найімовірніше, подія
 
 
 def norm(name: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", name.lower()))
+
+
+def base(name: str) -> str:
+    """Назва без дати після « · »: «Ювілей 50 років · 10 серпня 2020» → «ювілей 50 років»."""
+    return norm(name.split(" · ")[0])
+
+
+def combine(a: str, b: str) -> str:
+    """Спільна назва: «Мій кіт» + «Вася» → «Мій кіт Вася»; «Енн/Вуді» + «Енн|Вуді» → «Енн/Вуді»;
+    «Ювілей» + «Ювілей 50 років» → «Ювілей 50 років». Дату події (« · …») не беремо."""
+    a, b = a.split(" · ")[0].strip(), b.split(" · ")[0].strip()
+    na, nb = norm(a), norm(b)
+    if na == nb or nb in na:
+        return a
+    if na in nb:
+        return b
+    have = set(na.split())
+    extra = [w for w in re.findall(r"[^\s]+", b) if norm(w) and norm(w) not in have]
+    return (a + " " + " ".join(extra)).strip()[:80]
 
 
 def _is_mine(row) -> bool:
@@ -30,6 +52,10 @@ def _is_mine(row) -> bool:
         return False
 
 
+def _files(con, lid) -> set:
+    return {r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (lid,))}
+
+
 def _dismiss(con, fids):
     row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
     dismissed = json.loads(row[0]) if row else []
@@ -37,13 +63,16 @@ def _dismiss(con, fids):
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)", (db.dumps(dismissed[-500:]),))
 
 
-def merge(con, src_id: int, tgt_id: int) -> list[str]:
-    """Злити мітку src у tgt. Повертає файли, яких це торкнулось."""
-    src = con.execute("SELECT * FROM labels WHERE id=?", (src_id,)).fetchone()
-    tgt = con.execute("SELECT * FROM labels WHERE id=?", (tgt_id,)).fetchone()
-    if not src or not tgt or src_id == tgt_id:
-        return []
-    fids = [r[0] for r in con.execute("SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1", (src_id,))]
+def _undismiss(con, fids: set):
+    row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
+    if row:
+        kept = [d for d in json.loads(row[0]) if len(set(d) & fids) < 0.5 * max(1, len(set(d)))]
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)", (db.dumps(kept),))
+
+
+def _move(con, src_id, tgt_id) -> list[str]:
+    """Файли src → tgt як твої «так/ні»."""
+    fids = sorted(_files(con, src_id))
     for fid in fids:
         db.assign(con, fid, tgt_id, "user", confidence=0.9)
         con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, tgt_id))
@@ -51,47 +80,188 @@ def merge(con, src_id: int, tgt_id: int) -> list[str]:
                               (src_id,)).fetchall():
         db.assign(con, fid, tgt_id, "user", sign=-1, confidence=0.9)
         con.execute("UPDATE file_labels SET solid=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, tgt_id))
-    tex = json.loads(tgt["extra"] or "{}")
-    sex = json.loads(src["extra"] or "{}")
-    tex["aliases"] = sorted(set(tex.get("aliases", []) + [src["name"]] + sex.get("aliases", [])) - {tgt["name"]})
-    learn = tex.setdefault("learn", {})
-    for k, v in sex.get("learn", {}).items():
-        learn[k] = learn.get(k, 0) + v
-    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(tex), tgt_id))
-    unsure = db.label_id(con, "service", db.UNCERTAIN)
-    drop = []
-    if src["type"] == "event" and src["parent_id"] == 0:
-        _dismiss(con, fids)
-        drop = [src_id] + [r[0] for r in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (src_id,))]
-    elif _is_mine(src):
-        drop = [src_id]
-    for i in drop:                         # автоматичну ознаку (папку) не видаляємо — це зчитане з файлу
-        con.execute("DELETE FROM file_labels WHERE label_id=?", (i,))
-        con.execute("DELETE FROM file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
-        con.execute("DELETE FROM labels WHERE id=?", (i,))
-    db.log(con, "merge", "label", tgt_id, {"from": src["name"], "into": tgt["name"], "files": len(fids)})
-    db.enqueue(con, "recheck", "", tgt_id, priority=90)
     return fids
 
 
-def auto_merge_same_names(con) -> int:
-    """Твої мітки з однаковою назвою (без урахування розділових знаків і регістру) — злити.
-    Лишається та, що на більшій кількості файлів (при рівності — старша)."""
-    rows = con.execute(f"""SELECT l.*, (SELECT COUNT(*) FROM file_labels fl WHERE fl.label_id=l.id AND fl.sign=1) AS n
-                           FROM labels l WHERE l.type IN ({",".join("?" * len(USER_TYPES))})""", USER_TYPES).fetchall()
+def _drop(con, lid):
+    """Видалити мітку (і під-події, і сумніви щодо неї)."""
+    unsure = db.label_id(con, "service", db.UNCERTAIN)
+    ids = [lid] + [r[0] for r in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (lid,))]
+    for i in ids:
+        con.execute("DELETE FROM file_labels WHERE label_id=?", (i,))
+        con.execute("DELETE FROM file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
+        con.execute("DELETE FROM labels WHERE id=?", (i,))
+
+
+def _free(con, type_, name, lid):
+    base_, k = name, 2
+    while con.execute("SELECT 1 FROM labels WHERE type=? AND parent_id=0 AND name=? AND id<>?",
+                      (type_, name, lid)).fetchone():
+        name, k = f"{base_} ({k})", k + 1
+    return name
+
+
+def _set_name(con, lid, name, type_):
+    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+    ex["renamed"] = True
+    ex.pop("aliases", None)
+    con.execute("UPDATE labels SET name=?, extra=? WHERE id=?", (_free(con, type_, name, lid), db.dumps(ex), lid))
+
+
+def merge(con, src_id: int, tgt_id: int, name: str | None = None) -> tuple[int, list[str]]:
+    """Злити дві мітки в одну зі спільною назвою. Повертає (id, файли).
+    Якщо одна з них — подія, результат — подія (її зйомка, «Поруч», під-події лишаються).
+    Ознака (папка) не видаляється — це зчитане з файлу; її файли отримують мітку."""
+    src = con.execute("SELECT * FROM labels WHERE id=?", (src_id,)).fetchone()
+    tgt = con.execute("SELECT * FROM labels WHERE id=?", (tgt_id,)).fetchone()
+    if not src or not tgt or src_id == tgt_id:
+        return tgt_id, []
+    if src["type"] == "facet":                          # папка → лише файли
+        fids = _move(con, src_id, tgt_id)
+        db.log(con, "merge", "label", tgt_id, {"from": src["name"], "files": len(fids)})
+        db.enqueue(con, "recheck", "", tgt_id, priority=90)
+        return tgt_id, fids
+    is_ev = lambda r: r["type"] == "event" and r["parent_id"] == 0  # noqa: E731
+    keep, gone = (src, tgt) if is_ev(src) and not is_ev(tgt) else (tgt, src)
+    if name:
+        new_name = name
+    elif _is_mine(keep) and _is_mine(gone):
+        new_name = combine(keep["name"], gone["name"])        # обидві твої — спільна назва
+    else:
+        new_name = (keep if _is_mine(keep) else gone)["name"].split(" · ")[0]   # твоя назва важливіша за автоматичну
+    fids = _move(con, gone["id"], keep["id"])
+    if is_ev(gone):
+        _dismiss(con, _files(con, gone["id"]) or set(fids))      # набір цієї події більше не збирається окремо
+    lex = json.loads(keep["extra"] or "{}")
+    gex = json.loads(gone["extra"] or "{}")
+    learn = lex.setdefault("learn", {})
+    for k, v in gex.get("learn", {}).items():
+        learn[k] = learn.get(k, 0) + v
+    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(lex), keep["id"]))
+    _drop(con, gone["id"])
+    _set_name(con, keep["id"], new_name, keep["type"])
+    db.log(con, "merge", "label", keep["id"], {"from": [src["name"], tgt["name"]], "name": new_name, "files": len(fids)})
+    db.enqueue(con, "recheck", "", keep["id"], priority=90)
+    return keep["id"], fids
+
+
+def to_event(con, tag_id: int) -> int | None:
+    """Мітка → подія з цією назвою. Відхилені раніше набори для цих файлів забуваються."""
+    tag = con.execute("SELECT * FROM labels WHERE id=?", (tag_id,)).fetchone()
+    if not tag or tag["type"] not in USER_TYPES:
+        return None
+    fs = _files(con, tag_id)
+    _undismiss(con, fs)
+    ev = db.label_id(con, "event", _free(con, "event", tag["name"], -1), 0, extra={"renamed": True, "made_by": "user"})
+    _move(con, tag_id, ev)
+    _drop(con, tag_id)
+    db.log(con, "to-event", "label", ev, {"from": tag["name"], "files": len(fs)})
+    db.enqueue(con, "regroup", "", 0, priority=40)
+    return ev
+
+
+def to_tag(con, ev_id: int) -> int | None:
+    """Подія → звичайна мітка з тими самими файлами (подію система більше не збирає)."""
+    ev = con.execute("SELECT * FROM labels WHERE id=?", (ev_id,)).fetchone()
+    if not ev or ev["type"] != "event" or ev["parent_id"] != 0:
+        return None
+    name = ev["name"].split(" · ")[0] if not _is_mine(ev) else ev["name"]
+    tag = db.label_id(con, "tag", _free(con, "tag", name, -1), 0, extra={"made_by": "user"})
+    fids = _move(con, ev_id, tag)
+    _dismiss(con, fids)
+    _drop(con, ev_id)
+    db.log(con, "to-tag", "label", tag, {"from": ev["name"], "files": len(fids)})
+    db.enqueue(con, "recheck", "", tag, priority=90)
+    return tag
+
+
+EVENT_WORDS = re.compile(
+    r"ювіле|весіл|свят|день народж|др\b|випускн|новий рік|різдв|пасх|поїздк|подорож|відпустк|фотосес|зйомк|"
+    r"концерт|вечірк|корпоратив|похід|відпочин|хрестин|вінчан|змаган|турнір|виставк|ярмар|фестивал|прогулянк")
+
+
+def _folder_named(con, fids: set, name: str) -> bool:
+    """Більшість файлів лежала в папці з такою самою назвою."""
+    key = base(name)
+    q = ",".join("?" * len(fids))
+    hit = sum(1 for (rel,) in con.execute(f"SELECT rel FROM origins WHERE file_id IN ({q})", list(fids))
+              if any(base(p) == key for p in rel.split("/")[:-1]))
+    return hit >= 0.6 * len(fids)
+
+
+def looks_like_event(con, fids: set) -> bool:
+    """Файли з надійними датами вкладаються в EVENT_DAYS днів → це, найімовірніше, подія."""
+    if len(fids) < 2:
+        return False
+    q = ",".join("?" * len(fids))
+    ts = [datetime.fromisoformat(r[0]) for r in con.execute(
+        f"""SELECT taken_at FROM files WHERE id IN ({q}) AND taken_at IS NOT NULL
+            AND date_source IN ('exif','video','filename','email')""", list(fids))]
+    if len(ts) < max(2, 0.6 * len(fids)):
+        return False
+    return (max(ts) - min(ts)).days <= EVENT_DAYS
+
+
+def auto_tidy(con) -> int:
+    """Само собою після кожної дії й розбору:
+    1) однакові назви (без розділових знаків, регістру й дати) — одна мітка;
+    2) твоя мітка, що за датами — одна зйомка, і збігається з подією → подія з твоєю назвою;
+    3) папка з тією ж назвою («Ювілей+50+років») → її файли автоматично отримують мітку."""
+    changed = 0
+    rows = con.execute(f"""SELECT l.* FROM labels l WHERE l.type IN ({",".join("?" * len(USER_TYPES))})
+                           OR (l.type='event' AND l.parent_id=0)""", USER_TYPES).fetchall()
     groups = {}
     for r in rows:
-        groups.setdefault(norm(r["name"]), []).append(r)
-    merged = 0
+        if base(r["name"]):
+            groups.setdefault(base(r["name"]), []).append(r)
     for same in groups.values():
-        if len(same) < 2:
+        mine = [r for r in same if _is_mine(r)]
+        if len(mine) < 2 and not (mine and any(r["type"] == "event" for r in same)):
             continue
-        same.sort(key=lambda r: (-r["n"], r["id"]))
+        # лишити подію, якщо є; інакше — мітку на більшій кількості файлів
+        same.sort(key=lambda r: (r["type"] != "event", -len(_files(con, r["id"])), r["id"]))
+        keep = same[0]
         for r in same[1:]:
-            merge(con, r["id"], same[0]["id"])
-            merged += 1
+            if r["type"] == "event" and not _is_mine(r) and not (_files(con, r["id"]) & _files(con, keep["id"])):
+                continue                                   # чужа подія з випадково схожою назвою
+            if keep["type"] == "event" and not _is_mine(keep) and not (_files(con, r["id"]) & _files(con, keep["id"])):
+                continue
+            keep_id, _ = merge(con, r["id"], keep["id"], name=(r if _is_mine(r) else keep)["name"].split(" · ")[0])
+            keep = con.execute("SELECT * FROM labels WHERE id=?", (keep_id,)).fetchone()
+            changed += 1
+    # твоя мітка «на одну зйомку» з назвою як у події («Ювілей 50 років») → подія з твоєю назвою.
+    # Мітка-людина («Тетяна») на всіх фото весілля подією не стає: потрібне ще й «подієве» слово в назві
+    # або збіг з назвою папки цих файлів.
+    for r in con.execute(f"SELECT * FROM labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES).fetchall():
+        fs = _files(con, r["id"])
+        if not fs or json.loads(r["extra"] or "{}").get("made_by") == "user" or not looks_like_event(con, fs):
+            continue
+        if not (EVENT_WORDS.search(r["name"].lower()) or _folder_named(con, fs, r["name"])):
+            continue
+        best, inter = None, 0
+        for e in con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=0"):
+            k = len(_files(con, e[0]) & fs)
+            if k > inter:
+                best, inter = e[0], k
+        if best and inter >= 0.8 * len(fs) and inter >= 0.6 * len(_files(con, best)):
+            merge(con, r["id"], best, name=r["name"])
+            changed += 1
+    # папки з тією самою назвою
+    keepers = {base(r["name"]): r["id"] for r in con.execute(
+        f"""SELECT * FROM labels WHERE type IN ({",".join("?" * len(USER_TYPES))})
+            OR (type='event' AND parent_id=0 AND json_extract(extra,'$.renamed'))""", USER_TYPES)}
+    for f in con.execute("SELECT l.* FROM labels l JOIN labels p ON p.id=l.parent_id WHERE l.type='facet' AND p.name='Папка'"):
+        tgt = keepers.get(base(f["name"]))
+        if not tgt:
+            continue
+        for fid in _files(con, f["id"]):
+            if not con.execute("SELECT 1 FROM file_labels WHERE file_id=? AND label_id=?", (fid, tgt)).fetchone():
+                db.assign(con, fid, tgt, "model", model="same-name", confidence=0.95)
     con.commit()
-    return merged
+    return changed
+
+
+auto_merge_same_names = auto_tidy           # стара назва функції
 
 
 def similar_pairs(con, limit: int = 30) -> list[tuple]:
@@ -118,12 +288,10 @@ def similar_pairs(con, limit: int = 30) -> list[tuple]:
                     continue
                 seen.add((a, b))
                 (ra, sa), (rb, sb) = sets[a], sets[b]
-                if ra["type"] == "event" and rb["type"] == "event":
+                if not (_is_mine(ra) or _is_mine(rb)):
                     continue
                 share = len(sa & sb) / len(sa | sb)
                 if share >= SAME_FILES:
-                    # зливаємо в твою мітку (подію — у мітку)
-                    src, tgt = (ra, rb) if (not _is_mine(ra) or (len(sa) < len(sb) and _is_mine(rb))) else (rb, ra)
-                    out.append((src, tgt, share))
+                    out.append((ra, rb, share))
     out.sort(key=lambda x: -x[2])
     return out[:limit]
