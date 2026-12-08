@@ -99,6 +99,18 @@ via hnswlib; SQLite extensions exist that embed it); text search uses the databa
 → Search reads indexes and the stored groups; it never waits for grouping. Grouping runs in the
 background after an import.
 
+## Three tiers of facts (user, 2026-12-08)
+
+Facts come in three tiers by cost, and the fused graph uses each tier as soon as it exists:
+1. **Metadata** — already in the file or the file system, read at import: size, format, dates, camera,
+   settings, GPS, path, folder, name, document properties. Instant.
+2. **Computed without AI** — not stored in the file, but a simple algorithm finds it quickly: SHA-256
+   (byte-identical copy), dHash (the same picture resized / recompressed / sent through a messenger),
+   average and accent colours, brightness, contrast, sharpness, aspect; for documents page count, text
+   length, language. Seconds for the whole archive; available long before AI.
+3. **AI** — CLIP, DINO maps, background / subject, faces, descriptions. Slow, in the background.
+Any new fact that needs no model belongs to tier 2 and should be added there, not waited for from AI.
+
 ## Proposed design
 
 **Files and facts.** At import (no AI): size, format, resolution, orientation, SHA-256, dHash, every
@@ -141,7 +153,7 @@ request or a large change of the touched groups, with the stop rules already wri
 ## Open questions for the user
 
 - Start with the question "same session" (зйомка)? It needs only facts without AI.
-- dHash and SHA are computed from the image but without AI — count them as "known before processing"?
+- ~~dHash and SHA~~ — answered: tier 2 (computed without AI).
 - "Event → session + labels" (`docs/decisions.md`, 2026-12-08) is still a proposal: is it accepted?
 
 ## Sources
