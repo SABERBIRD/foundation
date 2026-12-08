@@ -37,7 +37,9 @@ DISTINCT = 1.5             # clusters stay apart only if their centres are > 1.5
 BG_MARGIN = 0.5            # (v1, unused since v2)
 TAU = 0.2                  # TokenCut edge threshold (paper default)
 FG_MAX = 0.85              # object covering > 85% of the frame = no separate subject (close-up / scene)
-LOOSE = 1.6                # a cluster whose inner spread is > 1.6× the median spread is a catch-all → split            # segments within e^0.5 ≈ 1.6× of the most widespread segment's day count are background
+LOOSE = 1.6                # a cluster whose inner spread is > 1.6× the median spread is a catch-all → split
+BIG_SHARE = 0.05           # … and any cluster holding > 5% of all photos is re-clustered (240 of 1800 was one background)
+ABSORB = 0.7               # a thing absorbs another cluster only if ≥ 70% of its frames contain it            # segments within e^0.5 ≈ 1.6× of the most widespread segment's day count are background
 _lock = threading.Lock()
 _model = None
 
@@ -221,6 +223,16 @@ def _seconds(iso):
     return datetime.fromisoformat(iso[:19]).timestamp()
 
 
+def _best_patch(T, proto, chunk=1024):
+    """max over patches of (patch · proto) for every frame, in chunks (T is float16, [n, 256, DIM])."""
+    import numpy as np
+    out = np.empty(len(T), dtype="float32")
+    p = proto.astype("float32")
+    for s_ in range(0, len(T), chunk):
+        out[s_:s_ + chunk] = (T[s_:s_ + chunk].astype("float32") @ p).max(axis=1)
+    return out
+
+
 def tokencut(x, tau=TAU):
     """Foreground of one photo by TokenCut (Wang et al., CVPR 2022): patches are graph nodes, edges = patch
     similarity above tau; the normalized cut's second smallest generalized eigenvector splits the graph,
@@ -256,13 +268,17 @@ def split_loose(X, labels, min_size=8, rounds=3):
             c /= np.linalg.norm(c) + 1e-8
             tight[k] = float((m @ c).mean())
         med = float(np.median(list(tight.values())))
-        loose = [k for k in ks if (labels == k).sum() >= min_size and 1 - tight[k] > LOOSE * (1 - med)]
+        big = max(min_size * 4, int(BIG_SHARE * len(labels)))
+        loose = [k for k in ks if (labels == k).sum() >= min_size
+                 and (1 - tight[k] > LOOSE * (1 - med) or (labels == k).sum() >= big)]
         if not loose:
             return labels
         nxt = max(ks) + 1
         for k in loose:
             idx = np.where(labels == k)[0]
             sub = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(X[idx])
+            if len({int(v) for v in sub if v >= 0}) < 2 and (labels == k).sum() < big:
+                continue                                 # nothing finer inside: keep it as it is
             for s_ in set(sub.tolist()):
                 labels[idx[sub == s_]] = -1 if s_ < 0 else nxt + s_
             nxt += max(sub.max() + 1, 0)
@@ -284,10 +300,11 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
         con.commit()
         return res
     progress(f"Експеримент: {n} фото, предмет і фон на кожному (TokenCut)…")
-    T = np.stack(tok)                                             # [n, 256, DIM]
+    T = np.stack(tok).astype("float16")                           # [n, 256, DIM]; float16 halves memory (5000+ photos)
+    del tok
     bg, subj, has_subj, subj_mask = [], [], [], []
     for i in range(n):
-        x = T[i]
+        x = T[i].astype("float32")
         fg = tokencut(x)
         share = fg.mean()
         ok = 2 / len(fg) <= share <= FG_MAX                       # no clear object: the whole frame is the scene
@@ -321,16 +338,19 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
         mem = [i for i in range(n) if thing[i] == t]
         if not mem:
             continue                                            # already merged into a bigger thing
-        pv = np.concatenate([T[i][subj_mask[i]] for i in mem if subj_mask[i].any()] or [T[mem[0]]])
+        pv = np.concatenate([T[i][subj_mask[i]] for i in mem if subj_mask[i].any()] or [T[mem[0]]]).astype("float32")
         proto = pv.mean(axis=0)
         proto /= np.linalg.norm(proto) + 1e-8
-        own = min(float((T[i] @ proto).max()) for i in mem)
-        has = (T @ proto).max(axis=1) >= own - 0.02            # best patch of every frame
+        # the bar is a TYPICAL member's best patch (median), not the worst one: with the minimum, one weak
+        # frame lowered the bar so far that one "thing" swallowed 1310 of 1835 photos
+        best = _best_patch(T, proto)                          # every frame's closest patch to the prototype
+        own = float(np.median(best[mem]))
+        has = best >= own
         for u in {int(k) for k in thing if k >= 0 and k != t}:
             um = thing == u
-            if has[um].mean() >= 0.5:
+            if has[um].mean() >= ABSORB:
                 thing[um] = t
-        thing[(thing < 0) & has] = t
+        thing[(thing < 0) & has & np.array(has_subj)] = t
 
     # ---- model vs variant: the same thing on the black-and-white maps (no colour) is the *model*
     ctx = getattr(_load_all, "ctx", {"t": [None] * n, "gps": [None] * n, "gray": [None] * n})
@@ -338,8 +358,9 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
     gray_ok = sum(g is not None for g in ctx["gray"]) >= 0.8 * n
     variant = thing.copy()
     if gray_ok and len(sj_idx) >= 6:
-        G = [ctx["gray"][i] if ctx["gray"][i] is not None else T[i] for i in range(n)]
-        SG = np.stack([(lambda v: v / (np.linalg.norm(v) + 1e-8))(G[i][subj_mask[i]].mean(axis=0)) for i in sj_idx])
+        G = [ctx["gray"][i] if ctx["gray"][i] is not None else T[i].astype("float32") for i in range(n)]
+        SG = np.stack([(lambda v: v / (np.linalg.norm(v) + 1e-8))(G[i][subj_mask[i]].astype("float32").mean(axis=0))
+                       for i in sj_idx])
         lab = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(SG)
         model = np.full(n, -1)
         model[sj_idx] = merge_indistinct(SG, split_loose(SG, lab))
@@ -389,11 +410,40 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
         res_things.append({"id": t, "n": len(mem), "places": len(pl), "days": len(ds), "from": ds[0] if ds else "",
                            "to": ds[-1] if ds else "", "sample": sample_ids(mem), "all": [ids[i] for i in mem],
                            "variants": variants if len(variants) > 1 else []})
-    # a set is a shoot day; inside — parts by thing, and the backgrounds it used as tags
+    # a set is a shoot day; inside — parts by thing, and the backgrounds it used as tags.
+    # A frame whose date is weak (copy date, file name) is a hypothesis: it joins the reliably dated shoot
+    # with the same background AND the same thing (the boat trip split over two "days" by copying).
+    shoot_day = list(days)
+    by_sig = {}
+    for i in range(n):
+        if ctx["t"][i] is not None and place[i] >= 0 and thing[i] >= 0:
+            by_sig.setdefault((int(place[i]), int(thing[i])), {}).setdefault(days[i], 0)
+            by_sig[(int(place[i]), int(thing[i]))][days[i]] += 1
+    moved = 0
+    votes = {}                                      # weak day → {reliable day: frames that point there}
+    for i in range(n):
+        if ctx["t"][i] is None and place[i] >= 0 and thing[i] >= 0:
+            cand = by_sig.get((int(place[i]), int(thing[i])))
+            if cand:
+                best_day = max(cand, key=cand.get)
+                if best_day != shoot_day[i]:
+                    votes.setdefault(days[i], {}).setdefault(best_day, 0)
+                    votes[days[i]][best_day] += 1
+    # the whole weak "day" moves when most of its checkable frames point to one shoot — so frames
+    # without a thing (sails, water) follow the rest of the boat trip
+    for wday, v in votes.items():
+        target, cnt = max(v.items(), key=lambda kv: kv[1])
+        checkable = sum(1 for i in range(n) if days[i] == wday and ctx["t"][i] is None
+                        and place[i] >= 0 and thing[i] >= 0)
+        if cnt >= max(2, 0.5 * checkable):
+            for i in range(n):
+                if days[i] == wday and ctx["t"][i] is None:
+                    shoot_day[i] = target
+                    moved += 1
     sets = {}
     for i in range(n):
-        if days[i]:
-            sets.setdefault(days[i], []).append(i)
+        if shoot_day[i]:
+            sets.setdefault(shoot_day[i], []).append(i)
     res_sets = []
     for day, mem in sorted(sets.items()):
         if len(mem) < 2:
@@ -413,7 +463,7 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
     res = {"n": n, "computed": db.now(), "seconds": round(time.time() - t0, 1), "version": 3, "gray": gray_ok,
            "places": res_places, "things": res_things, "sets": res_sets,
            "no_place": int((place < 0).sum()), "no_thing": int(sum(1 for i in sj_idx if thing[i] < 0)),
-           "uniform": n - len(sj_idx), "events_now": cur_events, "model": model_name()}
+           "uniform": n - len(sj_idx), "events_now": cur_events, "model": model_name(), "moved": moved}
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
     con.execute("DELETE FROM meta WHERE key='experiment_error'")
     db.log(con, "experiment", "patches", "", {"фото": n, "фонів": len(res_places), "речей": len(res_things),

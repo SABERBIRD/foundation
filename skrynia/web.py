@@ -1287,7 +1287,7 @@ class App:
                              (patches.model_name(),)).fetchone()[0]
         res = patches.cached(con)
         running = EXPERIMENT["running"]
-        head = [('<meta http-equiv="refresh" content="4">' if running else "") + '<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
+        head = ['<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
                 '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. <b>Предмет</b> — те, що в кадрі виділяється '
                 'серед решти (метод TokenCut), де б він не був і якого б розміру не був; <b>фон</b> — усе інше. '
                 '«Фон» — це вигляд заднього плану, не GPS. Групи — HDBSCAN: без порогів; розмиті групи-«смітники» '
@@ -1304,8 +1304,12 @@ class App:
             head.append('<div class="event">Модель ще не встановлена. У PowerShell: <code>pip install timm scikit-learn</code>, '
                         'потім <code>python -m skrynia --data "W:\\Скриня" patches</code>.</div>')
         if running:
-            head.append(f'<div class="event" style="background:#f6e3b8">⏳ Рахую групи… ({int(time.time() - running)} с). '
-                        f'Сторінка оновиться сама.</div>')
+            # no full-page refresh (it flickered): ask quietly, reload once when done
+            head.append(f'<div class="event" style="background:#f6e3b8">⏳ Рахую групи… <span id="exp-sec">'
+                        f'{int(time.time() - running)}</span> с. Сторінка оновиться сама, коли закінчу.</div>'
+                        '<script>(function(){const s=document.getElementById("exp-sec");const t=setInterval(()=>{'
+                        'fetch("/experiment_status").then(r=>r.json()).then(j=>{if(!j.running){clearInterval(t);'
+                        'location.reload();}else if(s){s.textContent=j.seconds;}}).catch(()=>{});},3000);})();</script>')
         head.append(f'<p>Карти кадру: <b>{have}</b> з {total} фото, чорно-білі (для моделей): <b>{have_g}</b>'
                     + (f', у черзі {left}' if left else "") +
                     (f'. Аналіз: {esc(res["computed"][:16].replace("T", " "))}, {res.get("n", 0)} фото, {res.get("seconds", "?")} с'
@@ -1479,6 +1483,15 @@ def make_handler(app: App):
                     if ctype.startswith("text/"):
                         ctype += "; charset=utf-8"
                     return self.send_file(p, ctype, cache=False) if p else self.send_html(page("Нема", "<h1>Нема</h1>"), 404)
+                if head == "experiment_status":
+                    run_ = EXPERIMENT["running"]
+                    data = json.dumps({"running": bool(run_), "seconds": int(time.time() - run_) if run_ else 0}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if head == "status":
                     data = json.dumps({"text": STATUS["text"]}, ensure_ascii=False).encode("utf-8")
                     self.send_response(200)

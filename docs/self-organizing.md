@@ -54,6 +54,10 @@ v3: a second DINOv2 pass on a **black-and-white copy** (`patches_gray`, `<id>.g.
 
 v3.1 (user feedback): **weak times are a hypothesis** — pairs of frames close by file mtime / name count (half weight) only if the other signals agree (same background to join things, same thing to join backgrounds). «Перерахувати» runs in a background thread; the page shows «Рахую…» and refreshes itself. Things/backgrounds that occur only on one day are shown as «лише з цієї зйомки», not as «—» (a cluster needs repeats to exist). B/W pass: it removes hue only, not brightness, so dark-on-dark frames are not made worse; it helps where one model is made in several colours.
 
+v3.2 (user feedback on v2/v3, 1835 → 5300 photos): one background held 240 of 1800 photos and one "thing" 1310 of 1835. Causes and fixes: the patch-prototype bar used the *worst* member (one weak frame lowered it until the thing matched almost everything and then absorbed neighbours) → now the *median* member, absorbing needs ≥ 70% of frames; any cluster with > 5% of all photos is re-clustered (`BIG_SHARE`). A whole weak-dated "day" (copy date) moves to the reliably dated shoot most of its checkable frames match by background + thing (the boat trip split into 2019-08-10 and 2020-01-05). The page no longer refreshes itself every 4 s (it flickered): it polls `/experiment_status` and reloads once. Memory: patch maps kept as float16. Synthetic 5300 photos (30 backgrounds, 100 models): 30 backgrounds (largest = its true share), 109 models, no snowball, ~35 s, 1.2 GB RAM.
+
+Note: people are "things" for now (whatever stands out in the frame — at a jubilee, the guests); faces will move to «Хто» later.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
