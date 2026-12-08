@@ -6,6 +6,7 @@
 """
 
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -330,6 +331,44 @@ def _do_clip(con, cfg, tasks):
     return sum(v is not None for v in vecs)
 
 
+# модель зору: швидкість для шапки й журналу (середнє за останні запити; запис у журнал пачками)
+VISION = {"avg": {}, "batch": {"vision_event": 0, "vision_file": 0, "errors": 0, "sec": 0.0}, "t_log": 0.0}
+
+
+def vision_tick(con, kind: str, seconds: float, ok: bool) -> None:
+    a = VISION["avg"].get(kind)
+    VISION["avg"][kind] = seconds if a is None else 0.8 * a + 0.2 * seconds
+    b = VISION["batch"]
+    b[kind if ok else "errors"] += 1
+    b["sec"] += seconds
+    n = b["vision_event"] + b["vision_file"] + b["errors"]
+    if n >= 20 or (n and time.time() - VISION["t_log"] > 600):
+        db.log(con, "vision", "queue", "", {"назв подій": b["vision_event"], "описів фото": b["vision_file"],
+                                             "помилок": b["errors"], "секунд": round(b["sec"]),
+                                             "с на запит": round(b["sec"] / n, 1)})
+        con.commit()
+        VISION["batch"] = {"vision_event": 0, "vision_file": 0, "errors": 0, "sec": 0.0}
+        VISION["t_log"] = time.time()
+
+
+def vision_eta(by: dict) -> str:
+    """«назви подій 12, описи 1043 · ≈14 с/фото, лишилось ≈4 год» для шапки."""
+    parts, total = [], 0.0
+    for kind, label in (("vision_event", "назви подій"), ("vision_file", "описи")):
+        n = by.get(kind, 0)
+        if n:
+            parts.append(f"{label} {n}")
+            total += n * (VISION["avg"].get(kind) or 0)
+    if not parts:
+        return ""
+    avg = VISION["avg"].get("vision_file")
+    tail = ""
+    if total:
+        h = total / 3600
+        tail = (f" · ≈{avg:.0f} с/фото" if avg else "") + (f", лишилось ≈{h:.1f} год" if h >= 1 else f", лишилось ≈{total / 60:.0f} хв")
+    return "модель зору: " + ", ".join(parts) + tail
+
+
 def _do_vision(con, cfg, task) -> bool:
     from . import vision
     if task["kind"] == "vision_event":
@@ -347,11 +386,14 @@ def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None, kin
             break
         if tasks[0]["kind"].startswith("vision"):
             t = tasks[0]
+            t0 = time.time()
             try:
                 ok = _do_vision(con, cfg, t)
                 con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?", (db.now(), t["id"]))
                 done["vision"] += 1 if ok else 0
+                vision_tick(con, t["kind"], time.time() - t0, True)
             except Exception as e:
+                vision_tick(con, t["kind"], time.time() - t0, False)
                 con.rollback()
                 # модель недоступна чи збій — спробувати пізніше (до 3 разів)
                 con.execute("UPDATE tasks SET state=?, error=?, attempts=attempts+1 WHERE id=?",

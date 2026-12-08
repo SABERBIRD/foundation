@@ -28,6 +28,8 @@ from . import db, names
 
 HOST = os.environ.get("SKRYNIA_OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 MODEL = os.environ.get("SKRYNIA_VISION_MODEL", "qwen2.5vl:7b")
+# розмір кадру для моделі: кількість «токенів картинки» росте з площею — 768 замість 1024 ≈ удвічі менше роботи
+SIDE = int(os.environ.get("SKRYNIA_VISION_SIDE", "768"))
 VERSION = 1
 _avail = {"t": 0.0, "ok": False}
 
@@ -51,7 +53,8 @@ def available() -> bool:
     return ok
 
 
-def _img_b64(path, side=1024) -> str:
+def _img_b64(path, side=None) -> str:
+    side = side or SIDE
     from PIL import Image, ImageOps
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
@@ -62,8 +65,8 @@ def _img_b64(path, side=1024) -> str:
 
 
 def _chat(prompt: str, images: list[str], timeout=900) -> dict:
-    body = {"model": MODEL, "stream": False, "format": SCHEMA,
-            "options": {"temperature": 0.2, "num_predict": 500, "repeat_penalty": 1.15},
+    body = {"model": MODEL, "stream": False, "format": SCHEMA, "keep_alive": "30m",
+            "options": {"temperature": 0.2, "num_predict": 350, "repeat_penalty": 1.15},
             "messages": [{"role": "user", "content": prompt, "images": images}]}
     req = urllib.request.Request(HOST + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})

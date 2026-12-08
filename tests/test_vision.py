@@ -66,6 +66,13 @@ class Vision(unittest.TestCase):
     def tearDownClass(cls):
         cls.srv.shutdown()
 
+    def test_speed_logged(self):
+        """Швидкість моделі зору видно: середній час запиту, прогноз для шапки, запис у журнал."""
+        self.assertTrue(process.VISION["avg"].get("vision_file"))
+        self.assertIn("с/фото", process.vision_eta({"vision_file": 100}))
+        n = self.con.execute("SELECT COUNT(*) FROM journal WHERE action='vision'").fetchone()[0]
+        self.assertGreaterEqual(n, 1)
+
     def test_event_named_with_context(self):
         names = [r[0] for r in self.con.execute("SELECT name FROM labels WHERE type='event' AND parent_id=0")]
         self.assertTrue(any(n.startswith("Весілля Тані · 10 серпня 2019") for n in names), names)

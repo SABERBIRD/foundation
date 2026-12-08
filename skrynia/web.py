@@ -885,7 +885,10 @@ class App:
 
     def journal(self, con, q):
         rows = con.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 300").fetchall()
-        tr = "".join(f'<tr><td class="muted">{esc(r["at"][:19].replace("T", " "))}</td><td>{esc(r["action"])}</td>'
+        ACT = {"vision": "модель зору", "process": "розбір", "trash": "у кошик", "restore": "з кошика",
+               "mark": "мітка", "unmark": "зняв мітку", "unlabel": "прибрав мітку", "rename": "перейменування",
+               "set-date": "своя дата", "keep-all": "лишити всі", "delete-label": "видалив мітку"}
+        tr = "".join(f'<tr><td class="muted">{esc(r["at"][:19].replace("T", " "))}</td><td>{esc(ACT.get(r["action"], r["action"]))}</td>'
                      f'<td>{esc(r["entity"])} {esc(r["entity_id"][:12])}</td><td style="font-size:12px">{esc(r["data"][:300])}</td></tr>'
                      for r in rows)
         return page("Журнал", f"<h1>Журнал змін</h1><table><tr><th>Коли</th><th>Дія</th><th>Що</th><th>Дані</th></tr>{tr}</table>")
@@ -1323,8 +1326,7 @@ class Worker(threading.Thread):
                                              GROUP BY kind""").fetchall())
                     parts = [f"розбір {by['parse']}" if by.get("parse") else "",
                              f"CLIP {by['clip']}" if by.get("clip") else "",
-                             f"назви подій {by['vision_event']}" if by.get("vision_event") else "",
-                             f"описи {by['vision_file']}" if by.get("vision_file") else ""]
+                             process.vision_eta(by)]
                     STATUS["text"] = "у черзі: " + ", ".join(p for p in parts if p)
                     r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,
                                           kinds=process.ALL_KINDS)
