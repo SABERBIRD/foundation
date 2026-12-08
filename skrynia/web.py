@@ -143,7 +143,7 @@ td,th{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertic
 pre.text{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:420px;overflow:auto;font-size:13px}
 button,.btn{border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 9px;cursor:pointer;font:inherit;font-size:13px}
 button.yes{color:var(--ok)}button.no{color:var(--no)}form.inline{display:inline}
-.bar{position:sticky;bottom:0;background:#2b2620;color:#f3ede2;padding:10px 14px;border-radius:10px 10px 0 0;margin-top:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bar{position:sticky;bottom:0;z-index:40;box-shadow:0 -4px 12px rgba(0,0,0,.12);background:#2b2620;color:#f3ede2;padding:10px 14px;border-radius:10px 10px 0 0;margin-top:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .bar input[type=text]{padding:5px 8px;border-radius:6px;border:0;width:240px}
 ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:18px;margin:4px 0 10px}
 .facet{display:inline-block;margin:0 10px 6px 0}
