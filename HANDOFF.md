@@ -10,6 +10,8 @@
 
 ## Користувач і як з ним працювати
 
+- **Documentation language (user's rule, 2026-12-08): write all NEW documentation in English** — every new line in `docs/`, `HANDOFF.md`, code comments and docstrings, commit messages. Do not translate existing Ukrainian text in bulk; it gets converted gradually. UI text stays Ukrainian. Talk to the user in Ukrainian.
+
 - Спілкується українською, часто голосом (текст з розпізнаванням — бувають помилки), з телефона; шле багато скрінів однією пачкою — **відповідати після всіх скрінів, коли він каже**.
 - Не програміст, але інженерно мислить і помічає логічні нестиковки — пояснювати причину, а не лише «виправив».
 - Не хоче складності назовні: **лише «мітка» (твоя / авто)**, жодних «фасетів», «тегів», «сутностей» в інтерфейсі; без відсотків; групи міток замість довгих списків.
