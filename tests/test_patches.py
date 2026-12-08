@@ -150,3 +150,28 @@ class Experiment(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoChains(unittest.TestCase):
+    """Grouping helpers must not join A and Z through a chain A~B~…~Z (first real v4 run: one "shoot" of
+    1205 saved pictures, one "thing" of exactly the size cap)."""
+
+    def test_split_chains_cuts_a_path_but_keeps_a_dense_group(self):
+        import numpy as np
+        n = 16
+        P = np.full((n, n), 0.05)
+        for i in range(9):                          # a chain 0-1-…-9: neighbours sure, ends unrelated
+            P[i, i + 1] = P[i + 1, i] = 0.9
+        P[10:, 10:] = 0.8                           # a real group 10…15: every pair likely together
+        np.fill_diagonal(P, 1.0)
+        lab = np.array([0] * 10 + [1] * 6)
+        out, cut = patches.split_chains(P, lab)
+        self.assertEqual(cut, 1)
+        self.assertEqual(len(set(out[10:])), 1)                    # the dense group is untouched
+        self.assertGreater(len(set(out[:10].tolist())), 1)         # the chain is cut
+
+    def test_strict_groups_needs_every_pair(self):
+        import numpy as np
+        D = np.array([[0, .5, 2], [.5, 0, .5], [2, .5, 0]], float)   # A~B, B~C, but A and C far apart
+        g = patches.strict_groups(D, 1.0)
+        self.assertNotEqual(g[0], g[2])

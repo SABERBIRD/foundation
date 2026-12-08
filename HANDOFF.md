@@ -45,7 +45,10 @@
 
 ## Наступні завдання
 
-**START HERE (state at 2026-12-08 14:45; last commit — `git log -1`).**
+**START HERE (state at 2026-12-08 evening; last commit — `git log -1`).**
+The v4 experiment has been seen on real data and is **frozen** (verdict and numbers: docs/self-organizing.md → "v4 on real data"; kept: `patches.strict_groups` / `split_chains`). The user wants the working program, not more experiment: **next is the fusion of many graphs — read `docs/fusion-graph.md`** (his requirements, research, proposed design, order of work, open questions). Code for it starts only after he has discussed the proposal.
+
+Older notes (v4 before the real run):
 The experiment (`/experiment`, `skrynia/patches.py`, history in `docs/self-organizing.md`) is the current focus. **v4 is pushed but NOT yet seen on real data** (~5300 files in the user's archive).
 
 v4 in short (details: docs/self-organizing.md → "v4"):

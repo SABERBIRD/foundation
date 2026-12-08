@@ -16,6 +16,8 @@ import time
 import numpy as np
 
 D, NP = 96, 256
+MOVE = float(__import__("os").environ.get("BENCH_MOVE", "0"))   # share of outings that move between places
+BLEED = float(__import__("os").environ.get("BENCH_BLEED", "0"))  # background colour/light leaking into the object
 NOISE = float(__import__("os").environ.get("BENCH_NOISE", "0.12"))              # per patch; ≈ unit norm, so patches of one object have cosine ≈ 0.5 (DINOv2-like)
 
 
@@ -47,14 +49,19 @@ def make(n_target=4600, seed=5):
         else:                                      # outing: a new place, maybe one bag on a person
             bg = int(rng.integers(12, n_bg))
             items = rng.choice(n_model, size=1)
+        # BENCH_MOVE: in this share of outings one bag is carried from place to place (grass, stone, a
+        # bench …) and shot on every spot — the real 60-frame shoot split into 11 "things" by background
+        moving = MOVE > 0 and kind >= 0.7 and rng.random() < MOVE
         tt = t
         for m in items:
             v = int(rng.integers(0, len(colours[m])))
-            k = int(rng.integers(3, 16))
+            k = int(rng.integers(3, 16)) if not moving else int(rng.integers(20, 50))
             two_sides = rng.random() < 0.4
+            spots = [bg] + [int(x) for x in rng.integers(12, n_bg, size=3)] if moving else [bg]
             for j in range(k):
                 tt += rng.integers(5, 60)
-                frames.append((bg, int(m), v, int(two_sides and j % 2), shoot, tt, True, -1))
+                b = spots[min(len(spots) - 1, j * len(spots) // k)]
+                frames.append((b, int(m), v, int(two_sides and j % 2), shoot, tt, True, -1))
             tt += rng.integers(60, 900)
     # BENCH_WEAK=0.6: the last 60% of the shoots were saved without EXIF (website sets): their only date
     # is the copy time — one day, a second apart, in file order (the real archive looks like this)
@@ -65,6 +72,15 @@ def make(n_target=4600, seed=5):
         for i, f in enumerate(frames):
             if f[4] > cut:
                 frames[i] = f[:5] + (copy_t + i, False, -1)
+    # BENCH_DUMP=N: a folder of N saved pictures (screenshots, pictures of people) with one copy date
+    # and no product; a few people repeat. The real archive had 1205 of these glued into one "shoot".
+    dump = int(__import__("os").environ.get("BENCH_DUMP", "0"))
+    if dump:
+        copy_t = frames[-1][5] + 60 * 86400
+        for j in range(dump):
+            person = int(rng.integers(0, max(1, dump // 6)))
+            shoot += 1
+            frames.append((int(rng.integers(12, n_bg)), -1 - person, 0, 0, shoot, copy_t + j, False, -1))
     # the boat trip: a copy of shoot 7 with a weak date months later (some identical, some new frames)
     src = [i for i, f in enumerate(frames) if f[4] == 7]
     tw = frames[-1][5] + 200 * 86400
@@ -72,6 +88,17 @@ def make(n_target=4600, seed=5):
         b, m, v, s, _, _, _, _ = frames[i]
         frames.append((b, m, v, s, 7, tw, False, i))
     return frames, bgs, models, colours, back, rng
+
+
+_people = {}
+
+
+def people(k, rng):
+    if "face" not in _people:                     # every picture of a person shares "a face, hair, skin"
+        _people["face"] = unit(np.random.default_rng(99).normal(size=D))
+    if k not in _people:
+        _people[k] = unit(1.2 * _people["face"] + rng.normal(size=D))
+    return _people[k]
 
 
 def maps(frames, bgs, models, colours, back, rng):
@@ -88,8 +115,12 @@ def maps(frames, bgs, models, colours, back, rng):
             continue
         share = rng.uniform(0.08, 0.6)
         obj = rng.random(NP) < share
-        col = colours[m][v] if s == 0 else unit(back[m] + (colours[m][v] - models[m]))
-        shape = models[m] if s == 0 else back[m]
+        if m < 0:                                  # a picture of a person (BENCH_DUMP): no product
+            col = shape = people(-1 - m, rng)
+        else:
+            col = colours[m][v] if s == 0 else unit(back[m] + (colours[m][v] - models[m]))
+            shape = models[m] if s == 0 else back[m]
+        col = unit(col + BLEED * bgs[b])
         x = np.where(obj[:, None], col, bgs[b]) + NOISE * rng.normal(size=(NP, D))
         g = np.where(obj[:, None], shape, unit(bgs[b] + 0.3)) + NOISE * rng.normal(size=(NP, D))
         T[i], G[i] = unit(x), unit(g)
@@ -145,6 +176,7 @@ def main():
     print(f"{len(frames)} frames; TokenCut {tc:.1f} s (cached between runs)")
     tm = np.array([f[1] for f in frames])
     tb = np.array([f[0] for f in frames])
+    print(f"product frames {int((tm >= 0).sum())}, pictures of people {int((tm < 0).sum())}")
     note = patches.Trace.note
 
     def scored(self, what, labels=None, **extra):        # purity against the truth after every step
@@ -168,7 +200,17 @@ def main():
     print(f"backgrounds {len(res['places'])} (truth {len(set(tb.tolist()))}), purity/split {purity(bg, tb)}")
     print(f"things {len(res['things'])} (truth {len(set(tm.tolist()))}), purity/split {purity(thing, tm)}, "
           f"largest {max((t['n'] for t in res['things']), default=0)}")
-    print(f"shoots {len(res['sets'])} (truth {len(set(ts.tolist()))}), purity/split {purity(sh, ts)}")
+    print(f"shoots {len(res['sets'])} (truth {len(set(ts.tolist()))}), purity/split {purity(sh, ts)}, "
+          f"largest {max((s_['n'] for s_ in res['sets']), default=0)}")
+    mv = [s_ for s_ in set(ts.tolist()) if len({frames[i][0] for i in np.where(ts == s_)[0]}) > 1]
+    if mv:                                         # moving shoots: how many things does one bag become?
+        per = [len({int(thing[i]) for i in np.where(ts == s_)[0] if thing[i] >= 0}) for s_ in mv]
+        main = []
+        for s_ in mv:
+            got = [int(thing[i]) for i in np.where(ts == s_)[0]]
+            main.append(max(got.count(k) for k in set(got)) / len(got))
+        print(f"moving shoots {len(mv)}: things per shoot (truth 1) mean {np.mean(per):.1f}, max {max(per)}; "
+              f"frames in the shoot's main thing {np.mean(main):.0%} (truth 100%)")
     boat = sorted({int(sh[i]) for i in range(len(frames)) if frames[i][4] == 7})
     print("boat trip (shoot 7 + its weak-dated copy) → shoots", boat)
     if len(sys.argv) > 2 and sys.argv[2] == "old":

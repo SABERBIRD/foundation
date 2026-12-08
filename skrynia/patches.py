@@ -507,6 +507,70 @@ def _groups(X, mcs, name, trace, big):
     return lab
 
 
+# ---------------------------------------------------------------- grouping without chains
+#
+# Reusable beyond the experiment: whatever graph says "how likely are these two together", the step that
+# turns it into groups must not chain. Single linkage (HDBSCAN with min_samples=1, union-find over passing
+# pairs) joins A and Z because A~B, B~C, … Y~Z, although A and Z have nothing in common. Seen on the first
+# real run of v4 (4617 photos): one "shoot" of 1205 saved pictures, one "thing" of exactly the size cap
+# (230 = 5%: patterns, sketches, a mask, wallets). Two rules, both from the definition of a group:
+#   strict_groups  — every pair inside a group passes (complete linkage): for things / models / labels,
+#                    where one bad pair means a wrong group;
+#   split_chains   — the pairs inside a group are, on average, more likely together than not (average
+#                    linkage): for shoots / sessions, where frames at the two ends of a long day may be
+#                    weakly tied but the whole is dense.
+
+
+def strict_groups(D, t):
+    """Groups of items where EVERY pair has distance ≤ t (complete linkage). D: square, symmetric, ≥ 0.
+    Returns a label per item (0 … k−1)."""
+    import numpy as np
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+    n = len(D)
+    if n < 2:
+        return np.zeros(n, int)
+    D = np.maximum(np.asarray(D, "float64"), np.asarray(D, "float64").T)
+    np.fill_diagonal(D, 0.0)
+    return fcluster(linkage(squareform(np.clip(D, 0, None), checks=False), "complete"), t=t, criterion="distance") - 1
+
+
+def split_chains(P, lab, min_mean=None):
+    """Re-cut groups that are chains, not groups. P: n × n probability "together"; lab: label per item
+    (−1 = none). A group whose mean internal P is below `min_mean` (CHAIN) is cut by average linkage at
+    P = 0.5, so every piece is on average more likely together than not; single leftovers get −1.
+    Returns (labels, number of groups cut)."""
+    import numpy as np
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+    min_mean = CHAIN if min_mean is None else min_mean
+    lab = np.array(lab)
+    nxt = int(lab.max()) + 1 if len(lab) else 0
+    cut = 0
+    for k in [int(k) for k in np.unique(lab[lab >= 0])]:
+        mem = np.where(lab == k)[0]
+        if len(mem) < 3:
+            continue
+        sub = P[np.ix_(mem, mem)].astype("float64")
+        if (sub.sum() - np.trace(sub)) / (len(mem) * (len(mem) - 1)) >= min_mean:
+            continue
+        D = 1.0 - (sub + sub.T) / 2
+        np.fill_diagonal(D, 0.0)
+        parts = fcluster(linkage(squareform(np.clip(D, 0, 1), checks=False), "average"), t=0.5, criterion="distance")
+        cut += 1
+        first = parts[0]
+        for c in np.unique(parts):
+            idx = mem[parts == c]
+            if len(idx) < 2:
+                lab[idx] = -1
+            elif c == first:
+                lab[idx] = k
+            else:
+                lab[idx] = nxt
+                nxt += 1
+    return lab, cut
+
+
 # ---------------------------------------------------------------- evidence graph
 #
 # One graph for all signals (user's principle, HANDOFF 2026-12-08): frames are nodes, the weight of an
@@ -534,6 +598,7 @@ TIME_X = [0.0, 2.78, 3.56, 4.16, 4.64, 5.24, 5.78, 6.41]
 TIME_LLR = [7.0, 6.0, 4.5, 3.0, 1.0, -2.0, -5.0, -7.0]
 FOLDER_LLR = 1.5            # same folder +1.5, different folder −1.5
 WEAK_MAX = 0.5              # the most a weak time can say for "same shoot"
+CHAIN = 0.3                 # a group whose pairs are on average less likely together than this is a chain
 CERTAIN = 0.95              # above this P the graph does not rank pairs any further (see shoots_from)
 
 
@@ -627,6 +692,10 @@ def shoots_from(P, trace=None):
     np.fill_diagonal(D, 0.0)
     lab = HDBSCAN(min_cluster_size=2, min_samples=1, metric="precomputed", copy=False).fit_predict(D)
     del D
+    # split_chains is NOT applied here yet: with hand-set weights, a set dated only by file mtime (3 frames,
+    # minutes apart) also has mean P < CHAIN and was cut to single frames (tests/test_patches). The cut is
+    # right only once the weights are learned per archive (docs/fusion-graph.md); until then shoots stay v4.
+    cut = 0
     lone = np.where(lab < 0)[0]
     inside = np.where(lab >= 0)[0]
     if len(lone) and len(inside):
@@ -635,7 +704,7 @@ def shoots_from(P, trace=None):
         ok = sub[np.arange(len(lone)), j] >= 0.5
         lab[lone[ok]] = lab[inside[j[ok]]]
     if trace:
-        trace.note("зйомки: спільноти графа", lab)
+        trace.note("зйомки: спільноти графа", lab, chains_split=cut)
     return lab
 
 
@@ -823,27 +892,19 @@ def models_from_variants(GS, variant, big, trace=None):
         return model
     cen = _unit_rows(np.stack([GS[variant == k].mean(axis=0) for k in ks]))
     spread = np.array([max(1e-6, 1.0 - float((GS[variant == k] @ cen[c]).mean())) for c, k in enumerate(ks)])
-    size = {k: int((variant == k).sum()) for k in ks}
-    between = 1.0 - cen @ cen.T
-    pairs = [(between[a, b], a, b) for a in range(len(ks)) for b in range(a + 1, len(ks))
-             if between[a, b] <= DISTINCT * np.sqrt(spread[a] * spread[b])]
-    parent = {k: k for k in ks}
-    total = dict(size)
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+    size = np.array([int((variant == k).sum()) for k in ks])
+    # distance in units of "as far apart as their own frames": ≤ 1 = indistinct. Every pair of variants in
+    # a model must pass (strict_groups); v4 joined passing pairs by union-find and chained up to the cap.
+    R = (1.0 - cen @ cen.T) / (DISTINCT * np.sqrt(spread[:, None] * spread[None, :]))
+    grp = strict_groups(R, 1.0)
     joined = 0
-    for _d, a, b in sorted(pairs):
-        ra, rb = find(ks[a]), find(ks[b])
-        if ra != rb and total[ra] + total[rb] <= big:
-            parent[rb] = ra
-            total[ra] += total[rb]
-            joined += 1
-    for k in ks:
-        model[variant == k] = find(k)
+    for g in np.unique(grp):
+        cs = np.where(grp == g)[0]
+        if len(cs) < 2 or size[cs].sum() > big:            # too big to be one model: keep the variants
+            continue
+        for c in cs[1:]:
+            model[variant == ks[c]] = ks[cs[0]]
+        joined += len(cs) - 1
     if trace:
         trace.note("моделі: варіанти з однаковою формою (ч/б)", model, variants=len(ks), joined=joined)
     return model

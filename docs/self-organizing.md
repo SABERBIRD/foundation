@@ -79,6 +79,23 @@ Page: shoots first with «усі N» per part, every background / thing / shoot 
 
 To check on real data: the trace table (which step makes the largest group jump), whether website sets with a copy date are split right (folder evidence), whether two different bags shot strictly in turn get glued (alternation risk).
 
+### v4 on real data (2026-12-08) — the experiment stops here
+
+4617 photos: backgrounds 309 (1877 loose), things 377 (2135 loose), shoots 398 (359 loose); 237 s for the
+frame maps on the first run, ~20 s for grouping. Trace: the largest thing jumps 70 → 230 at "моделі (ч/б)"
+(230 = the 5 % cap: union-find over passing pairs chained variants — patterns, sketches, a mask, wallets in
+hand); the largest shoot is 1205 (a folder of saved pictures with one copy date, chained by look). Also seen:
+one red bag carried around a park → 11+ things (the place's light leaks into the subject vector, and the
+front/back test needs alternation, which a bag moved from spot to spot does not have); landscapes and pictures
+of people became "things" / "backgrounds" (TokenCut always finds some object).
+
+Kept: `strict_groups` (complete linkage, every pair passes) now joins b/w models — on the synthetic archive with
+the new traps (`BENCH_MOVE=1 BENCH_BLEED=0.5 BENCH_DUMP=800`) the largest thing 166 → 78, purity 0.74 → 0.77;
+`split_chains` (average linkage inside groups whose mean P < CHAIN) is in the code with tests but not switched on
+for shoots: with hand-set weights a set dated only by mtime (3 frames minutes apart) also falls below CHAIN.
+It becomes useful once the weights are learned (`docs/fusion-graph.md`). Not solved and not tuned further: one
+thing split by place. The user decided to build the fusion of many graphs in the product instead.
+
 ## After the experiment: groups that live, not recomputed (user, 2026-12-08)
 
 The experiment recomputes everything on every «Перерахувати» — fine while testing. In the product groups must be stable: names, links and the user's decisions cannot jump after every click or import.

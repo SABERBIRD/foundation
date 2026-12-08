@@ -1,0 +1,155 @@
+# Fusion of many graphs — design proposal (2026-12-08, for discussion)
+
+Status: **research + proposal, not implemented.** Written after the first real run of the v4 experiment
+(4617 photos). The user decided that the experiment is not tuned further; the product moves to the
+architecture already recorded in `docs/decisions.md` ("Fusion of separate graphs; nothing is absolute",
+"File context = separate graphs; many graphs, but cheap") and `docs/self-organizing.md` ("More data must
+make it sharper"). This document says *how* to build it.
+
+## The user's requirements (2026-12-08, in his words, condensed)
+
+- Many graphs, each answering one narrow question about a pair of files: date, place, background, thing,
+  people, colours, faces, format, storage, path, path + name, name alone …
+- No graph is ever 100 % sure, neither "yes" nor "no". One graph that is very sure must not outvote fifty
+  graphs that say "rather not". Like asking a hundred people: each is a bit wrong, the average is right.
+- First the graphs that need no AI: what is known about a file before processing (size, name, where it
+  lay, dates, camera, …).
+- People: not one graph per person. One graph "is there a person / a name in this file" (photo: a face;
+  text: names, surnames, positions). Which person exactly is decided afterwards by the people models,
+  only on the files this graph points to.
+- No graph is trusted on its own — only the fused graph. The system learns from its own guesses (tries,
+  checks, corrects), because nobody can check thousands of files by hand.
+- The user's corrections are **not** a separate graph but a layer over the existing graphs: he can say
+  something about a date, a place, a colour, anything. Such a statement is weighed, not obeyed (he can
+  select one file too many or forget one); the system estimates how much to trust it (90 %? 20 %?), and
+  different people of the family may get different trust. **Renaming is the exception: a name given by
+  the user is final.**
+- Groups do not jump. Import places new files (into an existing group, a new one, or as a link that joins
+  two groups); it never rebuilds everything. A rebuild is rare (a big change of one part of the archive, or
+  on request) and remembers the old groups.
+- Search answers now. Waiting after an import is fine; waiting for a search is not.
+
+## What the research says, and what we take
+
+**1. Adding up graphs: Fellegi–Sunter record linkage.** The standard model for "do these two records
+belong together" from many fields. Each field (here: each graph) gives a level of agreement; each level
+has two probabilities, *m* = how often it is seen for pairs that do belong together, *u* = how often for
+pairs that do not. Its vote is the match weight log(m / u); the votes are added, and the sum gives the
+probability. Used by national statistics offices; Splink is a modern open implementation.
+→ Each graph returns a **level**, not a verdict ("same camera, 40 s apart", "different folder",
+"no GPS on one of them"). The vote of a level is log(m/u).
+→ **"Don't know" is a level with vote 0** (missing GPS, no date): it does not push either way.
+→ **No 100 %**: m and u are kept inside [0.001, 0.999], so a single vote is at most about ±7 (in natural
+log units). Fifty graphs saying "rather not" (−0.4 each = −20) outvote one sure graph. This is exactly
+the user's "hundred people" rule, and it is a property of the arithmetic, not a special rule.
+
+**2. Learning how much each graph is worth, without anyone marking files: EM.** Winkler (US Census)
+showed how to estimate m and u from the data itself by the EM algorithm: guess which pairs belong
+together → count how often each level occurs among them (m) and among the rest (u) → re-score → repeat.
+Splink recommends estimating u from random pairs (almost all random pairs do not belong together), which
+anchors EM and makes it converge. → This is the "system teaches itself from its own guesses": weights
+are learned per archive (someone who sorts into folders gets a strong folder graph; someone who dumps
+everything in one folder gets a useless one, automatically). Bounded: stop when the weights move less
+than ε or after a fixed number of rounds.
+
+**3. Graphs that copy each other are not a hundred independent people.** Fellegi–Sunter assumes the
+fields are independent given the true answer. When two fields are correlated (folder and full path;
+two look models), counting both overestimates the evidence — the medical-registry study cited by PMC
+found the combined weight noticeably inflated when two correlated variables both agree. Snorkel faces the
+same with labelling functions and models their correlation.
+→ Graphs are grouped into **families** of things that are not independent (file location: folder,
+full path, folder words; look: CLIP, DINO whole frame; time: EXIF, name date, mtime). A family votes
+**once** (its combined level), families are added. Correlation between families is checked on the
+archive (a later refinement: Snorkel-style learned dependencies).
+
+**4. Merging different similarity graphs: Similarity Network Fusion (SNF).** For graphs that are
+themselves similarities between files (look, background, thing), SNF (Wang et al., Nature Methods 2014)
+builds one network per data type and fuses them by exchanging neighbourhoods, so a link supported by
+several networks is reinforced and a link from one noisy network fades. → Used *inside* the look family
+to turn several vector views into one level; the Fellegi–Sunter sum stays the overall rule (it
+handles "don't know" and gives probabilities).
+
+**5. The user as a voter with a learned reliability: Dawid–Skene.** The classic crowd-sourcing model
+(1979) estimates, by EM, how reliable each annotator is and the true label at the same time, without a
+gold standard; later work estimates reliability per instance (an annotator reliable in one domain may
+be unreliable in another). → A user statement ("these are 5 September") is one more vote **on the graph
+it is about** (time), with a weight learned from how often this user's statements agree with the
+strong consensus of the other graphs. Per user and per kind of statement (dates vs. people). Starts high
+(≈ 90 %), moves with evidence. When outvoted, the file shows «?» with the reason — never a silent
+overrule. Names given by the user are not statements about data and are never voted on.
+
+**6. From probabilities to groups without chains.** The naive rule — join every pair above a threshold
+and take connected components (transitive closure) — chains: (a,b) and (b,c) match, (a,c) clearly does
+not, and all three still end up together. Entity-resolution practice replaces it with clustering that
+looks at all pairs (correlation clustering, cluster editing). Seen on our real data: one "shoot" of 1205
+saved pictures, one "thing" of exactly the size cap. → Grouping looks at all pairs inside a group:
+`patches.strict_groups` (every pair passes — for things, labels) and `patches.split_chains` (pairs pass
+on average — for sessions). Both are in the repository with tests.
+
+**7. Groups that do not jump: incremental record linkage + stable ids.** Gruenheid, Dong & Srivastava
+(VLDB 2014): new records are not only put into an existing cluster or a new one — the new evidence may
+also show that an existing cluster should be merged, split, or a record moved; only the touched clusters
+are re-examined, and the result matches what a full rerun would give. Stable identifiers across reruns
+are done in industry by matching old and new clusters by shared members (maximum matching, e.g. the
+Hungarian algorithm); unmatched new clusters get new ids. → Exactly "After the experiment: groups that
+live" in `docs/self-organizing.md`, now with known methods.
+
+**8. Fast search.** Vector search at archive scale uses approximate nearest-neighbour indexes (HNSW,
+via hnswlib; SQLite extensions exist that embed it); text search uses the database's full-text index.
+→ Search reads indexes and the stored groups; it never waits for grouping. Grouping runs in the
+background after an import.
+
+## Proposed design
+
+**Files and facts.** At import (no AI): size, format, resolution, orientation, SHA-256, dHash, every
+date candidate (EXIF, name, folder name, mtime, document metadata), camera make / model / serial, lens and
+settings, GPS, full path, folder, folder words, file name, name pattern and sequence number. Later, once
+per file: CLIP, DINO maps, background / subject vectors, "person present" (face or name in text), text.
+Stored once; graphs only compare stored values.
+
+**Graphs.** One small module per graph with two functions: `candidates(file)` — cheap blocking (same
+camera within a day, same folder, same dHash bucket, k nearest in a vector index, same GPS cell), and
+`level(a, b)` — the level for a pair, or "unknown". Families as in point 3.
+
+**Questions.** The same graphs answer different questions with different weights: "same session",
+"same thing", "same place", "same person". Each question has its own m / u table learned by EM (time
+matters for a session, hardly for a thing). The first question to build is **same session**.
+
+**Fusion.** P(together) = sigmoid(prior + Σ over families of log(m/u) of the family's level), with
+m, u clamped (no 100 %). Stored per candidate pair, not as an n × n matrix.
+
+**Learning.** EM per question and archive; u anchored by random pairs; bounded rounds. Re-learned in the
+background after big imports, versioned (a change of weights is visible in the journal).
+
+**User layer.** Statements are votes on the graph they concern, with learned per-user trust
+(Dawid–Skene); names are final.
+
+**Groups.** Built from pair probabilities without chains (point 6); stable ids by overlap matching;
+new files placed incrementally; touched groups re-checked for merge / split / move; full rebuild only on
+request or a large change of the touched groups, with the stop rules already written in
+`docs/self-organizing.md`.
+
+## Order of work (proposal)
+
+1. Facts without AI at import, in one table (part exists: dates, camera, GPS, dHash, folder).
+2. Graph modules for these facts + candidate pairs.
+3. Fusion with EM for the question "same session"; compare with today's events on the user's archive.
+4. Groups with stable ids and incremental placement; the page «Зйомки».
+5. AI graphs (look, background, thing, person present), the questions "same thing / place".
+6. The user layer; then people (who exactly) on the files the person graph points to.
+
+## Open questions for the user
+
+- Start with the question "same session" (зйомка)? It needs only facts without AI.
+- dHash and SHA are computed from the image but without AI — count them as "known before processing"?
+- "Event → session + labels" (`docs/decisions.md`, 2026-12-08) is still a proposal: is it accepted?
+
+## Sources
+
+Fellegi & Sunter 1969; Winkler, *Using the EM algorithm for weight computation in the Fellegi–Sunter
+model*, US Census RR2000/05; Splink documentation (moj-analytical-services.github.io/splink); studies of
+the conditional-independence assumption (PMC3766252, PMC2528043); Ratner et al., *Snorkel*, VLDB 2017;
+Wang et al., *Similarity Network Fusion*, Nature Methods 2014; Dawid & Skene 1979, Raykar et al. JMLR
+2010, Li et al. 2019 (per-instance reliability); Gruenheid, Dong & Srivastava, *Incremental Record
+Linkage*, PVLDB 7(9) 2014; stable cluster identifiers by maximum matching (US patent 10503696);
+Malkov & Yashunin 2018 (HNSW).
