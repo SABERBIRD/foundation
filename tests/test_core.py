@@ -351,5 +351,39 @@ class OneShootManyProducts(unittest.TestCase):
         self.assertTrue(tops[0][1].startswith("Фотосесія 2022"))
 
 
+
+class ProjectFolder(unittest.TestCase):
+    """Папка-проєкт зберігається цілком: мітка проєкту, без подій і дублікатів; node_modules/bin — не імпортуються."""
+
+    def test_project(self):
+        from PIL import Image
+        tmp = Path(tempfile.mkdtemp())
+        proj = tmp / "звалка" / "Bagling"
+        for d in ("src", "assets", "node_modules/left-pad", "bin/Debug"):
+            (proj / d).mkdir(parents=True)
+        (proj / "package.json").write_text('{"name": "bagling"}')
+        (proj / "src" / "app.js").write_text("console.log('hi')")
+        (proj / "node_modules" / "left-pad" / "index.js").write_text("module.exports = 1")
+        (proj / "bin" / "Debug" / "app.exe").write_bytes(b"MZ" + b"0" * 100)
+        img = Image.new("RGB", (64, 64), (200, 30, 30))
+        img.save(proj / "assets" / "icon.png")
+        img.save(proj / "assets" / "icon_copy.png", optimize=True)
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        st = importer.import_folder(con, cfg, str(tmp / "звалка"), lambda *_: None)
+        self.assertEqual(st["projects"], {"звалка/Bagling": "Bagling"})
+        rels = {r[0] for r in con.execute("SELECT rel FROM origins")}
+        self.assertFalse(any("node_modules" in r or "/bin/" in r for r in rels))
+        process.run_queue(con, cfg, lambda *_: None)
+        process.finish(con, lambda *_: None)
+        lab = con.execute("SELECT id, extra FROM labels WHERE name='Bagling' AND type='collection'").fetchone()
+        self.assertEqual(json.loads(lab[1])["kind"], "проєкт")
+        n_files = con.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM file_labels WHERE label_id=?", (lab[0],)).fetchone()[0],
+                         n_files)
+        self.assertFalse(con.execute("SELECT 1 FROM labels WHERE type IN ('event','similar')").fetchone())
+        self.assertFalse(con.execute("SELECT 1 FROM files WHERE trashed_at IS NOT NULL").fetchone())
+
+
 if __name__ == "__main__":
     unittest.main()

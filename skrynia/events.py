@@ -47,7 +47,8 @@ def _km(a, b):
 
 def _load(con):
     rows = con.execute("""SELECT f.id, f.taken_at, f.date_source, f.extra, f.kind FROM files f
-                          WHERE f.trashed_at IS NULL AND f.taken_at IS NOT NULL""").fetchall()
+                          WHERE f.trashed_at IS NULL AND f.taken_at IS NOT NULL
+                          AND json_extract(f.extra, '$.project') IS NULL""").fetchall()
     items = {}
     for r in rows:
         ex = json.loads(r["extra"] or "{}")

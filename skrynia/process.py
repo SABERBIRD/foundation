@@ -31,6 +31,15 @@ def _unreliable_folders(con, batch_ids) -> set[str]:
     return out
 
 
+def _projects(con, batch_ids) -> dict:
+    out = {}
+    for b in batch_ids:
+        r = con.execute("SELECT stats FROM batches WHERE id=?", (b,)).fetchone()
+        if r:
+            out.update(json.loads(r[0]).get("projects", {}))
+    return out
+
+
 def _folder_of(rel: str) -> str:
     return rel.rsplit("/", 1)[0] if "/" in rel else ""
 
@@ -51,6 +60,17 @@ def parse_file(con, cfg, fid: str) -> str:
             return
         db.assign(con, fid, db.facet(con, facet_name, value), "signal", model=model,
                   confidence=conf, value=val)
+
+    # файл із папки-проєкту — мітка проєкту; події, дублікати й модель зору його не чіпають
+    projs = _projects(con, {o["batch_id"] for o in origins if o["batch_id"]})
+    proj = next(((root, name) for o in origins for root, name in projs.items()
+                 if o["rel"].startswith(root + "/")), None)
+    if proj:
+        extra["project"] = proj[0]
+        plid = db.label_id(con, "collection", proj[1], extra={"kind": "проєкт", "project_root": proj[0]})
+        db.assign(con, fid, plid, "signal", model="project", confidence=1.0)
+    else:
+        extra.pop("project", None)
 
     sig("Тип", KIND_UA.get(f["kind"], "інше"))
     sig("Формат", f["sniffed"] if f["sniffed"] != "unknown" else (f["ext"].lstrip(".") or "без розширення"))

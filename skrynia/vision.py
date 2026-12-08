@@ -311,7 +311,8 @@ def enqueue(con) -> int:
             db.enqueue(con, "vision_event", "", r["id"], priority=60)
             n += 1
     todo = [r[0] for r in con.execute("""SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok'
-                                         AND f.sensitive=0 AND f.trashed_at IS NULL AND NOT EXISTS
+                                         AND f.sensitive=0 AND f.trashed_at IS NULL
+                                         AND json_extract(f.extra, '$.project') IS NULL AND NOT EXISTS
                                          (SELECT 1 FROM results r WHERE r.file_id=f.id AND r.step='describe')""")]
     keys = key_frames(con, set(todo))
     for fid in todo:

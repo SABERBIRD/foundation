@@ -331,7 +331,7 @@ def refresh(con) -> dict:
     у групи не беруться; ті, що пішли в кошик як дублі, — беруться (для сервісної сторінки)."""
     rows = con.execute("""SELECT id, pixel_hash, dhash, width, height, size, taken_at, date_source, extra, trashed_at,
                                  (SELECT rel FROM origins o WHERE o.file_id=files.id ORDER BY o.id LIMIT 1) AS rel
-                          FROM files WHERE pixel_hash IS NOT NULL
+                          FROM files WHERE pixel_hash IS NOT NULL AND json_extract(extra, '$.project') IS NULL
                           AND (trashed_at IS NULL OR json_extract(extra, '$.dedupe') IS NOT NULL)""").fetchall()
     try:
         from . import clip

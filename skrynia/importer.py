@@ -201,6 +201,24 @@ def _unreliable_mtime_folders(entries) -> list[str]:
     return bad
 
 
+# Папка-проєкт (Visual Studio, Python, Node, Unity…): зберігається цілком як проєкт — файли отримують
+# мітку проєкту й не потрапляють у події, дублікати й опис моделлю (див. process.py, events.py, dups.py).
+PROJECT_FILES = {"package.json", "pyproject.toml", "setup.py", "cargo.toml", "go.mod", "pom.xml", "build.gradle",
+                 "build.gradle.kts", "cmakelists.txt", "gemfile", "composer.json", "requirements.txt", "makefile"}
+PROJECT_EXT = (".sln", ".csproj", ".vcxproj", ".fsproj", ".vbproj", ".uproject", ".xcodeproj", ".pro")
+PROJECT_DIRS = {".git", ".vs", ".idea", ".vscode", "ProjectSettings"}
+# згенероване, що відтворюється збіркою/встановленням: усередині проєкту не імпортується
+REGEN_DIRS = {"node_modules", "bin", "obj", "__pycache__", "venv", "env", ".venv", "build", "dist", "target",
+              "packages", "library", "temp", "logs", ".gradle", ".pytest_cache", ".mypy_cache"}
+REGEN_ANYWHERE = {"node_modules", "__pycache__"}
+
+
+def is_project_dir(dirnames, filenames) -> bool:
+    low = {f.lower() for f in filenames}
+    return bool(low & PROJECT_FILES or any(f.endswith(PROJECT_EXT) for f in low)
+                or set(dirnames) & PROJECT_DIRS or any(d.lower().endswith(".xcodeproj") for d in dirnames))
+
+
 def import_folder(con, cfg, root: str, progress=print) -> dict:
     root_p = Path(root).expanduser().resolve()
     if not root_p.is_dir():
@@ -213,12 +231,24 @@ def import_folder(con, cfg, root: str, progress=print) -> dict:
         db.log(con, "import-start", "batch", batch, {"root": str(root_p)}, batch_id=batch, user_id=1)
 
     files = []
+    projects, skipped = {}, 0             # корінь проєкту (як у origins.rel) → назва; пропущено згенерованих папок
     for dirpath, dirnames, filenames in os.walk(root_p):
         dp = Path(dirpath)
         if dp == data_dir or data_dir in dp.parents:
             dirnames[:] = []
             continue
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "$RECYCLE.BIN"]
+        rel_dir = (Path(root_p.name) / dp.relative_to(root_p)).as_posix()
+        inside = next((r for r in projects if rel_dir == r or rel_dir.startswith(r + "/")), None)
+        if inside is None and is_project_dir(dirnames, filenames):
+            projects[rel_dir] = dp.name
+            inside = rel_dir
+        keep = []
+        for d in dirnames:
+            if d.lower() in REGEN_ANYWHERE or (inside and d.lower() in REGEN_DIRS):
+                skipped += 1
+                continue
+            keep.append(d)
+        dirnames[:] = [d for d in keep if not d.startswith(".") and d != "$RECYCLE.BIN"]
         for fn in filenames:
             if fn.lower() in SKIP_NAMES or fn.startswith("._") or fn.startswith("~$"):
                 continue
@@ -257,6 +287,11 @@ def import_folder(con, cfg, root: str, progress=print) -> dict:
                 progress(f"  {i}/{len(files)}  нових {stats['new']}, копій уже наявного {stats['copies']}, "
                          f"вже імпортовано раніше {stats['unchanged']}")
     stats["mtime_unreliable"] = _unreliable_mtime_folders(entries)
+    stats["projects"] = projects
+    stats["skipped_regen_dirs"] = skipped
+    if projects:
+        progress(f"Проєкти (зберігаються цілком, без подій і дублікатів): {', '.join(sorted(projects.values()))}"
+                 + (f"; пропущено згенерованих папок (node_modules, bin, obj…): {skipped}" if skipped else ""))
     stats["seconds"] = round((datetime.now() - t0).total_seconds(), 1)
     with con:
         con.execute("UPDATE batches SET finished_at=?, stats=? WHERE id=?", (db.now(), db.dumps(stats), batch))
