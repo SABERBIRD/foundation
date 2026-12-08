@@ -172,7 +172,7 @@ def page(title, body):
 <style>{CSS}</style></head><body>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/journal">Журнал</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a>{st}
+<a href="/journal">Журнал</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a><a href="/fusion">Графи</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main><script>
 // Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
@@ -1309,6 +1309,71 @@ class App:
             bits.append('<span class="muted">річ — без групи</span>')
         return ('<div class="lcat"><div class="lcat-h">Експеримент</div>' + " · ".join(bits) + '</div>')
 
+    def fusion(self, con, q):
+        """Events from the fusion of graphs (docs/fusion-graph.md): a check page before they replace the
+        old events. Computed on request (seconds), kept in meta 'fusion_events'."""
+        from . import fusion as fu
+        row = con.execute("SELECT value FROM meta WHERE key='fusion_events'").fetchone()
+        res = json.loads(row[0]) if row else None
+        if (q.get("run") or [""])[0] or res is None:
+            res = fu.events(con)
+            res["compare"] = fu.compare(con, res["groups"])
+            res["computed"] = db.now()
+            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fusion_events', ?)", (db.dumps(res),))
+            con.commit()
+        out = ["<h1>Події з графів <span class='muted' style='font-size:14px'>перевірка</span></h1>",
+               "<p class='muted'>Кожен граф голосує за пару файлів: «знято за один підхід» чи ні. Скільки важить "
+               "кожен голос, система вивчила сама на твоєму архіві. Жоден голос не буває певним на всі сто. "
+               "Теперішні події поки не змінюються.</p>",
+               f"<form method='get' action='/fusion'><input type='hidden' name='run' value='1'>"
+               f"<button>Перерахувати</button> <span class='muted'>пораховано {esc(res.get('computed', '')[:16].replace('T', ' '))}, "
+               f"{res.get('seconds', 0)} с</span></form>"]
+        tr = {t["step"]: t for t in res.get("trace", [])}
+        cmp_ = res.get("compare") or {}
+        g = tr.get("групи без ланцюжків", {})
+        out.append(f"<p>Файлів: {tr.get('факти', {}).get('files', 0)}. Пар для порівняння: {tr.get('пари-кандидати', {}).get('pairs', 0)}. "
+                   f"Подій: <b>{g.get('events', 0)}</b> (найбільша — {g.get('largest', 0)} файлів), "
+                   f"файлів сам на сам: {g.get('single', 0)}. Теперішніх подій: {cmp_.get('old_events', 0)}.</p>")
+        if cmp_.get("pairs_new"):
+            out.append(f"<p class='muted'>Порівняння з теперішніми подіями (пари файлів): з пар у нових подіях "
+                       f"{cmp_['pairs_both']} з {cmp_['pairs_new']} разом і в теперішніх; з теперішніх пар нові події "
+                       f"зберегли {cmp_['pairs_both']} з {cmp_['pairs_old']}.</p>")
+        # learned votes
+        rows_, last = [], None
+        for w in res.get("weights", []):
+            v = w["vote"]
+            bar = (f'<span style="display:inline-block;height:10px;width:{min(120, abs(v) * 17):.0f}px;'
+                   f'background:{"#6a8f4e" if v > 0 else "#b0573f"};border-radius:2px"></span>')
+            name = "" if w["graph"] == last else f"<b>{esc(w['graph'])}</b>"
+            last = w["graph"]
+            rows_.append(f"<tr><td>{name}</td><td>{esc(w['level'])}</td>"
+                         f"<td style='text-align:right'>{'за' if v > 0.3 else 'проти' if v < -0.3 else 'не важить'} {v:+.1f}</td>"
+                         f"<td>{bar}</td></tr>")
+        out.append("<details class='lcat'><summary>Чого навчилась система: голос кожного графа</summary>"
+                   "<table><tr><th>Граф</th><th>Що він бачить у парі</th><th>Голос</th><th></th></tr>"
+                   + "".join(rows_) + "</table></details>")
+        # events, newest first
+        when = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files WHERE trashed_at IS NULL")}
+        evs = []
+        for gids in res.get("groups", []):
+            ds = sorted(when.get(f) or "" for f in gids)
+            evs.append((ds[-1], ds[0], gids))
+        evs.sort(reverse=True)
+        show_all = bool((q.get("all") or [""])[0])
+        lim = len(evs) if show_all else 60
+        out.append(f"<h2>Події ({len(evs)})</h2>")
+        for last_, first, gids in evs[:lim]:
+            gids = sorted(gids, key=lambda f: when.get(f) or "")
+            k = 12
+            sample = gids if len(gids) <= k else [gids[j * len(gids) // k] for j in range(k)]
+            span = first[:10] if first[:10] == last_[:10] else f"{first[:10]} — {last_[:10]}"
+            imgs = "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
+            out.append(f'<div class="event"><b>{esc(span)}</b> <span class="badge">{len(gids)} файлів</span>'
+                       f'<div class="strip">{imgs}</div></div>')
+        if len(evs) > lim:
+            out.append(f"<p><a href='/fusion?all=1'>показати всі {len(evs)}</a></p>")
+        return page("Події з графів", "".join(out))
+
     def experiment(self, con, q):
         """Experiment page (docs/self-organizing.md, step 1): backgrounds, things and shoots from DINOv2 patch maps.
         ?bg=N / ?thing=N / ?shoot=N — one group in full, with links to the related ones."""
@@ -1608,7 +1673,7 @@ def make_handler(app: App):
                     self.end_headers()
                     self.wfile.write(data)
                     return
-                routes = {"experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
+                routes = {"fusion": app.fusion, "experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
                           "journal": app.journal}
                 if head in routes:
                     return self.send_html(routes[head](con, q))

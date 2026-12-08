@@ -141,6 +141,35 @@ new files placed incrementally; touched groups re-checked for merge / split / mo
 request or a large change of the touched groups, with the stop rules already written in
 `docs/self-organizing.md`.
 
+## Implemented: the question "taken in one go?" (2026-12-08)
+
+`skrynia/facts.py` (one record of tier 1–2 facts per file), `skrynia/graphs.py` (graphs with levels,
+candidate pairs by rule), `skrynia/fusion.py` (learning, scoring, groups), page `/fusion` («Графи»: the
+learned votes and the events; nothing replaces the old events yet), `tests/bench_fusion.py` (synthetic
+archive with the real traps), `tests/test_fusion.py`.
+
+Graphs: time (same camera / different cameras / weak date, by gap), where it lay (same folder with
+neighbouring numbers / same folder / sibling folder / other), the same picture, GPS, colours, format and
+size. The camera alone is NOT a graph: it is inside time, and as a separate graph it made EM split "photos
+from the Canon" from "the rest" (two graphs copying each other, point 3).
+
+How the weights are learned — what failed and what works (synthetic archive, 5614 files, 700 events):
+- plain EM on candidate pairs with u from random pairs: every candidate "together" (prior 0.98) — the
+  candidates were chosen by time and folder, so they agree on them;
+- EM with m and u both learned on the candidates: split by camera instead of by event;
+- **works** (Splink's procedure): u from random pairs, fixed; m by EM in sessions, one per blocking rule
+  (pairs chosen by time teach every graph except time, and so on), estimates averaged across sessions;
+  m starts from co-training seeds (same camera within a minute teaches the other graphs; same folder with
+  neighbouring numbers teaches time); prior for any two files = expected pairs together / all pairs.
+  Result: pair precision 0.996, recall 0.81, largest event 40 (true largest 40), the dump folder stays
+  apart; 26 874 files in 6 s.
+- "The same picture" cannot be learned (a messenger copy has another date and folder, so it never appears
+  among the pairs the others teach on); it has a stated vote +6 (`Picture.unseen`) until the archive shows
+  enough such pairs.
+
+Next: run on the user's archive (`/fusion`), compare with the old events; then parts inside an event
+(the event's own pause rhythm), stable ids, incremental placement, and switching «Події» to these.
+
 ## Order of work (proposal)
 
 1. Facts without AI at import, in one table (part exists: dates, camera, GPS, dHash, folder).
@@ -149,6 +178,19 @@ request or a large change of the touched groups, with the stop rules already wri
 4. Groups with stable ids and incremental placement; the page «Зйомки».
 5. AI graphs (look, background, thing, person present), the questions "same thing / place".
 6. The user layer; then people (who exactly) on the files the person graph points to.
+
+## Idea: a JEPA model as one more voter and as a judge on doubtful cases (user, 2026-12-08)
+
+The user heard of "JEV" — VL-JEPA (Meta FAIR, ICLR 2026, arXiv 2512.10942): a vision-language model that
+predicts an embedding of the answer instead of generating text; its embedding space supports open-vocabulary
+classification and retrieval directly, text is decoded only when needed. For us:
+- **a voter**, like CLIP: "which branch / label fits this file" scored as similarity to candidate answers —
+  one more graph with a learned weight, never a verdict (its scores are similarities, not calibrated
+  probabilities);
+- **a judge with context** where the fused graph stays undecided (merge these two labels or keep both? which
+  branch?): the question goes with what the archive already knows — example files of both labels, how much
+  they overlap, which graphs agree — not as bare label names. Its answer is again a vote, not a decision.
+- Check before use: are there weights small enough for the GTX 1070 (8 GB), license, speed per file.
 
 ## Open questions for the user
 

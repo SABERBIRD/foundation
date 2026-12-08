@@ -1,0 +1,274 @@
+"""Fusion of many graphs into one answer (docs/fusion-graph.md).
+
+For one question ("were these two files taken in one go?") every graph gives a level for a pair; every
+level has two learned probabilities: m = how often it is seen for pairs that DO belong together, u = for
+pairs that do not. The vote of a level is log(m / u); votes are added (Fellegi–Sunter record linkage).
+- "don't know" (no GPS, no date) is no vote at all;
+- no graph is ever sure: m and u stay inside [EPS, 1 − EPS], so one vote is at most about ±log(1/EPS);
+  many graphs that say "rather not" outvote one that is very sure (the user's "hundred people" rule);
+- the weights are learned from this archive itself by EM (Winkler): guess which pairs belong together,
+  count the levels among them (m) and among the rest (u), re-score, repeat — so nobody has to mark files
+  by hand. EM starts from u measured on random pairs (which almost never belong together, Splink's advice).
+
+Groups are then formed without chains (docs/fusion-graph.md, point 6): pairs with P ≥ 0.5 make components;
+inside each component the files are re-cut so that, on average, every piece's pairs are more likely
+together than not (average linkage at 0.5) — A~B~C~…~Z does not make A and Z one event.
+"""
+
+import math
+import time
+
+import numpy as np
+
+from . import graphs as G
+
+EPS = 1e-3          # no probability below 0.1 % or above 99.9 % → one vote ≤ ±6.9
+ROUNDS = 40         # EM rounds at most; usually converges in 10–20
+TOL = 1e-4
+
+
+def _levels(F, pairs, graphs):
+    """[pairs × graphs] level index, −1 = unknown."""
+    L = np.full((len(pairs), len(graphs)), -1, np.int16)
+    for r, (i, j) in enumerate(pairs):
+        a, b = F[i], F[j]
+        for c, g in enumerate(graphs):
+            v = g.level(a, b)
+            if v is not None:
+                L[r, c] = v
+    return L
+
+
+def _dist(L, w, n_levels):
+    """Weighted share of each level per graph (unknown ignored), smoothed and kept inside [EPS, 1 − EPS]."""
+    out = []
+    for c, k in enumerate(n_levels):
+        col = L[:, c]
+        known = col >= 0
+        cnt = np.bincount(col[known], weights=w[known], minlength=k).astype("float64") + 0.5
+        p = cnt / cnt.sum()
+        p = np.clip(p, EPS, 1 - EPS)
+        out.append(p / p.sum())
+    return out
+
+
+class Model:
+    """Learned m, u and prior for one question on one archive."""
+
+    def __init__(self, graphs, m, u, prior, rounds, pairs):
+        self.graphs, self.m, self.u, self.prior, self.rounds, self.pairs = graphs, m, u, prior, rounds, pairs
+
+    def weights(self):
+        return [np.log(self.m[c] / self.u[c]) for c in range(len(self.graphs))]
+
+    def score(self, L):
+        """P(together) for rows of levels."""
+        W = self.weights()
+        s = np.full(len(L), math.log(self.prior / (1 - self.prior)))
+        for c in range(len(self.graphs)):
+            col = L[:, c]
+            known = col >= 0
+            s[known] += W[c][col[known]]
+        return 1.0 / (1.0 + np.exp(-s))
+
+    def table(self):
+        """For the page / journal: graph, level, m, u, vote."""
+        rows = []
+        for c, g in enumerate(self.graphs):
+            for k, name in enumerate(g.levels):
+                rows.append({"graph": g.name, "level": name, "m": round(float(self.m[c][k]), 4),
+                             "u": round(float(self.u[c][k]), 4), "vote": round(float(np.log(self.m[c][k] / self.u[c][k])), 2)})
+        return rows
+
+
+def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tuple[Model, np.ndarray]:
+    """Learn m, u and the prior for one question on this archive, without anyone marking files.
+
+    The procedure Splink recommends for Fellegi–Sunter, because plain EM on the candidate pairs failed
+    on the synthetic archive (tests/bench_fusion.py) in two ways:
+    - with u from random pairs and m learned on the candidates, every candidate looked "together"
+      (prior → 0.98): the candidates were CHOSEN by time and folder, so of course they agree on them;
+    - with both m and u learned on the candidates, EM split "photos from the Canon" from "the rest"
+      instead of "together" from "not together".
+    So:
+    1. u — how often a level happens by chance — from random pairs (almost none belong together); fixed.
+    2. m — how often a level happens for pairs that do belong together — by EM in sessions, one per
+       blocking rule: on the pairs chosen by time, m is learned for every graph EXCEPT time; on the pairs
+       chosen by folder, for every graph except the folder; and so on. A graph is never taught on pairs it
+       chose itself. Each session has its own prior (its share of pairs that belong together).
+    3. The prior for any two files of the archive: the expected number of pairs that belong together,
+       divided by all pairs.
+    `pairs` are the candidates to score; `by_rule` = graphs.candidates(F, by_rule=True)."""
+    graphs = graphs or G.EVENT_GRAPHS
+    nl = [len(g.levels) for g in graphs]
+    by_rule = by_rule if by_rule is not None else G.candidates(F, by_rule=True)
+    rnd_pairs = rnd_pairs if rnd_pairs is not None else G.random_pairs(len(F), min(50000, 10 * len(F)))
+    u = _dist(_levels(F, rnd_pairs, graphs), np.ones(len(rnd_pairs)), nl)
+    # Start of m: co-training seeds. Pairs that one graph is sure about at its closest level (same camera
+    # within a minute; same folder with neighbouring numbers) teach the OTHER graphs what "together"
+    # looks like. Plain EM from a guessed start collapsed (every pair "not together", flat weights).
+    L_all = _levels(F, pairs, graphs)
+    seeds = {}
+    for c, g in enumerate(graphs):
+        if g.rule in ("time", "folder"):
+            seeds[g.rule] = L_all[:, c] == 0
+    m = []
+    for c, g in enumerate(graphs):
+        teach = np.zeros(len(pairs), bool)
+        for rule, sel in seeds.items():
+            if rule != g.rule:
+                teach |= sel
+        if teach.sum() >= 20:
+            m.append(_dist(L_all[teach][:, [c]], np.ones(int(teach.sum())), [nl[c]])[0])
+        else:
+            p = np.array([0.5 ** x for x in range(nl[c])], "float64")
+            m.append(p / p.sum())
+    sessions = []
+    for rule, prs in by_rule.items():
+        if len(prs) >= 50:
+            sessions.append((rule, _levels(F, sorted(prs), graphs)))
+    rounds = 0
+    for sweep in range(3):
+        got = [[] for _ in graphs]                          # (estimate, weight) per graph from each session
+        for rule, Ls in sessions:
+            mm = [x.copy() for x in m]                       # every session starts from the shared m
+            prior = 0.5
+            for _r in range(ROUNDS):
+                rounds += 1
+                p = Model(graphs, mm, u, prior, 0, 0).score(Ls)
+                new = _dist(Ls, p, nl)
+                for c, g in enumerate(graphs):
+                    if g.rule != rule:                       # never taught on pairs it chose itself
+                        mm[c] = new[c]
+                prior_ = float(np.clip(p.mean(), EPS, 1 - EPS))
+                if abs(prior_ - prior) < TOL:
+                    break
+                prior = prior_
+            for c, g in enumerate(graphs):
+                if g.rule != rule:
+                    got[c].append((mm[c], len(Ls) * prior))  # weight: how many "together" pairs it saw
+        seen = [sum(np.bincount(Ls[:, c][Ls[:, c] >= 0], minlength=nl[c]) for _r, Ls in sessions if g.rule != _r)
+                if sessions else np.zeros(nl[c]) for c, g in enumerate(graphs)]
+        for c in range(len(graphs)):                         # Splink: a graph taught in several sessions
+            if got[c]:                                       # gets the average of their estimates
+                w = np.array([x[1] for x in got[c]]) + 1e-9
+                avg = sum(x[0] * wi for x, wi in zip(got[c], w)) / w.sum()
+                m[c] = avg / avg.sum()
+    # levels learning cannot see (Picture "the same picture"): the graph's stated vote, until enough are seen
+    for c, g in enumerate(graphs):
+        for lvl, vote in g.unseen.items():
+            if np.ndim(seen[c]) and seen[c][lvl] < 20:
+                m[c][lvl] = min(0.5, u[c][lvl] * math.exp(vote))
+                m[c] = m[c] / m[c].sum()
+    # prior for two files of the archive: expected pairs together / all pairs (fixed point)
+    L = L_all
+    n_all = max(1, len(F) * (len(F) - 1) // 2)
+    lam = min(0.5, max(len(pairs), 1) / n_all)
+    for _ in range(30):
+        p = Model(graphs, m, u, lam, 0, 0).score(L)
+        lam_ = float(np.clip(p.sum() / n_all, 1e-9, 0.5))
+        if abs(lam_ - lam) < 1e-9 + 1e-3 * lam:
+            lam = lam_
+            break
+        lam = lam_
+    model = Model(graphs, m, u, lam, rounds, len(pairs))
+    if trace is not None:
+        trace.append({"step": "навчання ваг (EM)", "pairs": len(pairs), "random": len(rnd_pairs), "rounds": rounds,
+                      "sessions": [r for r, _ in sessions], "prior": float(f"{lam:.3g}")})
+    return model, L
+
+
+def groups(F, pairs, P, model, max_full=2500) -> list[list[int]]:
+    """Events from pair probabilities, without chains. Returns lists of indices into F (singles included)."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+    n = len(F)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for (i, j), p in zip(pairs, P):
+        if p >= 0.5:
+            parent[find(i)] = find(j)
+    comps = {}
+    for i in range(n):
+        comps.setdefault(find(i), []).append(i)
+    out = []
+    known = {pr: p for pr, p in zip(pairs, P)}
+    for mem in comps.values():
+        if len(mem) <= 2:
+            out.append(mem)
+            continue
+        if len(mem) > max_full:                       # too big to score every pair: keep the strong core only
+            out.append(mem)
+            continue
+        # every pair inside the component (missing ones scored now), then average linkage at P = 0.5
+        todo = [(mem[x], mem[y]) for x in range(len(mem)) for y in range(x + 1, len(mem))
+                if (mem[x], mem[y]) not in known]
+        extra = dict(zip(todo, model.score(_levels(F, todo, model.graphs)))) if todo else {}
+        k = len(mem)
+        D = np.zeros((k, k))
+        for x in range(k):
+            for y in range(x + 1, k):
+                pr = (mem[x], mem[y])
+                D[x, y] = D[y, x] = 1.0 - known.get(pr, extra.get(pr, 0.0))
+        lab = fcluster(linkage(squareform(D, checks=False), "average"), t=0.5, criterion="distance")
+        for c in np.unique(lab):
+            out.append([mem[x] for x in np.where(lab == c)[0]])
+    return out
+
+
+def events(con, trace=None) -> dict:
+    """The whole question "taken in one go?" on the archive: facts → candidates → EM → groups."""
+    from . import facts
+    t0 = time.time()
+    trace = [] if trace is None else trace
+    F = facts.load(con)
+    trace.append({"step": "факти", "files": len(F), "s": round(time.time() - t0, 1)})
+    t1 = time.time()
+    by_rule = G.candidates(F, by_rule=True)
+    pairs = sorted(set().union(*by_rule.values()))
+    trace.append({"step": "пари-кандидати", "pairs": len(pairs), "s": round(time.time() - t1, 1)})
+    t1 = time.time()
+    model, L = learn(F, pairs, trace=trace, by_rule=by_rule)
+    P = model.score(L)
+    trace[-1]["s"] = round(time.time() - t1, 1)
+    t1 = time.time()
+    gs = groups(F, pairs, P, model)
+    sizes = sorted((len(g) for g in gs), reverse=True)
+    trace.append({"step": "групи без ланцюжків", "events": sum(1 for s in sizes if s > 1),
+                  "single": sum(1 for s in sizes if s == 1), "largest": sizes[0] if sizes else 0,
+                  "s": round(time.time() - t1, 1)})
+    return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in gs if len(g) > 1],
+            "weights": model.table(), "prior": model.prior, "trace": trace, "seconds": round(time.time() - t0, 1)}
+
+
+def compare(con, groups_ids) -> dict:
+    """Agreement with today's events (pairs of files): how many pairs of a new event are also together
+    in an old one (precision against old), and how many old pairs the new events keep (recall)."""
+    old = {}
+    for r in con.execute("""SELECT fl.file_id, l.id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                            WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1"""):
+        old.setdefault(r[0], r[1])
+    new = {}
+    for k, g in enumerate(groups_ids):
+        for f in g:
+            new[f] = k
+
+    def pairs_of(assign):
+        by = {}
+        for f, k in assign.items():
+            by.setdefault(k, []).append(f)
+        return sum(len(v) * (len(v) - 1) // 2 for v in by.values())
+    both = {}
+    for f in set(old) & set(new):
+        both.setdefault((old[f], new[f]), 0)
+        both[(old[f], new[f])] += 1
+    agree = sum(c * (c - 1) // 2 for c in both.values())
+    po, pn = pairs_of(old), pairs_of(new)
+    return {"old_events": len(set(old.values())), "new_events": len(groups_ids),
+            "pairs_old": po, "pairs_new": pn, "pairs_both": agree,
+            "new_also_old": round(agree / pn, 3) if pn else None, "old_kept": round(agree / po, 3) if po else None}
