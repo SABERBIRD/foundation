@@ -18,6 +18,22 @@ from .importer import file_path
 
 SOURCE_UA = db.SOURCES
 TYPE_UA = db.LABEL_TYPES
+USER_TYPES = ("tag", "entity", "collection", "smart")
+
+
+def is_mine(type_, extra) -> bool:
+    """Назовні — лише два види міток: твоя (поставив/перейменував ти) і автоматична."""
+    if type_ in USER_TYPES:
+        return True
+    try:
+        return bool(json.loads(extra or "{}").get("renamed"))
+    except ValueError:
+        return False
+
+
+def chip(mine: bool) -> str:
+    return ('<span class="chip mine" title="твоя мітка">твоя</span>' if mine
+            else '<span class="chip auto" title="автоматична мітка — поставила система">авто</span>')
 esc = html.escape
 DATE_SRC_UA = {"exif": "EXIF", "video": "метадані відео", "email": "дата листа", "filename": "назва файлу",
                "document": "метадані документа", "mtime": "дата зміни файлу", "import": "дата імпорту"}
@@ -44,6 +60,8 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .legend{font-size:13px;color:var(--mute);margin:6px 0 10px}.legend .dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--warn);color:#fff;font-size:10px;text-align:center;line-height:14px;font-weight:700;vertical-align:middle}
 .sub{border-left:3px solid var(--line);padding-left:12px;margin:18px 0}.sub h3{margin:0 0 8px;font-size:15px}
 .bar select{padding:5px;border-radius:6px;border:0}
+.chip{display:inline-block;font-size:11px;padding:0 7px;border-radius:10px;margin-left:6px;vertical-align:middle}
+.chip.mine{background:var(--acc);color:#fff}.chip.auto{border:1px solid #b9b2a5;color:var(--mute)}
 .event{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .strip{display:flex;gap:4px;margin-top:8px;overflow:hidden}.strip img{height:70px;width:94px;object-fit:cover;border-radius:4px}
 .strip .ph{height:70px;width:94px;border-radius:4px;background:#ece7dc;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute)}
@@ -141,15 +159,12 @@ class App:
 
     LEGEND = ('<p class="legend"><span class="dot">?</span> — система не впевнена, що файл тут на місці '
               '(причина — на картці файлу або на сторінці «Невпевнено»). Виділи файли галочками й постав '
-              '«точно так / точно ні» внизу.</p>')
+              '«точно так / точно ні» внизу. Мітки бувають ' + chip(True) + ' і ' + chip(False) + '.</p>')
 
     def bulk_bar(self, back, preset=""):
         return f"""<div class="bar"><form id="bulk" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
-Виділеним: <select name="type" title="Подія — що сталось у певний час. Сутність — хто/що живе роками (я, кіт, персонаж, модель сумки, мої аватарки). Тег — яке це / про що (ескіз, логотип, для Тані). Колекція — добірка, зібрана вручну.">
-<option value="tag">тег — яке це / про що</option><option value="entity">сутність — хто/що (живе роками)</option>
-<option value="event">подія — що сталось тоді-то</option><option value="collection">колекція — моя добірка</option></select>
-<input type="text" name="label" value="{esc(preset)}" placeholder="назва, напр. «Мої аватарки»">
+Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="напр. «Мої аватарки»">
 <button class="yes" name="sign" value="1">✓ точно так</button>
 <button class="no" name="sign" value="-1">✗ точно ні</button>
 <span class="muted">— «залізобетон»: автоматика це не змінить</span></form></div>"""
@@ -220,7 +235,7 @@ class App:
                               AND f.id NOT IN (SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1)
                               GROUP BY f.id ORDER BY f.taken_at, f.id LIMIT 2000""", (lab["id"], lab["id"])).fetchall()
         ex = json.loads(lab["extra"] or "{}")
-        info = f'<span class="badge">{esc(TYPE_UA.get(lab["type"], lab["type"]))}</span><span class="badge">{len(rows)} файлів</span>'
+        info = chip(is_mine(lab["type"], lab["extra"])) + f'<span class="badge">{len(rows)} файлів</span>'
         if "confidence" in ex:
             info += f'<span class="badge">впевненість {ex["confidence"]:.0%}</span>'
         rename = ""
@@ -298,28 +313,32 @@ class App:
                           f'<div class="grid">{tiles}</div>{self.bulk_bar("/service/" + quote(name))}')
 
     def labels(self, con, q):
+        def items(rows):
+            return "".join(f'<span class="facet"><a href="/label/{r["id"]}">{esc(r["name"])}</a> '
+                           f'<span class="muted">{r["n"]}</span></span>' for r in rows)
+        count = """SELECT l.id, l.name, l.type, l.extra, COUNT(DISTINCT fl.file_id) AS n FROM labels l
+                   LEFT JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1"""
         out = ["<h1>Мітки</h1>"]
+        allrows = con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart','event') AND l.parent_id=0 "
+                              "GROUP BY l.id ORDER BY l.name").fetchall()
+        mine = [r for r in allrows if is_mine(r["type"], r["extra"])]
+        out.append(f"<h2>Твої мітки {chip(True)}</h2>" + (f"<p>{items(mine)}</p>" if mine else
+                   "<p class='muted'>Ще нема. Виділи файли й впиши назву мітки внизу сторінки.</p>"))
+        auto = [r for r in allrows if not is_mine(r["type"], r["extra"])]
+        out.append(f"<h2>Автоматичні {chip(False)}</h2>")
+        if auto:
+            out.append(f"<p><b>Події</b></p><p>{items(auto)}</p>")
         facets = con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall()
-        out.append("<h2>Ознаки (система зчитала з файлів сама)</h2><ul class='tree'>")
+        out.append("<ul class='tree'>")
         for fct in facets:
-            kids = con.execute("""SELECT l.id, l.name, COUNT(DISTINCT fl.file_id) AS n FROM labels l
-                                  JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1
-                                  WHERE l.parent_id=? GROUP BY l.id ORDER BY n DESC, l.name LIMIT 200""",
+            kids = con.execute(count + " WHERE l.parent_id=? GROUP BY l.id HAVING n > 0 ORDER BY n DESC, l.name LIMIT 200",
                                (fct["id"],)).fetchall()
-            if not kids:
-                continue
-            items = "".join(f'<span class="facet"><a href="/label/{k["id"]}">{esc(k["name"])}</a> '
-                            f'<span class="muted">{k["n"]}</span></span>' for k in kids)
-            out.append(f"<li><b>{esc(fct['name'])}</b><ul><li>{items}</li></ul></li>")
+            if kids:
+                out.append(f"<li><b>{esc(fct['name'])}</b><ul><li>{items(kids)}</li></ul></li>")
         out.append("</ul>")
-        for t in ("tag", "collection", "letter", "space"):
-            rows = con.execute("""SELECT l.id, l.name, COUNT(DISTINCT fl.file_id) AS n FROM labels l
-                                  LEFT JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1
-                                  WHERE l.type=? GROUP BY l.id ORDER BY l.name""", (t,)).fetchall()
-            if rows:
-                out.append(f"<h2>{esc(TYPE_UA[t].capitalize())}</h2><p>" + "".join(
-                    f'<span class="facet"><a href="/label/{r["id"]}">{esc(r["name"])}</a> <span class="muted">{r["n"]}</span></span>'
-                    for r in rows) + "</p>")
+        letters = con.execute(count + " WHERE l.type='letter' GROUP BY l.id ORDER BY l.name").fetchall()
+        if letters:
+            out.append(f"<p><b>Листи</b></p><p>{items(letters)}</p>")
         return page("Мітки", "".join(out))
 
     def dups(self, con, q):
@@ -365,7 +384,7 @@ class App:
         if ents:
             text += "<h2>Знайдено в тексті</h2><table>" + "".join(
                 f"<tr><th>{esc(k)}</th><td>{esc(', '.join(v))}</td></tr>" for k, v in ents.items()) + "</table>"
-        rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, p.name AS pname FROM file_labels fl
+        rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, l.extra AS lextra, p.name AS pname FROM file_labels fl
                               JOIN labels l ON l.id=fl.label_id LEFT JOIN labels p ON p.id=l.parent_id
                               WHERE fl.file_id=? ORDER BY l.type, p.name, l.name""", (fid,)).fetchall()
         # один рядок на мітку: усі джерела разом (сигнал + модель + твоє «залізобетон»)
@@ -395,7 +414,7 @@ class App:
                             why.append(esc(v["чому"]))
                         if v.get("роль") == "акцент":
                             why.append("акцентний колір")
-            src = ", ".join(dict.fromkeys(
+            src = ", ".join(dict.fromkeys(  # noqa: F841 — джерело є в журналі; назовні лише «твоя/авто»
                 SOURCE_UA.get(r["source"], r["source"]) + (f' · {r["model"]}' if r["model"] not in ("", "signal", "owner") else "")
                 for r in rs))
             conf = max((r["confidence"] for r in auto), default=1.0)
@@ -408,8 +427,8 @@ class App:
                 btn = (f'<form class="inline" method="post" action="/mark">{hidden}'
                        f'<button class="yes" name="sign" value="1" title="точно так">✓</button> '
                        f'<button class="no" name="sign" value="-1" title="точно ні">✗</button></form>')
-            lrows.append(f'<tr><td><a href="/label/{lid_}">{esc(nm)}</a> <span class="muted">{esc(TYPE_UA.get(r0["type"], ""))}</span>'
-                         f'{badges}<div class="muted" style="font-size:12px">{"; ".join(why)}</div></td><td>{esc(src)}</td>'
+            lrows.append(f'<tr><td><a href="/label/{lid_}">{esc(nm)}</a>{chip(is_mine(r0["type"], r0["lextra"]) or bool(user))}'
+                         f'{badges}<div class="muted" style="font-size:12px">{"; ".join(why)}</div></td>'
                          f'<td>{conf:.0%}</td><td>{btn}</td></tr>')
         meta = [("Тип", f'{process.KIND_UA.get(f["kind"], f["kind"])} ({f["sniffed"]})'),
                 ("Розмір", f'{f["size"] / 1e6:.2f} МБ' if f["size"] > 1e5 else f'{f["size"] / 1e3:.1f} КБ'),
@@ -440,7 +459,7 @@ class App:
         return page(name, f"""<h1>{esc(name)}</h1><div class="two"><div class="big">{big}
 <p><a href="/orig/{fid}" target="_blank">Відкрити оригінал</a></p><table>{mtab}</table>
 <h2>Звідки прийшов</h2><table>{orig}</table></div>
-<div><h2>Мітки</h2><table><tr><th>Мітка</th><th>Джерело</th><th>Вага</th><th></th></tr>{''.join(lrows)}</table>{add}
+<div><h2>Мітки</h2><table><tr><th>Мітка</th><th title="наскільки система певна / наскільки сильний сигнал">Вага</th><th></th></tr>{''.join(lrows)}</table>{add}
 {text}</div></div>{nearh}""")
 
     def search(self, con, q):
