@@ -43,7 +43,7 @@ LABEL_TYPES = {
 UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS = {
     1: """
@@ -186,6 +186,10 @@ MIGRATIONS = {
         file_id UNINDEXED, name, path, body, labels,
         tokenize = 'unicode61 remove_diacritics 2'
     );
+    """,
+    # 2: задачу «забирає» один виконавець (сторінка й командний рядок можуть працювати разом)
+    2: """
+    ALTER TABLE tasks ADD COLUMN started_at TEXT;
     """,
 }
 

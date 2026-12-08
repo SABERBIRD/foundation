@@ -242,12 +242,33 @@ def requeue_unparsed(con) -> int:
     return n
 
 
-def run_queue(con, cfg, progress=print, limit: int | None = None) -> dict:
+def _claim(con):
+    """Забрати одну задачу розбору. Атомарно: два виконавці (сторінка й командний рядок)
+    не візьмуть ту саму. Задачі, що «зависли» > 10 хв (процес зупинили), повертаються в чергу."""
+    con.execute("""UPDATE tasks SET state='queued' WHERE state='running' AND kind='parse'
+                   AND julianday(started_at) < julianday('now') - 10.0/1440""")
+    while True:
+        task = con.execute("""SELECT id, file_id FROM tasks WHERE state='queued' AND kind='parse'
+                              ORDER BY priority, id LIMIT 1""").fetchone()
+        if not task:
+            con.commit()
+            return None
+        cur = con.execute("UPDATE tasks SET state='running', started_at=? WHERE id=? AND state='queued'",
+                          (db.now(), task["id"]))
+        con.commit()
+        if cur.rowcount:
+            return task
+
+
+def queued(con) -> int:
+    return con.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running') AND kind='parse'").fetchone()[0]
+
+
+def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None) -> dict:
     done = {"ok": 0, "no_reader": 0, "error": 0}
     n = 0
-    while True:
-        task = con.execute("""SELECT id, kind, file_id FROM tasks WHERE state='queued' AND kind='parse'
-                              ORDER BY priority, id LIMIT 1""").fetchone()
+    while not (stop and stop.is_set()):
+        task = _claim(con)
         if not task:
             break
         try:
@@ -256,16 +277,29 @@ def run_queue(con, cfg, progress=print, limit: int | None = None) -> dict:
             con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
                         (db.now(), task["id"]))
         except Exception as e:
+            con.rollback()
             done["error"] += 1
             con.execute("UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
                         (repr(e)[:500], task["id"]))
             progress(f"  ! розбір {task['file_id'][:10]}: {e}")
+        con.commit()                 # кожен файл — окремо: сторінка бачить прогрес, Ctrl+C нічого не губить
         n += 1
         if n % 25 == 0:
-            con.commit()
-            left = con.execute("SELECT COUNT(*) FROM tasks WHERE state='queued' AND kind='parse'").fetchone()[0]
-            progress(f"  розібрано {n}, у черзі {left}")
+            progress(f"  розібрано {n}, у черзі {queued(con)}")
         if limit and n >= limit:
             break
-    con.commit()
     return done
+
+
+def finish(con, progress=print) -> dict:
+    """Після розбору: дублікати, події, пошуковий індекс міток."""
+    from . import dups, events
+    d = dups.refresh(con)
+    progress(f"Дублікати: груп копій {d['copies']}, груп схожих {d['similar']}")
+    e = events.regroup(con)
+    progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
+             f"«Невпевнено» {e['uncertain']}")
+    for (fid,) in con.execute("SELECT id FROM files").fetchall():
+        reindex_labels(con, fid)
+    con.commit()
+    return {"dups": d, "events": e}

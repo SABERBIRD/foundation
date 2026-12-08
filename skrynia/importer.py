@@ -252,8 +252,8 @@ def import_folder(con, cfg, root: str, progress=print) -> dict:
             stats.setdefault("error_list", []).append(f"{p}: {e}")
             progress(f"  ! {p.name}: {e}")
         finally:
+            con.commit()
             if i % 50 == 0 or i == len(files):
-                con.commit()
                 progress(f"  {i}/{len(files)}  нових {stats['new']}, копій уже наявного {stats['copies']}, "
                          f"вже імпортовано раніше {stats['unchanged']}")
     stats["mtime_unreliable"] = _unreliable_mtime_folders(entries)

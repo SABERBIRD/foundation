@@ -60,6 +60,7 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .legend{font-size:13px;color:var(--mute);margin:6px 0 10px}.legend .dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--warn);color:#fff;font-size:10px;text-align:center;line-height:14px;font-weight:700;vertical-align:middle}
 .sub{border-left:3px solid var(--line);padding-left:12px;margin:18px 0}.sub h3{margin:0 0 8px;font-size:15px}
 .bar select{padding:5px;border-radius:6px;border:0}
+.busy{background:#c88a12;color:#fff;border-radius:12px;padding:2px 10px;font-size:13px}
 .chip{display:inline-block;font-size:11px;padding:0 7px;border-radius:10px;margin-left:6px;vertical-align:middle}
 .chip.mine{background:var(--acc);color:#fff}.chip.auto{border:1px solid #b9b2a5;color:var(--mute)}
 .event{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
@@ -81,13 +82,17 @@ ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:1
 """
 
 
+STATUS = {"text": ""}     # що зараз робить фоновий виконавець — показується в шапці
+
+
 def page(title, body):
+    st = f'<span class="busy">⏳ {esc(STATUS["text"])}</span>' if STATUS["text"] else ""
     return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
 <style>{CSS}</style></head><body>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/dups">Дублікати</a><a href="/journal">Журнал</a>
+<a href="/dups">Дублікати</a><a href="/journal">Журнал</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main></body></html>"""
 
@@ -640,13 +645,57 @@ def make_handler(app: App):
     return H
 
 
+class Worker(threading.Thread):
+    """Фоновий розбір, поки сторінка працює: бере задачі з черги (свої й поставлені командою
+    import/process з іншого вікна), а коли черга спорожніла — перераховує дублікати й події.
+    Сторінка в цей час відповідає: читання бази не чекає на запис (WAL)."""
+
+    def __init__(self, cfg):
+        super().__init__(daemon=True)
+        self.cfg, self.stop = cfg, threading.Event()
+
+    def run(self):
+        con = db.connect(self.cfg.db_path)
+        dirty = True                              # при старті — раз перерахувати
+        while not self.stop.is_set():
+            try:
+                left = process.queued(con)
+                if left:
+                    STATUS["text"] = f"розбір: у черзі {left}"
+                    r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop)
+                    if any(r.values()):
+                        dirty = True
+                        continue
+                    # усе забрав інший виконавець (команда в іншому вікні) — чекаємо
+                    STATUS["text"] = f"розбір в іншому вікні: у черзі {left}"
+                    self.stop.wait(3)
+                    continue
+                if dirty:
+                    STATUS["text"] = "перерахунок подій і дублікатів"
+                    process.finish(con, lambda *_: None)
+                    dirty = False
+                STATUS["text"] = ""
+            except Exception as e:                # сторінка має жити далі
+                STATUS["text"] = f"помилка фонового розбору: {e}"
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
+            self.stop.wait(3)
+        con.close()
+
+
 def serve(cfg, host="127.0.0.1", port=8765, open_browser=True):
     srv = ThreadingHTTPServer((host, port), make_handler(App(cfg)))
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
-    print(f"Скриня: {url}  (зупинити — Ctrl+C)", flush=True)
+    worker = Worker(cfg)
+    worker.start()
+    print(f"Скриня: {url}  (зупинити — Ctrl+C). Черга розбирається у фоні.", flush=True)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        worker.stop.set()

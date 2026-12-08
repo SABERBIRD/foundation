@@ -11,14 +11,14 @@
 import argparse
 import sys
 
-from . import config, db, dups, events, importer, process
+from . import config, db, importer, process
 
 
 def _out(msg):
     print(msg, flush=True)
 
 
-def cmd_process(con, cfg, everything=False):
+def cmd_process(con, cfg, everything=False, queue_only=False):
     if everything:
         for (fid,) in con.execute("SELECT id FROM files").fetchall():
             db.enqueue(con, "parse", fid, priority=70)
@@ -27,17 +27,13 @@ def cmd_process(con, cfg, everything=False):
     n = process.requeue_unparsed(con)
     if n:
         _out(f"Знову в черзі (з'явився читач): {n}")
+    if queue_only:
+        _out(f"У черзі: {process.queued(con)}. Розбере сторінка (serve), якщо вона запущена.")
+        return
     _out("Розбір файлів…")
     r = process.run_queue(con, cfg, _out)
     _out(f"  готово: розібрано {r.get('ok', 0)}, без читача вмісту {r.get('no_reader', 0)}, помилок {r.get('error', 0)}")
-    d = dups.refresh(con)
-    _out(f"Дублікати: груп копій {d['copies']}, груп схожих {d['similar']}")
-    e = events.regroup(con)
-    _out(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
-         f"«Невпевнено» {e['uncertain']}")
-    for fid in [r[0] for r in con.execute("SELECT id FROM files")]:
-        process.reindex_labels(con, fid)
-    con.commit()
+    process.finish(con, _out)
 
 
 def cmd_status(con, cfg):
@@ -60,9 +56,12 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_imp = sub.add_parser("import", help="імпортувати папку (джерело не змінюється)")
     p_imp.add_argument("folder")
-    p_imp.add_argument("--no-process", action="store_true", help="лише скопіювати, розбір пізніше")
+    p_imp.add_argument("--no-process", action="store_true",
+                       help="лише скопіювати; розбере запущена сторінка (serve) у фоні")
     p_proc = sub.add_parser("process", help="дорозібрати чергу, дублікати, події")
     p_proc.add_argument("--all", action="store_true", help="перерозібрати всі файли (після оновлення Скрині)")
+    p_proc.add_argument("--queue-only", action="store_true",
+                        help="лише поставити в чергу — розбере запущена сторінка (serve) у фоні")
     p_srv = sub.add_parser("serve", help="вебсторінка")
     p_srv.add_argument("--port", type=int, default=8765)
     p_srv.add_argument("--host", default="127.0.0.1")
@@ -85,7 +84,7 @@ def main(argv=None):
             cmd_process(con, cfg)
         _out("Переглянути: python -m skrynia " + (f'--data "{args.data}" ' if args.data else "") + "serve")
     elif args.cmd == "process":
-        cmd_process(con, cfg, everything=args.all)
+        cmd_process(con, cfg, everything=args.all, queue_only=args.queue_only)
     elif args.cmd == "check":
         r = importer.check(con, _out, full=args.full)
         _out(f"У базі файлів: {r['in_db']}")
