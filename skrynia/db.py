@@ -37,6 +37,7 @@ LABEL_TYPES = {
     "copies": "копії",         # ті самі пікселі
     "similar": "схожі",        # перцептивно схожі (стиснуті/зменшені копії)
     "letter": "лист",          # лист EML і його вкладення
+    "entity": "сутність",      # людина, персонаж, виріб, проєкт… (довідник сутностей)
 }
 
 UNCERTAIN = "Невпевнено"
@@ -294,11 +295,16 @@ def unassign(con, file_id: str, lid: int, source: str, model: str = "") -> None:
                 (file_id, lid, source, model))
 
 
-def mark_uncertain(con, file_id: str, reason_key: str, reason: str, confidence: float = 0.4) -> None:
+def mark_uncertain(con, file_id: str, reason_key: str, reason: str, confidence: float = 0.4,
+                   about: int | None = None) -> None:
     """Службова мітка «Невпевнено». reason_key — хто сумнівається (events, dates…), щоб
-    потім зняти саме цей сумнів."""
+    потім зняти саме цей сумнів; about — мітка, щодо якої сумнів (тоді на сторінці є кнопки
+    «так, належить / ні»)."""
+    val = {"чому": reason}
+    if about:
+        val["мітка"] = about
     assign(con, file_id, label_id(con, "service", UNCERTAIN), "model", model=reason_key,
-           confidence=confidence, value={"чому": reason})
+           confidence=confidence, value=val)
 
 
 def clear_uncertain(con, file_id: str, reason_key: str) -> None:

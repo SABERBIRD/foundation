@@ -18,7 +18,12 @@ def _out(msg):
     print(msg, flush=True)
 
 
-def cmd_process(con, cfg):
+def cmd_process(con, cfg, everything=False):
+    if everything:
+        for (fid,) in con.execute("SELECT id FROM files").fetchall():
+            db.enqueue(con, "parse", fid, priority=70)
+        con.commit()
+        _out("Усі файли знову в черзі на розбір (нові сигнали з нової версії; файли не копіюються)")
     n = process.requeue_unparsed(con)
     if n:
         _out(f"Знову в черзі (з'явився читач): {n}")
@@ -28,7 +33,8 @@ def cmd_process(con, cfg):
     d = dups.refresh(con)
     _out(f"Дублікати: груп копій {d['copies']}, груп схожих {d['similar']}")
     e = events.regroup(con)
-    _out(f"Події: {e['events']} (нових {e['new']}), файлів у подіях {e['files']}, «Невпевнено» {e['uncertain']}")
+    _out(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
+         f"«Невпевнено» {e['uncertain']}")
     for fid in [r[0] for r in con.execute("SELECT id FROM files")]:
         process.reindex_labels(con, fid)
     con.commit()
@@ -55,7 +61,8 @@ def main(argv=None):
     p_imp = sub.add_parser("import", help="імпортувати папку (джерело не змінюється)")
     p_imp.add_argument("folder")
     p_imp.add_argument("--no-process", action="store_true", help="лише скопіювати, розбір пізніше")
-    sub.add_parser("process", help="дорозібрати чергу, дублікати, події")
+    p_proc = sub.add_parser("process", help="дорозібрати чергу, дублікати, події")
+    p_proc.add_argument("--all", action="store_true", help="перерозібрати всі файли (після оновлення Скрині)")
     p_srv = sub.add_parser("serve", help="вебсторінка")
     p_srv.add_argument("--port", type=int, default=8765)
     p_srv.add_argument("--host", default="127.0.0.1")
@@ -76,7 +83,7 @@ def main(argv=None):
             cmd_process(con, cfg)
         _out("Переглянути: python -m skrynia " + (f'--data "{args.data}" ' if args.data else "") + "serve")
     elif args.cmd == "process":
-        cmd_process(con, cfg)
+        cmd_process(con, cfg, everything=args.all)
     elif args.cmd == "status":
         cmd_status(con, cfg)
     elif args.cmd == "serve":

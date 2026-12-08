@@ -1,4 +1,4 @@
-"""Групування в події без LLM (architecture.md → «Сигнали → мітки; групи — за схожістю міток»).
+"""Групування в події й під-події без LLM (architecture.md → «Сигнали → мітки; групи — за схожістю міток»).
 
 Кожен сигнал окремо слабкий, разом — сильні:
   час (з урахуванням надійності джерела дати), шаблон назви з номерами поспіль, та сама камера,
@@ -10,6 +10,10 @@
 отримують «Невпевнено»; позначка знімається сама після кількох незалежних підтверджень
 (подія знову зібралась так само після того, як поруч у часі додались нові файли).
 «Залізобетон» користувача: «точно ні» виключає файл з події, «точно так» тримає його.
+
+Під-події: велика подія (фотосесія) ріжеться на частини за паузами між кадрами — зазвичай це
+зміна моделі/виробу. Згодом межі уточнюватиме схожість вигляду (CLIP).
+Серія назв з надійними датами за роки (Аватар 1…8) — не подія: це лише мітка «Серія назви».
 """
 
 import json
@@ -24,6 +28,9 @@ LINK = 0.5              # мінімальний бал зв'язку
 WEAK = 0.65             # нижче — «Невпевнено»
 CONFIRM_TO_CLEAR = 3    # стільки підтверджень знімають сумнів
 TIGHT_FOLDER_DAYS = 14
+SUB_MIN_GAP = 5 * 60     # під-події: пауза ≥ 5 хв …
+SUB_FACTOR = 4           # … і ≥ 4× медіанної паузи між кадрами
+SUB_MIN_SIZE = 3
 
 
 def _km(a, b):
@@ -97,8 +104,11 @@ def _pair_score(a, b, tight) -> float:
     for sa, fa, na in a["series"]:
         for sb, fb, nb in b["series"]:
             if sa == sb and fa == fb and na is not None and nb is not None and 0 < abs(na - nb) <= 3:
-                # номери поспіль: при надійному часі — підсилення; коли час ненадійний — головний сигнал
-                score += 0.35 if ts * rel >= 0.3 else (0.55 if rel < 0.7 else 0.0)
+                if ts * rel >= 0.3:
+                    score += 0.35          # номери поспіль підсилюють близький надійний час
+                elif rel < 0.3 or gap_h <= 48:
+                    score += 0.55          # дат нема (лише імпорт) — номери головний сигнал
+                # надійні дати за роки одна від одної: це серія назв (Аватар 1…8), а не подія
                 break
         else:
             continue
@@ -163,32 +173,68 @@ def _name(con, members, items):
     return f"{when} · {max(good)[1]}" if good else when, lo, hi
 
 
-def regroup(con) -> dict:
-    items = _load(con)
-    tight = _tight_folders(items)
-    comps, best = _components(items, tight)
-    last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
+def _split(members, items):
+    """Під-події: розрізати подію на великих паузах (≥ 5 хв і ≥ 4× медіанної паузи).
+    Частини з < 3 файлів приєднуються до ближчої сусідньої. Файли без надійного часу
+    лишаються лише в батьківській події."""
+    timed = sorted((m for m in members if items[m]["has_time"] and items[m]["rel"] >= 0.4),
+                   key=lambda m: items[m]["t"])
+    if len(timed) < 8:
+        return []
+    gaps = [(items[b]["t"] - items[a]["t"]).total_seconds() for a, b in zip(timed, timed[1:])]
+    med = sorted(gaps)[len(gaps) // 2]
+    thr = max(SUB_MIN_GAP, SUB_FACTOR * med)
+    parts, cur = [], [timed[0]]
+    for m, g in zip(timed[1:], gaps):
+        if g >= thr:
+            parts.append(cur)
+            cur = []
+        cur.append(m)
+    parts.append(cur)
+    # дрібні частини — до ближчого сусіда
+    changed = True
+    while changed and len(parts) > 1:
+        changed = False
+        for i, p in enumerate(parts):
+            if len(p) >= SUB_MIN_SIZE:
+                continue
+            left = (items[p[0]]["t"] - items[parts[i - 1][-1]]["t"]).total_seconds() if i > 0 else None
+            right = (items[parts[i + 1][0]]["t"] - items[p[-1]]["t"]).total_seconds() if i + 1 < len(parts) else None
+            j = i - 1 if right is None or (left is not None and left <= right) else i + 1
+            lo, hi = sorted((i, j))
+            parts[lo:hi + 1] = [parts[lo] + parts[hi]]
+            changed = True
+            break
+    return parts if len(parts) >= 2 else []
 
-    # наявні події та їхні автоматичні учасники
+
+def _sub_name(parent_lo, parent_hi, part, items):
+    ts = [items[m]["t"] for m in part]
+    lo, hi = min(ts), max(ts)
+    day = "" if parent_lo.date() == parent_hi.date() else f"{lo:%Y-%m-%d} "
+    return f"{day}{lo:%H:%M}–{hi:%H:%M}" if lo.date() == hi.date() else f"{lo:%Y-%m-%d} – {hi:%Y-%m-%d}"
+
+
+def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
+    """Записати групи як мітки-події під parent_id: приєднати до наявних (перетин ≥ 30%),
+    нові створити, зниклі прибрати. groups: [(members, name, lo, hi)]."""
     existing = {}
     for r in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
-                            WHERE l.type='event' AND fl.source='model' AND fl.model=?""", (MODEL,)):
+                            WHERE l.type='event' AND l.parent_id=? AND fl.source='model' AND fl.model=?""",
+                         (parent_id, MODEL)):
         existing.setdefault(r["label_id"], set()).add(r["file_id"])
-    vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
-        "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=-1")}
-
-    used, stats = set(), {"events": 0, "new": 0, "files": 0, "uncertain": 0}
-    for members in sorted(comps, key=lambda g: min(items[m]["t"] for m in g)):
+    for r in con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=?", (parent_id,)):
+        existing.setdefault(r["id"], set())
+    used, out = set(), []
+    for members, name, lo, hi in groups:
         mset = set(members)
-        # приєднати до наявної події з найбільшим перетином
         cand, overlap = None, 0.0
         for lid, old in existing.items():
-            if lid in used:
+            if lid in used or not old:
                 continue
             j = len(mset & old) / len(mset | old)
             if j > overlap:
                 cand, overlap = lid, j
-        name, lo, hi = _name(con, members, items)
         if cand is not None and overlap >= 0.3:
             lid = cand
             ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
@@ -197,19 +243,19 @@ def regroup(con) -> dict:
             grew = bool(con.execute("""SELECT 1 FROM files WHERE batch_id > ? AND taken_at
                                        BETWEEN datetime(?, '-1 day') AND datetime(?, '+1 day') LIMIT 1""",
                                     (ex.get("last_batch", 0), lo.isoformat(), hi.isoformat())).fetchone())
-            if not ex.get("renamed"):
-                clash = con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=0 AND name=? AND id<>?",
-                                    (name, lid)).fetchone()
-                if not clash:
-                    con.execute("UPDATE labels SET name=? WHERE id=?", (name, lid))
+            if not ex.get("renamed") and not con.execute(
+                    "SELECT 1 FROM labels WHERE type='event' AND parent_id=? AND name=? AND id<>?",
+                    (parent_id, name, lid)).fetchone():
+                con.execute("UPDATE labels SET name=? WHERE id=?", (name, lid))
             for gone in existing[lid] - mset:
                 db.unassign(con, gone, lid, "model", MODEL)
-                db.clear_uncertain(con, gone, "events")
+                db.clear_uncertain(con, gone, f"events:{lid}")
         else:
             base, k = name, 2
-            while con.execute("SELECT 1 FROM labels WHERE type='event' AND parent_id=0 AND name=?", (name,)).fetchone():
+            while con.execute("SELECT 1 FROM labels WHERE type='event' AND parent_id=? AND name=?",
+                              (parent_id, name)).fetchone():
                 name, k = f"{base} ({k})", k + 1
-            lid = db.label_id(con, "event", name)
+            lid = db.label_id(con, "event", name, parent_id)
             ex, grew = {}, False
             stats["new"] += 1
         used.add(lid)
@@ -217,33 +263,75 @@ def regroup(con) -> dict:
         for m in members:
             if (m, lid) in vetoed:          # «точно ні» від користувача
                 db.unassign(con, m, lid, "model", MODEL)
-                db.clear_uncertain(con, m, "events")
+                db.clear_uncertain(con, m, f"events:{lid}")
                 continue
             c = round(best.get(m, LINK), 2)
             prev = con.execute("SELECT confirmations FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model=?",
                                (m, lid, MODEL)).fetchone()
             db.assign(con, m, lid, "model", model=MODEL, confidence=c, confirm=bool(prev) and grew)
             conf_n = (prev["confirmations"] + (1 if grew else 0)) if prev else 1
-            if c < WEAK and conf_n < CONFIRM_TO_CLEAR:
-                db.mark_uncertain(con, m, "events", f"слабкий зв'язок з подією «{name}» ({c:.2f})", c)
+            solid_yes = (m, lid) in stats["_solid"]
+            if parent_id == 0 and c < WEAK and conf_n < CONFIRM_TO_CLEAR and not solid_yes:
+                db.mark_uncertain(con, m, f"events:{lid}",
+                                  f"не впевнена, що файл належить до події «{name}» (зв'язок {c:.2f})", c, about=lid)
                 stats["uncertain"] += 1
             else:
-                db.clear_uncertain(con, m, "events")
+                db.clear_uncertain(con, m, f"events:{lid}")
             confs.append(c)
         ex.update({"start": lo.isoformat(), "end": hi.isoformat(), "size": len(confs),
                    "confidence": round(sum(confs) / max(1, len(confs)), 2), "last_batch": last_batch})
         con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
-        stats["events"] += 1
-        stats["files"] += len(confs)
-
-    # події, від яких нічого не лишилось
+        out.append((lid, members))
     for lid, old in existing.items():
         if lid in used:
             continue
         for m in old:
             db.unassign(con, m, lid, "model", MODEL)
-            db.clear_uncertain(con, m, "events")
-        if not con.execute("SELECT 1 FROM file_labels WHERE label_id=?", (lid,)).fetchone():
-            con.execute("DELETE FROM labels WHERE id=?", (lid,))
+            db.clear_uncertain(con, m, f"events:{lid}")
+        _drop_if_empty(con, lid)
+    return out
+
+
+def _drop_if_empty(con, lid):
+    for (kid,) in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (lid,)).fetchall():
+        con.execute("DELETE FROM file_labels WHERE label_id=? AND source='model' AND model=?", (kid, MODEL))
+        _drop_if_empty(con, kid)
+    if not con.execute("SELECT 1 FROM file_labels WHERE label_id=?", (lid,)).fetchone() and \
+            not con.execute("SELECT 1 FROM labels WHERE parent_id=?", (lid,)).fetchone():
+        con.execute("DELETE FROM labels WHERE id=?", (lid,))
+
+
+def regroup(con) -> dict:
+    items = _load(con)
+    tight = _tight_folders(items)
+    comps, best = _components(items, tight)
+    last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
+    vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
+        "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=-1")}
+    solid = {(r["file_id"], r["label_id"]) for r in con.execute(
+        "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=1")}
+    # старий формат причин сумніву (до під-подій)
+    con.execute("""DELETE FROM file_labels WHERE source='model' AND model='events'
+                   AND label_id IN (SELECT id FROM labels WHERE type='service')""")
+    stats = {"events": 0, "sub": 0, "new": 0, "files": 0, "uncertain": 0, "_solid": solid}
+
+    groups = []
+    for members in sorted(comps, key=lambda g: min(items[m]["t"] for m in g)):
+        name, lo, hi = _name(con, members, items)
+        groups.append((members, name, lo, hi))
+    tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats)
+    stats["events"] = len(tops)
+    stats["files"] = sum(len(m) for _, m in tops)
+
+    for lid, members in tops:
+        ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+        plo, phi = datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
+        parts = _split(members, items)
+        sub = []
+        for part in parts:
+            ts = [items[m]["t"] for m in part]
+            sub.append((part, _sub_name(plo, phi, part, items), min(ts), max(ts)))
+        stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
+    del stats["_solid"]
     con.commit()
     return stats

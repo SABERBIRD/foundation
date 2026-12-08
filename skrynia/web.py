@@ -39,6 +39,11 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .tile .cap{padding:5px 7px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile input[type=checkbox]{position:absolute;top:6px;left:6px;width:18px;height:18px}
 .tile.unsure{outline:2px solid var(--warn)}
+.tile .q{position:absolute;top:6px;right:6px;width:20px;height:20px;border-radius:50%;background:var(--warn);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+.tile .why{white-space:normal;font-size:12px;color:#7a5306;margin-top:4px}.tile .why form{margin-top:4px}
+.legend{font-size:13px;color:var(--mute);margin:6px 0 10px}.legend .dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--warn);color:#fff;font-size:10px;text-align:center;line-height:14px;font-weight:700;vertical-align:middle}
+.sub{border-left:3px solid var(--line);padding-left:12px;margin:18px 0}.sub h3{margin:0 0 8px;font-size:15px}
+.bar select{padding:5px;border-radius:6px;border:0}
 .event{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .strip{display:flex;gap:4px;margin-top:8px;overflow:hidden}.strip img{height:70px;width:94px;object-fit:cover;border-radius:4px}
 .strip .ph{height:70px;width:94px;border-radius:4px;background:#ece7dc;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute)}
@@ -98,7 +103,8 @@ class App:
             pic = f'<div class="ph">{esc(ext)}<span style="font-weight:400;font-size:11px">{esc(process.KIND_UA.get(f["kind"], ""))}</span></div>'
         cb = f'<input type="checkbox" name="f" value="{fid}" form="bulk">' if check else ""
         date = (f["taken_at"] or "")[:10]
-        return (f'<div class="tile{" unsure" if unsure else ""}">{cb}<a href="/file/{fid}" title="{esc(name)}">{pic}</a>'
+        q = '<span class="q" title="Система не впевнена — причина на картці файлу">?</span>' if unsure else ""
+        return (f'<div class="tile{" unsure" if unsure else ""}">{cb}{q}<a href="/file/{fid}" title="{esc(name)}">{pic}</a>'
                 f'<div class="cap">{esc(name)}<br><span class="muted">{date}</span>{extra}</div></div>')
 
     def grid(self, con, rows, *, check=False):
@@ -133,10 +139,16 @@ class App:
                          else f'<div class="ph">{esc((r["ext"] or "?").lstrip(".").upper())}</div>')
         return '<div class="strip">' + "".join(parts) + "</div>"
 
+    LEGEND = ('<p class="legend"><span class="dot">?</span> — система не впевнена, що файл тут на місці '
+              '(причина — на картці файлу або на сторінці «Невпевнено»). Виділи файли галочками й постав '
+              '«точно так / точно ні» внизу.</p>')
+
     def bulk_bar(self, back, preset=""):
         return f"""<div class="bar"><form id="bulk" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
-Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="назва мітки">
+Виділеним: <select name="type"><option value="tag">тег</option><option value="entity">сутність (одне й те саме)</option>
+<option value="event">подія</option><option value="collection">колекція</option></select>
+<input type="text" name="label" value="{esc(preset)}" placeholder="назва, напр. «Мої аватарки»">
 <button class="yes" name="sign" value="1">✓ точно так</button>
 <button class="no" name="sign" value="-1">✗ точно ні</button>
 <span class="muted">— «залізобетон»: автоматика це не змінить</span></form></div>"""
@@ -176,7 +188,7 @@ class App:
         return f'нових {s.get("new", 0)}, уже були {s.get("copies", 0)}, помилок {s.get("errors", 0)}'
 
     def events_list(self, con, limit=None):
-        rows = con.execute("SELECT * FROM labels WHERE type='event' ORDER BY json_extract(extra,'$.start') DESC"
+        rows = con.execute("SELECT * FROM labels WHERE type='event' AND parent_id=0 ORDER BY json_extract(extra,'$.start') DESC"
                            + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
         if not rows:
             return '<p class="muted">Подій ще нема.</p>'
@@ -184,9 +196,11 @@ class App:
         for r in rows:
             ex = json.loads(r["extra"] or "{}")
             conf = ex.get("confidence", 0)
+            kids = con.execute("SELECT COUNT(*) FROM labels WHERE type='event' AND parent_id=?", (r["id"],)).fetchone()[0]
             out.append(f'<div class="event"><a href="/label/{r["id"]}"><b>{esc(r["name"])}</b></a>'
                        f'<span class="badge">{ex.get("size", "?")} файлів</span>'
-                       f'<span class="badge{" warn" if conf < 0.65 else ""}">впевненість {conf:.0%}</span>'
+                       + (f'<span class="badge">під-подій: {kids}</span>' if kids else "")
+                       + f'<span class="badge{" warn" if conf < 0.65 else ""}">впевненість {conf:.0%}</span>'
                        f'{self.strip(con, r["id"])}</div>')
         return "".join(out)
 
@@ -209,7 +223,7 @@ class App:
         if "confidence" in ex:
             info += f'<span class="badge">впевненість {ex["confidence"]:.0%}</span>'
         rename = ""
-        if lab["type"] in ("event", "tag", "collection"):
+        if lab["type"] in ("event", "tag", "collection", "entity"):
             rename = (f'<form class="inline" method="post" action="/rename"><input type="hidden" name="id" value="{lab["id"]}">'
                       f'<input name="name" value="{esc(lab["name"])}" style="width:280px"> <button>Перейменувати</button></form>')
         near = ""
@@ -224,24 +238,57 @@ class App:
         vetoed = con.execute("""SELECT f.* FROM file_labels fl JOIN files f ON f.id=fl.file_id
                                 WHERE fl.label_id=? AND fl.source='user' AND fl.sign=-1""", (lab["id"],)).fetchall()
         veto = ("<h2>Точно ні</h2>" + self.grid(con, vetoed)) if vetoed else ""
-        preset = lab["name"] if lab["type"] in ("event", "tag", "collection") else ""
+        kids = con.execute("SELECT * FROM labels WHERE type='event' AND parent_id=? ORDER BY json_extract(extra,'$.start')",
+                           (lab["id"],)).fetchall() if lab["type"] == "event" else []
+        if kids:
+            inside, sections = set(), []
+            for k in kids:
+                krows = con.execute("""SELECT f.* FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                                       WHERE fl.label_id=? AND fl.sign=1 GROUP BY f.id ORDER BY f.taken_at""",
+                                    (k["id"],)).fetchall()
+                inside |= {r["id"] for r in krows}
+                sections.append(f'<div class="sub"><h3><a href="/label/{k["id"]}">{esc(k["name"])}</a>'
+                                f'<span class="badge">{len(krows)}</span></h3>{self.grid(con, krows, check=True)}</div>')
+            rest = [r for r in rows if r["id"] not in inside]
+            if rest:
+                sections.append(f'<div class="sub"><h3>Без під-події <span class="badge">{len(rest)}</span></h3>'
+                                f'{self.grid(con, rest, check=True)}</div>')
+            body_grid = ("<p class='muted'>Під-події — частини, розділені паузами між кадрами "
+                         "(зазвичай зміна моделі чи виробу). Назву кожної можна змінити.</p>" + "".join(sections))
+        else:
+            body_grid = self.grid(con, rows, check=True)
+        preset = lab["name"] if lab["type"] in ("event", "tag", "collection", "entity") else ""
         bar = self.bulk_bar(f"/label/{lab['id']}", preset) + \
             f'<input type="hidden" name="label_id" value="{lab["id"]}" form="bulk">' if lab["type"] != "service" else self.bulk_bar(f"/label/{lab['id']}")
         return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename}</p>
-<p class="muted">Виділи файли й постав «точно так / точно ні» — для цієї мітки або будь-якої іншої (впиши назву).</p>
-{self.grid(con, rows, check=True)}{near}{veto}{bar}""")
+{self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
     def service(self, con, q, name):
         lab = con.execute("SELECT id FROM labels WHERE type='service' AND name=?", (name,)).fetchone()
         if not lab:
             return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
-        rows = con.execute("""SELECT f.*, GROUP_CONCAT(json_extract(fl.value,'$.чому'), '; ') AS why FROM file_labels fl
-                              JOIN files f ON f.id=fl.file_id WHERE fl.label_id=? GROUP BY f.id ORDER BY f.taken_at""",
-                           (lab["id"],)).fetchall()
-        names = self.names(con, [r["id"] for r in rows])
-        tiles = "".join(self.tile(con, r, names.get(r["id"], "?"), check=True,
-                                  extra=f'<br><span class="muted" style="white-space:normal">{esc(r["why"] or "")}</span>')
-                        for r in rows)
+        rows = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                              WHERE fl.label_id=? ORDER BY f.taken_at""", (lab["id"],)).fetchall()
+        names = self.names(con, list({r["id"] for r in rows}))
+        per = {}
+        for r in rows:
+            per.setdefault(r["id"], [r, []])[1].append(json.loads(r["value"]) if r["value"] else {})
+        tiles = []
+        for fid, (r, vals) in per.items():
+            why = []
+            for v in vals:
+                txt = esc(v.get("чому", ""))
+                if v.get("мітка"):
+                    txt += (f'<form method="post" action="/mark"><input type="hidden" name="f" value="{fid}">'
+                            f'<input type="hidden" name="label_id" value="{v["мітка"]}">'
+                            f'<input type="hidden" name="back" value="/service/{quote(name)}">'
+                            f'<button class="yes" name="sign" value="1">✓ належить</button> '
+                            f'<button class="no" name="sign" value="-1">✗ ні</button></form>')
+                if txt:
+                    why.append(f'<div class="why">{txt}</div>')
+            tiles.append(self.tile(con, r, names.get(fid, "?"), check=True, extra="".join(why)))
+        tiles = "".join(tiles)
+        rows = list(per)
         intro = {db.UNCERTAIN: "Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. "
                                "Позначка знімається сама, коли наступні прогони підтверджують.",
                  db.UNPARSED: "Формат поки не розбирається: файл збережено, він бере участь у пошуку й подіях за назвою, "
@@ -320,28 +367,49 @@ class App:
         rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, p.name AS pname FROM file_labels fl
                               JOIN labels l ON l.id=fl.label_id LEFT JOIN labels p ON p.id=l.parent_id
                               WHERE fl.file_id=? ORDER BY l.type, p.name, l.name""", (fid,)).fetchall()
-        lrows = []
+        # один рядок на мітку: усі джерела разом (сигнал + модель + твоє «залізобетон»)
+        grouped = {}
         for r in rows:
             if r["type"] == "space":
                 continue
-            nm = (r["pname"] + " › " if r["pname"] else "") + r["name"]
-            badges = ""
-            if r["solid"]:
-                badges += f'<span class="badge {"solid" if r["sign"] == 1 else "no"}">залізобетон: {"так" if r["sign"] == 1 else "ні"}</span>'
-            if r["confirmations"] > 1:
-                badges += f'<span class="badge">підтверджень {r["confirmations"]}</span>'
-            why = ""
-            if r["value"]:
-                v = json.loads(r["value"])
-                why = esc(v.get("чому", "")) if isinstance(v, dict) else ""
-            src = SOURCE_UA.get(r["source"], r["source"]) + (f' · {esc(r["model"])}' if r["model"] not in ("", "signal") else "")
-            btn = (f'<form class="inline" method="post" action="/mark"><input type="hidden" name="f" value="{fid}">'
-                   f'<input type="hidden" name="label_id" value="{r["label_id"]}"><input type="hidden" name="back" value="/file/{fid}">'
-                   f'<button class="yes" name="sign" value="1" title="точно так">✓</button> '
-                   f'<button class="no" name="sign" value="-1" title="точно ні">✗</button></form>') if r["source"] != "user" or not r["solid"] else ""
-            lrows.append(f'<tr><td><a href="/label/{r["label_id"]}">{esc(nm)}</a> <span class="muted">{esc(TYPE_UA.get(r["type"], ""))}</span>'
-                         f'{badges}<div class="muted" style="font-size:12px">{why}</div></td><td>{src}</td>'
-                         f'<td>{r["confidence"]:.0%}</td><td>{btn}</td></tr>')
+            grouped.setdefault(r["label_id"], []).append(r)
+        lrows = []
+        for lid_, rs in grouped.items():
+            r0 = rs[0]
+            nm = (r0["pname"] + " › " if r0["pname"] else "") + r0["name"]
+            user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
+            auto = [r for r in rs if r is not user]
+            badges, why = "", []
+            if user:
+                badges += (f'<span class="badge {"solid" if user["sign"] == 1 else "no"}">залізобетон: '
+                           f'{"так" if user["sign"] == 1 else "ні"}</span>')
+            conf_n = max((r["confirmations"] for r in auto), default=1)
+            if conf_n > 1:
+                badges += f'<span class="badge">підтверджень {conf_n}</span>'
+            for r in auto:
+                if r["value"]:
+                    v = json.loads(r["value"])
+                    if isinstance(v, dict):
+                        if v.get("чому"):
+                            why.append(esc(v["чому"]))
+                        if v.get("роль") == "акцент":
+                            why.append("акцентний колір")
+            src = ", ".join(dict.fromkeys(
+                SOURCE_UA.get(r["source"], r["source"]) + (f' · {r["model"]}' if r["model"] not in ("", "signal", "owner") else "")
+                for r in rs))
+            conf = max((r["confidence"] for r in auto), default=1.0)
+            hidden = (f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="label_id" value="{lid_}">'
+                      f'<input type="hidden" name="back" value="/file/{fid}">')
+            if user:
+                btn = (f'<form class="inline" method="post" action="/unmark">{hidden}'
+                       f'<button title="зняти своє рішення — знову вирішує система">зняти</button></form>')
+            else:
+                btn = (f'<form class="inline" method="post" action="/mark">{hidden}'
+                       f'<button class="yes" name="sign" value="1" title="точно так">✓</button> '
+                       f'<button class="no" name="sign" value="-1" title="точно ні">✗</button></form>')
+            lrows.append(f'<tr><td><a href="/label/{lid_}">{esc(nm)}</a> <span class="muted">{esc(TYPE_UA.get(r0["type"], ""))}</span>'
+                         f'{badges}<div class="muted" style="font-size:12px">{"; ".join(why)}</div></td><td>{esc(src)}</td>'
+                         f'<td>{conf:.0%}</td><td>{btn}</td></tr>')
         meta = [("Тип", f'{process.KIND_UA.get(f["kind"], f["kind"])} ({f["sniffed"]})'),
                 ("Розмір", f'{f["size"] / 1e6:.2f} МБ' if f["size"] > 1e5 else f'{f["size"] / 1e3:.1f} КБ'),
                 ("Дата", f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">({esc(DATE_SRC_UA.get(f["date_source"], f["date_source"] or ""))})</span>'),
@@ -409,13 +477,17 @@ class App:
         sign = -1 if (form.get("sign") or ["1"])[0] == "-1" else 1
         name = (form.get("label") or [""])[0].strip()
         lid = (form.get("label_id") or [""])[0]
+        typ = (form.get("type") or ["tag"])[0]
+        if typ not in ("tag", "entity", "event", "collection"):
+            typ = "tag"
         if not fids:
             return
         with con:
             if name:
-                row = con.execute("""SELECT id FROM labels WHERE name=? AND type IN ('event','tag','collection')
-                                     ORDER BY CASE type WHEN 'tag' THEN 0 ELSE 1 END LIMIT 1""", (name,)).fetchone()
-                lid = row[0] if row else db.label_id(con, "tag", name)
+                row = con.execute("""SELECT id FROM labels WHERE name=? AND type IN ('event','tag','collection','entity')
+                                     ORDER BY CASE type WHEN ? THEN 0 ELSE 1 END, parent_id LIMIT 1""",
+                                  (name, typ)).fetchone()
+                lid = row[0] if row else db.label_id(con, typ, name)
             elif lid and lid.isdigit():
                 lid = int(lid)
             else:
@@ -425,11 +497,22 @@ class App:
                 con.execute("UPDATE file_labels SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
                             (sign, fid, lid))
                 db.log(con, "mark", "file", fid, {"label": lid, "sign": sign}, user_id=1)
-                if sign == 1:
-                    db.clear_uncertain(con, fid, "events")
+                db.clear_uncertain(con, fid, f"events:{lid}")
                 process.reindex_labels(con, fid)
             # перевірка інших файлів з цією міткою — лише у фонову чергу, не зараз
             db.enqueue(con, "recheck", "", lid, priority=90)
+
+    def unmark(self, con, form):
+        """Зняти своє «залізобетон» — рішення знову за системою."""
+        fids = [x for x in form.get("f", []) if re.fullmatch(r"[0-9a-f]{64}", x)]
+        lid = (form.get("label_id") or [""])[0]
+        if not (fids and lid.isdigit()):
+            return
+        with con:
+            for fid in fids:
+                con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
+                db.log(con, "unmark", "file", fid, {"label": int(lid)}, user_id=1)
+                process.reindex_labels(con, fid)
 
     def rename(self, con, form):
         lid = (form.get("id") or [""])[0]
@@ -520,6 +603,8 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/unmark":
+                    app.unmark(con, form)
                 elif path == "/rename":
                     app.rename(con, form)
                     form.setdefault("back", [f"/label/{(form.get('id') or [''])[0]}"])

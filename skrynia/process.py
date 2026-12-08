@@ -97,8 +97,11 @@ def parse_file(con, cfg, fid: str) -> str:
                 la, lo = info["gps"]
                 extra["gps"] = [la, lo]
                 sig("Місце (GPS)", f"≈ {la:.1f}, {lo:.1f}", 0.7, {"lat": la, "lon": lo})
-            for color, share in info.get("palette", []):
-                sig("Колір", color, share)
+            for color, share, role in info.get("palette", []):
+                if role == "акцент":
+                    sig("Колір", color, round(min(0.6, 0.3 + share * 3), 2), {"роль": "акцент", "частка": share})
+                else:
+                    sig("Колір", color, share, {"роль": "основний", "частка": share})
             w, h = info["width"], info["height"]
             sig("Орієнтація", "квадрат" if abs(w - h) < 0.05 * max(w, h) else
                 ("горизонтальне" if w > h else "вертикальне"), 0.3)

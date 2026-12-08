@@ -49,6 +49,22 @@ class Core(unittest.TestCase):
         self.assertIn("Slide_#", ev)                                # серія без надійних дат
         self.assertFalse(any("Screenshot" in n for n in ev))
 
+    def test_series_across_years_is_not_event(self):
+        f = self.file_by("Аватар 0001")
+        self.assertFalse(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                   WHERE fl.file_id=? AND l.type='event'""", f["id"]))
+        self.assertIn("Аватар #", self.labels_of(f["id"], "Серія назви"))
+
+    def test_sub_events(self):
+        ev = self.q("SELECT id FROM labels WHERE type='event' AND parent_id=0 AND name LIKE '2022-06-08%'")
+        self.assertEqual(len(ev), 1)
+        kids = self.q("SELECT id, extra FROM labels WHERE type='event' AND parent_id=?", ev[0][0])
+        self.assertEqual(sorted(json.loads(k[1])["size"] for k in kids), [6, 6, 6])
+
+    def test_accent_color(self):
+        f = self.file_by("сумка з акцентом")
+        self.assertIn("помаранчевий", self.labels_of(f["id"], "Колір"))
+
     def test_dups(self):
         self.assertEqual(len(self.q("SELECT 1 FROM labels WHERE type='copies'")), 1)
         sim = self.q("SELECT id FROM labels WHERE type='similar'")

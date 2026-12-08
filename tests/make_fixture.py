@@ -164,6 +164,25 @@ def main(root):
         z.writestr("a.txt", "привіт")
     (other / "невідоме.bin").write_bytes(bytes(range(256)) * 4)
 
+    # аватарки: серія назв, але кожна свого року (дата зміни) — не подія
+    av = root / "аватарки"
+    av.mkdir()
+    for i in range(1, 6):
+        photo(av / f"Аватар 000{i}.jpg", 700 + i, size=(256, 256))
+        ts = datetime(2010 + 3 * i, 5, 1, 12, 0).timestamp()
+        os.utime(av / f"Аватар 000{i}.jpg", (ts, ts))
+    # фотосесія: 3 сумки по 6 кадрів, хвилина між кадрами, 15 хв між сумками → під-події
+    shoot = root / "фотосесія"
+    t2 = datetime(2022, 6, 8, 12, 0)
+    for bag in range(3):
+        for k in range(6):
+            photo(shoot / f"Group_{bag * 6 + k + 1}.jpg", 400 + bag * 10 + k,
+                  t2 + timedelta(minutes=bag * 20 + k), "Nikon D750")
+    # чорна сумка з помаранчевим акцентом (≈ 8% кадру)
+    acc = Image.new("RGB", (400, 400), (15, 15, 15))
+    ImageDraw.Draw(acc).rectangle([150, 150, 265, 265], fill=(245, 150, 20))
+    acc.save(root / "малюнки" / "сумка з акцентом.png")
+
     # «дата копіювання»: усі файли в «звалка/різне» змінені в одну мить
     stamp = datetime(2025, 1, 20, 18, 0).timestamp()
     for p in slides.iterdir():

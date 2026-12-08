@@ -128,17 +128,30 @@ def _named_color(h, s, v):
     return "рожевий"
 
 
-def palette(img) -> list[tuple[str, float]]:
-    """Головні кольори з часткою пікселів (≥ 20%)."""
-    small = img.convert("RGB").resize((32, 32))
-    counts = {}
-    px = small.getdata()
-    for r, g, b in px:
-        name = _named_color(*colorsys.rgb_to_hsv(r / 255, g / 255, b / 255))
+NEUTRAL = {"чорний", "білий", "сірий"}
+
+
+def palette(img) -> list[tuple[str, float, str]]:
+    """Кольори: головні (≥ 20% пікселів) і акценти — насичені кольори, що займають мало місця,
+    але кидаються в око (помаранчевий клапан на чорній сумці). (колір, частка, роль)."""
+    small = img.convert("RGB").resize((64, 64))
+    counts, vivid = {}, {}
+    for r, g, b in small.getdata():
+        h, s_, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        name = _named_color(h, s_, v)
         counts[name] = counts.get(name, 0) + 1
+        if name not in NEUTRAL and s_ >= 0.45 and v >= 0.35:
+            vivid[name] = vivid.get(name, 0) + 1
     total = sum(counts.values())
-    out = sorted(((k, v / total) for k, v in counts.items()), key=lambda x: -x[1])
-    return [(k, round(f, 2)) for k, f in out if f >= 0.2][:3]
+    out = [(k, round(v / total, 2), "основний") for k, v in sorted(counts.items(), key=lambda x: -x[1])
+           if v / total >= 0.2][:3]
+    main = {k for k, _, _ in out}
+    for k, v in sorted(vivid.items(), key=lambda x: -x[1]):
+        if k not in main and v / total >= 0.03:
+            out.append((k, round(v / total, 2), "акцент"))
+        if len(out) >= 5:
+            break
+    return out
 
 
 def dhash(img) -> str:
