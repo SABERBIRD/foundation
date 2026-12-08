@@ -490,7 +490,7 @@ def finish(con, progress=print) -> dict:
     con.execute("""DELETE FROM labels WHERE type IN ('tag','entity','collection')
                    AND NOT EXISTS (SELECT 1 FROM file_labels fl WHERE fl.label_id=labels.id)""")
     from . import checks, labelops, vision
-    n = labelops.auto_merge_same_names(con)
+    n = labelops.auto_merge_same_names(con) + labelops.review(con)
     if n:
         progress(f"Однакові мітки злито: {n}")
     c = checks.user_marks(con)

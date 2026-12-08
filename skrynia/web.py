@@ -515,6 +515,30 @@ class App:
         out = [f'<h1>{esc(db.UNCERTAIN)} <span class="badge">{len({r["id"] for r in rows})}</span></h1>'
                '<p class="muted">Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. '
                'Порівняй з файлами, у яких вона впевнена, і натисни «належить» чи «ні».</p>']
+        from . import labelops
+        pairs = [p_ for p_ in labelops.similar_pairs(con) if p_[0]["type"] != "event" and p_[1]["type"] != "event"]
+        parts = labelops.part_pairs(con, limit=5)
+        pairs = pairs[:5]
+        if pairs or parts:
+            out.append('<h2>Мітки</h2><p class="muted">Система переглядає мітки сама. Тут — те, що вона не вирішує без тебе.</p>')
+        def lbtn(a_, b_, act, text, cls=""):
+            return (f'<form class="inline" method="post" action="/label_pair"><input type="hidden" name="a" value="{a_}">'
+                    f'<input type="hidden" name="b" value="{b_}"><input type="hidden" name="act" value="{act}">'
+                    f'<input type="hidden" name="back" value="{back}"><button class="{cls}">{text}</button></form> ')
+        for a_, b_, share in pairs:
+            out.append(f'<div class="event">«<a href="/label/{a_["id"]}">{esc(a_["name"])}</a>» і '
+                       f'«<a href="/label/{b_["id"]}">{esc(b_["name"])}</a>» стоять '
+                       + ("на тих самих файлах" if share >= 0.999 else f'майже на тих самих файлах <span class="muted">({share:.0%} спільних)</span>')
+                       + '. Це одне й те саме? '
+                       + lbtn(a_["id"], b_["id"], "merge", "✓ Об'єднати", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Це різні", "no")
+                       + '</div>')
+        for a_, b_, na, nb in parts:
+            out.append(f'<div class="event">«<a href="/label/{a_["id"]}">{esc(a_["name"])}</a>» ({na}) — лише на частині '
+                       f'файлів «<a href="/label/{b_["id"]}">{esc(b_["name"])}</a>» ({nb}). «{esc(a_["name"])}» — різновид '
+                       f'«{esc(b_["name"])}»? <span class="muted">(тоді: «{esc(b_["name"])} › {esc(a_["name"])}», і нова '
+                       f'«{esc(a_["name"])}» сама ставитиме «{esc(b_["name"])}»)</span> '
+                       + lbtn(a_["id"], b_["id"], "part", "✓ Так, частина", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Ні", "no")
+                       + '</div>')
         if by_dups:
             out.append(f'<h2>Майже однакові кадри <span class="badge">{len(by_dups)}</span></h2>'
                        '<p class="muted">Система лишає найбільший і найякісніший кадр сама, але тут вони майже рівні. '
@@ -599,7 +623,10 @@ class App:
                            f'<a href="/label/{b["id"]}">{esc(b["name"])}</a> <span class="muted">— спільних файлів {share:.0%}</span> '
                            f'<form class="inline" method="post" action="/merge"><input type="hidden" name="id" value="{a["id"]}">'
                            f'<input type="hidden" name="into" value="{esc(b["name"])}"><input type="hidden" name="back" value="/labels">'
-                           f'<button>Об\'єднати</button></form></div>')
+                           f'<button>Об\'єднати</button></form> '
+                           f'<form class="inline" method="post" action="/label_pair"><input type="hidden" name="a" value="{a["id"]}">'
+                           f'<input type="hidden" name="b" value="{b["id"]}"><input type="hidden" name="act" value="distinct">'
+                           f'<input type="hidden" name="back" value="/labels"><button>Це різні</button></form></div>')
         # ознаки — за групами, як на картці файлу
         facets = con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall()
         by_cat = {}
@@ -726,7 +753,11 @@ class App:
                 shown = (r0["pname"] + sub_part if r0["ptype"] == "event" and r0["pname"] else r0["name"])
             elif r0["type"] in ("tag", "entity", "collection"):
                 from .labelops import group_of
-                cat, shown = group_of(json.loads(r0["lextra"] or "{}").get("kind")), r0["name"]
+                lx_ = json.loads(r0["lextra"] or "{}")
+                cat, shown = group_of(lx_.get("kind")), r0["name"]
+                if lx_.get("part_of"):
+                    pn_ = con.execute("SELECT name FROM labels WHERE id=?", (lx_["part_of"],)).fetchone()
+                    shown = (pn_[0] + " › " if pn_ else "") + shown
                 groups_.setdefault(cat, [])
             else:
                 cat = FACET_CATEGORY.get(r0["pname"] or "", "Технічне")
@@ -917,11 +948,16 @@ class App:
         ACT = {"vision": "модель зору", "process": "розбір", "trash": "у кошик", "restore": "з кошика",
                "mark": "мітка", "unmark": "зняв мітку", "drop": "прибрав мітку", "undrop": "повернув мітку",
                "rename": "перейменування", "set-date": "своя дата", "keep-all": "лишити всі",
-               "delete-label": "видалив мітку", "spread": "мітку поставила система", "undo": "повернуто"}
+               "delete-label": "видалив мітку", "spread": "мітку поставила система", "undo": "повернуто",
+               "merge-auto": "мітки злила система", "merge": "об'єднання міток", "distinct": "мітки різні",
+               "part-of": "мітка — частина іншої"}
         tr = []
         for r in rows:
             d = json.loads(r["data"] or "{}")
             what = esc(r["data"][:300])
+            if r["action"] == "merge-auto":
+                what = (f'«{esc(d.get("src", {}).get("name", ""))}» + «{esc(d.get("tgt_name", ""))}» → '
+                        f'«<a href="/label/{esc(r["entity_id"])}">{esc(d.get("name", ""))}</a>» — {esc(d.get("чому", ""))}')
             if r["action"] == "spread":
                 what = (f'«<a href="/label/{esc(r["entity_id"])}">{esc(d.get("name", ""))}</a>» на {len(d.get("files", []))} '
                         f'файлів — {esc(d.get("чому", ""))}')
@@ -930,7 +966,7 @@ class App:
                 sk = d["скасовано"].get("пропущено", 0)
                 undo = '<span class="badge">повернуто</span>' + (
                     f' <span class="muted" style="font-size:12px">{sk} файлів ти вже змінював після — їх не чіпав</span>' if sk else "")
-            elif r["action"] in ("spread", "trash"):
+            elif r["action"] in ("spread", "trash", "merge-auto"):
                 undo = (f'<form class="inline" method="post" action="/undo"><input type="hidden" name="id" value="{r["id"]}">'
                         f'<input type="hidden" name="back" value="/journal"><button>↩ Повернути</button></form>')
             tr.append(f'<tr><td class="muted">{esc(r["at"][:19].replace("T", " "))}</td>'
@@ -968,6 +1004,9 @@ class App:
                     con.execute("UPDATE file_labels SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
                                 (f, lid))
                     process.reindex_labels(con, f)
+            elif row["action"] == "merge-auto":
+                from . import labelops
+                labelops.unmerge(con, int(row["entity_id"]), d)
             elif row["action"] == "trash":
                 f = row["entity_id"]
                 if con.execute("SELECT trashed_at FROM files WHERE id=?", (f,)).fetchone()[0]:
@@ -1018,6 +1057,10 @@ class App:
                     con.execute("UPDATE files SET sensitive=?, extra=? WHERE id=?", (1 if sign == 1 else 0, db.dumps(fx), fid))
                 # людина теж помиляється: найвища вага, але не 100% (перевірка за виглядом може засумніватись)
                 db.assign(con, fid, lid, "user", sign=sign, confidence=0.9)
+                if sign == 1 and lex.get("part_of"):          # «Вуді» — різновид «Сумки»: і «Сумки» теж
+                    db.assign(con, fid, int(lex["part_of"]), "user", confidence=0.9)
+                    con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
+                                (fid, int(lex["part_of"])))
                 con.execute("UPDATE file_labels SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
                             (sign, fid, lid))
                 db.log(con, "mark", "file", fid, {"label": lid, "sign": sign}, user_id=1)
@@ -1386,6 +1429,17 @@ def make_handler(app: App):
                     app.undrop(con, form)
                 elif path == "/undo":
                     app.undo(con, form)
+                elif path == "/label_pair":
+                    from . import labelops
+                    a_, b_, act = (form.get("a") or [""])[0], (form.get("b") or [""])[0], (form.get("act") or [""])[0]
+                    if a_.isdigit() and b_.isdigit():
+                        with con:
+                            if act == "merge":
+                                labelops.merge(con, int(a_), int(b_))
+                            elif act == "part":
+                                labelops.set_part(con, int(a_), int(b_))
+                            elif act == "distinct":
+                                labelops.mark_distinct(con, int(a_), int(b_))
                 elif path == "/merge":
                     nxt = app.merge(con, form)
                     if not (form.get("back") and nxt):
@@ -1485,6 +1539,7 @@ class Worker(threading.Thread):
                     STATUS["text"] = "перевірка твоїх міток"
                     from . import checks, labelops
                     labelops.auto_merge_same_names(con)
+                    labelops.review(con)              # мітки на тих самих файлах — одна (з «Повернути»)
                     checks.user_marks(con)
                     con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='recheck' AND state='queued'",
                                 (db.now(),))

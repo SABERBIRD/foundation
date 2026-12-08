@@ -319,6 +319,7 @@ def set_kind(con, lid: int, kind: str) -> int | None:
 
 def similar_pairs(con, limit: int = 30) -> list[tuple]:
     """Пари міток (твоїх і подій) майже на тих самих файлах: [(src_row, tgt_row, частка)]."""
+    dist = _distinct(con)
     rows = con.execute("""SELECT l.* FROM labels l WHERE l.type IN ('tag','entity','collection','event')
                           AND l.parent_id=0""").fetchall()
     byid = {r["id"]: r for r in rows}
@@ -343,8 +344,139 @@ def similar_pairs(con, limit: int = 30) -> list[tuple]:
                 (ra, sa), (rb, sb) = sets[a], sets[b]
                 if not (_is_mine(ra) or _is_mine(rb)):
                     continue
+                if frozenset((a, b)) in dist or part_of(ra) == b or part_of(rb) == a:
+                    continue
                 share = len(sa & sb) / len(sa | sb)
                 if share >= SAME_FILES:
                     out.append((ra, rb, share))
     out.sort(key=lambda x: -x[2])
     return out[:limit]
+
+
+# ---------------------------------------------------------------- зайві мітки (2026-12-08)
+# Система сама переглядає свої й твої мітки після змін і зупиняється, коли міняти нічого:
+#   - мітки на ТОЧНО тих самих файлах (≥ 3) — зливаються самі; у журналі — «Повернути» (розділити знову);
+#   - майже ті самі файли — питання на «Невпевнено»: «Об'єднати» / «Це різні» (запам'ятовується);
+#   - мітка цілком усередині іншої й помітно менша («Вуді» ⊂ «Сумки») — питання «це частина?»;
+#     так → «Сумки › Вуді», і нова «Вуді» на файлі сама ставить «Сумки».
+PART_MAX = 0.7          # частина — не більше 70% файлів цілого
+MIN_FILES = 3
+
+
+def _distinct(con) -> set:
+    row = con.execute("SELECT value FROM meta WHERE key='labels_distinct'").fetchone()
+    return {frozenset(p) for p in json.loads(row[0])} if row else set()
+
+
+def mark_distinct(con, a: int, b: int) -> None:
+    row = con.execute("SELECT value FROM meta WHERE key='labels_distinct'").fetchone()
+    pairs = json.loads(row[0]) if row else []
+    pairs.append(sorted((a, b)))
+    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('labels_distinct', ?)", (db.dumps(pairs[-2000:]),))
+    db.log(con, "distinct", "label", a, {"з": b}, user_id=1)
+
+
+def _user_sets(con) -> dict:
+    rows = {r["id"]: r for r in con.execute(
+        f"SELECT * FROM labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES)}
+    sets = {}
+    for lid, fid in con.execute(f"""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                   JOIN files f ON f.id=fl.file_id WHERE fl.sign=1 AND f.trashed_at IS NULL
+                                   AND (fl.source='user' OR fl.model='spread')
+                                   AND l.type IN ({','.join('?' * len(USER_TYPES))})""", USER_TYPES):
+        sets.setdefault(lid, set()).add(fid)
+    # мітка проєкту (з імпорту) — не твоя мітка, її не зливаємо й не робимо частиною
+    return {lid: (rows[lid], s) for lid, s in sets.items() if lid in rows and len(s) >= MIN_FILES
+            and "project_root" not in (rows[lid]["extra"] or "")}
+
+
+def part_of(row) -> int | None:
+    try:
+        return json.loads(row["extra"] or "{}").get("part_of")
+    except ValueError:
+        return None
+
+
+def part_pairs(con, limit: int = 30) -> list[tuple]:
+    """(частина, ціле): мітка цілком усередині іншої й не більше 70% її файлів."""
+    sets, dist = _user_sets(con), _distinct(con)
+    out = []
+    for a, (ra, sa) in sets.items():
+        if part_of(ra):
+            continue
+        for b, (rb, sb) in sets.items():
+            if a == b or frozenset((a, b)) in dist or part_of(rb) == a:
+                continue
+            if sa <= sb and len(sa) <= PART_MAX * len(sb) and _could_be_part(ra, rb):
+                out.append((ra, rb, len(sa), len(sb)))
+    out.sort(key=lambda x: -x[2])
+    return out[:limit]
+
+
+NOT_PART = {"людина", "тварина", "бренд", "місце", "подія"}
+
+
+def _kind(row) -> str:
+    try:
+        return json.loads(row["extra"] or "{}").get("kind") or "мітка"
+    except ValueError:
+        return "мітка"
+
+
+def _could_be_part(child, parent) -> bool:
+    """«Вуді» може бути різновидом «Сумки», а «Андрій» — ні: людина, тварина, бренд, місце не бувають
+    «частиною» іншої мітки; і вид має збігатися (або бути невідомим в обох)."""
+    kc, kp = _kind(child), _kind(parent)
+    return kc not in NOT_PART and kp not in NOT_PART and (kc == kp or "мітка" in (kc, kp))
+
+
+def set_part(con, child: int, parent: int) -> None:
+    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (child,)).fetchone()[0] or "{}")
+    ex["part_of"] = parent
+    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), child))
+    db.log(con, "part-of", "label", child, {"ціле": parent}, user_id=1)
+
+
+def names_alike(a: str, b: str) -> bool:
+    """Назви про одне: спільне слово (за першими 4 літерами) або майже той самий запис."""
+    import difflib
+    na, nb = base(a), base(b)
+    if not na or not nb:
+        return False
+    stems = lambda n: {w[:4] for w in n.split() if len(w) >= 3}  # noqa: E731
+    return bool(stems(na) & stems(nb)) or difflib.SequenceMatcher(None, na, nb).ratio() >= 0.75
+
+
+def review(con) -> int:
+    """Мітки на точно тих самих файлах — злити самі (з «Повернути» в журналі)."""
+    sets, dist = _user_sets(con), _distinct(con)
+    done, gone = 0, set()
+    for a in sorted(sets):
+        for b in sorted(sets):
+            if a >= b or a in gone or b in gone or frozenset((a, b)) in dist:
+                continue
+            (ra, sa), (rb, sb) = sets[a], sets[b]
+            if sa != sb or part_of(ra) == b or part_of(rb) == a or not names_alike(ra["name"], rb["name"]):
+                continue          # різні назви на тих самих файлах («Андрій» і «Сумка Вуді») — лише питання
+            before = {"src": {"name": ra["name"], "type": ra["type"], "extra": ra["extra"]},
+                      "tgt_name": rb["name"], "files": sorted(sa)}
+            keep, _ = merge(con, a, b)
+            db.log(con, "merge-auto", "label", keep, {**before, "name": con.execute(
+                "SELECT name FROM labels WHERE id=?", (keep,)).fetchone()[0],
+                "чому": "мітки стояли на точно тих самих файлах"})
+            gone.add(a if keep == b else b)
+            done += 1
+    con.commit()
+    return done
+
+
+def unmerge(con, keep: int, data: dict) -> None:
+    """«Повернути» автоматичне злиття: знову дві мітки на тих самих файлах; більше не зливати."""
+    src = data["src"]
+    new = db.label_id(con, src["type"], _free(con, src["type"], src["name"], 0), extra=json.loads(src["extra"] or "{}"))
+    for fid in data["files"]:
+        db.assign(con, fid, new, "user", confidence=0.9)
+        con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, new))
+    if con.execute("SELECT 1 FROM labels WHERE id=?", (keep,)).fetchone():
+        con.execute("UPDATE labels SET name=? WHERE id=?", (_free(con, "tag", data["tgt_name"], keep), keep))
+        mark_distinct(con, keep, new)

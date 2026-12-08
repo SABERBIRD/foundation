@@ -28,6 +28,34 @@ class Labels(unittest.TestCase):
         self.con.commit()
         return lid
 
+    def test_review_identical_part_distinct(self):
+        """Ті самі файли → одна мітка сама (і «Повернути» розділяє назад); частина → «Сумки › Вуді»,
+        нова «Вуді» ставить і «Сумки»; «це різні» — більше не питає."""
+        from skrynia import web
+        f = [x for i in range(1, 9) for x in self.files(f"Аватар 000{i}")]
+        a = self.tag("Котик", f[:3])
+        b = self.tag("котик сірий", f[:3])
+        other = self.tag("Андрій", f[:3])                               # інша назва на тих самих файлах — не зливати
+        self.assertEqual(labelops.review(self.con), 1)
+        left = [r[0] for r in self.con.execute("SELECT name FROM labels WHERE type='tag'")]
+        self.assertEqual(sorted(left), ["Андрій", "котик сірий"])
+        jid = self.con.execute("SELECT id FROM journal WHERE action='merge-auto'").fetchone()[0]
+        web.App(self.cfg).undo(self.con, {"id": [str(jid)]})
+        self.assertEqual(len([r for r in self.con.execute("SELECT 1 FROM labels WHERE type='tag'")]), 3)
+        asked = {frozenset((x[0]["name"], x[1]["name"])) for x in labelops.similar_pairs(self.con)}
+        self.assertIn(frozenset(("Андрій", "Котик")), asked)            # спитає
+        self.assertEqual(labelops.review(self.con), 0)                   # розділені тобою — не зливає знову
+        bags = self.tag("Сумки", f[:8])
+        woody = self.tag("Вуді", f[:3])
+        pairs = [(x[0]["id"], x[1]["id"]) for x in labelops.part_pairs(self.con)]
+        self.assertIn((woody, bags), pairs)
+        labelops.set_part(self.con, woody, bags)
+        self.assertNotIn((woody, bags), [(x[0]["id"], x[1]["id"]) for x in labelops.part_pairs(self.con)])
+        extra_file = self.files("IMG_2035")[0]
+        web.App(self.cfg).mark(self.con, {"f": [extra_file], "label_id": [str(woody)]})
+        self.assertIn(extra_file, labelops._files(self.con, bags))
+        _ = (a, b, other)
+
     def test_combine(self):
         self.assertEqual(labelops.combine("Мій кіт", "Вася"), "Мій кіт Вася")
         self.assertEqual(labelops.combine("Енн/Вуді", "Енн|Вуді"), "Енн/Вуді")
