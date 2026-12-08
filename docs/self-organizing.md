@@ -79,6 +79,18 @@ Page: shoots first with «усі N» per part, every background / thing / shoot 
 
 To check on real data: the trace table (which step makes the largest group jump), whether website sets with a copy date are split right (folder evidence), whether two different bags shot strictly in turn get glued (alternation risk).
 
+## After the experiment: groups that live, not recomputed (user, 2026-12-08)
+
+The experiment recomputes everything on every «Перерахувати» — fine while testing. In the product groups must be stable: names, links and the user's decisions cannot jump after every click or import.
+
+- **Identity.** Every group (shoot, place, thing, label) has a permanent id. After any recomputation new groups are matched to old ones by shared members (overlap / Jaccard); a group that keeps most of its members keeps its id, name and the user's decisions. Only genuinely new groups get new ids.
+- **Incremental by default.** New files are first *placed*: each new frame joins the existing group the evidence graph ties it to (P ≥ 0.5), otherwise it waits in "not grouped yet". Nothing else moves.
+- **A batch is looked at as a whole first** (100 photos found on an old flash drive): do they form groups of their own (a forgotten shoot), or scatter into existing groups (a mixed dump)? Both are visible in the graph: dense among themselves vs. dense towards old groups. A batch can also be the missing link that makes two old groups one (many new edges between them) — that is the merge check below, limited to the touched groups.
+- **Reorganisation is an occasional action, not a reaction to every click.** It runs when the change is large *relative to the groups it touches*, not to the archive: 100 new photos in an archive of 100 000 matter if they all land in three groups. Budget per touched group (e.g. ≥ 20% of its members new / changed since its last check), plus on request.
+- **Merge / split as overlap ("Venn") tests on the graph.** Two groups whose members are tied across as strongly as inside (big overlap) → one group, even if a bit larger than usual; a group whose internal graph has two dense parts with a thin cut → two groups; a medium overlap with a dense shared core → possibly three (A only, shared, B only). Same criteria as v4 `merge_by_graph` / `split_loose`, applied only to touched groups and their neighbours.
+- **Stopping (the user's "stop word").** The previous attempts looped. Rules: (1) a pass is kept only if it improves one global score (graph stability of the selected groups); (2) at most 3 passes per trigger; (3) hysteresis — a group changed by a pass is frozen for the rest of this trigger, and a merge is never undone by a split in the same trigger (no flip-flop); (4) groups the user named or edited are never changed automatically — only a suggestion on «Невпевнено»; (5) every automatic change is one journal entry with «Повернути». Then the system waits for the next large change.
+- **Small archives** (≈ 1000 photos) are simply recomputed whole — it takes seconds — but identity matching still keeps ids and names.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
