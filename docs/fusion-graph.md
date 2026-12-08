@@ -175,7 +175,15 @@ without AI graphs. Learned votes partly inverted (see docs/decisions.md, "Open, 
 an event page `/fusion?ev=K` with all files, "why together" and "why apart" from its neighbours
 (`fusion.explain`, `Model.from_table`).
 
-Next: read the "why apart" tables of the split shoots, research the inverted votes; then parts inside an event
+"Why apart" on the jubilee and the 2020-12-26 shoot: pieces of the same folder at 45–48 % (just under
+0.5), almost every pair "different cameras" — files without a camera in EXIF were counted as different
+cameras. Fixed (level «камера невідома»). Added the graph «вигляд» (CLIP image vectors; levels calibrated by
+rarity among random pairs; candidates: 8 most alike within a week). Synthetic archive with a camera-less
+photographer's shoot split over folders: recall 0.72 → 0.97, precision 0.995 → 0.999 (BENCH_LOOK=0 / 1).
+Vision descriptions are NOT a graph yet: they were written with context (event name, neighbours), which
+would re-count folder and old events (point 3).
+
+Next: the user's run with «вигляд»; research the inverted votes if they remain; then parts inside an event
 (the event's own pause rhythm), stable ids, incremental placement, and switching «Події» to these.
 
 ## Order of work (proposal)

@@ -60,6 +60,9 @@ docs/decisions.md → "Open, not decided"). Added: event page with all files and
 shoot (the jubilee) → research the inverted votes (sessions / which pairs teach which graph), then the
 checkboxes task below.
 
+Later (20:45): unknown camera ≠ different cameras (the real cause of split shoots); graph «вигляд» (CLIP).
+Descriptions as a graph postponed — they were written with context (decisions.md). Waiting for his run.
+
 ### What the user was doing before
 He installs commit `aafe059…` (or later) and opens «Графи» on his ~5300 files; he will send screenshots: the top (summary + comparison), the votes table, a few events (especially wrong ones). **Read them against docs/fusion-graph.md → "Implemented".** Things to check: are weak-dated website sets split per folder; does the dump folder of saved pictures stay apart; do messenger copies join their originals; are two phones of one family event one event; which votes look absurd (that is a learning problem, not a reason to hand-set a weight).
 

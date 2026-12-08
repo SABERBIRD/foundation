@@ -37,7 +37,8 @@ class Fusion(unittest.TestCase):
         pairs = sorted(set().union(*by_rule.values()))
         model, L = fusion.learn(F, pairs, by_rule=by_rule)
         gs = [g for g in fusion.groups(F, pairs, model.score(L), model) if len(g) > 2]
-        m2 = fusion.Model.from_table(model.table(), model.prior)
+        m2 = fusion.Model.from_table(model.table(), model.prior,
+                                     params={g.name: g.params() for g in model.graphs})
         inside = fusion.explain(F, gs[0], None, m2)
         apart = fusion.explain(F, gs[0], gs[1], m2)
         self.assertGreaterEqual(inside["p_avg"], 0.5)
@@ -57,6 +58,28 @@ class Fusion(unittest.TestCase):
             im.save(p, exif=ex)
             info = images.analyze(p)
         self.assertEqual((info["width"], info["height"]), (300, 400))
+
+    def test_unknown_camera_is_not_other_camera(self):
+        """A shoot exported without a camera in EXIF is not "different cameras" (user's archive, 2026-12-08)."""
+        from skrynia.facts import Facts
+        a = Facts(id="a", t=100.0, t_src="exif", camera=None)
+        b = Facts(id="b", t=130.0, t_src="exif", camera="Canon")
+        c = Facts(id="c", t=130.0, t_src="exif", camera="Nikon")
+        lv = G.Time().levels
+        self.assertTrue(lv[G.Time().level(a, b)].startswith("камера невідома"))
+        self.assertTrue(lv[G.Time().level(b, c)].startswith("різні камери"))
+
+    def test_look_is_calibrated_on_random_pairs(self):
+        F, truth = B.make(40)
+        g = G.Look()
+        g.prepare(F)
+        self.assertIsNotNone(g.edges)
+        self.assertEqual(g.edges, sorted(g.edges, reverse=True))
+        # the same event looks alike far more often than random files
+        same = [(i, j) for i in range(200) for j in range(i + 1, 200) if truth[i] == truth[j]
+                and F[i].look is not None and F[j].look is not None]
+        top = sum(1 for i, j in same if g.level(F[i], F[j]) <= 1) / len(same)
+        self.assertGreater(top, 0.5)
 
     def test_unknown_is_no_vote(self):
         from skrynia.facts import Facts

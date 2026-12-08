@@ -14,6 +14,8 @@ import json
 import re
 from datetime import datetime
 
+import numpy as np
+
 # how much a date source knows about the moment (not the day): the reliable ones carry a real clock
 RELIABLE = ("user", "exif", "video", "email")
 WEAK = ("filename", "document", "mtime")
@@ -39,7 +41,8 @@ def name_sequence(name: str):
 class Facts:
     """One file. Plain attributes; None = unknown (a graph then says "don't know")."""
     __slots__ = ("id", "size", "ext", "kind", "w", "h", "t", "t_src", "dates", "camera", "subsec", "gps",
-                 "paths", "folders", "names", "seqs", "pixel", "dhash", "colours", "sharp", "contrast")
+                 "paths", "folders", "names", "seqs", "pixel", "dhash", "colours", "sharp", "contrast",
+                 "look")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -70,6 +73,15 @@ def load(con, ids=None) -> list[Facts]:
                             JOIN labels l ON l.id=fl.label_id JOIN labels p ON p.id=l.parent_id
                             WHERE p.type='facet' AND p.name='Колір' AND fl.sign=1"""):
         colours.setdefault(r["file_id"], {})[r["name"]] = r["confidence"]
+    looks = {}
+    try:                                   # CLIP image vectors (tier 3), already normalised; none → unknown
+        from . import clip
+        for r in con.execute("SELECT file_id, vec FROM embeddings WHERE model=?", (clip.model_name(),)):
+            v = np.frombuffer(r[1], dtype="float32")
+            n = float(np.linalg.norm(v))
+            looks[r[0]] = v / n if n else None
+    except Exception:
+        looks = {}
     out = []
     for r in rows:
         ex = json.loads(r["extra"] or "{}")
@@ -96,5 +108,5 @@ def load(con, ids=None) -> list[Facts]:
             paths=rels, folders=sorted({x.rsplit("/", 1)[0] if "/" in x else "" for x in rels}),
             names=names, seqs=[s for s in (name_sequence(n) for n in names) if s],
             pixel=r["pixel_hash"], dhash=r["dhash"], colours=colours.get(r["id"], {}),
-            sharp=q.get("sharp"), contrast=q.get("contrast")))
+            sharp=q.get("sharp"), contrast=q.get("contrast"), look=looks.get(r["id"])))
     return out

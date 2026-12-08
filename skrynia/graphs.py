@@ -14,6 +14,7 @@ cell). Cost grows about linearly with the archive.
 
 import math
 import random
+import numpy as np
 
 from .facts import Facts
 
@@ -30,6 +31,16 @@ class Graph:
     def level(self, a: Facts, b: Facts):
         """Index into `levels`, or None = this graph does not know."""
         raise NotImplementedError
+
+    def prepare(self, F) -> None:
+        """Calibrate on this archive before scoring (most graphs need nothing)."""
+
+    def params(self) -> dict:
+        """What `prepare` found — kept with the learned weights so a page can score again."""
+        return {}
+
+    def set_params(self, p: dict) -> None:
+        pass
 
 
 def _bin(x, edges):
@@ -50,6 +61,7 @@ class Time(Graph):
     WEAK = [DAY, 3 * DAY]
     levels = ([f"та сама камера, {s}" for s in ("≤ 1 хв", "≤ 10 хв", "≤ 1 год", "≤ 6 год", "≤ доби", "≤ тижня", "> тижня")]
               + [f"різні камери, {s}" for s in ("≤ 10 хв", "≤ 1 год", "≤ 6 год", "≤ доби", "> доби")]
+              + [f"камера невідома, {s}" for s in ("≤ 10 хв", "≤ 1 год", "≤ 6 год", "≤ доби", "> доби")]
               + [f"неточна дата, {s}" for s in ("≤ доби", "≤ 3 діб", "далі")])
 
     def level(self, a, b):
@@ -57,10 +69,14 @@ class Time(Graph):
             return None
         gap = abs(a.t - b.t)
         if a.reliable and b.reliable:
-            if a.camera and a.camera == b.camera:
-                return _bin(gap, self.SAME)
-            return 7 + _bin(gap, self.OTHER)
-        return 12 + _bin(gap, self.WEAK)
+            if a.camera and b.camera:
+                if a.camera == b.camera:
+                    return _bin(gap, self.SAME)
+                return 7 + _bin(gap, self.OTHER)
+            # one of them has no camera in EXIF: "don't know which camera" is not "different cameras"
+            # (on the user's archive whole photographer's shoots were "different cameras", 2026-12-08)
+            return 12 + _bin(gap, self.OTHER)
+        return 17 + _bin(gap, self.WEAK)
 
 
 class Device(Graph):
@@ -165,18 +181,61 @@ class Format(Graph):
         return 1
 
 
+class Look(Graph):
+    """How alike two pictures look (CLIP image vectors, cosine). The levels are not hand-set thresholds:
+    they are calibrated on this archive by how rare such a likeness is among RANDOM pairs — "as alike as
+    only 1 random pair in 1000 / 100 / 20" — so another model or another archive re-calibrates itself."""
+    rule = "look"
+    name, family = "вигляд", "look"
+    RARE = (0.001, 0.01, 0.05, 0.25)
+    levels = ["дуже схожі (як 1 з 1000 випадкових пар)", "схожі (1 зі 100)", "трохи схожі (1 з 20)",
+              "звичайно", "різні"]
+
+    def __init__(self):
+        self.edges = None                       # cosine thresholds, highest first
+
+    def prepare(self, F, k=20000, seed=7):
+        idx = [i for i, f in enumerate(F) if f.look is not None]
+        if len(idx) < 50:
+            self.edges = None
+            return
+        rng = np.random.default_rng(seed)
+        a = rng.choice(idx, k)
+        b = rng.choice(idx, k)
+        keep = a != b
+        A = np.stack([F[i].look for i in a[keep]])
+        B = np.stack([F[i].look for i in b[keep]])
+        cos = (A * B).sum(1)
+        self.edges = [float(np.quantile(cos, 1 - r)) for r in self.RARE]
+
+    def params(self):
+        return {"edges": self.edges}
+
+    def set_params(self, p):
+        self.edges = p.get("edges")
+
+    def level(self, a, b):
+        if self.edges is None or a.look is None or b.look is None:
+            return None
+        c = float(np.dot(a.look, b.look))
+        for k, e in enumerate(self.edges):
+            if c >= e:
+                return k
+        return len(self.edges)
+
+
 # The camera is already inside Time (same camera / different cameras): a separate camera graph would count
 # the same evidence twice (docs/fusion-graph.md, point 3) — on the synthetic archive it made EM split
 # "photos from the Canon" from "the rest" instead of "together" from "not together".
-EVENT_GRAPHS = [Time(), Location(), Picture(), Place(), Colour(), Format()]
+EVENT_GRAPHS = [Time(), Location(), Picture(), Place(), Colour(), Format(), Look()]
 
 
 # ---------------------------------------------------------------- candidate pairs (blocking)
 
-def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=False):
+def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=False, k_look=8):
     """Pairs worth scoring, as (i, j) with i < j into F. by_rule=True → {rule: set of pairs} (time, folder,
-    picture, gps) — the learning step needs to know which graph chose a pair."""
-    rules = {"time": set(), "folder": set(), "picture": set(), "gps": set()}
+    picture, gps, look) — the learning step needs to know which graph chose a pair."""
+    rules = {"time": set(), "folder": set(), "picture": set(), "gps": set(), "look": set()}
     rule = "time"
 
     def add(i, j):
@@ -230,6 +289,25 @@ def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=Fal
             for x in range(len(b)):
                 for y in range(x + 1, len(b)):
                     add(b[x], b[y])
+    rule = "look"
+    # the k most alike pictures (CLIP) within a week — pieces of one shoot lying in other folders or
+    # with another camera; farther apart in time is a question for "same thing", not "same session"
+    idx = [i for i, f in enumerate(F) if f.look is not None]
+    if len(idx) > 1:
+        M = np.stack([F[i].look for i in idx]).astype("float32")
+        T = np.array([F[i].t if F[i].t is not None else np.nan for i in idx])
+        kk = min(k_look, len(idx) - 1)
+        for s0 in range(0, len(idx), 2048):
+            S = M[s0:s0 + 2048] @ M.T
+            for r in range(S.shape[0]):
+                S[r, s0 + r] = -9
+            top = np.argpartition(-S, kk, axis=1)[:, :kk]
+            for r in range(S.shape[0]):
+                x = s0 + r
+                for y in top[r]:
+                    tx, ty = T[x], T[y]
+                    if np.isnan(tx) or np.isnan(ty) or abs(tx - ty) <= 7 * DAY:
+                        add(idx[x], idx[y])
     if by_rule:
         return rules
     return set().union(*rules.values())

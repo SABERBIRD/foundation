@@ -72,9 +72,12 @@ class Model:
         return 1.0 / (1.0 + np.exp(-s))
 
     @classmethod
-    def from_table(cls, rows, prior, graphs=None):
-        """Rebuild a learned model from `table()` rows (kept in meta) without learning again."""
+    def from_table(cls, rows, prior, graphs=None, params=None):
+        """Rebuild a learned model from `table()` rows (kept in meta) without learning again. A table from
+        an older run (fewer graphs or levels) is refused — the caller recomputes."""
         graphs = graphs or G.EVENT_GRAPHS
+        for g in graphs:
+            g.set_params((params or {}).get(g.name, {}))
         by = {(r["graph"], r["level"]): r for r in rows}
         m, u = [], []
         for g in graphs:
@@ -111,6 +114,8 @@ def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tu
        divided by all pairs.
     `pairs` are the candidates to score; `by_rule` = graphs.candidates(F, by_rule=True)."""
     graphs = graphs or G.EVENT_GRAPHS
+    for g in graphs:
+        g.prepare(F)                                  # e.g. «вигляд»: levels calibrated on random pairs
     nl = [len(g.levels) for g in graphs]
     by_rule = by_rule if by_rule is not None else G.candidates(F, by_rule=True)
     rnd_pairs = rnd_pairs if rnd_pairs is not None else G.random_pairs(len(F), min(50000, 10 * len(F)))
@@ -254,7 +259,7 @@ def events(con, trace=None) -> dict:
                   "single": sum(1 for s in sizes if s == 1), "largest": sizes[0] if sizes else 0,
                   "s": round(time.time() - t1, 1)})
     return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in gs if len(g) > 1],
-            "weights": model.table(), "prior": model.prior, "trace": trace, "seconds": round(time.time() - t0, 1)}
+            "weights": model.table(), "params": {g.name: g.params() for g in model.graphs}, "prior": model.prior, "trace": trace, "seconds": round(time.time() - t0, 1)}
 
 
 def explain(F, A, B, model, max_pairs=20000, seed=1) -> dict:

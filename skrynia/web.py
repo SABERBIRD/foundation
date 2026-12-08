@@ -1316,7 +1316,7 @@ class App:
         groups = res["groups"]
         F = facts.load(con)
         idx = {f.id: i for i, f in enumerate(F)}
-        model = fu.Model.from_table(res["weights"], res["prior"])
+        model = fu.Model.from_table(res["weights"], res["prior"], params=res.get("params"))
 
         def span_of(gids):
             ds = sorted((when.get(f) or "") for f in gids if when.get(f))
@@ -1399,6 +1399,9 @@ class App:
         from . import fusion as fu
         row = con.execute("SELECT value FROM meta WHERE key='fusion_events'").fetchone()
         res = json.loads(row[0]) if row else None
+        if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in fu.G.EVENT_GRAPHS} \
+                or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in fu.G.EVENT_GRAPHS):
+            res = None                       # computed by an older version (other graphs / levels): recompute
         if (q.get("run") or [""])[0] or res is None:
             res = fu.events(con)
             res["compare"] = fu.compare(con, res["groups"])
