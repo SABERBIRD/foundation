@@ -1,0 +1,268 @@
+"""Розбір файлів з черги: усе, що можна дістати з файлу, — одразу мітки-сигнали.
+
+Без висновків і без моделей: дати, шаблон назви, папки, тип, камера, GPS, гама, текст і
+метадані документів, ідентифікатори з тексту. Файли без читача теж отримують сигнали з назви,
+шляху й метаданих ФС + службову мітку «Вміст не розібрано».
+"""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+from . import db, docs, entities, images, media, names
+from .importer import file_path, store
+
+KIND_UA = {"image": "фото", "document": "документ", "video": "відео", "audio": "аудіо",
+           "archive": "архів", "other": "інше"}
+
+# Наскільки джерелу дати можна вірити (для вибору найкращої дати й для групування)
+DATE_RELIABILITY = {"exif": 1.0, "video": 0.9, "filename": 0.8, "document": 0.7, "email": 0.9,
+                    "mtime": 0.4, "import": 0.1}
+DATE_PRIORITY = ["exif", "video", "email", "filename", "document", "mtime", "import"]
+
+
+def _unreliable_folders(con, batch_ids) -> set[str]:
+    out = set()
+    for b in batch_ids:
+        r = con.execute("SELECT stats FROM batches WHERE id=?", (b,)).fetchone()
+        if r:
+            out.update(json.loads(r[0]).get("mtime_unreliable", []))
+    return out
+
+
+def _folder_of(rel: str) -> str:
+    return rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def parse_file(con, cfg, fid: str) -> str:
+    f = con.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
+    path = file_path(con, fid)
+    origins = con.execute("SELECT * FROM origins WHERE file_id=? ORDER BY id", (fid,)).fetchall()
+    extra = json.loads(f["extra"] or "{}")
+
+    # чистий перерозбір: старі сигнали цього файлу знімаються (залізобетон не чіпається)
+    con.execute("DELETE FROM file_labels WHERE file_id=? AND source='signal' AND model='signal' AND solid=0",
+                (fid,))
+    db.clear_uncertain(con, fid, "dates")
+
+    def sig(facet_name, value, conf=1.0, val=None, model="signal"):
+        if value is None or value == "":
+            return
+        db.assign(con, fid, db.facet(con, facet_name, value), "signal", model=model,
+                  confidence=conf, value=val)
+
+    sig("Тип", KIND_UA.get(f["kind"], "інше"))
+    sig("Формат", f["sniffed"] if f["sniffed"] != "unknown" else (f["ext"].lstrip(".") or "без розширення"))
+
+    # ---- назви й шляхи (кожне походження — свої сигнали)
+    date_cands = []          # (datetime, джерело, має_час)
+    search_names, search_paths = [], []
+    unreliable = _unreliable_folders(con, {o["batch_id"] for o in origins if o["batch_id"]})
+    for o in origins:
+        rel = o["rel"]
+        name = rel.rsplit("/", 1)[-1]
+        stem = name.rsplit(".", 1)[0] if "." in name else name
+        search_names.append(name + " " + " ".join(names.words(stem)))
+        folder = _folder_of(rel)
+        search_paths.append(folder.replace("/", " / ") + " " + " ".join(names.words(folder)))
+        for part in [p for p in folder.split("/") if p]:
+            sig("Папка", part, 0.2 if names.is_generic_folder(part) else 0.6)
+        fd = names.parse_filename_date(stem)
+        if fd:
+            date_cands.append((fd[0], "filename", fd[1]))
+        s = names.series(stem)
+        if s:
+            sig("Серія назви", s[0], 0.5, {"n": s[1], "folder": folder})
+        if o["mtime"] and folder not in unreliable:
+            date_cands.append((datetime.fromisoformat(o["mtime"]), "mtime", True))
+
+    body = ""
+    reader_name, reader_ver, state = None, None, "ok"
+    flags = []
+
+    # ---- зображення
+    if f["kind"] == "image" and f["sniffed"] in images.READABLE and images.HAVE_PIL:
+        try:
+            info = images.analyze(path)
+            reader_name, reader_ver = "pillow", images.VERSION
+            con.execute("UPDATE files SET width=?, height=?, pixel_hash=?, dhash=? WHERE id=?",
+                        (info["width"], info["height"], info["pixel_hash"], info["dhash"], fid))
+            db.save_result(con, fid, "image", "pillow", {k: v for k, v in info.items() if k != "palette"},
+                           version=images.VERSION)
+            if "taken" in info:
+                date_cands.append((datetime.fromisoformat(info["taken"]), "exif", True))
+            sig("Камера", info.get("camera"))
+            sig("Програма", info.get("software"), 0.5)
+            if info.get("gps"):
+                la, lo = info["gps"]
+                extra["gps"] = [la, lo]
+                sig("Місце (GPS)", f"≈ {la:.1f}, {lo:.1f}", 0.7, {"lat": la, "lon": lo})
+            for color, share in info.get("palette", []):
+                sig("Колір", color, share)
+            w, h = info["width"], info["height"]
+            sig("Орієнтація", "квадрат" if abs(w - h) < 0.05 * max(w, h) else
+                ("горизонтальне" if w > h else "вертикальне"), 0.3)
+            if info.get("frames", 1) > 1:
+                sig("Анімація", "так", 0.5)
+            images.make_preview(path, preview_path(cfg, fid))
+        except Exception as e:
+            state = "error"
+            flags.append(f"помилка читання зображення: {e}")
+    elif f["kind"] == "video" and f["sniffed"] in ("mp4", "mov", "3gp"):
+        vm = media.mp4_meta(path)
+        reader_name, reader_ver = "mp4-atoms", 1
+        if vm.get("created"):
+            date_cands.append((datetime.fromisoformat(vm["created"]), "video", True))
+        if vm.get("duration") is not None:
+            extra["duration"] = vm["duration"]
+        db.save_result(con, fid, "meta", "mp4-atoms", vm)
+        state = "no_reader"        # вміст (кадри, звук) поки не розбирається
+    else:
+        reader = docs.reader_for(f["sniffed"])
+        if reader:
+            rname, rver, func, _ = reader
+            try:
+                res = func(path)
+                reader_name, reader_ver = rname, rver
+                body = res.get("text", "")
+                meta = docs.clean_meta(res.get("meta", {}))
+                flags.extend(res.get("flags", []))
+                db.save_result(con, fid, "text", rname, {"text": body, "meta": meta, "flags": flags},
+                               version=rver)
+                if meta.get("created"):
+                    src = "email" if f["sniffed"] == "eml" else "document"
+                    date_cands.append((datetime.fromisoformat(meta["created"]), src, True))
+                sig("Автор", meta.get("author"), 0.6)
+                sig("Програма", meta.get("app") or meta.get("producer"), 0.4)
+                if meta.get("from"):
+                    sig("Від кого", meta["from"], 0.8)
+                lang = docs.detect_lang(body)
+                sig("Мова", {"uk": "українська", "ru": "російська", "en": "англійська",
+                             "cyr": "кирилиця"}.get(lang), 0.6)
+                if meta.get("pages"):
+                    extra["pages"] = meta["pages"]
+                if meta.get("title"):
+                    extra["title"] = meta["title"][:300]
+                ents = entities.extract(body)
+                if ents:
+                    db.save_result(con, fid, "entities", "regex", ents)
+                for kind in entities.LABEL_KINDS:
+                    for v in ents.get(kind, []):
+                        sig(kind[0].upper() + kind[1:], v, 0.9)
+                if "скан без тексту" in flags:
+                    db.assign(con, fid, db.label_id(con, "service", "Скан без тексту"), "signal", model="signal")
+                for an, data in res.get("attachments", []):
+                    _store_attachment(con, fid, f, an, data, meta)
+            except Exception as e:
+                state = "error"
+                flags.append(f"помилка читача {rname}: {e}")
+        else:
+            state = "no_reader"
+
+    # ---- дата: найкраща з кандидатів
+    best = None
+    for src in DATE_PRIORITY:
+        c = [d for d in date_cands if d[1] == src]
+        if c:
+            best = min(c, key=lambda x: x[0])
+            break
+    if best is None:
+        best = (datetime.fromisoformat(f["added_at"][:19]), "import", True)
+    taken, dsrc, has_time = best
+    sig("Рік", f"{taken:%Y}", DATE_RELIABILITY[dsrc], {"джерело": dsrc})
+    sig("Місяць", f"{taken:%Y-%m}", DATE_RELIABILITY[dsrc], {"джерело": dsrc})
+    sig("Джерело дати", {"exif": "EXIF", "video": "метадані відео", "email": "дата листа",
+                        "filename": "назва файлу", "document": "метадані документа",
+                        "mtime": "дата зміни файлу", "import": "дата імпорту"}[dsrc], 0.3)
+    extra["date_has_time"] = has_time
+    extra["date_reliability"] = DATE_RELIABILITY[dsrc]
+
+    exif_d = [d for d in date_cands if d[1] == "exif"]
+    name_d = [d for d in date_cands if d[1] == "filename"]
+    if exif_d and name_d and abs((exif_d[0][0] - name_d[0][0]).total_seconds()) > 86400 * 2:
+        db.mark_uncertain(con, fid, "dates",
+                          f"дата EXIF {exif_d[0][0]:%Y-%m-%d} ≠ дата в назві {name_d[0][0]:%Y-%m-%d}")
+
+    # ---- стан розбору
+    unparsed = db.label_id(con, "service", db.UNPARSED)
+    if state == "ok":
+        db.unassign(con, fid, unparsed, "signal")
+    else:
+        db.assign(con, fid, unparsed, "signal", value={"чому": flags[-1]} if flags else None)
+    extra["flags"] = flags
+    con.execute("""UPDATE files SET taken_at=?, date_source=?, parse_state=?, reader=?, reader_version=?,
+                   extra=? WHERE id=?""",
+                (taken.isoformat(), dsrc, state, reader_name, reader_ver, db.dumps(extra), fid))
+    index_search(con, fid, " | ".join(search_names), " | ".join(search_paths), body)
+    return state
+
+
+def _store_attachment(con, parent_id, parent_row, name, data, meta):
+    o = con.execute("SELECT rel, batch_id FROM origins WHERE file_id=? ORDER BY id LIMIT 1",
+                    (parent_id,)).fetchone()
+    rel = f"{o['rel']}#{name}"
+    created = meta.get("created")
+    mt = datetime.fromisoformat(created).timestamp() if created else None
+    aid, _new = store(con, bytes(data), name=name, origin_path=rel, rel=rel, mtime=mt, ctime=None,
+                      batch_id=o["batch_id"], parent_file_id=parent_id)
+    lid = db.label_id(con, "letter", (meta.get("title") or "лист")[:120] + f" · {parent_id[:6]}")
+    db.assign(con, parent_id, lid, "signal")
+    db.assign(con, aid, lid, "signal")
+
+
+def preview_path(cfg, fid: str) -> Path:
+    return cfg.previews / fid[:2] / f"{fid}.jpg"
+
+
+def index_search(con, fid, name_text, path_text, body):
+    labels = con.execute("""SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM file_labels fl
+                            JOIN labels l ON l.id=fl.label_id LEFT JOIN labels p ON p.id=l.parent_id
+                            WHERE fl.file_id=? AND fl.sign=1""", (fid,)).fetchall()
+    con.execute("DELETE FROM search WHERE file_id=?", (fid,))
+    con.execute("INSERT INTO search(file_id, name, path, body, labels) VALUES(?,?,?,?,?)",
+                (fid, name_text, path_text, body, " ".join(r[0] for r in labels)))
+
+
+def reindex_labels(con, fid):
+    r = con.execute("SELECT name, path, body FROM search WHERE file_id=?", (fid,)).fetchone()
+    if r:
+        index_search(con, fid, r["name"], r["path"], r["body"])
+
+
+def requeue_unparsed(con) -> int:
+    """Файли «Вміст не розібрано», для яких тепер є читач (напр. встановили pypdf), — у чергу."""
+    n = 0
+    for r in con.execute("SELECT id, sniffed, kind FROM files WHERE parse_state IN ('no_reader', 'error')"):
+        if docs.reader_for(r["sniffed"]) or (r["kind"] == "image" and r["sniffed"] in images.READABLE):
+            db.enqueue(con, "parse", r["id"], priority=60)
+            n += 1
+    return n
+
+
+def run_queue(con, cfg, progress=print, limit: int | None = None) -> dict:
+    done = {"ok": 0, "no_reader": 0, "error": 0}
+    n = 0
+    while True:
+        task = con.execute("""SELECT id, kind, file_id FROM tasks WHERE state='queued' AND kind='parse'
+                              ORDER BY priority, id LIMIT 1""").fetchone()
+        if not task:
+            break
+        try:
+            state = parse_file(con, cfg, task["file_id"])
+            done[state] = done.get(state, 0) + 1
+            con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
+                        (db.now(), task["id"]))
+        except Exception as e:
+            done["error"] += 1
+            con.execute("UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
+                        (repr(e)[:500], task["id"]))
+            progress(f"  ! розбір {task['file_id'][:10]}: {e}")
+        n += 1
+        if n % 25 == 0:
+            con.commit()
+            left = con.execute("SELECT COUNT(*) FROM tasks WHERE state='queued' AND kind='parse'").fetchone()[0]
+            progress(f"  розібрано {n}, у черзі {left}")
+        if limit and n >= limit:
+            break
+    con.commit()
+    return done

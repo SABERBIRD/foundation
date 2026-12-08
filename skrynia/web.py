@@ -1,0 +1,547 @@
+"""Проста вебсторінка ядра (лише стандартна бібліотека): події, мітки, «Невпевнено»,
+«Вміст не розібрано», дублікати, пошук, картка файлу, ручна мітка «залізобетон».
+
+Слухає лише 127.0.0.1 — це сторінка для себе на цьому ПК. Родина й вхід Google — етап 4.
+"""
+
+import html
+import json
+import mimetypes
+import re
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+
+from . import db, process
+from .importer import file_path
+
+SOURCE_UA = db.SOURCES
+TYPE_UA = db.LABEL_TYPES
+esc = html.escape
+DATE_SRC_UA = {"exif": "EXIF", "video": "метадані відео", "email": "дата листа", "filename": "назва файлу",
+               "document": "метадані документа", "mtime": "дата зміни файлу", "import": "дата імпорту"}
+
+CSS = """
+:root{--bg:#f6f4ef;--card:#fff;--ink:#22201c;--mute:#7a756b;--line:#e4dfd5;--acc:#8a5a2b;--ok:#2f7d4f;--no:#b23b3b;--warn:#c88a12}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+header{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:12px 20px;background:#2b2620;color:#f3ede2}
+header a{color:#f3ede2}header .brand{font-weight:700;font-size:18px;letter-spacing:.5px}
+header form{margin-left:auto}header input{padding:6px 10px;border-radius:6px;border:0;width:260px}
+main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4px 0 14px}h2{font-size:17px;margin:22px 0 10px}
+.muted{color:var(--mute)}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}.stat b{font-size:22px;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;position:relative}
+.tile img{width:100%;height:130px;object-fit:cover;display:block;background:#ddd}
+.tile .ph{height:130px;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#ece7dc;color:var(--mute);font-weight:600}
+.tile .cap{padding:5px 7px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile input[type=checkbox]{position:absolute;top:6px;left:6px;width:18px;height:18px}
+.tile.unsure{outline:2px solid var(--warn)}
+.event{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.strip{display:flex;gap:4px;margin-top:8px;overflow:hidden}.strip img{height:70px;width:94px;object-fit:cover;border-radius:4px}
+.strip .ph{height:70px;width:94px;border-radius:4px;background:#ece7dc;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute)}
+.badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:12px;background:#ece7dc;color:#5c564c;margin-left:6px}
+.badge.warn{background:#f6e3b8;color:#7a5306}.badge.solid{background:#d7ecd9;color:var(--ok)}.badge.no{background:#f3d3d3;color:var(--no)}
+table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px}
+td,th{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px}th{color:var(--mute);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(280px,520px) 1fr;gap:20px}@media(max-width:800px){.two{grid-template-columns:1fr}}
+.big img{max-width:100%;border-radius:8px;border:1px solid var(--line)}
+pre.text{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:420px;overflow:auto;font-size:13px}
+button,.btn{border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 9px;cursor:pointer;font:inherit;font-size:13px}
+button.yes{color:var(--ok)}button.no{color:var(--no)}form.inline{display:inline}
+.bar{position:sticky;bottom:0;background:#2b2620;color:#f3ede2;padding:10px 14px;border-radius:10px 10px 0 0;margin-top:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bar input[type=text]{padding:5px 8px;border-radius:6px;border:0;width:240px}
+ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:18px;margin:4px 0 10px}
+.facet{display:inline-block;margin:0 10px 6px 0}
+"""
+
+
+def page(title, body):
+    return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
+<style>{CSS}</style></head><body>
+<header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
+<a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
+<a href="/dups">Дублікати</a><a href="/journal">Журнал</a>
+<form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
+<main>{body}</main></body></html>"""
+
+
+class App:
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def con(self):
+        return db.connect(self.cfg.db_path)
+
+    # ------------------------------------------------------------ допоміжне
+    def names(self, con, ids):
+        out = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            for r in con.execute(f"SELECT file_id, rel FROM origins WHERE file_id IN ({q}) ORDER BY id DESC", chunk):
+                out[r["file_id"]] = r["rel"].rsplit("/", 1)[-1]
+        return out
+
+    def has_thumb(self, fid):
+        return process.preview_path(self.cfg, fid).exists()
+
+    def tile(self, con, f, name, *, check=False, unsure=False, extra=""):
+        fid = f["id"]
+        if self.has_thumb(fid):
+            pic = f'<img loading="lazy" src="/thumb/{fid}" alt="">'
+        else:
+            ext = (f["ext"] or "").lstrip(".").upper() or "?"
+            pic = f'<div class="ph">{esc(ext)}<span style="font-weight:400;font-size:11px">{esc(process.KIND_UA.get(f["kind"], ""))}</span></div>'
+        cb = f'<input type="checkbox" name="f" value="{fid}" form="bulk">' if check else ""
+        date = (f["taken_at"] or "")[:10]
+        return (f'<div class="tile{" unsure" if unsure else ""}">{cb}<a href="/file/{fid}" title="{esc(name)}">{pic}</a>'
+                f'<div class="cap">{esc(name)}<br><span class="muted">{date}</span>{extra}</div></div>')
+
+    def grid(self, con, rows, *, check=False):
+        ids = [r["id"] for r in rows]
+        names = self.names(con, ids)
+        unsure = self.unsure_set(con, ids)
+        return '<div class="grid">' + "".join(
+            self.tile(con, r, names.get(r["id"], r["id"][:10]), check=check, unsure=r["id"] in unsure)
+            for r in rows) + "</div>"
+
+    def unsure_set(self, con, ids):
+        if not ids:
+            return set()
+        lid = con.execute("SELECT id FROM labels WHERE type='service' AND name=?", (db.UNCERTAIN,)).fetchone()
+        if not lid:
+            return set()
+        out = set()
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            out |= {r[0] for r in con.execute(
+                f"SELECT file_id FROM file_labels WHERE label_id=? AND file_id IN ({q})", [lid[0], *chunk])}
+        return out
+
+    def strip(self, con, label_id, n=10):
+        rows = con.execute("""SELECT f.id, f.ext FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                              WHERE fl.label_id=? AND fl.sign=1 GROUP BY f.id ORDER BY f.taken_at LIMIT ?""",
+                           (label_id, n)).fetchall()
+        parts = []
+        for r in rows:
+            parts.append(f'<img loading="lazy" src="/thumb/{r["id"]}">' if self.has_thumb(r["id"])
+                         else f'<div class="ph">{esc((r["ext"] or "?").lstrip(".").upper())}</div>')
+        return '<div class="strip">' + "".join(parts) + "</div>"
+
+    def bulk_bar(self, back, preset=""):
+        return f"""<div class="bar"><form id="bulk" method="post" action="/mark">
+<input type="hidden" name="back" value="{esc(back)}">
+Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="назва мітки">
+<button class="yes" name="sign" value="1">✓ точно так</button>
+<button class="no" name="sign" value="-1">✗ точно ні</button>
+<span class="muted">— «залізобетон»: автоматика це не змінить</span></form></div>"""
+
+    # ------------------------------------------------------------ сторінки
+    def home(self, con, q):
+        n = lambda sql, *a: con.execute(sql, a).fetchone()[0]  # noqa: E731
+        stats = [
+            ("Файлів", n("SELECT COUNT(*) FROM files"), "/search?q="),
+            ("Обсяг, ГБ", f'{n("SELECT COALESCE(SUM(size),0) FROM files") / 1e9:.2f}', None),
+            ("Подій", n("SELECT COUNT(*) FROM labels WHERE type='event'"), "/events"),
+            (db.UNCERTAIN, n("""SELECT COUNT(DISTINCT file_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                               WHERE l.type='service' AND l.name=?""", db.UNCERTAIN), f"/service/{quote(db.UNCERTAIN)}"),
+            (db.UNPARSED, n("""SELECT COUNT(DISTINCT file_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                              WHERE l.type='service' AND l.name=?""", db.UNPARSED), f"/service/{quote(db.UNPARSED)}"),
+            ("Груп копій", n("SELECT COUNT(*) FROM labels WHERE type IN ('copies','similar')"), "/dups"),
+            ("У черзі", n("SELECT COUNT(*) FROM tasks WHERE state='queued'"), None),
+        ]
+        cards = "".join(f'<div class="stat"><b>{v}</b>' + (f'<a href="{u}">{esc(k)}</a>' if u else esc(k)) + "</div>"
+                        for k, v, u in stats)
+        kinds = " · ".join(f'{esc(process.KIND_UA.get(k, k))}: {c}'
+                           for k, c in con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind ORDER BY 2 DESC"))
+        batches = "".join(
+            f'<tr><td>{r["id"]}</td><td>{esc(r["root"] or "")}</td><td>{esc((r["started_at"] or "")[:16])}</td>'
+            f'<td>{self.batch_summary(r["stats"])}</td></tr>'
+            for r in con.execute("SELECT * FROM batches ORDER BY id DESC LIMIT 10"))
+        return page("Огляд", f"""<h1>Огляд</h1><div class="cards">{cards}</div><p class="muted">{kinds}</p>
+<h2>Останні події</h2>{self.events_list(con, limit=6)}
+<p><a href="/events">Усі події →</a></p>
+<h2>Імпорти</h2><table><tr><th>#</th><th>Папка</th><th>Коли</th><th>Результат</th></tr>{batches}</table>""")
+
+    @staticmethod
+    def batch_summary(raw):
+        s = json.loads(raw or "{}")
+        if not s:
+            return "…"
+        return f'нових {s.get("new", 0)}, уже були {s.get("copies", 0)}, помилок {s.get("errors", 0)}'
+
+    def events_list(self, con, limit=None):
+        rows = con.execute("SELECT * FROM labels WHERE type='event' ORDER BY json_extract(extra,'$.start') DESC"
+                           + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
+        if not rows:
+            return '<p class="muted">Подій ще нема.</p>'
+        out = []
+        for r in rows:
+            ex = json.loads(r["extra"] or "{}")
+            conf = ex.get("confidence", 0)
+            out.append(f'<div class="event"><a href="/label/{r["id"]}"><b>{esc(r["name"])}</b></a>'
+                       f'<span class="badge">{ex.get("size", "?")} файлів</span>'
+                       f'<span class="badge{" warn" if conf < 0.65 else ""}">впевненість {conf:.0%}</span>'
+                       f'{self.strip(con, r["id"])}</div>')
+        return "".join(out)
+
+    def events(self, con, q):
+        return page("Події", f"<h1>Події</h1><p class='muted'>Знайдено за сигналами (час, серії назв, камера, "
+                             f"папка, GPS), без моделей.</p>{self.events_list(con)}")
+
+    def label(self, con, q, lid):
+        lab = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
+        if not lab:
+            return None
+        parent = con.execute("SELECT name FROM labels WHERE id=?", (lab["parent_id"],)).fetchone()
+        title = (parent["name"] + " › " if parent else "") + lab["name"]
+        rows = con.execute("""SELECT f.*, MAX(fl.solid) AS solid, MIN(fl.confidence) AS conf FROM file_labels fl
+                              JOIN files f ON f.id=fl.file_id WHERE fl.label_id=? AND fl.sign=1
+                              AND f.id NOT IN (SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1)
+                              GROUP BY f.id ORDER BY f.taken_at, f.id LIMIT 2000""", (lab["id"], lab["id"])).fetchall()
+        ex = json.loads(lab["extra"] or "{}")
+        info = f'<span class="badge">{esc(TYPE_UA.get(lab["type"], lab["type"]))}</span><span class="badge">{len(rows)} файлів</span>'
+        if "confidence" in ex:
+            info += f'<span class="badge">впевненість {ex["confidence"]:.0%}</span>'
+        rename = ""
+        if lab["type"] in ("event", "tag", "collection"):
+            rename = (f'<form class="inline" method="post" action="/rename"><input type="hidden" name="id" value="{lab["id"]}">'
+                      f'<input name="name" value="{esc(lab["name"])}" style="width:280px"> <button>Перейменувати</button></form>')
+        near = ""
+        if lab["type"] == "event" and ex.get("start"):
+            nrows = con.execute("""SELECT * FROM files WHERE taken_at BETWEEN datetime(?, '-6 hours') AND datetime(?, '+6 hours')
+                                   AND id NOT IN (SELECT file_id FROM file_labels WHERE label_id=?) ORDER BY taken_at LIMIT 60""",
+                                (ex["start"], ex["end"], lab["id"])).fetchall()
+            nrows = [r for r in nrows if json.loads(r["extra"] or "{}").get("date_reliability", 0) >= 0.4]
+            if nrows:
+                near = ("<h2>Поруч у часі, але не в події</h2><p class='muted'>Познач і додай одним рухом.</p>"
+                        + self.grid(con, nrows, check=True))
+        vetoed = con.execute("""SELECT f.* FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                                WHERE fl.label_id=? AND fl.source='user' AND fl.sign=-1""", (lab["id"],)).fetchall()
+        veto = ("<h2>Точно ні</h2>" + self.grid(con, vetoed)) if vetoed else ""
+        preset = lab["name"] if lab["type"] in ("event", "tag", "collection") else ""
+        bar = self.bulk_bar(f"/label/{lab['id']}", preset) + \
+            f'<input type="hidden" name="label_id" value="{lab["id"]}" form="bulk">' if lab["type"] != "service" else self.bulk_bar(f"/label/{lab['id']}")
+        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename}</p>
+<p class="muted">Виділи файли й постав «точно так / точно ні» — для цієї мітки або будь-якої іншої (впиши назву).</p>
+{self.grid(con, rows, check=True)}{near}{veto}{bar}""")
+
+    def service(self, con, q, name):
+        lab = con.execute("SELECT id FROM labels WHERE type='service' AND name=?", (name,)).fetchone()
+        if not lab:
+            return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
+        rows = con.execute("""SELECT f.*, GROUP_CONCAT(json_extract(fl.value,'$.чому'), '; ') AS why FROM file_labels fl
+                              JOIN files f ON f.id=fl.file_id WHERE fl.label_id=? GROUP BY f.id ORDER BY f.taken_at""",
+                           (lab["id"],)).fetchall()
+        names = self.names(con, [r["id"] for r in rows])
+        tiles = "".join(self.tile(con, r, names.get(r["id"], "?"), check=True,
+                                  extra=f'<br><span class="muted" style="white-space:normal">{esc(r["why"] or "")}</span>')
+                        for r in rows)
+        intro = {db.UNCERTAIN: "Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. "
+                               "Позначка знімається сама, коли наступні прогони підтверджують.",
+                 db.UNPARSED: "Формат поки не розбирається: файл збережено, він бере участь у пошуку й подіях за назвою, "
+                              "шляхом і метаданими. Коли з'явиться читач — розбереться сам."}.get(name, "")
+        return page(name, f'<h1>{esc(name)} <span class="badge">{len(rows)}</span></h1><p class="muted">{intro}</p>'
+                          f'<div class="grid">{tiles}</div>{self.bulk_bar("/service/" + quote(name))}')
+
+    def labels(self, con, q):
+        out = ["<h1>Мітки</h1>"]
+        facets = con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall()
+        out.append("<h2>Сигнали й фасети</h2><ul class='tree'>")
+        for fct in facets:
+            kids = con.execute("""SELECT l.id, l.name, COUNT(DISTINCT fl.file_id) AS n FROM labels l
+                                  JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1
+                                  WHERE l.parent_id=? GROUP BY l.id ORDER BY n DESC, l.name LIMIT 200""",
+                               (fct["id"],)).fetchall()
+            if not kids:
+                continue
+            items = "".join(f'<span class="facet"><a href="/label/{k["id"]}">{esc(k["name"])}</a> '
+                            f'<span class="muted">{k["n"]}</span></span>' for k in kids)
+            out.append(f"<li><b>{esc(fct['name'])}</b><ul><li>{items}</li></ul></li>")
+        out.append("</ul>")
+        for t in ("tag", "collection", "letter", "space"):
+            rows = con.execute("""SELECT l.id, l.name, COUNT(DISTINCT fl.file_id) AS n FROM labels l
+                                  LEFT JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1
+                                  WHERE l.type=? GROUP BY l.id ORDER BY l.name""", (t,)).fetchall()
+            if rows:
+                out.append(f"<h2>{esc(TYPE_UA[t].capitalize())}</h2><p>" + "".join(
+                    f'<span class="facet"><a href="/label/{r["id"]}">{esc(r["name"])}</a> <span class="muted">{r["n"]}</span></span>'
+                    for r in rows) + "</p>")
+        return page("Мітки", "".join(out))
+
+    def dups(self, con, q):
+        out = ["<h1>Дублікати</h1><p class='muted'>Повні копії зберігаються один раз (не видалення). "
+               "«Копії» — ті самі пікселі з різними метаданими; «Схожі» — стиснуті чи зменшені копії. "
+               "Головна копія — та, де більше метаданих.</p>"]
+        for t in ("copies", "similar"):
+            rows = con.execute("SELECT id, name FROM labels WHERE type=? ORDER BY id DESC", (t,)).fetchall()
+            out.append(f"<h2>{esc(TYPE_UA[t].capitalize())}: {len(rows)}</h2>")
+            for r in rows:
+                fr = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                                    WHERE fl.label_id=?""", (r["id"],)).fetchall()
+                names = self.names(con, [x["id"] for x in fr])
+                tiles = "".join(self.tile(con, x, names.get(x["id"], "?"),
+                                          extra=' <span class="badge solid">головна</span>' if x["value"] and "головна" in x["value"] else "")
+                                for x in fr)
+                out.append(f'<div class="event"><div class="grid">{tiles}</div></div>')
+        exact = con.execute("""SELECT f.*, COUNT(o.id) AS n FROM files f JOIN origins o ON o.file_id=f.id
+                               GROUP BY f.id HAVING n > 1 ORDER BY n DESC LIMIT 200""").fetchall()
+        out.append(f"<h2>Точні копії (один файл, кілька місць походження): {len(exact)}</h2>")
+        for x in exact:
+            paths = "<br>".join(esc(r[0]) for r in con.execute("SELECT rel FROM origins WHERE file_id=?", (x["id"],)))
+            out.append(f'<div class="event"><a href="/file/{x["id"]}">{x["id"][:12]}</a> <span class="badge">{x["n"]}×</span>'
+                       f'<div class="muted" style="font-size:13px">{paths}</div></div>')
+        return page("Дублікати", "".join(out))
+
+    def file(self, con, q, fid):
+        f = con.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
+        if not f:
+            return None
+        ex = json.loads(f["extra"] or "{}")
+        origins = con.execute("SELECT * FROM origins WHERE file_id=? ORDER BY id", (fid,)).fetchall()
+        name = origins[-1]["rel"].rsplit("/", 1)[-1] if origins else fid[:10]
+        if self.has_thumb(fid):
+            big = f'<a href="/orig/{fid}" target="_blank"><img src="/thumb/{fid}"></a>'
+        else:
+            big = f'<div class="tile"><div class="ph">{esc((f["ext"] or "?").lstrip(".").upper())}</div></div>'
+        txt = db.get_result(con, fid, "text")
+        text = ""
+        if txt and txt.get("text"):
+            text = f'<h2>Текст</h2><pre class="text">{esc(txt["text"][:20000])}</pre>'
+        ents = db.get_result(con, fid, "entities")
+        if ents:
+            text += "<h2>Знайдено в тексті</h2><table>" + "".join(
+                f"<tr><th>{esc(k)}</th><td>{esc(', '.join(v))}</td></tr>" for k, v in ents.items()) + "</table>"
+        rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, p.name AS pname FROM file_labels fl
+                              JOIN labels l ON l.id=fl.label_id LEFT JOIN labels p ON p.id=l.parent_id
+                              WHERE fl.file_id=? ORDER BY l.type, p.name, l.name""", (fid,)).fetchall()
+        lrows = []
+        for r in rows:
+            if r["type"] == "space":
+                continue
+            nm = (r["pname"] + " › " if r["pname"] else "") + r["name"]
+            badges = ""
+            if r["solid"]:
+                badges += f'<span class="badge {"solid" if r["sign"] == 1 else "no"}">залізобетон: {"так" if r["sign"] == 1 else "ні"}</span>'
+            if r["confirmations"] > 1:
+                badges += f'<span class="badge">підтверджень {r["confirmations"]}</span>'
+            why = ""
+            if r["value"]:
+                v = json.loads(r["value"])
+                why = esc(v.get("чому", "")) if isinstance(v, dict) else ""
+            src = SOURCE_UA.get(r["source"], r["source"]) + (f' · {esc(r["model"])}' if r["model"] not in ("", "signal") else "")
+            btn = (f'<form class="inline" method="post" action="/mark"><input type="hidden" name="f" value="{fid}">'
+                   f'<input type="hidden" name="label_id" value="{r["label_id"]}"><input type="hidden" name="back" value="/file/{fid}">'
+                   f'<button class="yes" name="sign" value="1" title="точно так">✓</button> '
+                   f'<button class="no" name="sign" value="-1" title="точно ні">✗</button></form>') if r["source"] != "user" or not r["solid"] else ""
+            lrows.append(f'<tr><td><a href="/label/{r["label_id"]}">{esc(nm)}</a> <span class="muted">{esc(TYPE_UA.get(r["type"], ""))}</span>'
+                         f'{badges}<div class="muted" style="font-size:12px">{why}</div></td><td>{src}</td>'
+                         f'<td>{r["confidence"]:.0%}</td><td>{btn}</td></tr>')
+        meta = [("Тип", f'{process.KIND_UA.get(f["kind"], f["kind"])} ({f["sniffed"]})'),
+                ("Розмір", f'{f["size"] / 1e6:.2f} МБ' if f["size"] > 1e5 else f'{f["size"] / 1e3:.1f} КБ'),
+                ("Дата", f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">({esc(DATE_SRC_UA.get(f["date_source"], f["date_source"] or ""))})</span>'),
+                ("Розбір", f'{esc(f["parse_state"])} {esc(f["reader"] or "")}')]
+        if f["width"]:
+            meta.append(("Розмір зображення", f'{f["width"]}×{f["height"]}'))
+        if ex.get("gps"):
+            la, lo = ex["gps"]
+            meta.append(("GPS", f'<a href="https://www.openstreetmap.org/?mlat={la}&mlon={lo}#map=14/{la}/{lo}" target="_blank">{la}, {lo}</a>'))
+        if ex.get("duration"):
+            meta.append(("Тривалість", f'{ex["duration"]} с'))
+        if ex.get("title"):
+            meta.append(("Назва в документі", esc(ex["title"])))
+        if ex.get("pages"):
+            meta.append(("Сторінок", ex["pages"]))
+        meta.append(("ID (SHA-256)", f'<span class="muted" style="font-size:12px;word-break:break-all">{fid}</span>'))
+        mtab = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in meta)
+        orig = "".join(f'<tr><td>{esc(o["rel"])}</td><td class="muted">{esc((o["mtime"] or "")[:16])}</td></tr>' for o in origins)
+        # сусіди: та сама подія / схожі
+        near = con.execute("""SELECT DISTINCT f.* FROM file_labels a JOIN labels l ON l.id=a.label_id AND l.type IN ('event','copies','similar','letter')
+                              JOIN file_labels b ON b.label_id=a.label_id JOIN files f ON f.id=b.file_id
+                              WHERE a.file_id=? AND b.file_id<>? ORDER BY f.taken_at LIMIT 40""", (fid, fid)).fetchall()
+        nearh = ("<h2>Поруч (та сама подія, копії, лист)</h2>" + self.grid(con, near)) if near else ""
+        add = f"""<form method="post" action="/mark" style="margin-top:10px"><input type="hidden" name="f" value="{fid}">
+<input type="hidden" name="back" value="/file/{fid}"><input name="label" placeholder="нова мітка, напр. «мій логотип»" style="width:260px">
+<button class="yes" name="sign" value="1">✓ точно так</button> <button class="no" name="sign" value="-1">✗ точно ні</button></form>"""
+        return page(name, f"""<h1>{esc(name)}</h1><div class="two"><div class="big">{big}
+<p><a href="/orig/{fid}" target="_blank">Відкрити оригінал</a></p><table>{mtab}</table>
+<h2>Звідки прийшов</h2><table>{orig}</table></div>
+<div><h2>Мітки</h2><table><tr><th>Мітка</th><th>Джерело</th><th>Вага</th><th></th></tr>{''.join(lrows)}</table>{add}
+{text}</div></div>{nearh}""")
+
+    def search(self, con, q):
+        query = (q.get("q") or [""])[0].strip()
+        if not query:
+            rows = con.execute("SELECT * FROM files ORDER BY taken_at DESC LIMIT 300").fetchall()
+            return page("Усі файли", f"<h1>Усі файли</h1>{self.grid(con, rows, check=True)}{self.bulk_bar('/search?q=')}")
+        toks = [t for t in re.findall(r"[^\W_]+", query, re.U)]
+        if not toks:
+            return page("Пошук", "<h1>Пошук</h1><p>Порожній запит.</p>")
+        fts = " ".join(f'"{t}"*' for t in toks)
+        rows = con.execute("""SELECT f.*, snippet(search, 3, '[', ']', '…', 12) AS snip FROM search
+                              JOIN files f ON f.id=search.file_id WHERE search MATCH ? ORDER BY rank LIMIT 300""",
+                           (fts,)).fetchall()
+        names = self.names(con, [r["id"] for r in rows])
+        tiles = "".join(self.tile(con, r, names.get(r["id"], "?"), check=True,
+                                  extra=f'<br><span class="muted" style="white-space:normal;font-size:11px">{esc(r["snip"] or "")}</span>'
+                                  if r["snip"] else "") for r in rows)
+        return page(f"Пошук: {query}", f'<h1>Пошук: «{esc(query)}» <span class="badge">{len(rows)}</span></h1>'
+                                       f'<p class="muted">Шукає в назвах, папках, тексті документів і мітках. '
+                                       f'Пошук за змістом картинок (CLIP) — наступний крок.</p>'
+                                       f'<div class="grid">{tiles}</div>{self.bulk_bar("/search?q=" + quote(query))}')
+
+    def journal(self, con, q):
+        rows = con.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 300").fetchall()
+        tr = "".join(f'<tr><td class="muted">{esc(r["at"][:19].replace("T", " "))}</td><td>{esc(r["action"])}</td>'
+                     f'<td>{esc(r["entity"])} {esc(r["entity_id"][:12])}</td><td style="font-size:12px">{esc(r["data"][:300])}</td></tr>'
+                     for r in rows)
+        return page("Журнал", f"<h1>Журнал змін</h1><table><tr><th>Коли</th><th>Дія</th><th>Що</th><th>Дані</th></tr>{tr}</table>")
+
+    # ------------------------------------------------------------ дії
+    def mark(self, con, form):
+        """Ручна мітка «залізобетон» на один чи кілька файлів."""
+        fids = [x for x in form.get("f", []) if re.fullmatch(r"[0-9a-f]{64}", x)]
+        sign = -1 if (form.get("sign") or ["1"])[0] == "-1" else 1
+        name = (form.get("label") or [""])[0].strip()
+        lid = (form.get("label_id") or [""])[0]
+        if not fids:
+            return
+        with con:
+            if name:
+                row = con.execute("""SELECT id FROM labels WHERE name=? AND type IN ('event','tag','collection')
+                                     ORDER BY CASE type WHEN 'tag' THEN 0 ELSE 1 END LIMIT 1""", (name,)).fetchone()
+                lid = row[0] if row else db.label_id(con, "tag", name)
+            elif lid and lid.isdigit():
+                lid = int(lid)
+            else:
+                return
+            for fid in fids:
+                db.assign(con, fid, lid, "user", sign=sign, confidence=1.0)
+                con.execute("UPDATE file_labels SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
+                            (sign, fid, lid))
+                db.log(con, "mark", "file", fid, {"label": lid, "sign": sign}, user_id=1)
+                if sign == 1:
+                    db.clear_uncertain(con, fid, "events")
+                process.reindex_labels(con, fid)
+            # перевірка інших файлів з цією міткою — лише у фонову чергу, не зараз
+            db.enqueue(con, "recheck", "", lid, priority=90)
+
+    def rename(self, con, form):
+        lid = (form.get("id") or [""])[0]
+        name = (form.get("name") or [""])[0].strip()
+        if not (lid.isdigit() and name):
+            return
+        with con:
+            ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (int(lid),)).fetchone()[0])
+            ex["renamed"] = True
+            try:
+                con.execute("UPDATE labels SET name=?, extra=? WHERE id=?", (name[:200], db.dumps(ex), int(lid)))
+            except Exception:
+                return
+            db.log(con, "rename", "label", lid, {"name": name}, user_id=1)
+
+
+def make_handler(app: App):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send_html(self, body, code=200):
+            data = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def send_file(self, path, ctype, cache=True):
+            try:
+                data = path.read_bytes()
+            except OSError:
+                return self.send_html(page("Нема", "<h1>Файл недоступний</h1><p>Можливо, диск від'єднано.</p>"), 404)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            if cache:
+                self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            parts = [p for p in u.path.split("/") if p]
+            con = app.con()
+            try:
+                from urllib.parse import unquote
+                parts = [unquote(p) for p in parts]
+                if not parts:
+                    return self.send_html(app.home(con, q))
+                head, arg = parts[0], (parts[1] if len(parts) > 1 else None)
+                if head == "thumb" and arg and re.fullmatch(r"[0-9a-f]{64}", arg):
+                    return self.send_file(process.preview_path(app.cfg, arg), "image/jpeg")
+                if head == "orig" and arg and re.fullmatch(r"[0-9a-f]{64}", arg):
+                    p = file_path(con, arg)
+                    ctype = (mimetypes.guess_type(str(p))[0] or "application/octet-stream") if p else ""
+                    if ctype.startswith("text/"):
+                        ctype += "; charset=utf-8"
+                    return self.send_file(p, ctype, cache=False) if p else self.send_html(page("Нема", "<h1>Нема</h1>"), 404)
+                routes = {"events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
+                          "journal": app.journal}
+                if head in routes:
+                    return self.send_html(routes[head](con, q))
+                if head == "label" and arg and arg.isdigit():
+                    body = app.label(con, q, arg)
+                elif head == "file" and arg:
+                    body = app.file(con, q, arg)
+                elif head == "service" and arg:
+                    body = app.service(con, q, arg)
+                else:
+                    body = None
+                if body is None:
+                    return self.send_html(page("Нема", "<h1>Сторінку не знайдено</h1>"), 404)
+                return self.send_html(body)
+            except Exception as e:   # сторінка з помилкою замість мовчазного обриву
+                import traceback
+                return self.send_html(page("Помилка", f"<h1>Помилка</h1><pre>{esc(traceback.format_exc())}</pre>"), 500)
+            finally:
+                con.close()
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            form = parse_qs(self.rfile.read(n).decode("utf-8"), keep_blank_values=True)
+            con = app.con()
+            try:
+                path = urlparse(self.path).path
+                if path == "/mark":
+                    app.mark(con, form)
+                elif path == "/rename":
+                    app.rename(con, form)
+                    form.setdefault("back", [f"/label/{(form.get('id') or [''])[0]}"])
+            finally:
+                con.close()
+            back = (form.get("back") or ["/"])[0]
+            if not back.startswith("/"):
+                back = "/"
+            self.send_response(303)
+            self.send_header("Location", back)
+            self.end_headers()
+
+    return H
+
+
+def serve(cfg, host="127.0.0.1", port=8765, open_browser=True):
+    srv = ThreadingHTTPServer((host, port), make_handler(App(cfg)))
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
+    print(f"Скриня: {url}  (зупинити — Ctrl+C)", flush=True)
+    if open_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

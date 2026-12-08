@@ -1,0 +1,249 @@
+"""Групування в події без LLM (architecture.md → «Сигнали → мітки; групи — за схожістю міток»).
+
+Кожен сигнал окремо слабкий, разом — сильні:
+  час (з урахуванням надійності джерела дати), шаблон назви з номерами поспіль, та сама камера,
+  «тісна» папка (її файли в межах кількох днів), близький GPS.
+Папка-звалище (файли за роки) майже нічого не важить.
+
+Пари файлів отримують бал зв'язку; зв'язані компоненти = події. Подія — мітка типу `event`,
+призначення — джерело `model`, модель `events-v1`, з впевненістю. Слабко прив'язані файли
+отримують «Невпевнено»; позначка знімається сама після кількох незалежних підтверджень
+(подія знову зібралась так само після того, як поруч у часі додались нові файли).
+«Залізобетон» користувача: «точно ні» виключає файл з події, «точно так» тримає його.
+"""
+
+import json
+import math
+from datetime import datetime
+
+from . import db
+from .dups import DSU
+
+MODEL = "events-v1"
+LINK = 0.5              # мінімальний бал зв'язку
+WEAK = 0.65             # нижче — «Невпевнено»
+CONFIRM_TO_CLEAR = 3    # стільки підтверджень знімають сумнів
+TIGHT_FOLDER_DAYS = 14
+
+
+def _km(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371 * 2 * math.asin(min(1, math.sqrt(h)))
+
+
+def _load(con):
+    rows = con.execute("""SELECT f.id, f.taken_at, f.date_source, f.extra, f.kind FROM files f
+                          WHERE f.trashed_at IS NULL AND f.taken_at IS NOT NULL""").fetchall()
+    items = {}
+    for r in rows:
+        ex = json.loads(r["extra"] or "{}")
+        items[r["id"]] = {
+            "id": r["id"], "t": datetime.fromisoformat(r["taken_at"]), "src": r["date_source"],
+            "rel": ex.get("date_reliability", 0.1), "has_time": ex.get("date_has_time", True),
+            "gps": tuple(ex["gps"]) if ex.get("gps") else None, "kind": r["kind"],
+            "camera": None, "series": [], "folders": set(),
+        }
+    for r in con.execute("""SELECT fl.file_id, p.name AS facet, l.name, fl.value FROM file_labels fl
+                            JOIN labels l ON l.id=fl.label_id JOIN labels p ON p.id=l.parent_id
+                            WHERE fl.source='signal' AND p.name IN ('Камера','Серія назви')"""):
+        it = items.get(r["file_id"])
+        if not it:
+            continue
+        if r["facet"] == "Камера":
+            it["camera"] = r["name"]
+        else:
+            v = json.loads(r["value"] or "{}")
+            it["series"].append((r["name"], v.get("folder", ""), v.get("n")))
+    for r in con.execute("SELECT file_id, rel FROM origins"):
+        it = items.get(r["file_id"])
+        if it and "/" in r["rel"]:
+            it["folders"].add(r["rel"].rsplit("/", 1)[0])
+    return items
+
+
+def _tight_folders(items) -> dict:
+    """Папка «тісна», якщо її файли з надійними датами вкладаються в TIGHT_FOLDER_DAYS днів."""
+    span = {}
+    for it in items.values():
+        if it["rel"] < 0.7:
+            continue
+        for f in it["folders"]:
+            lo, hi = span.get(f, (it["t"], it["t"]))
+            span[f] = (min(lo, it["t"]), max(hi, it["t"]))
+    return {f: (hi - lo).days <= TIGHT_FOLDER_DAYS for f, (lo, hi) in span.items()}
+
+
+def _pair_score(a, b, tight) -> float:
+    rel = min(a["rel"], b["rel"])
+    gap_h = abs((a["t"] - b["t"]).total_seconds()) / 3600
+    if a["has_time"] and b["has_time"]:
+        ts = 1.0 if gap_h <= 1 else 0.75 if gap_h <= 3 else 0.45 if gap_h <= 8 else 0.0
+    else:
+        ts = 0.55 if a["t"].date() == b["t"].date() else 0.0
+    score = ts * rel
+    if ts > 0:
+        if a["camera"] and a["camera"] == b["camera"]:
+            score += 0.1
+        shared = a["folders"] & b["folders"]
+        if any(tight.get(f) for f in shared):
+            score += 0.2
+        if a["gps"] and b["gps"]:
+            d = _km(a["gps"], b["gps"])
+            if d <= 1:
+                score += 0.2
+            elif d > 30 and gap_h < 2:
+                score -= 0.3
+    for sa, fa, na in a["series"]:
+        for sb, fb, nb in b["series"]:
+            if sa == sb and fa == fb and na is not None and nb is not None and 0 < abs(na - nb) <= 3:
+                # номери поспіль: при надійному часі — підсилення; коли час ненадійний — головний сигнал
+                score += 0.35 if ts * rel >= 0.3 else (0.55 if rel < 0.7 else 0.0)
+                break
+        else:
+            continue
+        break
+    return min(score, 1.0)
+
+
+def _components(items, tight):
+    dsu = DSU()
+    best = {}
+    order = sorted(items.values(), key=lambda x: x["t"])
+
+    def link(a, b, s):
+        if s >= LINK:
+            dsu.union(a["id"], b["id"])
+            for x in (a["id"], b["id"]):
+                best[x] = max(best.get(x, 0), s)
+
+    # сусіди за часом (кілька найближчих, щоб серія з двох камер теж зшивалась)
+    for i, a in enumerate(order):
+        for b in order[i + 1:i + 6]:
+            if (b["t"] - a["t"]).total_seconds() > 8 * 3600 and b["has_time"] and a["has_time"]:
+                break
+            link(a, b, _pair_score(a, b, tight))
+    # серії за номером (коли дати ненадійні — напр. лише дата копіювання)
+    by_series = {}
+    for it in items.values():
+        for s, folder, n in it["series"]:
+            if n is not None:
+                by_series.setdefault((s, folder), []).append((n, it))
+    for members in by_series.values():
+        members.sort(key=lambda x: x[0])
+        for (na, a), (nb, b) in zip(members, members[1:]):
+            if 0 < nb - na <= 3:
+                link(a, b, _pair_score(a, b, tight))
+    groups = {}
+    for x in best:
+        groups.setdefault(dsu.find(x), []).append(x)
+    return [g for g in groups.values() if len(g) >= 2], best
+
+
+def _name(con, members, items):
+    ts = sorted(items[m]["t"] for m in members)
+    lo, hi = ts[0], ts[-1]
+    when = f"{lo:%Y-%m-%d}" if lo.date() == hi.date() else (
+        f"{lo:%Y-%m-%d} – {hi:%d.%m}" if lo.year == hi.year else f"{lo:%Y-%m-%d} – {hi:%Y-%m-%d}")
+    counts = {}
+    for m in members:
+        for f in items[m]["folders"]:
+            last = f.rsplit("/", 1)[-1]
+            counts[last] = counts.get(last, 0) + 1
+    from .names import is_generic_folder
+    good = [(c, n) for n, c in counts.items() if c >= 0.6 * len(members) and not is_generic_folder(n)]
+    if max(items[m]["rel"] for m in members) < 0.3:
+        # дати лише з імпорту — у назві не дата, а серія/папка
+        ser = {}
+        for m in members:
+            for s, _f, _n in items[m]["series"]:
+                ser[s] = ser.get(s, 0) + 1
+        what = max(ser, key=ser.get).replace("{дата}", "") if ser else "без дати"
+        return (f"{what} · {max(good)[1]}" if good else what), lo, hi
+    return f"{when} · {max(good)[1]}" if good else when, lo, hi
+
+
+def regroup(con) -> dict:
+    items = _load(con)
+    tight = _tight_folders(items)
+    comps, best = _components(items, tight)
+    last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
+
+    # наявні події та їхні автоматичні учасники
+    existing = {}
+    for r in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                            WHERE l.type='event' AND fl.source='model' AND fl.model=?""", (MODEL,)):
+        existing.setdefault(r["label_id"], set()).add(r["file_id"])
+    vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
+        "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=-1")}
+
+    used, stats = set(), {"events": 0, "new": 0, "files": 0, "uncertain": 0}
+    for members in sorted(comps, key=lambda g: min(items[m]["t"] for m in g)):
+        mset = set(members)
+        # приєднати до наявної події з найбільшим перетином
+        cand, overlap = None, 0.0
+        for lid, old in existing.items():
+            if lid in used:
+                continue
+            j = len(mset & old) / len(mset | old)
+            if j > overlap:
+                cand, overlap = lid, j
+        name, lo, hi = _name(con, members, items)
+        if cand is not None and overlap >= 0.3:
+            lid = cand
+            ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+            # незалежна перевірка = з минулого групування додались файли поруч у часі (±1 день),
+            # і подія знову зібралась так само
+            grew = bool(con.execute("""SELECT 1 FROM files WHERE batch_id > ? AND taken_at
+                                       BETWEEN datetime(?, '-1 day') AND datetime(?, '+1 day') LIMIT 1""",
+                                    (ex.get("last_batch", 0), lo.isoformat(), hi.isoformat())).fetchone())
+            if not ex.get("renamed"):
+                clash = con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=0 AND name=? AND id<>?",
+                                    (name, lid)).fetchone()
+                if not clash:
+                    con.execute("UPDATE labels SET name=? WHERE id=?", (name, lid))
+            for gone in existing[lid] - mset:
+                db.unassign(con, gone, lid, "model", MODEL)
+                db.clear_uncertain(con, gone, "events")
+        else:
+            base, k = name, 2
+            while con.execute("SELECT 1 FROM labels WHERE type='event' AND parent_id=0 AND name=?", (name,)).fetchone():
+                name, k = f"{base} ({k})", k + 1
+            lid = db.label_id(con, "event", name)
+            ex, grew = {}, False
+            stats["new"] += 1
+        used.add(lid)
+        confs = []
+        for m in members:
+            if (m, lid) in vetoed:          # «точно ні» від користувача
+                db.unassign(con, m, lid, "model", MODEL)
+                db.clear_uncertain(con, m, "events")
+                continue
+            c = round(best.get(m, LINK), 2)
+            prev = con.execute("SELECT confirmations FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model=?",
+                               (m, lid, MODEL)).fetchone()
+            db.assign(con, m, lid, "model", model=MODEL, confidence=c, confirm=bool(prev) and grew)
+            conf_n = (prev["confirmations"] + (1 if grew else 0)) if prev else 1
+            if c < WEAK and conf_n < CONFIRM_TO_CLEAR:
+                db.mark_uncertain(con, m, "events", f"слабкий зв'язок з подією «{name}» ({c:.2f})", c)
+                stats["uncertain"] += 1
+            else:
+                db.clear_uncertain(con, m, "events")
+            confs.append(c)
+        ex.update({"start": lo.isoformat(), "end": hi.isoformat(), "size": len(confs),
+                   "confidence": round(sum(confs) / max(1, len(confs)), 2), "last_batch": last_batch})
+        con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+        stats["events"] += 1
+        stats["files"] += len(confs)
+
+    # події, від яких нічого не лишилось
+    for lid, old in existing.items():
+        if lid in used:
+            continue
+        for m in old:
+            db.unassign(con, m, lid, "model", MODEL)
+            db.clear_uncertain(con, m, "events")
+        if not con.execute("SELECT 1 FROM file_labels WHERE label_id=?", (lid,)).fetchone():
+            con.execute("DELETE FROM labels WHERE id=?", (lid,))
+    con.commit()
+    return stats

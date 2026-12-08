@@ -1,0 +1,88 @@
+"""Командний рядок Скрині.
+
+    python -m skrynia --data "D:\\Скриня" import "W:\\звалка"     імпорт + розбір + події
+    python -m skrynia --data "D:\\Скриня" serve                    вебсторінка http://127.0.0.1:8765
+    python -m skrynia --data "D:\\Скриня" process                  дорозібрати чергу, перерахувати події
+    python -m skrynia --data "D:\\Скриня" status                   що в архіві
+
+Каталог даних можна задати й змінною SKRYNIA_DATA.
+"""
+
+import argparse
+import sys
+
+from . import config, db, dups, events, importer, process
+
+
+def _out(msg):
+    print(msg, flush=True)
+
+
+def cmd_process(con, cfg):
+    n = process.requeue_unparsed(con)
+    if n:
+        _out(f"Знову в черзі (з'явився читач): {n}")
+    _out("Розбір файлів…")
+    r = process.run_queue(con, cfg, _out)
+    _out(f"  готово: розібрано {r.get('ok', 0)}, без читача вмісту {r.get('no_reader', 0)}, помилок {r.get('error', 0)}")
+    d = dups.refresh(con)
+    _out(f"Дублікати: груп копій {d['copies']}, груп схожих {d['similar']}")
+    e = events.regroup(con)
+    _out(f"Події: {e['events']} (нових {e['new']}), файлів у подіях {e['files']}, «Невпевнено» {e['uncertain']}")
+    for fid in [r[0] for r in con.execute("SELECT id FROM files")]:
+        process.reindex_labels(con, fid)
+    con.commit()
+
+
+def cmd_status(con, cfg):
+    q = lambda sql, *a: con.execute(sql, a).fetchone()[0]  # noqa: E731
+    _out(f"Дані: {cfg.data}")
+    _out(f"Файлів: {q('SELECT COUNT(*) FROM files')}  ({q('SELECT COALESCE(SUM(size),0) FROM files') / 1e9:.2f} ГБ)")
+    for kind, n in con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind ORDER BY 2 DESC"):
+        _out(f"  {process.KIND_UA.get(kind, kind)}: {n}")
+    n_events = q("SELECT COUNT(*) FROM labels WHERE type='event'")
+    n_queue = q("SELECT COUNT(*) FROM tasks WHERE state='queued'")
+    _out(f"Подій: {n_events}")
+    _out(f"Черга: {n_queue}")
+
+
+def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    ap = argparse.ArgumentParser(prog="skrynia", description="Скриня — ядро архіву")
+    ap.add_argument("--data", help="каталог даних архіву (або змінна SKRYNIA_DATA)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_imp = sub.add_parser("import", help="імпортувати папку (джерело не змінюється)")
+    p_imp.add_argument("folder")
+    p_imp.add_argument("--no-process", action="store_true", help="лише скопіювати, розбір пізніше")
+    sub.add_parser("process", help="дорозібрати чергу, дублікати, події")
+    p_srv = sub.add_parser("serve", help="вебсторінка")
+    p_srv.add_argument("--port", type=int, default=8765)
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--no-open", action="store_true")
+    sub.add_parser("status")
+    args = ap.parse_args(argv)
+
+    cfg = config.load(args.data)
+    con = db.open_db(cfg)
+    if args.cmd == "import":
+        _out(f"Архів: {cfg.data}")
+        s = importer.import_folder(con, cfg, args.folder, _out)
+        _out(f"Імпорт: нових {s['new']} ({s['bytes_new'] / 1e6:.1f} МБ), уже були в архіві {s['copies']}, "
+             f"помилок {s['errors']}, {s['seconds']} с")
+        if s["mtime_unreliable"]:
+            _out(f"  дати зміни файлів не враховуються (схоже на дату копіювання): {len(s['mtime_unreliable'])} папок")
+        if not args.no_process:
+            cmd_process(con, cfg)
+        _out("Переглянути: python -m skrynia " + (f'--data "{args.data}" ' if args.data else "") + "serve")
+    elif args.cmd == "process":
+        cmd_process(con, cfg)
+    elif args.cmd == "status":
+        cmd_status(con, cfg)
+    elif args.cmd == "serve":
+        from . import web
+        web.serve(cfg, args.host, args.port, open_browser=not args.no_open)
+
+
+if __name__ == "__main__":
+    main()

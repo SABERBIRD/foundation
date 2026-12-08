@@ -1,0 +1,92 @@
+"""Перевірка ядра на тестовій звалці: python -m unittest tests.test_core
+(потрібні пакети для make_fixture: Pillow, python-docx, openpyxl, odfpy, reportlab, pypdf)."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from skrynia import config, db, dups, events, importer, names, process
+from tests.make_fixture import main as make_fixture
+
+
+class Core(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        make_fixture(cls.tmp / "звалка")
+        cls.cfg = config.load(str(cls.tmp / "дані"))
+        cls.con = db.open_db(cls.cfg)
+        cls.stats = importer.import_folder(cls.con, cls.cfg, str(cls.tmp / "звалка"), lambda *_: None)
+        process.run_queue(cls.con, cls.cfg, lambda *_: None)
+        dups.refresh(cls.con)
+        events.regroup(cls.con)
+
+    def q(self, sql, *a):
+        return self.con.execute(sql, a).fetchall()
+
+    def file_by(self, part):
+        return self.q("SELECT f.* FROM files f JOIN origins o ON o.file_id=f.id WHERE o.rel LIKE ?", f"%{part}%")[0]
+
+    def labels_of(self, fid, facet):
+        return {r[0] for r in self.q("""SELECT l.name FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                       JOIN labels p ON p.id=l.parent_id WHERE fl.file_id=? AND p.name=?""", fid, facet)}
+
+    def test_exact_copy_stored_once(self):
+        self.assertEqual(self.stats["copies"], 1)
+        f = self.file_by("IMG_2036 (1)")
+        self.assertEqual(len(self.q("SELECT 1 FROM origins WHERE file_id=?", f["id"])), 2)
+
+    def test_originals_by_date(self):
+        f = self.file_by("IMG_2034")
+        rel = self.q("SELECT rel_path FROM locations WHERE file_id=?", f["id"])[0][0]
+        self.assertTrue(rel.startswith("2019/08/2019-08-10_140000_"))
+
+    def test_events(self):
+        ev = {r["name"]: json.loads(r["extra"])["size"] for r in self.q("SELECT * FROM labels WHERE type='event'")}
+        self.assertEqual(ev.get("2019-08-10 · Весілля Тані 2019"), 6)
+        self.assertEqual(ev.get("2021-07-03 · з флешки"), 11)      # дві камери + відео
+        self.assertIn("Slide_#", ev)                                # серія без надійних дат
+        self.assertFalse(any("Screenshot" in n for n in ev))
+
+    def test_dups(self):
+        self.assertEqual(len(self.q("SELECT 1 FROM labels WHERE type='copies'")), 1)
+        sim = self.q("SELECT id FROM labels WHERE type='similar'")
+        self.assertEqual(len(sim), 1)
+        self.assertEqual(len(self.q("SELECT 1 FROM file_labels WHERE label_id=?", sim[0][0])), 3)
+
+    def test_documents(self):
+        pol = self.file_by("поліс.pdf")
+        self.assertIn("AA1234BC", self.labels_of(pol["id"], "Номер авто"))
+        odt = self.file_by("протокол.odt")
+        self.assertIn("AA1234BC", self.labels_of(odt["id"], "Номер авто"))   # кирилиця → латиниця
+        docx = self.file_by("Договір оренди")
+        self.assertIn("+380501234567", self.labels_of(docx["id"], "Телефон"))
+        self.assertEqual(docx["taken_at"][:10], "2024-02-01")
+        rtf = db.get_result(self.con, self.file_by("лист.rtf")["id"], "text")
+        self.assertIn("Привіт світ", rtf["text"])
+        att = self.file_by("#фото_рахунку.jpg")
+        self.assertEqual(att["kind"], "image")
+
+    def test_unparsed_and_uncertain(self):
+        for part in ("макет.psd", "лекало сумки.cdr", "IMG_7001.heic", "невідоме.bin"):
+            f = self.file_by(part)
+            self.assertEqual(f["parse_state"], "no_reader")
+            self.assertIn("лекало" if "лекало" in part else part.split(".")[0].split(" ")[0],
+                          self.q("SELECT name FROM search WHERE file_id=?", f["id"])[0][0])
+        vid = self.file_by("VID_20210703")
+        self.assertEqual(vid["date_source"], "video")
+        unsure = self.file_by("IMG_20200101_120000")
+        self.assertTrue(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                  WHERE fl.file_id=? AND l.name=?""", unsure["id"], db.UNCERTAIN))
+
+    def test_names(self):
+        self.assertEqual(names.series("IMG_2034"), ("IMG_#", 2034))
+        self.assertEqual(names.series("картинка 10"), ("картинка #", 10))
+        self.assertIsNone(names.series("витрати 2024"))
+        self.assertIsNone(names.series("IMG_20240715_143022"))
+        self.assertEqual(names.parse_filename_date("Screenshot_2023-04-15-18-30-00")[0].hour, 18)
+
+
+if __name__ == "__main__":
+    unittest.main()
