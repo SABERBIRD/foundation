@@ -49,6 +49,7 @@
 - **Прибирання серій «удар в удар»**: кадри з різницею в пів секунди — показати групу, запропонувати найкращий, решту — в кошик (за згодою). Не лише точні копії.
 - Назви подій моделлю (vision/LLM) за вмістом: «фотосесія сумки Вуді».
 - Події вкладаються в більші й навпаки (під-подія ↔ подія) — ручне злиття/розділення.
+- **Commands in the search box ("ask / tell about my files")** (user, 2026-12-08): the same field at the top takes questions ("скільки фото з тегом Вуді") and orders ("візьми тег Вуді і видали половину фоток", "видали весь тег", "зніми мітку з цих"). Design: a phrase → a small JSON action {action: trash / restore / unlabel / label / merge, target: label / event / experiment group / search query, amount: all / half / N / the worse ones} — first by simple Ukrainian patterns, then by the local text model (qwen3:8b via Ollama) for free phrasing. Nothing runs at once: a preview page shows exactly which files and why («ці 214 з 428 — у кошик»), one button «Виконати», and the action is one journal entry with «Повернути». "Delete" always means the trash. "Half" must be explained (which half: the worse duplicates/series first, else every second frame by time) — the user decides once, the choice is remembered.
 
 ## Наступний крок
 
