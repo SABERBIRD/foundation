@@ -43,6 +43,17 @@ def md_links(text: str) -> str:
     return "".join(out)
 
 
+def valid_name(name: str) -> bool:
+    """Назва мітки — коротка фраза, а не шлях до файлу, що випадково потрапив у поле."""
+    if len(name) > 80:
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    if re.search(r"\.(jpe?g|png|gif|webp|heic|pdf|docx?|xlsx?|mp4|mov|txt)$", name, re.I):
+        return False
+    return True
+
+
 def find_label(con, name: str, typ: str = "tag"):
     """Мітка за назвою або псевдонімом (після об'єднання «HML» → «Андрій»)."""
     row = con.execute("""SELECT id FROM labels WHERE name=? AND type IN ('event','tag','collection','entity')
@@ -244,7 +255,7 @@ class App:
     def bulk_bar(self, back, preset=""):
         return f"""<div class="bar"><form id="bulk" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
-Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="напр. «Мої аватарки»">
+Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="напр. «Мої аватарки»" ondrop="return false" maxlength="80">
 <button class="yes" name="sign" value="1">✓ точно так</button>
 <button class="no" name="sign" value="-1">✗ точно ні</button>
 <button formaction="/unlabel" title="просто прибрати цю мітку з виділених (не «точно ні»)">− зняти мітку</button>
@@ -487,7 +498,7 @@ class App:
         out = ["<h1>Мітки</h1>"]
         allrows = con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart','event') AND l.parent_id=0 "
                               "GROUP BY l.id ORDER BY l.name").fetchall()
-        mine = [r for r in allrows if is_mine(r["type"], r["extra"])]
+        mine = [r for r in allrows if is_mine(r["type"], r["extra"]) and r["n"] > 0]
         out.append(f"<h2>Твої мітки {chip(True)}</h2>" + (f"<p>{items(mine)}</p>" if mine else
                    "<p class='muted'>Ще нема. Виділи файли й впиши назву мітки внизу сторінки.</p>"))
         auto = [r for r in allrows if not is_mine(r["type"], r["extra"])]
@@ -667,7 +678,7 @@ class App:
         similar_link = (f'<p><a href="/similar/{fid}">Знайти схожі за виглядом →</a></p>'
                         if con.execute("SELECT 1 FROM embeddings WHERE file_id=?", (fid,)).fetchone() else "")
         add = f"""<form method="post" action="/mark" style="margin-top:10px"><input type="hidden" name="f" value="{fid}">
-<input type="hidden" name="back" value="/file/{fid}"><input name="label" placeholder="нова мітка, напр. «мій логотип»" style="width:260px">
+<input type="hidden" name="back" value="/file/{fid}"><input name="label" placeholder="нова мітка, напр. «мій логотип»" style="width:260px" ondrop="return false" maxlength="80">
 <button class="yes" name="sign" value="1">✓ так</button> <button class="no" name="sign" value="-1">✗ ні</button></form>"""
         desc = db.get_result(con, fid, "describe")
         desch = ""
@@ -760,6 +771,8 @@ class App:
             typ = "tag"
         if not fids:
             return
+        if name and not valid_name(name):
+            return
         with con:
             if name:
                 lid = find_label(con, name, typ) or db.label_id(con, typ, name)
@@ -816,7 +829,7 @@ class App:
         стара назва стає псевдонімом: впишеш «HML» — потрапить у «Андрій»."""
         lid = (form.get("id") or [""])[0]
         into = (form.get("into") or [""])[0].strip()
-        if not (lid.isdigit() and into):
+        if not (lid.isdigit() and into and valid_name(into)):
             return None
         with con:
             src = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()

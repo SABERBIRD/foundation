@@ -412,6 +412,9 @@ def finish(con, progress=print) -> dict:
     e = events.regroup(con)
     progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
              f"«Невпевнено» {e['uncertain']}")
+    # твої мітки без жодного файлу (зняв з усіх) — прибрати
+    con.execute("""DELETE FROM labels WHERE type IN ('tag','entity','collection')
+                   AND NOT EXISTS (SELECT 1 FROM file_labels fl WHERE fl.label_id=labels.id)""")
     from . import checks, vision
     c = checks.user_marks(con)
     v = vision.enqueue(con)
