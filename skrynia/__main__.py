@@ -117,7 +117,13 @@ def main(argv=None):
         r = process.run_queue(con, cfg, _out, kinds=process.PATCH_KINDS)
         _out(f"  готово: {r.get('patches', 0)} фото, помилок {r.get('error', 0)}, {time.time() - t0:.0f} с")
         if patches.can_analyze():
-            res = patches.analyze(cfg, con, _out)
+            last = {"step": 0}
+
+            def _step(step, steps, text, frac):          # one line per analysis step, not per percent
+                if step != last["step"]:
+                    last["step"] = step
+                    _out(f"  аналіз, крок {step} з {steps}: {text}")
+            res = patches.analyze(cfg, con, _step)
             _out(f"Місць (фонів, що повторюються): {len(res.get('places', []))}, речей: {len(res.get('things', []))}, "
                  f"наборів: {len(res.get('sets', []))}. Сторінка: http://127.0.0.1:8765/experiment")
         else:

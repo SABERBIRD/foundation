@@ -71,51 +71,81 @@ class Experiment(unittest.TestCase):
         studio = [p for p in res["places"] if p["days"] >= 6]
         self.assertEqual(len(studio), 1, [(p["n"], p["days"]) for p in res["places"]])
         self.assertGreaterEqual(studio[0]["n"], 20)
-        # a set is a shoot day (10 days with ≥ 2 photos), not day × background
-        self.assertEqual(len(res["sets"]), 10)
+        # shoots come from the evidence graph: 10 days, 3–6 frames each, minutes apart → 10 shoots
+        self.assertEqual(len(res["sets"]), 10, [(s_["day"], s_["n"]) for s_ in res["sets"]])
         # things: the fake colour vectors only check the pipeline; quality is judged on real photos
         self.assertGreaterEqual(len(res["things"]), 4)
-        self.assertEqual(res["version"], 3)
+        self.assertEqual(res["version"], 4)
         self.assertTrue(res["gray"])
-        # the page renders
+        self.assertTrue(res["trace"])
+        # the page renders, every group has its own page, the file card links to them
         from skrynia import web
-        html = web.App(cfg).experiment(con, {})
+        app = web.App(cfg)
+        html = app.experiment(con, {})
         self.assertIn("Фони, що повторюються", html)
+        self.assertIn('href="/experiment?shoot=1"', html)
+        self.assertIn("Як рахувалось", html)
+        for key in ("bg", "thing", "shoot"):
+            self.assertIn("усі групи експерименту", app.experiment(con, {key: ["1"]}))
+        fid = res["ids"][0]
+        self.assertIn("/experiment?", app.file(con, {}, fid))
+        # a second run reuses the cached per-frame work
+        res2 = patches.analyze(cfg, con)
+        self.assertEqual(res2["trace"][0]["cached"], len(shots))
 
 
-    def test_link_by_shoot(self):
-        """Front and back of one bag alternate within a minute on one day → one thing; two models that both
-        live on many days are not glued just because they were shot side by side once."""
+    def test_alternation_merges_on_the_graph(self):
+        """Front and back of one bag alternate in a shoot → one thing; two bags shot one after another
+        stay two things; a single step from one cluster to another is not alternation."""
         import numpy as np
-        days = ["2021-07-16"] * 6 + ["2021-08-01", "2021-09-01"]
         t0 = 1_626_430_000
-        times = [t0, t0 + 40, t0 + 80, t0 + 120, t0 + 160, t0 + 200, t0 + 9e6, t0 + 9.5e6]
-        labels = np.array([1, 2, 1, 2, 1, 2, 3, 3])                       # 1 = front, 2 = back
-        out = patches._link_by_shoot(labels, days, times, None, max_gap=180)
-        self.assertEqual(len(set(out[:6].tolist())), 1)
-        self.assertEqual(out[6], 3)
-        gps = [(50.0, 36.23)] * 3 + [(50.001, 36.231)] * 3 + [None, None]   # two angles, 100 m apart
-        places = np.array([5, 5, 5, 6, 6, 6, -1, -1])
-        times_none = [None] * 8
-        out2 = patches._link_by_shoot(places, days, times_none, gps, max_gap=600)
-        self.assertEqual(len(set(out2[:6].tolist())), 1)
+        times = [t0 + 30 * k for k in range(12)]
+        P = np.full((12, 12), 0.99, "float32")
+        shoot = np.zeros(12, int)
+        alt = np.array([1, 2, 1, 2, 1, 2, 3, 3, 3, 4, 4, 4])         # 1/2 alternate, 3 then 4
+        out = patches.merge_by_graph(alt, shoot, P, times, "alternate")
+        self.assertEqual(out[0], out[1])
+        self.assertNotEqual(out[6], out[9])
+        self.assertNotEqual(out[0], out[6])
 
-
-    def test_weak_time_is_a_hypothesis(self):
-        """A weak time (file mtime) links two things only if the background agrees."""
+    def test_evidence_graph_shoots(self):
+        """Shoots from the evidence graph: the same picture (dHash) joins a weak-dated copy to its shoot;
+        two sets copied a second apart into different folders stay two shoots; two reliable shoots of the
+        same studio a month apart stay two."""
         import numpy as np
-        days = ["2022-08-02"] * 6
-        t0 = 1_659_430_000
-        weak = [t0 + 30 * k for k in range(6)]
-        things = np.array([1, 2, 1, 2, 1, 2])
-        same_bg = np.array([7, 7, 7, 7, 7, 7])
-        out = patches._link_by_shoot(things, days, [None] * 6, None, 180, weak=weak,
-                                     agree=lambda a, b: same_bg[a] == same_bg[b])
-        self.assertEqual(len(set(out.tolist())), 1)
-        other_bg = np.array([7, 8, 7, 8, 7, 8])
-        out2 = patches._link_by_shoot(things, days, [None] * 6, None, 180, weak=weak,
-                                      agree=lambda a, b: other_bg[a] == other_bg[b])
-        self.assertEqual(len(set(out2.tolist())), 2)
+        rng = np.random.default_rng(0)
+        n = 40
+        base = rng.normal(size=(4, 32))
+        look = np.repeat(base, 10, axis=0) + 0.2 * rng.normal(size=(n, 32))
+        look[20:30] = look[0:10] + 0.01 * rng.normal(size=(10, 32))      # 20..29: copies of shoot 0
+        look[30:40] = look[10:20] + 0.3 * rng.normal(size=(10, 32))      # same studio as shoot 1, a month later
+        t0 = 1.6e9
+        t = [t0 + 20 * k for k in range(10)] + [t0 + 5 * 86400 + 20 * k for k in range(10)] \
+            + [None] * 10 + [t0 + 35 * 86400 + 20 * k for k in range(10)]
+        tw = [None] * 20 + [t0 + 200 * 86400 + k for k in range(10)] + [None] * 10
+        dh = [f"{int(x):016x}" for x in rng.integers(0, 2**62, 20)] + [None] * 20
+        dh[20:30] = dh[0:10]
+        F = {"ids": [str(k) for k in range(n)], "CLS": look.astype("float32"), "t": t, "tw": tw, "gps": [None] * n,
+             "folder": ["a"] * 10 + ["b"] * 10 + ["copy"] * 10 + ["c"] * 10, "dhash": dh}
+        P = patches.evidence(F)
+        lab = patches.shoots_from(P)
+        self.assertEqual(len(set(lab[0:10].tolist()) | set(lab[20:30].tolist())), 1)   # copy joined its shoot
+        self.assertNotEqual(lab[10], lab[30])                                          # a month apart
+        self.assertNotEqual(lab[0], lab[10])
+
+    def test_merge_indistinct_no_snowball(self):
+        """A chain of slightly shifted clusters must not roll into one."""
+        import numpy as np
+        rng = np.random.default_rng(1)
+        X, lab = [], []
+        d = rng.normal(size=16)
+        for k in range(12):                       # each next cluster a bit further along one direction
+            c = rng.normal(size=16) * 0.3 + d * k * 0.35
+            X.append(c + 0.15 * rng.normal(size=(10, 16)))
+            lab += [k] * 10
+        X = patches._unit_rows(np.concatenate(X))
+        out = patches.merge_indistinct(X, np.array(lab))
+        self.assertGreaterEqual(len(set(out.tolist())), 6)
 
 
 if __name__ == "__main__":

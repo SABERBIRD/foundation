@@ -23,7 +23,7 @@
   Якщо змінювався розбір (сигнали) — перед `serve` додати `python -m skrynia --data "W:\Скриня" process --all --queue-only;`.
 - Дані архіву: `W:\Скриня`. Тестові папки: `W:\Files_W\qweer – копія – копія` (у назві **коротке тире «–»**; у командах використовувати `(Get-Item "W:\Files_W\qweer ? копія ? копія").FullName`), `W:\Files_W\byLEUS`.
 - **Прямого доступу до його ПК нема.** Усе запускає він. У пісочниці агента: Python 3.13 (+3.11 для перевірки синтаксису `py_compile`), Pillow, pypdf, docx/openpyxl/odfpy/reportlab, numpy, playwright. **Нема torch/open_clip і Ollama** — CLIP і модель зору тестуються підставними (`SKRYNIA_FAKE_CLIP=1`, фейковий сервер у `tests/test_vision.py`).
-- Перед відповіддю — `python -m unittest tests.test_core tests.test_clip tests.test_vision tests.test_labels tests.test_patches` (39 тестів: + `tests.test_patches`), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
+- Перед відповіддю — `python -m unittest tests.test_core tests.test_clip tests.test_vision tests.test_labels tests.test_patches` (42 tests incl. `tests.test_patches`), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
 
 ## Залізо
 
@@ -45,27 +45,17 @@
 
 ## Наступні завдання
 
-**START HERE (state at 2026-12-08 14:05, end of a long chat; last commit — `git log -1`).**
-The experiment (`/experiment`, `skrynia/patches.py`, design + version history in `docs/self-organizing.md`) is the current focus. The user's archive now has ~5300 files (1835 had patch maps at the last real run).
+**START HERE (state at 2026-12-08 14:45; last commit — `git log -1`).**
+The experiment (`/experiment`, `skrynia/patches.py`, history in `docs/self-organizing.md`) is the current focus. **v4 is pushed but NOT yet seen on real data** (~5300 files in the user's archive).
 
-User's verdict on real data so far:
-- backgrounds: "relatively OK" except catch-alls (one background of 240/1800) and one place split by angle; shoot days look "very decent from far away";
-- things: weak in v1/v2 (inverted subject rule, a "thing" of 1310/1835, people counted as things); v3 with black-and-white maps put the whole 2021-07-16 red owl-bag shoot into ONE model across 8 backgrounds — the desired behaviour;
-- the boat trip is split into two "days" (2019-08-10 and 2020-01-05) with the same backgrounds and things, and some thumbnails look identical in both — either duplicates on disk or the same photos;
-- the red bag on a box on a stone: only 2 frames found out of ~8 similar ones (user to check where the rest went: date / «Звідки» of a missing one);
-- v3.2 (median bar, big-cluster split, no flicker) is pushed but NOT yet seen on real data.
+v4 in short (details: docs/self-organizing.md → "v4"):
+- the snowball causes of "2 things / 20 things" removed (iterative `merge_indistinct`, single-patch containment + cluster absorption, frame-level b/w clustering, `_link_by_shoot` on copy dates, `split_loose` dropping members);
+- per-frame work cached in `patches/_analysis_cache.npz`; all prototypes scored in one pass (v3 converted the whole archive per thing — most of the 200 s);
+- **one evidence graph** (`evidence`, `shoots_from`, `merge_by_graph`): signals → LLR, shoots = HDBSCAN on 1 − P, cluster merges by alternation on the same graph. No per-signal rules left;
+- page: every bg / thing / shoot is a link to its own page, «усі N» everywhere, file card block «Експеримент», step + % progress, «Як рахувалось» trace table.
+- synthetic benchmark with known truth: `python -m tests.bench_patches [N] [old]` (env BENCH_NOISE, BENCH_GRAY, BENCH_WEAK).
 
-Latest real run (journal, user, 14:11): 3627 photos → 192 backgrounds, **2 things** (!), 310 shoots, 224 s; the next run was still going after 250 s with 231 maps queued. "2 things" means a collapse — check whether this run was v3.2 or older, and debug on real data (log cluster sizes at each step: HDBSCAN → split_loose → merge_indistinct → prototype merge → b/w model merge → shoot links).
-
-Experiment page gaps reported by the user (fix first, he cannot inspect results otherwise):
-- shoots have no «усі N» expand (backgrounds and things have one), so a shoot of 62 photos shows only 10 and he thought sets were small;
-- shoot / background / thing names are not links, and the file card shows no experiment background/thing — he cannot find where frames went (e.g. the red bag on the box: the 10-photo background vs the 62-photo shoot);
-- progress is unclear: show which step is running and how far (maps done/queued, analysis step and %), not just seconds;
-- analysis got slow on real data (224 s for 3627; synthetic 5300 was ~35 s) — profile on real data.
-
-**The user's principle — the next step (do this instead of more rules):** no hand-written rules per signal (no "weak date joins strong date", no special time/GPS rules). One **evidence graph**: frames are nodes; every signal is a weighted edge — near-duplicate/same photo (strongest), whole-frame similarity, same background cluster, same thing/model, same folder, time proximity, GPS proximity. Groups (shoots, things, places) are **communities** of this graph (e.g. Leiden/Louvain or HDBSCAN on a graph distance), with automatic granularity (stability + sibling distinctness). Two groups that share members or many near-identical frames merge by themselves because the edges between them are dense — e.g. the two boat "days". Replace `_link_by_shoot`, the weak-day move and similar special cases in `patches.analyze` with this. Keep the user's constraints (× / "це різні" / "просто папка") as cannot-link edges.
-
-Pending user questions (not answered yet): the junk plan (skip system/temp/shortcuts at import, hide icons/fonts/installers, receipts via OCR, «Можливо, хлам» page with one decision per group, dry-run preview before importing a whole PC — user was offered "points 1 and 5 first"). Vision model: still describing in the background (key frames first); quality concerns: Russian / mixed-language text (now checked and retried).
+Next: the user runs «Перерахувати» and sends the trace table + screenshots. Check: which step makes the largest group jump; website sets with only a copy date (folder evidence ±1.5); two different bags shot strictly in turn glued by alternation; HDBSCAN on a dense n×n matrix needs ~n² × 12 bytes (fine to ~10k photos, then go sparse kNN). Then: user decisions as cannot-link / must-link edges (LLR ±∞), and names per cluster.
 
 0a. **Cornerstone (user, 2026-12-08): self-organizing labels** — see `docs/self-organizing.md` (section «Revised plan»). **Current step: the experiment** (DINOv2 patch maps → places / things / sets on page `/experiment`, nothing else changes). Implemented (`patches.py`, `/experiment`). Next: the user installs `timm scikit-learn`, runs it on real photos and gives a verdict; then tune segmentation/merging on his data before any redesign. Stop tuning per-signal thresholds; hidden multi-view clusters (whole / background / subject), automatic granularity by stability and sibling distinctness, interpretation (place / product / shoot), cluster-level naming that contrasts siblings, preview page before switching.
 0. ~~Дублікати одним списком, під-подія з назвою мітки й відкриття в контексті, своя дата, плитки без назв, закріплена шапка~~ — зроблено 2026-12-08 (коміт після `c0d4354`). **Чекає перевірки на даних користувача**: пороги серії (`dups.BURST_*`), ваги балу якості (`dups.score`), `CLEAR_MARGIN`.

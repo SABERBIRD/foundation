@@ -160,7 +160,24 @@ ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:1
 
 
 STATUS = {"text": ""}
-EXPERIMENT = {"running": 0}   # experiment analysis in a background thread (start time) — page shows «рахую…»     # що зараз робить фоновий виконавець — показується в шапці
+# experiment analysis in a background thread: start time and the current step (shown on the page)
+EXPERIMENT = {"running": 0, "step": 0, "steps": 0, "text": "", "frac": None}
+EXP_CACHE = {}               # parsed experiment result (one per analysis)
+
+
+def exp_progress_text():
+    e = EXPERIMENT
+    if not e["running"]:
+        return ""
+    sec = int(time.time() - e["running"])
+    step = f'крок {e["step"]} з {e["steps"]}: {e["text"]}' if e["steps"] else "починаю"
+    pct = f' — {round(100 * e["frac"])}%' if e["frac"] is not None else ""
+    return f"Рахую групи, {step}{pct} ({sec} с від початку). Сторінка оновиться сама."
+
+
+def _ago(seconds):
+    from datetime import datetime, timedelta
+    return (datetime.fromisoformat(db.now()[:19]) - timedelta(seconds=seconds)).isoformat()
 
 
 def page(title, body):
@@ -926,7 +943,7 @@ class App:
                          f'<input type="hidden" name="back" value="/file/{fid}"><button>↩ Повернути</button></form></div>')
         return page(heading, f"""{toast}<h1>{esc(heading)}</h1>{trash if f["trashed_at"] else ""}<div class="two"><div class="big">{big}
 <p><a href="/orig/{fid}">Відкрити оригінал</a> {"" if f["trashed_at"] else trash}</p>{similar_link}<table>{mtab}</table></div>
-<div>{desch}<h2>Мітки</h2>{labels_html}{add}
+<div>{desch}<h2>Мітки</h2>{labels_html}{self.exp_card(con, fid)}{add}
 {text}</div></div><h2>Поруч</h2>{near or '<p class="muted">Нічого.</p>'}""")
 
     def search(self, con, q):
@@ -1276,8 +1293,44 @@ class App:
             db.log(con, "set-date", "file", fid, {"date": ex.get("date_user")}, user_id=1)
             db.enqueue(con, "parse", fid, priority=5)
 
+    def exp_result(self, con):
+        """The experiment result, parsed once per analysis (it is ~1 MB of JSON)."""
+        row = con.execute("SELECT value FROM meta WHERE key='experiment'").fetchone()
+        if not row:
+            return None
+        key = (len(row[0]), row[0][:300])
+        if EXP_CACHE.get("key") != key:
+            res = json.loads(row[0])
+            if res.get("version", 1) >= 4:
+                res["pos"] = {f: i for i, f in enumerate(res["ids"])}
+            EXP_CACHE.update(res=res, key=key)
+        return EXP_CACHE["res"]
+
+    def exp_card(self, con, fid):
+        """File card: which experiment background / thing / shoot this frame is in (links)."""
+        res = self.exp_result(con)
+        if not res or res.get("version", 1) < 4:
+            return ""
+        i = res["pos"].get(fid)
+        if i is None:
+            return ""
+        bits = []
+        if res["shoot_of"][i]:
+            st = res["sets"][res["shoot_of"][i] - 1]
+            bits.append(f'<a href="/experiment?shoot={st["id"]}">зйомка {esc(st["day"])} · {st["n"]} фото</a>')
+        if res["bg_of"][i]:
+            bits.append(f'<a href="/experiment?bg={res["bg_of"][i]}">фон {res["bg_of"][i]}</a>')
+        else:
+            bits.append('<span class="muted">фон — без групи</span>')
+        if res["thing_of"][i]:
+            bits.append(f'<a href="/experiment?thing={res["thing_of"][i]}">річ {res["thing_of"][i]}</a>')
+        else:
+            bits.append('<span class="muted">річ — без групи</span>')
+        return ('<div class="lcat"><div class="lcat-h">Експеримент</div>' + " · ".join(bits) + '</div>')
+
     def experiment(self, con, q):
-        """Experiment page (docs/self-organizing.md, step 1): places, things and sets from DINOv2 patch maps."""
+        """Experiment page (docs/self-organizing.md, step 1): backgrounds, things and shoots from DINOv2 patch maps.
+        ?bg=N / ?thing=N / ?shoot=N — one group in full, with links to the related ones."""
         from . import patches
         have = con.execute("SELECT COUNT(*) FROM results WHERE step='patches' AND model=?",
                            (patches.model_name(),)).fetchone()[0]
@@ -1285,16 +1338,11 @@ class App:
         left = con.execute("SELECT COUNT(*) FROM tasks WHERE kind IN ('patches','patches_gray') AND state IN ('queued','running')").fetchone()[0]
         have_g = con.execute("SELECT COUNT(*) FROM results WHERE step='patches_gray' AND model=?",
                              (patches.model_name(),)).fetchone()[0]
-        res = patches.cached(con)
+        res = self.exp_result(con)
         running = EXPERIMENT["running"]
-        head = ['<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
-                '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. <b>Предмет</b> — те, що в кадрі виділяється '
-                'серед решти (метод TokenCut), де б він не був і якого б розміру не був; <b>фон</b> — усе інше. '
-                '«Фон» — це вигляд заднього плану, не GPS. Групи — HDBSCAN: без порогів; розмиті групи-«смітники» '
-                'діляться далі; хто нікуди не підходить — поки без групи. «Перерахувати» — заново порахувати групи '
-                'з уже готових карт кадру (секунди).</p>']
+        head = ['<h1>Експеримент: що знайшлось</h1>']
         err = con.execute("SELECT value FROM meta WHERE key='experiment_error'").fetchone()
-        if err and (not res or err[0] and True):
+        if err and err[0]:
             head.append(f'<div class="event" style="background:#f3d3d3">Аналіз упав — скинь скрін цього блоку:'
                         f'<pre class="text">{esc(err[0])}</pre></div>')
         if not patches.can_analyze():
@@ -1303,68 +1351,146 @@ class App:
         if not patches.available():
             head.append('<div class="event">Модель ще не встановлена. У PowerShell: <code>pip install timm scikit-learn</code>, '
                         'потім <code>python -m skrynia --data "W:\\Скриня" patches</code>.</div>')
+        # progress: maps (how many done, how many left, at what speed) and the analysis step
+        recent = con.execute("""SELECT COUNT(*) FROM results WHERE step IN ('patches','patches_gray') AND model=?
+                                AND created_at >= ?""", (patches.model_name(), _ago(600))).fetchone()[0] if left else 0
+        eta = f", ще ~{max(1, round(left / recent * 10))} хв" if left and recent else ""
+        maps = (f'Карти кадру: <b>{have}</b> з {total} фото ({round(100 * have / total) if total else 0}%), '
+                f'чорно-білі: <b>{have_g}</b>' + (f'. У черзі ще {left}{eta}' if left else '. Усі готові'))
         if running:
+            head.append(f'<div class="event" style="background:#f6e3b8">⏳ <span id="exp-text">'
+                        f'{esc(exp_progress_text())}</span></div>')
             # no full-page refresh (it flickered): ask quietly, reload once when done
-            head.append(f'<div class="event" style="background:#f6e3b8">⏳ Рахую групи… <span id="exp-sec">'
-                        f'{int(time.time() - running)}</span> с. Сторінка оновиться сама, коли закінчу.</div>'
-                        '<script>(function(){const s=document.getElementById("exp-sec");const t=setInterval(()=>{'
+            head.append('<script>(function(){const s=document.getElementById("exp-text");const t=setInterval(()=>{'
                         'fetch("/experiment_status").then(r=>r.json()).then(j=>{if(!j.running){clearInterval(t);'
-                        'location.reload();}else if(s){s.textContent=j.seconds;}}).catch(()=>{});},3000);})();</script>')
-        head.append(f'<p>Карти кадру: <b>{have}</b> з {total} фото, чорно-білі (для моделей): <b>{have_g}</b>'
-                    + (f', у черзі {left}' if left else "") +
-                    (f'. Аналіз: {esc(res["computed"][:16].replace("T", " "))}, {res.get("n", 0)} фото, {res.get("seconds", "?")} с'
-                     if res else ". Аналізу ще нема") +
-                    ' <form class="inline" method="post" action="/experiment"><input type="hidden" name="back" value="/experiment">'
+                        'location.reload();}else if(s){s.textContent=j.text;}}).catch(()=>{});},2000);})();</script>')
+        when = (f'Аналіз: {esc(res["computed"][:16].replace("T", " "))}, {res.get("n", 0)} фото, {res.get("seconds", "?")} с'
+                if res else "Аналізу ще нема")
+        head.append(f'<p>{maps}. {when} <form class="inline" method="post" action="/experiment">'
+                    f'<input type="hidden" name="back" value="/experiment">'
                     f'<button{"" if patches.can_analyze() and have >= 8 and not running else " disabled"}>'
                     f'{"Рахую…" if running else "Перерахувати"}</button></form></p>')
         if not res or not res.get("places") and not res.get("things"):
             if res and res.get("note"):
                 head.append(f'<p class="muted">{esc(res["note"])}</p>')
             return page("Експеримент", "".join(head))
-        def strip(ids_, more=None):
-            imgs = "".join(f'<a href="/file/{i}"><img loading="lazy" src="/thumb/{i}"></a>' for i in ids_)
-            extra = ""
-            if more and len(more) > len(ids_):
-                extra = (f'<details class="near"><summary class="muted">усі {len(more)}</summary>'
-                         + self.grid(con, [r for r in con.execute(
-                             f"SELECT * FROM files WHERE id IN ({','.join('?' * len(more[:300]))}) ORDER BY taken_at",
-                             more[:300])]) + '</details>')
-            return f'<div class="strip">{imgs}</div>{extra}'
+        if res.get("version", 1) < 4:
+            head.append('<div class="event" style="background:#f6e3b8">Це результат старої версії аналізу. '
+                        'Натисни «Перерахувати».</div>')
+            return page("Експеримент", "".join(head))
+        ids = res["ids"]
+        rows_by = {}
+
+        def rows(members):
+            need = [ids[i] for i in members if ids[i] not in rows_by]
+            for k in range(0, len(need), 500):
+                ch = need[k:k + 500]
+                for r in con.execute(f"SELECT * FROM files WHERE id IN ({','.join('?' * len(ch))})", ch):
+                    rows_by[r["id"]] = r
+            return [rows_by[ids[i]] for i in members if ids[i] in rows_by]
+
+        def strip(members, k=10, expand=True):
+            sample = members if len(members) <= k else [members[j * len(members) // k] for j in range(k)]
+            imgs = "".join(f'<a href="/file/{ids[i]}"><img loading="lazy" src="/thumb/{ids[i]}"></a>' for i in sample)
+            more = ""
+            if expand and len(members) > len(sample):
+                more = (f'<details class="near"><summary class="muted">усі {len(members)}</summary>'
+                        + self.grid(con, rows(members)) + '</details>')
+            return f'<div class="strip">{imgs}</div>{more}'
+
+        def bg_link(b):
+            return f'<a href="/experiment?bg={b}">фон {b}</a>'
+
+        def thing_link(t):
+            return f'<a href="/experiment?thing={t}">річ {t}</a>'
+
+        def shoot_link(s):
+            st = res["sets"][s - 1]
+            return f'<a href="/experiment?shoot={s}">{esc(st["day"])}</a> <span class="muted">({st["n"]})</span>'
+
+        def links(items, fn, limit=40):
+            items = list(items)
+            out = ", ".join(fn(x) for x in items[:limit])
+            return out + (f' <span class="muted">і ще {len(items) - limit}</span>' if len(items) > limit else "")
+
+        def part_title(pt):
+            if pt["thing"] > 0:
+                return thing_link(pt["thing"])
+            return "річ лише з цієї зйомки" if pt["thing"] == -2 else "без окремої речі (пейзаж, крупний план)"
+
+        def shoot_block(st, full=False):
+            parts = "".join(f'<div style="margin:6px 0"><span class="muted">{part_title(pt)} · {len(pt["m"])}</span>'
+                            f'{self.grid(con, rows(pt["m"])) if full else strip(pt["m"])}</div>' for pt in st["parts"])
+            span = (f' <span class="muted">{esc(st["from"])} — {esc(st["to"])}</span>' if st["days"] > 1 else "")
+            weak = (f' <span class="badge" title="дата з файлу, не з фотоапарата">слабка дата: {st["weak"]}</span>'
+                    if st["weak"] else "")
+            return (f'<div class="event" id="s{st["id"]}"><b><a href="/experiment?shoot={st["id"]}">{esc(st["day"])}</a></b> '
+                    f'<span class="badge">{st["n"]} фото</span>{weak}{span}'
+                    f'<div class="muted" style="font-size:13px">фони: {links(st["places"], bg_link) or "лише цієї зйомки"}</div>{parts}</div>')
+        back = '<p><a href="/experiment">← усі групи експерименту</a></p>'
+        # ---- one group in full
+        for key, coll in (("bg", "places"), ("thing", "things"), ("shoot", "sets")):
+            v = (q.get(key) or [""])[0]
+            if v.isdigit() and 1 <= int(v) <= len(res[coll]):
+                g = res[coll][int(v) - 1]
+                if key == "shoot":
+                    return page(f'Зйомка {g["day"]}', back + f'<h1>Зйомка {esc(g["day"])}</h1>' + shoot_block(g, full=True))
+                if key == "bg":
+                    title = f'Фон {g["id"]}'
+                    rel = (f'<p>Речі на цьому фоні: {links(g["things"], thing_link) or "—"}</p>'
+                           f'<p>Зйомки: {links(g["shoots"], shoot_link)}</p>')
+                else:
+                    title = f'Річ {g["id"]}'
+                    bgs = sorted({res["bg_of"][i] for i in g["m"] if res["bg_of"][i]})
+                    rel = (f'<p>Фони: {links(bgs, bg_link) or "—"}</p><p>Зйомки: {links(g["shoots"], shoot_link)}</p>'
+                           + "".join(f'<div style="margin:4px 0"><span class="muted">варіант {k + 1} · {len(vm)}</span>'
+                                     f'{strip(vm)}</div>' for k, vm in enumerate(g.get("variants", []))))
+                return page(title, back + f'<h1>{title} <span class="badge">{g["n"]} фото</span>'
+                                          f'<span class="badge">днів: {g["days"]}</span></h1>'
+                                          f'<p class="muted">{esc(g["from"])} — {esc(g["to"])}</p>{rel}'
+                                          f'<h2>Усі фото</h2>{self.grid(con, rows(g["m"]))}')
         out = head
-        if res.get("version", 1) < 3:
-            out.append('<div class="event" style="background:#f6e3b8">Це результат старої версії аналізу. '
-                       'Натисни «Перерахувати».</div>')
-            return page("Експеримент", "".join(out))
+        out.append('<p class="muted">Нічого в архіві не змінює. Для кожного фото — «карта кадру» (DINOv2). '
+                   '<b>Предмет</b> — те, що виділяється в кадрі (TokenCut); <b>фон</b> — усе інше (вигляд, не GPS). '
+                   '<b>Зйомки</b> — групи кадрів, які разом тримає граф доказів: час, вигляд, той самий кадр, папка, GPS — '
+                   'кожен сигнал додає «за» чи «проти», окремих правил нема. Назви — посилання.</p>')
         out.append(f'<h2>Підсумок</h2><p>Фото: {res["n"]}. Фонів, що повторюються: <b>{len(res["places"])}</b> '
                    f'(без групи: {res["no_place"]}). Речей: <b>{len(res["things"])}</b> (кадри з предметом, але без '
-                   f'групи: {res["no_thing"]}; кадри без окремого предмета — пейзаж, крупний план: {res["uniform"]}). '
-                   f'Зйомок (днів з ≥ 2 фото): <b>{len(res["sets"])}</b>. Зараз подій на цих фото: {res["events_now"]}.</p>')
-        out.append('<h2>Фони, що повторюються</h2><p class="muted">Те, що позаду предмета. Багато днів — '
+                   f'групи: {res["no_thing"]}; без окремого предмета — пейзаж, крупний план: {res["uniform"]}). '
+                   f'Зйомок: <b>{len(res["sets"])}</b> (кадрів поза зйомками: {res["no_shoot"]}). '
+                   f'Зараз подій на цих фото: {res["events_now"]}.</p>')
+        if res.get("trace"):
+            tr = "".join(f'<tr><td>{esc(r["step"])}</td><td>{r["s"]}</td><td>{r.get("groups", "")}</td>'
+                         f'<td>{r.get("largest", "")}</td><td>{r.get("loose", "")}</td>'
+                         f'<td class="muted">{esc(", ".join(f"{k}: {v}" for k, v in r.items() if k not in ("step", "s", "groups", "largest", "loose")))}</td></tr>'
+                         for r in res["trace"])
+            out.append('<details><summary class="muted">Як рахувалось (крок за кроком — скинь скрін, якщо щось не так)</summary>'
+                       '<table><tr><th>крок</th><th>с</th><th>груп</th><th>найбільша</th><th>без групи</th><th></th></tr>'
+                       f'{tr}</table></details>')
+        nav = '<p><a href="#shoots">Зйомки</a> · <a href="#bgs">Фони</a> · <a href="#things">Речі</a></p>'
+        out.append(nav)
+        out.append('<h2 id="shoots">Зйомки</h2><p class="muted">Нові зверху. Усередині — частини за річчю; '
+                   'фони цієї зйомки — підписом.</p>')
+        for st in res["sets"][::-1][:80]:
+            out.append(shoot_block(st))
+        if len(res["sets"]) > 80:
+            out.append(f'<p class="muted">Показано 80 найновіших з {len(res["sets"])}. Старіші — за посиланнями з фонів і речей.</p>')
+        out.append('<h2 id="bgs">Фони, що повторюються</h2><p class="muted">Те, що позаду предмета. Багато днів — '
                    'студія чи місце, куди повертались.</p>')
-        for p in res["places"][:40]:
-            out.append(f'<div class="event"><b>Фон {p["id"] + 1}</b> <span class="badge">{p["n"]} фото</span>'
-                       f'<span class="badge">днів: {p["days"]}</span> <span class="muted">{esc(p["from"])} — {esc(p["to"])}</span>'
-                       f'{strip(p["sample"], p["all"])}</div>')
-        out.append('<h2>Речі (моделі)</h2><p class="muted">Те, що виділяється в кадрі. ' + (
-            'Модель — за чорно-білою картою кадру (крій, шви, форма — без кольору); усередині — варіанти за кольором і малюнком. '
-            if res.get("gray") else 'Чорно-білі карти ще не готові — поки групи лише за кольоровими (ближче до варіантів, ніж до моделей). ')
-            + 'Кадри підряд в одній зйомці (перед і зад) зливаються в одну річ.</p>')
-        for t in res["things"][:60]:
-            out.append(f'<div class="event"><b>Річ {t["id"] + 1}</b> <span class="badge">{t["n"]} фото</span>'
-                       f'<span class="badge">фонів: {t["places"]}</span><span class="badge">днів: {t["days"]}</span> '
-                       f'<span class="muted">{esc(t["from"])} — {esc(t["to"])}</span>{strip(t["sample"], t["all"])}'
-                       + "".join(f'<div style="margin:4px 0 0 14px"><span class="muted">варіант {k + 1} · {v["n"]}</span>'
-                                 f'{strip(v["sample"])}</div>' for k, v in enumerate(t.get("variants", [])))
+        for p in res["places"][:60]:
+            out.append(f'<div class="event" id="b{p["id"]}"><b>{bg_link(p["id"])}</b> <span class="badge">{p["n"]} фото</span>'
+                       f'<span class="badge">днів: {p["days"]}</span><span class="badge">зйомок: {len(p["shoots"])}</span> '
+                       f'<span class="muted">{esc(p["from"])} — {esc(p["to"])}</span>{strip(p["m"])}</div>')
+        out.append('<h2 id="things">Речі (моделі)</h2><p class="muted">Те, що виділяється в кадрі. Модель — варіанти за кольором '
+                   'з однаковою формою (чорно-біла карта кадру); перед і зад, що чергуються в одній зйомці, — одна річ.</p>')
+        for t in res["things"][:80]:
+            out.append(f'<div class="event" id="t{t["id"]}"><b>{thing_link(t["id"])}</b> <span class="badge">{t["n"]} фото</span>'
+                       f'<span class="badge">фонів: {t["places"]}</span><span class="badge">зйомок: {len(t["shoots"])}</span> '
+                       f'<span class="muted">{esc(t["from"])} — {esc(t["to"])}</span>{strip(t["m"])}'
+                       + "".join(f'<div style="margin:4px 0 0 14px"><span class="muted">варіант {k + 1} · {len(vm)}</span>'
+                                 f'{strip(vm, 6, expand=False)}</div>' for k, vm in enumerate(t.get("variants", [])))
                        + '</div>')
-        out.append('<h2>Зйомки по днях</h2><p class="muted">Так система бачила б зйомки: день, усередині — '
-                   'частини за річчю; фони цього дня — підписом.</p>')
-        for st in res["sets"][-80:][::-1]:
-            parts = "".join(
-                f'<div style="margin:6px 0"><span class="muted">{"річ " + str(pt["thing"] + 1) if pt["thing"] >= 0 else ("річ лише з цієї зйомки" if pt["thing"] == -2 else "без окремої речі (пейзаж, крупний план)")}'
-                f' · {len(pt["files"])}</span>{strip(pt["files"][:10])}</div>' for pt in st["parts"])
-            bgs = ", ".join(str(b + 1) for b in st.get("places", [])) or "лише цього дня"
-            out.append(f'<div class="event"><b>{esc(st["day"])}</b> <span class="badge">{st["n"]} фото</span>'
-                       f'<span class="muted"> фони: {esc(bgs)}</span>{parts}</div>')
+        out.append(nav)
         return page("Експеримент", "".join(out))
 
     def trash_page(self, con, q):
@@ -1485,9 +1611,10 @@ def make_handler(app: App):
                     return self.send_file(p, ctype, cache=False) if p else self.send_html(page("Нема", "<h1>Нема</h1>"), 404)
                 if head == "experiment_status":
                     run_ = EXPERIMENT["running"]
-                    data = json.dumps({"running": bool(run_), "seconds": int(time.time() - run_) if run_ else 0}).encode()
+                    data = json.dumps({"running": bool(run_), "seconds": int(time.time() - run_) if run_ else 0,
+                                       "text": exp_progress_text()}, ensure_ascii=False).encode("utf-8")
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
@@ -1607,12 +1734,15 @@ def make_handler(app: App):
                     from . import patches
                     if patches.can_analyze() and not EXPERIMENT["running"]:
                         # in the background: the page answers at once with «рахую…» and refreshes itself
-                        EXPERIMENT["running"] = time.time()
+                        EXPERIMENT.update(running=time.time(), step=0, steps=0, text="", frac=None)
+
+                        def _prog(step, steps, text, frac):
+                            EXPERIMENT.update(step=step, steps=steps, text=text, frac=frac)
 
                         def _run(cfg=app.cfg):
                             c2 = db.connect(cfg.db_path)
                             try:
-                                patches.analyze(cfg, c2)
+                                patches.analyze(cfg, c2, _prog)
                             except Exception:              # shown on the page instead of being lost
                                 import traceback
                                 c2.rollback()

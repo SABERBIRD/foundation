@@ -1,22 +1,22 @@
-"""Experiment, step 1 of docs/self-organizing.md: DINOv2 patch maps → places, things, sets.
+"""Experiment, step 1 of docs/self-organizing.md: DINOv2 patch maps → backgrounds, things, shoots.
 
-Nothing here changes labels or events. It computes, for every photo, one DINOv2 pass that gives a vector
-for the whole frame and a vector for every 14×14 px patch (a 16×16 "patch map"), and then, on demand,
-an analysis shown on the page /experiment:
+Nothing here changes labels or events. Every photo gets one DINOv2 pass (a vector for the whole frame and
+one for every 14×14 px patch) and one on a black-and-white copy. On demand, `analyze` groups them for the
+page /experiment:
 
-- **background vs subject without geometry**: inside each photo the patches are split into two segments
-  by their own similarity; the segment made of "visual words" that recur on many photos over many days is
-  the background/place, the rarer one is the subject. No assumption where the product is or how big;
-- **places** — clusters of background vectors (how many photos, over how many days);
-- **things** — clusters of subject vectors (on how many different places they appear);
-- **sets** — same day × same place, split by thing; compared with the current number of events.
+- subject vs background: TokenCut (normalized cut on the photo's own patch graph) — no position, size or
+  frequency rule;
+- backgrounds — HDBSCAN on background vectors; things — HDBSCAN on subject vectors (colour variants),
+  variants with the same b/w shape joined into models;
+- shoots — communities of ONE evidence graph (time, look, same picture, folder, GPS as log-likelihood
+  ratios; see `evidence`); the same graph decides which things / backgrounds are one (front and back of
+  a bag, two angles of a place) — no special rule per signal;
+- every step writes a trace line (groups, largest, without group, seconds) shown on the page.
 
-Clustering is HDBSCAN (scikit-learn): clusters are chosen by stability, so there is no similarity
-threshold to tune, and photos that fit nowhere stay "not grouped yet".
-
-Install on the user's PC (CPU is enough; the model ~90 MB downloads on first use):
-    pip install timm scikit-learn
+Per-frame work is cached in patches/_analysis_cache.npz. Install on the user's PC (CPU is enough; the
+model ~90 MB downloads on first use): pip install timm scikit-learn  (networkx is not needed).
 For tests without torch: SKRYNIA_FAKE_DINO=1 — patch vectors from patch colours (pipeline check only).
+Synthetic benchmark with a known answer: python -m tests.bench_patches
 """
 
 import importlib.util
@@ -31,15 +31,12 @@ from . import db
 MODEL = "vit_small_patch14_dinov2.lvd142m"
 SIDE = 224                 # 16×16 patches of 14 px; the whole frame is resized, never cropped
 DIM = 96                   # patch vectors are randomly projected 384 → 96 to keep storage small (~50 KB/photo)
-WORDS = 128                # visual vocabulary size
-SEGMENTS = 4               # segments per photo
 DISTINCT = 1.5             # clusters stay apart only if their centres are > 1.5× their inner spread apart
-BG_MARGIN = 0.5            # (v1, unused since v2)
 TAU = 0.2                  # TokenCut edge threshold (paper default)
 FG_MAX = 0.85              # object covering > 85% of the frame = no separate subject (close-up / scene)
 LOOSE = 1.6                # a cluster whose inner spread is > 1.6× the median spread is a catch-all → split
 BIG_SHARE = 0.05           # … and any cluster holding > 5% of all photos is re-clustered (240 of 1800 was one background)
-ABSORB = 0.7               # a thing absorbs another cluster only if ≥ 70% of its frames contain it            # segments within e^0.5 ≈ 1.6× of the most widespread segment's day count are background
+TOP = 4                    # containment looks at the mean of a frame's 4 best patches
 _lock = threading.Lock()
 _model = None
 
@@ -185,54 +182,6 @@ def requeue(con) -> int:
     return n
 
 
-# ---------------------------------------------------------------- analysis
-
-def _load_all(cfg, con):
-    import numpy as np
-    rows = con.execute("""SELECT f.id, f.taken_at, f.date_source, f.extra FROM files f JOIN results r ON r.file_id=f.id
-                          WHERE r.step='patches' AND r.model=? AND f.trashed_at IS NULL""", (model_name(),)).fetchall()
-    ids, cls, tok, days = [], [], [], []
-    ctx = {"t": [], "tw": [], "gps": [], "gray": []}  # shoot context: reliable time, weak time, GPS, b/w patches
-    for r in rows:
-        p = path_of(cfg, r["id"])
-        if not p.exists():
-            continue
-        with np.load(p) as z:
-            cls.append(z["cls"].astype("float32"))
-            tok.append(z["tok"].astype("float32"))
-        g = gray_path_of(cfg, r["id"])
-        if g.exists():
-            with np.load(g) as z:
-                ctx["gray"].append(z["tok"].astype("float32"))
-        else:
-            ctx["gray"].append(None)
-        ids.append(r["id"])
-        days.append((r["taken_at"] or "")[:10])
-        reliable = r["date_source"] in ("exif", "video", "user") and r["taken_at"]
-        ctx["t"].append(_seconds(r["taken_at"]) if reliable else None)
-        weak = r["date_source"] in ("mtime", "filename", "document") and r["taken_at"]
-        ctx["tw"].append(_seconds(r["taken_at"]) if weak else None)
-        ex = json.loads(r["extra"] or "{}")
-        ctx["gps"].append(tuple(ex["gps"]) if ex.get("gps") else None)
-    _load_all.ctx = ctx
-    return ids, cls, tok, days
-
-
-def _seconds(iso):
-    from datetime import datetime
-    return datetime.fromisoformat(iso[:19]).timestamp()
-
-
-def _best_patch(T, proto, chunk=1024):
-    """max over patches of (patch · proto) for every frame, in chunks (T is float16, [n, 256, DIM])."""
-    import numpy as np
-    out = np.empty(len(T), dtype="float32")
-    p = proto.astype("float32")
-    for s_ in range(0, len(T), chunk):
-        out[s_:s_ + chunk] = (T[s_:s_ + chunk].astype("float32") @ p).max(axis=1)
-    return out
-
-
 def tokencut(x, tau=TAU):
     """Foreground of one photo by TokenCut (Wang et al., CVPR 2022): patches are graph nodes, edges = patch
     similarity above tau; the normalized cut's second smallest generalized eigenvector splits the graph,
@@ -279,226 +228,500 @@ def split_loose(X, labels, min_size=8, rounds=3):
             sub = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(X[idx])
             if len({int(v) for v in sub if v >= 0}) < 2 and (labels == k).sum() < big:
                 continue                                 # nothing finer inside: keep it as it is
+            pieces = sorted({int(v) for v in sub if v >= 0})
+            if pieces and (sub < 0).any():
+                # v4: they did belong to the catch-all — give them its nearest piece instead of dropping
+                # them (one split threw 470 of 1519 frames out of every background on the synthetic data)
+                cen = np.stack([X[idx[sub == v]].mean(axis=0) for v in pieces])
+                cen /= np.linalg.norm(cen, axis=1, keepdims=True) + 1e-8
+                lost = np.where(sub < 0)[0]
+                sub[lost] = np.array(pieces)[np.argmax(X[idx[lost]] @ cen.T, axis=1)]
             for s_ in set(sub.tolist()):
                 labels[idx[sub == s_]] = -1 if s_ < 0 else nxt + s_
             nxt += max(sub.max() + 1, 0)
     return labels
 
 
-def analyze(cfg, con, progress=lambda *_: None) -> dict:
-    """Backgrounds, things and shoots from the patch maps. Stored in meta 'experiment' for the page.
-    v2 (after the user's screenshots): subject = TokenCut foreground (not "rarer"), loose catch-all clusters
-    are split, a set is a shoot day (not day × background)."""
+# ---------------------------------------------------------------- analysis
+#
+# v4 (2026-12-08). Per-frame work (reading the maps, TokenCut) is cached in one file, so «Перерахувати»
+# only does the grouping. Every step writes a trace line (seconds, groups, largest group, frames left
+# out) that the page shows, so a collapse like "2 things of 3627" can be located on real data.
+# Shoots and the merging of things / backgrounds come from ONE evidence graph (see `evidence`), not from
+# special rules per signal.
+
+FEAT_VERSION = 1            # bump when the cached per-frame features change
+STEPS = ["Читаю карти кадру", "Предмет і фон на кожному кадрі", "Фони", "Речі за кольором",
+         "Речі в інших кадрах", "Моделі (чорно-білі карти)", "Граф доказів: зйомки",
+         "Граф доказів: речі й фони зі зйомок", "Зберігаю"]
+
+
+class Trace:
+    """Step log for the page: what each step did to the groups, and how long it took."""
+
+    def __init__(self, progress):
+        self.rows, self.progress, self.t = [], progress, time.time()
+        self.step = 0
+
+    def begin(self, k, frac=None):
+        self.step = k
+        self.t = time.time()
+        self.progress(k + 1, len(STEPS), STEPS[k], frac)
+
+    def frac(self, frac):
+        self.progress(self.step + 1, len(STEPS), STEPS[self.step], frac)
+
+    def note(self, what, labels=None, **extra):
+        import numpy as np
+        row = {"step": what, "s": round(time.time() - self.t, 1)}
+        if labels is not None:
+            lab = np.asarray(labels)
+            ks, cnt = np.unique(lab[lab >= 0], return_counts=True)
+            row.update(groups=int(len(ks)), largest=int(cnt.max()) if len(cnt) else 0, loose=int((lab < 0).sum()))
+        row.update(extra)
+        self.rows.append(row)
+        self.t = time.time()
+
+
+def _cache_path(cfg) -> Path:
+    return store_dir(cfg) / "_analysis_cache.npz"
+
+
+def _frame_features(x, g):
+    """TokenCut on one frame → (background vector, subject vector, b/w subject vector, has subject, mask)."""
     import numpy as np
-    from sklearn.cluster import HDBSCAN
-    t0 = time.time()
-    ids, _cls, tok, days = _load_all(cfg, con)
+    fg = tokencut(x)
+    ok = 2 / len(fg) <= fg.mean() <= FG_MAX                    # no clear object: the whole frame is the scene
+    bmask = ~fg if ok else np.ones(len(fg), bool)
+
+    def unit(v):
+        return v / (np.linalg.norm(v) + 1e-8)
+    bg = unit(x[bmask].mean(axis=0))
+    sj = unit(x[fg].mean(axis=0)) if ok else bg
+    gs = unit(g[fg].mean(axis=0)) if (ok and g is not None) else sj
+    return bg, sj, gs, bool(ok), (fg if ok else np.zeros(len(fg), bool))
+
+
+def features(cfg, con, trace) -> dict:
+    """All per-frame inputs of the analysis. Maps and TokenCut results are cached in one uncompressed file
+    (`patches/_analysis_cache.npz`), so a re-run reads one file instead of 2 × N small ones and does not
+    run TokenCut again; only new photos (or photos whose b/w map arrived since) are computed."""
+    import numpy as np
+    trace.begin(0)
+    rows = con.execute("""SELECT f.id, f.taken_at, f.date_source, f.extra, f.dhash FROM files f
+                          JOIN results r ON r.file_id=f.id
+                          WHERE r.step='patches' AND r.model=? AND f.trashed_at IS NULL""", (model_name(),)).fetchall()
+    folder = {}
+    for r in con.execute("SELECT file_id, rel FROM origins ORDER BY id"):
+        folder[r["file_id"]] = r["rel"].rsplit("/", 1)[0] if "/" in r["rel"] else ""
+    old, pos = {}, {}
+    cp = _cache_path(cfg)
+    if cp.exists():
+        try:
+            z = np.load(cp, allow_pickle=False)
+            if int(z["ver"]) == FEAT_VERSION and str(z["model"]) == model_name():
+                old = {k: z[k] for k in ("T", "CLS", "BG", "SJ", "GS", "OK", "MASK", "GOK")}
+                pos = {str(i): k for k, i in enumerate(z["ids"])}
+        except Exception:                                          # broken cache: just rebuild it
+            old, pos = {}, {}
+    ids, todo = [], []
+    for r in rows:
+        if r["id"] in pos or path_of(cfg, r["id"]).exists():
+            ids.append(r["id"])
     n = len(ids)
-    if n < 8:
-        res = {"n": n, "computed": db.now(), "note": "замало фото з картами кадру"}
-        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
-        con.commit()
-        return res
-    progress(f"Експеримент: {n} фото, предмет і фон на кожному (TokenCut)…")
-    T = np.stack(tok).astype("float16")                           # [n, 256, DIM]; float16 halves memory (5000+ photos)
-    del tok
-    bg, subj, has_subj, subj_mask = [], [], [], []
-    for i in range(n):
-        x = T[i].astype("float32")
-        fg = tokencut(x)
-        share = fg.mean()
-        ok = 2 / len(fg) <= share <= FG_MAX                       # no clear object: the whole frame is the scene
-        bmask = ~fg if ok else np.ones(len(fg), bool)
-        mb = x[bmask].mean(axis=0)
-        mb /= np.linalg.norm(mb) + 1e-8
-        bg.append(mb)
-        if ok:
-            ms = x[fg].mean(axis=0)
-            ms /= np.linalg.norm(ms) + 1e-8
+    F = {"ids": ids, "T": np.zeros((n, (SIDE // 14) ** 2, DIM), "float16"), "CLS": None,
+         "BG": np.zeros((n, DIM), "float32"), "SJ": np.zeros((n, DIM), "float32"), "GS": np.zeros((n, DIM), "float32"),
+         "OK": np.zeros(n, bool), "MASK": np.zeros((n, (SIDE // 14) ** 2), bool), "GOK": np.zeros(n, bool)}
+    cls = [None] * n
+    for k, fid in enumerate(ids):
+        j = pos.get(fid)
+        if j is not None and (old["GOK"][j] or not gray_path_of(cfg, fid).exists()):
+            for key in ("T", "BG", "SJ", "GS", "OK", "MASK", "GOK"):
+                F[key][k] = old[key][j]
+            cls[k] = old["CLS"][j]
         else:
-            ms = mb
-        subj.append(ms)
-        has_subj.append(bool(ok))
-        subj_mask.append(fg if ok else np.zeros(len(fg), bool))
-    BG, SJ = np.stack(bg), np.stack(subj)
-    progress("Експеримент: групи (HDBSCAN)…")
-    place = HDBSCAN(min_cluster_size=4, min_samples=2, copy=True).fit_predict(BG)
-    place = merge_indistinct(BG, split_loose(BG, place))
-    sj_idx = [i for i in range(n) if has_subj[i]]
-    thing = np.full(n, -1)
-    if len(sj_idx) >= 6:
-        lab = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(SJ[sj_idx])
-        thing[sj_idx] = merge_indistinct(SJ[sj_idx], split_loose(SJ[sj_idx], lab))
-    # A thing is also found as a small part of other frames (a red bag on a person in a grey city):
-    # its prototype is the mean of its members' object patches; a frame contains it if one of its patches is
-    # as close to the prototype as the members' own best patches are (scale-free, no position or size).
-    # The same test merges two thing clusters when most frames of one contain the other's thing.
-    order = sorted({int(k) for k in thing if k >= 0}, key=lambda t: -int((thing == t).sum()))
-    for t in order:
-        mem = [i for i in range(n) if thing[i] == t]
-        if not mem:
-            continue                                            # already merged into a bigger thing
-        pv = np.concatenate([T[i][subj_mask[i]] for i in mem if subj_mask[i].any()] or [T[mem[0]]]).astype("float32")
-        proto = pv.mean(axis=0)
-        proto /= np.linalg.norm(proto) + 1e-8
-        # the bar is a TYPICAL member's best patch (median), not the worst one: with the minimum, one weak
-        # frame lowered the bar so far that one "thing" swallowed 1310 of 1835 photos
-        best = _best_patch(T, proto)                          # every frame's closest patch to the prototype
-        own = float(np.median(best[mem]))
-        has = best >= own
-        for u in {int(k) for k in thing if k >= 0 and k != t}:
-            um = thing == u
-            if has[um].mean() >= ABSORB:
-                thing[um] = t
-        thing[(thing < 0) & has & np.array(has_subj)] = t
-
-    # ---- model vs variant: the same thing on the black-and-white maps (no colour) is the *model*
-    ctx = getattr(_load_all, "ctx", {"t": [None] * n, "gps": [None] * n, "gray": [None] * n})
-    ctx.setdefault("tw", [None] * n)
-    gray_ok = sum(g is not None for g in ctx["gray"]) >= 0.8 * n
-    variant = thing.copy()
-    if gray_ok and len(sj_idx) >= 6:
-        G = [ctx["gray"][i] if ctx["gray"][i] is not None else T[i].astype("float32") for i in range(n)]
-        SG = np.stack([(lambda v: v / (np.linalg.norm(v) + 1e-8))(G[i][subj_mask[i]].astype("float32").mean(axis=0))
-                       for i in sj_idx])
-        lab = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(SG)
-        model = np.full(n, -1)
-        model[sj_idx] = merge_indistinct(SG, split_loose(SG, lab))
-        # a colour cluster belongs to the model most of its frames are in (photos without a model join it)
-        for v in {int(k) for k in variant if k >= 0}:
-            vm = variant == v
-            ms = [int(m) for m in model[vm] if m >= 0]
-            if ms:
-                model[vm & (model < 0)] = max(set(ms), key=ms.count)
-    else:
-        model = thing.copy()
-    # ---- shoot context: frames shot one after another are the same item from another side, and the same
-    # place from another angle (reliable times only; GPS when present)
-    # Weak times (file mtime / name) are only a hypothesis: such a pair counts only if the other signals
-    # agree — same background for joining two things, same thing for joining two backgrounds.
-    model = _link_by_shoot(model, days, ctx["t"], None, max_gap=180, weak=ctx["tw"],
-                           agree=lambda a, b: place[a] >= 0 and place[a] == place[b])
-    place = _link_by_shoot(place, days, ctx["t"], ctx["gps"], max_gap=600, weak=ctx["tw"],
-                           agree=lambda a, b: model[a] >= 0 and model[a] == model[b])
-    thing = model
-
-    def group(labels):
-        g = {}
-        for i, lab_ in enumerate(labels):
-            if lab_ >= 0:
-                g.setdefault(int(lab_), []).append(i)
-        return g
-    places, things = group(place), group(thing)
-
-    def sample_ids(members, k=10):
-        members = sorted(members, key=lambda i: days[i])
-        step = max(1, len(members) // k)
-        return [ids[i] for i in members[::step][:k]]
-    res_places = []
-    for p, mem in sorted(places.items(), key=lambda x: -len(x[1])):
-        ds = sorted({days[i] for i in mem if days[i]})
-        res_places.append({"id": p, "n": len(mem), "days": len(ds), "from": ds[0] if ds else "", "to": ds[-1] if ds else "",
-                           "sample": sample_ids(mem), "all": [ids[i] for i in mem]})
-    res_things = []
-    for t, mem in sorted(things.items(), key=lambda x: -len(x[1])):
-        ds = sorted({days[i] for i in mem if days[i]})
-        pl = {int(place[i]) for i in mem if place[i] >= 0}
-        vs = {}
-        for i in mem:
-            vs.setdefault(int(variant[i]), []).append(i)
-        variants = [{"n": len(v), "sample": sample_ids(v, 6)} for k, v in sorted(vs.items(), key=lambda x: -len(x[1]))]
-        res_things.append({"id": t, "n": len(mem), "places": len(pl), "days": len(ds), "from": ds[0] if ds else "",
-                           "to": ds[-1] if ds else "", "sample": sample_ids(mem), "all": [ids[i] for i in mem],
-                           "variants": variants if len(variants) > 1 else []})
-    # a set is a shoot day; inside — parts by thing, and the backgrounds it used as tags.
-    # A frame whose date is weak (copy date, file name) is a hypothesis: it joins the reliably dated shoot
-    # with the same background AND the same thing (the boat trip split over two "days" by copying).
-    shoot_day = list(days)
-    by_sig = {}
-    for i in range(n):
-        if ctx["t"][i] is not None and place[i] >= 0 and thing[i] >= 0:
-            by_sig.setdefault((int(place[i]), int(thing[i])), {}).setdefault(days[i], 0)
-            by_sig[(int(place[i]), int(thing[i]))][days[i]] += 1
-    moved = 0
-    votes = {}                                      # weak day → {reliable day: frames that point there}
-    for i in range(n):
-        if ctx["t"][i] is None and place[i] >= 0 and thing[i] >= 0:
-            cand = by_sig.get((int(place[i]), int(thing[i])))
-            if cand:
-                best_day = max(cand, key=cand.get)
-                if best_day != shoot_day[i]:
-                    votes.setdefault(days[i], {}).setdefault(best_day, 0)
-                    votes[days[i]][best_day] += 1
-    # the whole weak "day" moves when most of its checkable frames point to one shoot — so frames
-    # without a thing (sails, water) follow the rest of the boat trip
-    for wday, v in votes.items():
-        target, cnt = max(v.items(), key=lambda kv: kv[1])
-        checkable = sum(1 for i in range(n) if days[i] == wday and ctx["t"][i] is None
-                        and place[i] >= 0 and thing[i] >= 0)
-        if cnt >= max(2, 0.5 * checkable):
-            for i in range(n):
-                if days[i] == wday and ctx["t"][i] is None:
-                    shoot_day[i] = target
-                    moved += 1
-    sets = {}
-    for i in range(n):
-        if shoot_day[i]:
-            sets.setdefault(shoot_day[i], []).append(i)
-    res_sets = []
-    for day, mem in sorted(sets.items()):
-        if len(mem) < 2:
-            continue
-        parts = {}
-        for i in mem:
-            # -2: has a subject that occurs nowhere else yet (only this shoot); -1: no separate subject
-            k = int(thing[i]) if thing[i] >= 0 else (-2 if has_subj[i] else -1)
-            parts.setdefault(k, []).append(ids[i])
-        bgs = sorted({int(place[i]) for i in mem if place[i] >= 0})
-        res_sets.append({"day": day, "n": len(mem), "places": bgs,
-                         "parts": [{"thing": k, "files": v} for k, v in sorted(parts.items(), key=lambda x: (x[0] < 0, -len(x[1])))]})
-    q = ",".join("?" * min(n, 900))
-    cur_events = con.execute(f"""SELECT COUNT(DISTINCT fl.label_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
-                                WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1
-                                AND fl.file_id IN ({q})""", ids[:900]).fetchone()[0]
-    res = {"n": n, "computed": db.now(), "seconds": round(time.time() - t0, 1), "version": 3, "gray": gray_ok,
-           "places": res_places, "things": res_things, "sets": res_sets,
-           "no_place": int((place < 0).sum()), "no_thing": int(sum(1 for i in sj_idx if thing[i] < 0)),
-           "uniform": n - len(sj_idx), "events_now": cur_events, "model": model_name(), "moved": moved}
-    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
-    con.execute("DELETE FROM meta WHERE key='experiment_error'")
-    db.log(con, "experiment", "patches", "", {"фото": n, "фонів": len(res_places), "речей": len(res_things),
-                                               "зйомок": len(res_sets), "секунд": res["seconds"]})
-    con.commit()
-    return res
+            todo.append(k)
+    reused = n - len(todo)
+    for c, k in enumerate(todo):
+        fid = ids[k]
+        with np.load(path_of(cfg, fid)) as z:
+            cls[k] = z["cls"].astype("float16")
+            F["T"][k] = z["tok"].astype("float16")
+        g = None
+        gp = gray_path_of(cfg, fid)
+        if gp.exists():
+            with np.load(gp) as z:
+                g = z["tok"].astype("float32")
+        F["BG"][k], F["SJ"][k], F["GS"][k], F["OK"][k], F["MASK"][k] = _frame_features(F["T"][k].astype("float32"), g)
+        F["GOK"][k] = g is not None
+        if c % 50 == 0:
+            trace.frac(c / max(1, len(todo)))
+    dims = {len(v) for v in cls if v is not None}
+    F["CLS"] = (np.stack(cls).astype("float32") if n and len(dims) == 1 else np.zeros((n, 1), "float32"))
+    if todo:
+        tmp = cp.with_suffix(".tmp")
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "wb") as fh:
+            np.savez(fh, ver=FEAT_VERSION, model=model_name(), ids=np.array(ids, dtype="U64"),
+                     CLS=F["CLS"].astype("float16"), **{k: F[k] for k in ("T", "BG", "SJ", "GS", "OK", "MASK", "GOK")})
+        os.replace(tmp, cp)
+    # context of every frame: day, reliable / weak time, GPS, folder, dHash
+    by_id = {r["id"]: r for r in rows}
+    F["days"], F["t"], F["tw"], F["gps"], F["folder"], F["dhash"] = [], [], [], [], [], []
+    for fid in ids:
+        r = by_id[fid]
+        F["days"].append((r["taken_at"] or "")[:10])
+        reliable = r["date_source"] in ("exif", "video", "user") and r["taken_at"]
+        weak = r["date_source"] in ("mtime", "filename", "document", "import") and r["taken_at"]
+        F["t"].append(_seconds(r["taken_at"]) if reliable else None)
+        F["tw"].append(_seconds(r["taken_at"]) if weak else None)
+        ex = json.loads(r["extra"] or "{}")
+        F["gps"].append(tuple(ex["gps"]) if ex.get("gps") else None)
+        F["folder"].append(folder.get(fid, ""))
+        F["dhash"].append(r["dhash"])
+    trace.note("карти кадру", None, frames=n, cached=reused, computed=len(todo))
+    return F
 
 
-def _segments(x, k, iters=12):
-    """k segments of one photo's patches by their own similarity (small k-means, farthest-point start,
-    no geometry: where a patch is in the frame does not matter)."""
+def _seconds(iso):
+    from datetime import datetime
+    return datetime.fromisoformat(iso[:19]).timestamp()
+
+
+def _unit_rows(X):
     import numpy as np
-    c = [x[int(np.argmin(x @ x.mean(axis=0)))]]
-    for _ in range(1, k):
-        d = np.max(np.stack([x @ ci for ci in c]), axis=0)
-        c.append(x[int(np.argmin(d))])
-    c = np.stack(c)
-    a = np.zeros(len(x), dtype=int)
-    for _ in range(iters):
-        a = np.argmax(x @ c.T, axis=1)
-        for s in range(k):
-            if (a == s).any():
-                v = x[a == s].mean(axis=0)
-                c[s] = v / (np.linalg.norm(v) + 1e-8)
-    return a
+    return X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-8)
 
 
-def _link_by_shoot(labels, days, times, gps, max_gap, weak=None, agree=None):
-    """Merge two clusters when, on one day, their frames alternate within max_gap seconds at least twice
-    (front/back of one bag; one place from two angles) — or, for places, when frames of one day are taken
-    within 300 m (GPS). Only for clusters that live mostly on that day, so long-lived models/studios
-    shot side by side are not glued together."""
+def _hdbscan(X, mcs, ms=2):
+    from sklearn.cluster import HDBSCAN
+    return HDBSCAN(min_cluster_size=mcs, min_samples=ms, copy=True).fit_predict(X)
+
+
+def contain(T, labels, masks, ok, trace=None):
+    """A thing is also found as a small part of other frames (a red bag on a person in a grey city).
+    Prototype of a thing = mean of its members' object patches; a frame contains it when its TOP best
+    patches are, on average, as close to the prototype as a TYPICAL member's (median). v3 used the single
+    best patch: the maximum over 256 noisy patches is high for almost any leather bag, so different bags
+    "contained" each other (synthetic: 23 wrong absorptions); 4 patches is still a small bag on a person.
+
+    v4 fixes, after "2 things of 3627":
+    - all prototypes are scored in one pass (chunk @ [D, K]) instead of converting the whole archive
+      float16 → float32 once per thing (that loop was most of the 200 s);
+    - competition: a loose frame goes to the thing it matches best, not to the first (largest) one;
+    - a prototype found in far more frames than it has members is generic (leather, a white table):
+      it absorbs nothing;
+    - whole clusters are not absorbed any more (see below)."""
     import numpy as np
     labels = np.array(labels)
     n = len(labels)
+    ks = [int(k) for k in np.unique(labels[labels >= 0]) if (labels == k).sum() >= 3]
+    if not ks:
+        return labels
+    P = []
+    for k in ks:
+        mem = np.where(labels == k)[0][:60]
+        pv = np.concatenate([T[i][masks[i]] for i in mem if masks[i].any()] or [T[mem[0]]]).astype("float32")
+        P.append(pv.mean(axis=0))
+    P = _unit_rows(np.stack(P))                                   # [K, D]
+    K = len(ks)
+    S = np.empty((n, K), "float32")
+    chunk = max(8, int(3e7 // (T.shape[1] * K)))
+    for s_ in range(0, n, chunk):
+        sim = T[s_:s_ + chunk].astype("float32") @ P.T                      # [c, patches, K]
+        S[s_:s_ + chunk] = np.partition(sim, -TOP, axis=1)[:, -TOP:].mean(axis=1)
+        if trace and s_ % (chunk * 8) == 0:
+            trace.frac(s_ / n)
+    own = np.array([np.median(S[labels == k, c]) for c, k in enumerate(ks)], "float32")
+    R = S >= own[None, :]                                          # frame contains thing c
+    size = np.array([(labels == k).sum() for k in ks])
+    generic = R.sum(axis=0) > np.maximum(3 * size, BIG_SHARE * n)
+    margin = S / (own[None, :] + 1e-8)
+    margin[:, generic] = 0
+    # Whole clusters are no longer absorbed (v2/v3 did, when ≥ 70% of a cluster's frames "contained"
+    # another thing): when TokenCut takes part of the background for the object, a prototype carries that
+    # background, and every thing shot on it was swallowed (the synthetic check: 28 absorptions, almost
+    # all wrong, all on one shared background). Joining clusters is left to the b/w model step and to
+    # the evidence graph. Only single frames without a thing are placed here.
+    target = {}
+    out = labels.copy()
+    for k in ks:
+        t = k
+        seen = set()
+        while t in target and t not in seen:                       # follow to the final owner
+            seen.add(t)
+            t = target[t]
+        out[labels == k] = t
+    # loose frames with a subject: to the thing they match best, if they match it at all
+    loose = np.where((labels < 0) & np.asarray(ok))[0]
+    if len(loose):
+        best = np.argmax(margin[loose], axis=1)
+        hit = margin[loose, best] >= 1.0
+        for i, b in zip(loose[hit], best[hit]):
+            t = ks[b]
+            while t in target:
+                t = target[t]
+            out[i] = t
+    if trace:
+        trace.note("речі: пошук в інших кадрах", out, prototypes=K, generic=int(generic.sum()),
+                   absorbed=len(target), frames_added=int((labels < 0).sum() - (out < 0).sum()))
+    return out
+
+
+def merge_indistinct(X, labels, big=None):
+    """Sibling distinctness (docs/self-organizing.md, point 3): two clusters stay apart only if their centres
+    are clearly further apart than their members are from their own centres.
+
+    v4: one pass over the clusters AS THEY ARE (no recomputation after each merge) and only mutual nearest
+    pairs. The old loop merged the closest pair, recomputed, and repeated: every merge made the cluster
+    looser, a looser cluster passed the test against more neighbours, and the things rolled into a snowball
+    (the likely cause of "2 things" / "20 things"). It also glued back the pieces split_loose had just
+    separated. A merge that would create a cluster bigger than `big` is skipped."""
+    import numpy as np
+    labels = np.array(labels)
+    ks = [int(k) for k in np.unique(labels[labels >= 0])]
+    if len(ks) < 2:
+        return labels
+    cen = _unit_rows(np.stack([X[labels == k].mean(axis=0) for k in ks]))
+    spread = np.array([1.0 - float((X[labels == k] @ cen[c]).mean()) for c, k in enumerate(ks)])
+    size = np.array([(labels == k).sum() for k in ks])
+    between = 1.0 - cen @ cen.T
+    np.fill_diagonal(between, np.inf)
+    near = np.argmin(between, axis=1)
+    for a in range(len(ks)):
+        b = int(near[a])
+        if a < b and near[b] == a:
+            scale = np.sqrt(max(spread[a], 1e-6) * max(spread[b], 1e-6))   # both clusters' own spread
+            if between[a, b] <= DISTINCT * scale + 1e-3 and (big is None or size[a] + size[b] <= big):
+                labels[labels == ks[b]] = ks[a]
+    return labels
+
+
+def _groups(X, mcs, name, trace, big):
+    lab = _hdbscan(X, mcs)
+    trace.note(name + ": HDBSCAN", lab)
+    lab = split_loose(X, lab)
+    trace.note(name + ": розбиття «смітників»", lab)
+    lab = merge_indistinct(X, lab, big)
+    trace.note(name + ": злиття нерозрізнених", lab)
+    return lab
+
+
+# ---------------------------------------------------------------- evidence graph
+#
+# One graph for all signals (user's principle, HANDOFF 2026-12-08): frames are nodes, the weight of an
+# edge is the probability that two frames belong to one shoot. Every signal adds its log-likelihood ratio
+# (LLR) — positive when it speaks for "same shoot", negative when against, 0 when unknown — and
+# P = sigmoid(PRIOR + ΣLLR). No signal has a rule of its own; a weak signal simply has a small weight:
+#   time      reliable times: +7 at seconds apart, +4.5 at an hour, ≈0 at ~18 h, −7 at a month (TIME_*);
+#             weak times (file mtime, name) count 0.3 of that and never more than +0.5: a copy date
+#             says "about this day", not "this moment" (website sets copied a second apart are still
+#             different shoots), so it neither joins nor splits much on its own;
+#   look      whole-frame DINOv2 similarity, by percentile within this archive (scale-free):
+#             median → −1, 97th → 0, 99th → +2.5, 99.5th → +5, 99.95th → +6;
+#   same photo near-identical dHash (≤ 6 bits of 64) → +8: the same picture is the same shoot whatever
+#             its dates say (the boat trip found on two "days");
+#   folder    same folder +1.5, different −1.5 (sets saved for a website sit in their own folders; a
+#             shoot sorted into two folders is still held together by its reliable times);
+#   GPS       both known: ≤ 300 m → +1.5, > 20 km → −3.
+# Shoots = HDBSCAN on distance 1 − P (stability picks the granularity). User decisions will enter as
+# LLR ±∞ (cannot-link / must-link) once the experiment can take them.
+
+PRIOR = -3.0
+# time gap → LLR, on log10(1 + seconds): 0 s +7, 10 min +6, 1 h +4.5, 4 h +3, 12 h +1, 2 days −2,
+# a week −5, a month and more −7 (a product shoot with 10-minute pauses between bags is one shoot)
+TIME_X = [0.0, 2.78, 3.56, 4.16, 4.64, 5.24, 5.78, 6.41]
+TIME_LLR = [7.0, 6.0, 4.5, 3.0, 1.0, -2.0, -5.0, -7.0]
+FOLDER_LLR = 1.5            # same folder +1.5, different folder −1.5
+WEAK_MAX = 0.5              # the most a weak time can say for "same shoot"
+CERTAIN = 0.95              # above this P the graph does not rank pairs any further (see shoots_from)
+
+
+def _quantiles(S, qs, rng):
+    import numpy as np
+    n = len(S)
+    a = rng.integers(0, n, 200_000)
+    b = rng.integers(0, n, 200_000)
+    keep = a != b
+    return np.quantile(S[a[keep], b[keep]], qs)
+
+
+def evidence(F, trace=None):
+    """n × n matrix P(same shoot) from every signal, built row block by row block (memory ~ n² × 4 bytes)."""
+    import numpy as np
+    n = len(F["ids"])
+    rng = np.random.default_rng(1)
+    C = _unit_rows(F["CLS"].astype("float32"))
+    S = C @ C.T
+    q = _quantiles(S, [0.5, 0.97, 0.99, 0.995, 0.9995], rng)
+    xp = list(q)
+    for i in range(1, len(xp)):                                   # strictly increasing for np.interp
+        xp[i] = max(xp[i], xp[i - 1] + 1e-6)
+    ta = np.array([t if t is not None else (w if w is not None else np.nan) for t, w in zip(F["t"], F["tw"])])
+    rel = np.array([t is not None for t in F["t"]])
+    folders = {f: k for k, f in enumerate(sorted(set(F["folder"])))}
+    fo = np.array([folders[f] if f else -1 for f in F["folder"]])
+    dh = np.array([int(d, 16) if d else 0 for d in F["dhash"]], dtype=np.uint64)
+    has_dh = np.array([bool(d) for d in F["dhash"]])
+    gps = F["gps"]
+    gi = [i for i in range(n) if gps[i]]
+    lat = np.radians(np.array([gps[i][0] for i in gi])) if gi else None
+    lon = np.radians(np.array([gps[i][1] for i in gi])) if gi else None
+    gpos = {i: k for k, i in enumerate(gi)}
+    P = np.empty((n, n), "float32")
+    block = 512
+    for s0 in range(0, n, block):
+        s1 = min(n, s0 + block)
+        L = np.interp(S[s0:s1], xp, [-1.0, 0.0, 2.5, 5.0, 6.0]).astype("float32")
+        gap = np.abs(ta[s0:s1, None] - ta[None, :])
+        lt = np.interp(np.log10(1.0 + gap), TIME_X, TIME_LLR)
+        both = rel[s0:s1, None] & rel[None, :]
+        # a weak time (copy date, file name) only knows the day, not the moment: files copied a second
+        # apart can come from different shoots — so at most +0.5, and 0.3 of the penalty
+        lt = np.where(both, lt, np.clip(0.3 * lt, None, WEAK_MAX))
+        L += np.nan_to_num(lt, nan=0.0).astype("float32")
+        known = (fo[s0:s1, None] >= 0) & (fo[None, :] >= 0)
+        L += np.where(known, np.where(fo[s0:s1, None] == fo[None, :], FOLDER_LLR, -FOLDER_LLR), 0.0).astype("float32")
+        if has_dh.any():
+            ham = _popcount(dh[s0:s1, None] ^ dh[None, :])
+            dup = (ham <= 6) & has_dh[s0:s1, None] & has_dh[None, :]
+            L += np.where(dup, 8.0, 0.0).astype("float32")
+        P[s0:s1] = 1.0 / (1.0 + np.exp(-(PRIOR + L)))
+        if trace:
+            trace.frac(0.6 * s1 / n)
+    if gi:                                                         # GPS only where both frames have it
+        gi_a = np.array(gi)
+        for s0 in range(0, len(gi), block):
+            s1 = min(len(gi), s0 + block)
+            dlat = lat[s0:s1, None] - lat[None, :]
+            dlon = lon[s0:s1, None] - lon[None, :]
+            h = np.sin(dlat / 2) ** 2 + np.cos(lat[s0:s1, None]) * np.cos(lat[None, :]) * np.sin(dlon / 2) ** 2
+            km = 6371 * 2 * np.arcsin(np.sqrt(np.clip(h, 0, 1)))
+            add = np.where(km <= 0.3, 1.5, np.where(km > 20, -3.0, 0.0))
+            sub = P[np.ix_(gi_a[s0:s1], gi_a)]
+            logit = np.log(np.clip(sub, 1e-7, 1 - 1e-7) / np.clip(1 - sub, 1e-7, 1))
+            P[np.ix_(gi_a[s0:s1], gi_a)] = 1.0 / (1.0 + np.exp(-(logit + add)))
+    np.fill_diagonal(P, 1.0)
+    del gpos
+    return P
+
+
+def _popcount(x):
+    """Bits set in every uint64 (numpy < 2.0 has no bitwise_count)."""
+    import numpy as np
+    if hasattr(np, "bitwise_count"):
+        return np.bitwise_count(x)
+    b = np.ascontiguousarray(x).view(np.uint8).reshape(x.shape + (8,))
+    return np.unpackbits(b, axis=-1).sum(axis=-1)
+
+
+def shoots_from(P, trace=None):
+    """Shoots = HDBSCAN communities of the evidence graph (distance 1 − P); a frame left alone joins the
+    shoot it most probably belongs to (P ≥ 0.5 to one of its frames), otherwise it stays on its own."""
+    import numpy as np
+    from sklearn.cluster import HDBSCAN
+    # Distances below 1 − CERTAIN are made equal: HDBSCAN's stability is measured in 1/distance, so
+    # without a floor two bursts 5 s apart inside one shoot look "infinitely" denser than the shoot and
+    # the shoot falls apart into its bursts (382 shoots for 71 on the synthetic archive).
+    D = np.maximum(1.0 - P, 1.0 - CERTAIN).astype("float64")
+    np.fill_diagonal(D, 0.0)
+    lab = HDBSCAN(min_cluster_size=2, min_samples=1, metric="precomputed", copy=False).fit_predict(D)
+    del D
+    lone = np.where(lab < 0)[0]
+    inside = np.where(lab >= 0)[0]
+    if len(lone) and len(inside):
+        sub = P[np.ix_(lone, inside)]
+        j = np.argmax(sub, axis=1)
+        ok = sub[np.arange(len(lone)), j] >= 0.5
+        lab[lone[ok]] = lab[inside[j[ok]]]
+    if trace:
+        trace.note("зйомки: спільноти графа", lab)
+    return lab
+
+
+def merge_by_graph(labels, shoot, P, order_t, mode, trace=None, name="", big=None):
+    """Merge two thing / background clusters when the evidence graph ties them together as tightly as it
+    ties each of them to itself — decided on the graph, without a rule per signal.
+
+    "alternate" (things and backgrounds): edges = consecutive frames of one shoot in time order, weight P.
+      Front and back of one bag alternate, so in the shoots where both appear most of each cluster's
+      edges cross to the other; two bags shot one after another share one edge. Merge when, in the
+      shoots they share, the crossing weight is at least half of the edge weight of EACH cluster.
+      (Risk to watch on real data: two different bags shot strictly in turn would be glued too.)
+    backgrounds ("together"): edges = all pairs inside one shoot, weight P (time, look, GPS). Two angles of
+      one place in one shoot merge when the clusters meet mostly in shared shoots (≥ half of each
+      cluster's frames) and are linked there nearly as strongly (≥ 0.9×) as inside themselves; a studio
+      used on many days is mostly in other shoots, so it does not swallow a local background."""
+    import numpy as np
+    labels = np.array(labels)
+    n = len(labels)
+    by_shoot = {}
+    for i in range(n):
+        if shoot[i] >= 0 and labels[i] >= 0:
+            by_shoot.setdefault(int(shoot[i]), []).append(i)
+    deg, cut, hops = {}, {}, {}
+    if mode == "alternate":
+        for mem in by_shoot.values():
+            mem = sorted(mem, key=lambda i: (order_t[i] if order_t[i] is not None else 0, i))
+            for a, b in zip(mem, mem[1:]):
+                w = float(P[a, b])
+                ka, kb = int(labels[a]), int(labels[b])
+                deg[ka] = deg.get(ka, 0) + w
+                deg[kb] = deg.get(kb, 0) + w
+                if ka != kb:
+                    key = (min(ka, kb), max(ka, kb))
+                    cut[key] = cut.get(key, 0) + w
+                    hops[key] = hops.get(key, 0) + 1
+        # weight of each cluster's edges in the shoots it shares with the other one
+        shared_deg = {}
+        for mem in by_shoot.values():
+            mem = sorted(mem, key=lambda i: (order_t[i] if order_t[i] is not None else 0, i))
+            here = {}
+            for a, b in zip(mem, mem[1:]):
+                w = float(P[a, b])
+                for k in (int(labels[a]), int(labels[b])):
+                    here[k] = here.get(k, 0) + w
+            ks_ = sorted(here)
+            for x in range(len(ks_)):
+                for y in range(x + 1, len(ks_)):
+                    key = (ks_[x], ks_[y])
+                    if key in cut:
+                        da, db = shared_deg.get(key, (0, 0))
+                        shared_deg[key] = (da + here[ks_[x]], db + here[ks_[y]])
+        # alternation means going there AND back (≥ 2 crossings); one step from bag A to bag B is not it
+        pairs = [(a, b) for (a, b), w in sorted(cut.items(), key=lambda kv: -kv[1])
+                 if hops[(a, b)] >= 2 and w >= 0.5 * shared_deg[(a, b)][0] and w >= 0.5 * shared_deg[(a, b)][1]]
+    else:
+        size = {int(k): int((labels == k).sum()) for k in np.unique(labels[labels >= 0])}
+        within, between, cover = {}, {}, {}
+        for mem in by_shoot.values():
+            mem = np.array(mem)
+            ks = labels[mem]
+            for k in np.unique(ks):
+                mk = mem[ks == k]
+                if len(mk) > 1:
+                    blk = P[np.ix_(mk, mk)]
+                    s_, c_ = within.get(int(k), (0.0, 0))
+                    within[int(k)] = (s_ + float(blk.sum() - len(mk)), c_ + len(mk) * (len(mk) - 1))
+            uk = [int(k) for k in np.unique(ks)]
+            for x in range(len(uk)):
+                for y in range(x + 1, len(uk)):
+                    a, b = uk[x], uk[y]
+                    ma, mb = mem[ks == a], mem[ks == b]
+                    s_, c_ = between.get((a, b), (0.0, 0))
+                    between[(a, b)] = (s_ + float(P[np.ix_(ma, mb)].sum()), c_ + len(ma) * len(mb))
+                    ca, cb = cover.get((a, b), (0, 0))
+                    cover[(a, b)] = (ca + len(ma), cb + len(mb))
+        pairs = []
+        for (a, b), (s_, c_) in between.items():
+            ca, cb = cover[(a, b)]
+            if ca < 0.5 * size[a] or cb < 0.5 * size[b] or not c_:
+                continue
+            wa = within.get(a, (1.0, 1))
+            wb = within.get(b, (1.0, 1))
+            own = min(wa[0] / max(1, wa[1]), wb[0] / max(1, wb[1]))
+            if s_ / c_ >= 0.9 * own:
+                pairs.append((a, b))
     parent = {}
 
     def find(x):
@@ -507,83 +730,194 @@ def _link_by_shoot(labels, days, times, gps, max_gap, weak=None, agree=None):
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
-    on_day = {}
-    for i in range(n):
-        if labels[i] >= 0:
-            on_day.setdefault(int(labels[i]), []).append(days[i])
-    def local(k, day):
-        ds = on_day.get(k, [])
-        return ds and ds.count(day) >= 0.7 * len(ds)
-    pairs = {}
-    idx = sorted((i for i in range(n) if times[i] is not None and labels[i] >= 0), key=lambda i: times[i])
-    for a, b in zip(idx, idx[1:]):
-        if days[a] == days[b] and times[b] - times[a] <= max_gap and labels[a] != labels[b]:
-            key = tuple(sorted((int(labels[a]), int(labels[b])))) + (days[a],)
-            pairs[key] = pairs.get(key, 0) + 1
-    if weak is not None and agree is not None:
-        # hypothesis from a weak time, accepted only where the other signals agree (counts double the bar)
-        widx = sorted((i for i in range(n) if weak[i] is not None and labels[i] >= 0), key=lambda i: weak[i])
-        for a, b in zip(widx, widx[1:]):
-            if days[a] == days[b] and weak[b] - weak[a] <= max_gap and labels[a] != labels[b] and agree(a, b):
-                key = tuple(sorted((int(labels[a]), int(labels[b])))) + (days[a],)
-                pairs[key] = pairs.get(key, 0) + 0.5
-    if gps is not None:
-        by_day = {}
-        for i in range(n):
-            if gps[i] and labels[i] >= 0:
-                by_day.setdefault(days[i], []).append(i)
-        for day, mem in by_day.items():
-            for x in range(len(mem)):
-                for y in range(x + 1, min(len(mem), x + 40)):
-                    a, b = mem[x], mem[y]
-                    if labels[a] != labels[b] and _km(gps[a], gps[b]) <= 0.3:
-                        key = tuple(sorted((int(labels[a]), int(labels[b])))) + (day,)
-                        pairs[key] = pairs.get(key, 0) + 1
-    for (a, b, day), cnt in pairs.items():
-        if cnt >= 2 and local(a, day) and local(b, day):
-            parent[find(b)] = find(a)
+    size = {int(k): int((labels == k).sum()) for k in np.unique(labels[labels >= 0])}
+    done = 0
+    for a, b in pairs:                                  # strongest first; never above `big`
+        ra, rb = find(a), find(b)
+        if ra != rb and (big is None or size[ra] + size[rb] <= big):
+            parent[rb] = ra
+            size[ra] += size[rb]
+            done += 1
     for i in range(n):
         if labels[i] >= 0:
             labels[i] = find(int(labels[i]))
+    if trace:
+        trace.note(name, labels, merges=done)
     return labels
 
 
-def _km(a, b):
-    import math
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    return 6371 * 2 * math.asin(min(1, math.sqrt(h)))
+def analyze(cfg, con, progress=lambda *_: None) -> dict:
+    """Backgrounds, things (models with colour variants) and shoots from the patch maps.
+    Stored in meta 'experiment' for the page. progress(step, steps, text, fraction or None)."""
+    t0 = time.time()
+    trace = Trace(progress)
+    F = features(cfg, con, trace)
+    n = len(F["ids"])
+    if n < 8:
+        res = {"n": n, "computed": db.now(), "note": "замало фото з картами кадру"}
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
+        con.commit()
+        return res
+    res = compute(F, trace)
+    res.update(n=n, computed=db.now(), seconds=round(time.time() - t0, 1), model=model_name(), trace=trace.rows)
+    q = ",".join("?" * min(n, 900))
+    res["events_now"] = con.execute(f"""SELECT COUNT(DISTINCT fl.label_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                        WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1
+                                        AND fl.file_id IN ({q})""", F["ids"][:900]).fetchone()[0]
+    trace.begin(8)
+    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
+    con.execute("DELETE FROM meta WHERE key='experiment_error'")
+    db.log(con, "experiment", "patches", "", {"фото": n, "фонів": len(res["places"]), "речей": len(res["things"]),
+                                               "зйомок": len(res["sets"]), "секунд": res["seconds"]})
+    con.commit()
+    return res
 
 
-def merge_indistinct(X, labels):
-    """Sibling distinctness (docs/self-organizing.md, point 3): two clusters are kept apart only if they are
-    clearly less similar to each other than their own members are to their centre. Otherwise one place /
-    thing split by density noise (or five 2-frame "events" that look the same) becomes one cluster."""
+def compute(F, trace) -> dict:
+    """The grouping itself (no database): F from `features`."""
     import numpy as np
-    labels = np.array(labels)
-    while True:
-        ks = [k for k in sorted(set(labels.tolist())) if k >= 0]
-        if len(ks) < 2:
-            return labels
-        cen, tight = {}, {}
-        for k in ks:
-            m = X[labels == k]
-            c = m.mean(axis=0)
-            c /= np.linalg.norm(c) + 1e-8
-            cen[k], tight[k] = c, float((m @ c).mean())
-        best, pair = 0.0, None
-        for i, a in enumerate(ks):
-            for b in ks[i + 1:]:
-                # distance between the two centres vs. the spread inside them (scale-free: works the same
-                # for very tight studio backgrounds and for loose street scenes)
-                between = 1.0 - float(cen[a] @ cen[b])
-                spread_ = 1.0 - min(tight[a], tight[b])
-                score = DISTINCT * spread_ + 1e-3 - between
-                if score >= 0 and (pair is None or score > best):
-                    best, pair = score, (a, b)
-        if pair is None:
-            return labels
-        labels[labels == pair[1]] = pair[0]
+    n = len(F["ids"])
+    T, OK = F["T"], F["OK"]
+    big = max(32, int(BIG_SHARE * n))
+    trace.begin(1)
+    trace.note("предмет і фон", None, with_subject=int(OK.sum()), whole_scene=int(n - OK.sum()))
+    trace.begin(2)
+    place = _groups(F["BG"], 4, "фони", trace, big)
+    trace.begin(3)
+    sj_idx = np.where(OK)[0]
+    thing = np.full(n, -1)
+    if len(sj_idx) >= 6:
+        thing[sj_idx] = _groups(F["SJ"][sj_idx], 3, "речі (колір)", trace, big)
+    trace.begin(4)
+    thing = contain(T, thing, F["MASK"], OK, trace)
+    variant = thing.copy()
+    trace.begin(5)
+    gray_ok = bool(F["GOK"].mean() >= 0.8)
+    model = models_from_variants(F["GS"], variant, big, trace) if gray_ok else thing.copy()
+    trace.begin(6)
+    P = evidence(F, trace)
+    shoot = shoots_from(P, trace)
+    trace.begin(7)
+    order_t = [t if t is not None else w for t, w in zip(F["t"], F["tw"])]
+    model = merge_by_graph(model, shoot, P, order_t, "alternate", trace, "речі: перед і зад однієї зйомки", big)
+    place = merge_by_graph(place, shoot, P, order_t, "alternate", trace, "фони: ракурси одного місця", big)
+    thing = model
+    return _result(F, place, thing, variant, shoot, OK, gray_ok)
+
+
+def models_from_variants(GS, variant, big, trace=None):
+    """Model = colour variants with the same shape. Each colour cluster gets the mean of its frames'
+    black-and-white subject vectors (averaging removes most of the per-frame noise and background bleed);
+    two variants are one model when these means are as close as the frames of each variant are to their
+    own mean. Pairs are joined closest first, never above `big` frames.
+
+    v3 clustered single FRAMES on the b/w vectors instead; without colour every leather bag looks alike,
+    and on the synthetic archive that gave 3 "models", the largest with 922 of 1163 frames — the same
+    collapse the user saw (2 things of 3627). Working on variant means keeps a model from ever being
+    smaller than a colour variant and from being made of unrelated single frames."""
+    import numpy as np
+    variant = np.asarray(variant)
+    ks = [int(k) for k in np.unique(variant[variant >= 0])]
+    model = variant.copy()
+    if len(ks) < 2:
+        return model
+    cen = _unit_rows(np.stack([GS[variant == k].mean(axis=0) for k in ks]))
+    spread = np.array([max(1e-6, 1.0 - float((GS[variant == k] @ cen[c]).mean())) for c, k in enumerate(ks)])
+    size = {k: int((variant == k).sum()) for k in ks}
+    between = 1.0 - cen @ cen.T
+    pairs = [(between[a, b], a, b) for a in range(len(ks)) for b in range(a + 1, len(ks))
+             if between[a, b] <= DISTINCT * np.sqrt(spread[a] * spread[b])]
+    parent = {k: k for k in ks}
+    total = dict(size)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    joined = 0
+    for _d, a, b in sorted(pairs):
+        ra, rb = find(ks[a]), find(ks[b])
+        if ra != rb and total[ra] + total[rb] <= big:
+            parent[rb] = ra
+            total[ra] += total[rb]
+            joined += 1
+    for k in ks:
+        model[variant == k] = find(k)
+    if trace:
+        trace.note("моделі: варіанти з однаковою формою (ч/б)", model, variants=len(ks), joined=joined)
+    return model
+
+
+def _result(F, place, thing, variant, shoot, OK, gray_ok) -> dict:
+    """Result for the page: groups keep member INDICES into `ids` (the page and the file card resolve them)."""
+    import numpy as np
+    ids, days = F["ids"], F["days"]
+    n = len(ids)
+
+    def group(labels):
+        g = {}
+        for i, lab_ in enumerate(labels):
+            if lab_ >= 0:
+                g.setdefault(int(lab_), []).append(i)
+        return g
+
+    def span(mem):
+        ds = sorted({days[i] for i in mem if days[i]})
+        return (ds[0], ds[-1], len(ds)) if ds else ("", "", 0)
+    # stable, human-sized numbers: biggest first, numbered from 1
+    places = sorted(group(place).items(), key=lambda x: -len(x[1]))
+    things = sorted(group(thing).items(), key=lambda x: -len(x[1]))
+    pnum = {k: c + 1 for c, (k, _) in enumerate(places)}
+    tnum = {k: c + 1 for c, (k, _) in enumerate(things)}
+    bg_of = [pnum.get(int(place[i]), 0) for i in range(n)]
+    th_of = [tnum.get(int(thing[i]), 0) for i in range(n)]
+    shoots = group(shoot)
+    # a shoot is named by its date: the most common reliable day, else the most common day
+    def shoot_day(mem):
+        rel = [days[i] for i in mem if F["t"][i] is not None and days[i]]
+        pool = rel or [days[i] for i in mem if days[i]]
+        return max(set(pool), key=pool.count) if pool else ""
+    order = sorted(shoots.items(), key=lambda x: (shoot_day(x[1]), -len(x[1])))
+    snum = {k: c + 1 for c, (k, _) in enumerate(order)}
+    sh_of = [snum.get(int(shoot[i]), 0) for i in range(n)]
+    shoot_count = {}
+    for i in range(n):
+        if sh_of[i]:
+            shoot_count.setdefault(th_of[i], set()).add(sh_of[i])
+    res_places = []
+    for k, mem in places:
+        a, b, nd = span(mem)
+        ts = sorted({th_of[i] for i in mem if th_of[i]})
+        res_places.append({"id": pnum[k], "n": len(mem), "days": nd, "from": a, "to": b, "m": mem,
+                           "shoots": sorted({sh_of[i] for i in mem if sh_of[i]}), "things": ts})
+    res_things = []
+    for k, mem in things:
+        a, b, nd = span(mem)
+        vs = {}
+        for i in mem:
+            vs.setdefault(int(variant[i]), []).append(i)
+        variants = [v for _, v in sorted(vs.items(), key=lambda x: -len(x[1]))]
+        res_things.append({"id": tnum[k], "n": len(mem), "places": len({bg_of[i] for i in mem if bg_of[i]}),
+                           "days": nd, "from": a, "to": b, "m": mem, "variants": variants if len(variants) > 1 else [],
+                           "shoots": sorted({sh_of[i] for i in mem if sh_of[i]})})
+    res_sets = []
+    for k, mem in order:
+        mem = sorted(mem, key=lambda i: (F["t"][i] or F["tw"][i] or 0, i))
+        parts = {}
+        for i in mem:
+            # thing number; -2: a subject seen only here (no group yet); -1: no separate subject
+            key = th_of[i] if th_of[i] else (-2 if OK[i] else -1)
+            parts.setdefault(key, []).append(i)
+        a, b, nd = span(mem)
+        res_sets.append({"id": snum[k], "day": shoot_day(mem), "from": a, "to": b, "days": nd, "n": len(mem),
+                         "weak": sum(1 for i in mem if F["t"][i] is None),
+                         "places": sorted({bg_of[i] for i in mem if bg_of[i]}),
+                         "parts": [{"thing": t, "m": v} for t, v in sorted(parts.items(), key=lambda x: (x[0] < 0, -len(x[1])))]})
+    return {"version": 4, "gray": gray_ok, "ids": ids, "bg_of": bg_of, "thing_of": th_of, "shoot_of": sh_of,
+            "variant_of": [int(v) for v in variant], "places": res_places, "things": res_things, "sets": res_sets,
+            "no_place": int(sum(1 for x in bg_of if not x)), "no_thing": int(sum(1 for i in range(n) if OK[i] and not th_of[i])),
+            "uniform": int(n - int(np.sum(OK))), "no_shoot": int(sum(1 for x in sh_of if not x))}
 
 
 def cached(con) -> dict | None:

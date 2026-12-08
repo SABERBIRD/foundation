@@ -111,6 +111,7 @@
 - **Особистий проєкт — папка як одне ціле** (2026-12-08): не лише код. Після імпорту система (краще — текстова модель) дивиться на структуру папок і вирішує, яка папка була одним проєктом; **сумнів → лишити одним проєктом** і спитати; «ні, просто папка» — розбити (прибрати мітку проєкту). Мітки за кожною папкою шляху лишаються завжди.
 - **Documentation in English** (2026-12-08): all new documentation lines, code comments and commit messages are written in English; existing Ukrainian text is not translated in bulk. The UI stays Ukrainian.
 - **Same-day sets with weak dates are one shoot** (2026-12-08, user's screenshots: sets for the website saved on 2 Aug 2022 stayed separate events after the first merge rule). Weak dates need only the same day plus a looser look/folder test; the event page explains why neighbouring events stayed apart, so thresholds are tuned from the user's screenshot rather than guessed.
+- **Experiment v4: one evidence graph instead of per-signal rules** (2026-12-08, user's principle). Every signal (reliable / weak time, look, same picture, folder, GPS) is a log-likelihood ratio on an edge between two frames; shoots are dense communities of that graph; the same graph decides which thing / background clusters are one. Weak dates are weak evidence, not a rule. Snowball merges removed (see docs/self-organizing.md, v4). Experiment page: every group is a link, «усі N» everywhere, the file card shows its experiment groups, progress shows the step.
 
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
