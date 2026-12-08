@@ -192,6 +192,9 @@ def analyze(path) -> dict:
             orient = 1
         info["pixel_hash"] = h.hexdigest() + (f":r{orient}" if orient != 1 else "")
         oriented = ImageOps.exif_transpose(img) if img.format in ("JPEG", "TIFF", "WEBP", "PNG") else img
+        # Width and height as the picture is SHOWN: a phone often stores the frame lying and adds an EXIF
+        # "rotate 90°"; raw img.size then calls every upright phone photo "horizontal" (user, 2026-12-08).
+        info["width"], info["height"] = oriented.size
         rgb = oriented.convert("RGB")
         info["dhash"] = dhash(rgb)
         info["palette"] = palette(rgb)

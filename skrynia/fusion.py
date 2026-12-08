@@ -71,13 +71,24 @@ class Model:
             s[known] += W[c][col[known]]
         return 1.0 / (1.0 + np.exp(-s))
 
+    @classmethod
+    def from_table(cls, rows, prior, graphs=None):
+        """Rebuild a learned model from `table()` rows (kept in meta) without learning again."""
+        graphs = graphs or G.EVENT_GRAPHS
+        by = {(r["graph"], r["level"]): r for r in rows}
+        m, u = [], []
+        for g in graphs:
+            m.append(np.array([by[(g.name, lv)]["m"] for lv in g.levels], "float64"))
+            u.append(np.array([by[(g.name, lv)]["u"] for lv in g.levels], "float64"))
+        return cls(graphs, m, u, prior, 0, 0)
+
     def table(self):
         """For the page / journal: graph, level, m, u, vote."""
         rows = []
         for c, g in enumerate(self.graphs):
             for k, name in enumerate(g.levels):
-                rows.append({"graph": g.name, "level": name, "m": round(float(self.m[c][k]), 4),
-                             "u": round(float(self.u[c][k]), 4), "vote": round(float(np.log(self.m[c][k] / self.u[c][k])), 2)})
+                rows.append({"graph": g.name, "level": name, "m": round(float(self.m[c][k]), 7),
+                             "u": round(float(self.u[c][k]), 7), "vote": round(float(np.log(self.m[c][k] / self.u[c][k])), 2)})
         return rows
 
 
@@ -244,6 +255,38 @@ def events(con, trace=None) -> dict:
                   "s": round(time.time() - t1, 1)})
     return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in gs if len(g) > 1],
             "weights": model.table(), "prior": model.prior, "trace": trace, "seconds": round(time.time() - t0, 1)}
+
+
+def explain(F, A, B, model, max_pairs=20000, seed=1) -> dict:
+    """Why two pieces are apart (A, B = lists of indices into F) or, with B None, why one piece holds
+    together: for the pairs between them, the average P (the very number the grouping compares with 0.5)
+    and, per graph, its average vote and the level it sees most often. A page aid, nothing is changed."""
+    if B is None:
+        prs = [(A[x], A[y]) for x in range(len(A)) for y in range(x + 1, len(A))]
+    else:
+        prs = [(a, b) for a in A for b in B]
+    if len(prs) > max_pairs:
+        rng = np.random.default_rng(seed)
+        prs = [prs[k] for k in rng.choice(len(prs), max_pairs, replace=False)]
+    if not prs:
+        return {"pairs": 0}
+    L = _levels(F, prs, model.graphs)
+    P = model.score(L)
+    W = model.weights()
+    rows = []
+    for c, g in enumerate(model.graphs):
+        col = L[:, c]
+        known = col >= 0
+        if not known.any():
+            rows.append({"graph": g.name, "known": 0.0, "vote": 0.0, "level": "не знає", "share": 1.0})
+            continue
+        cnt = np.bincount(col[known], minlength=len(g.levels))
+        top = int(cnt.argmax())
+        rows.append({"graph": g.name, "known": round(float(known.mean()), 3),
+                     "vote": round(float(W[c][col[known]].sum() / len(col)), 2),   # unknown counts as 0
+                     "level": g.levels[top], "share": round(float(cnt[top] / known.sum()), 3)})
+    return {"pairs": len(prs), "p_avg": round(float(P.mean()), 3), "p_max": round(float(P.max()), 3),
+            "start": round(math.log(model.prior / (1 - model.prior)), 2), "graphs": rows}
 
 
 def compare(con, groups_ids) -> dict:

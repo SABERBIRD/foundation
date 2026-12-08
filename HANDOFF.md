@@ -53,7 +53,14 @@
 3. **Implemented this evening** (not yet seen on the user's archive): `skrynia/facts.py` (tier 1–2 facts per file), `skrynia/graphs.py` (time, where it lay, same picture, GPS, colours, format; candidate pairs per blocking rule), `skrynia/fusion.py` (Fellegi–Sunter votes capped at ±6.9, weights learned by Splink-style EM sessions, events without chains, comparison with old events), page **«Графи» (`/fusion`)** — a check page, the old «Події» are unchanged. Synthetic check: `python -m tests.bench_fusion [events]` (precision 0.996, recall 0.81, 27k files in 6 s); tests `tests.test_fusion`.
 4. **The label tree** (`skrynia/tree.py`): one mechanism (a group = a label with children), fixed wide branches Події, Люди, Тварини, Речі, Місця, Вигляд, Вміст, Проєкти, Інше, Метадані (service, not deletable); shown on «Мітки» and the file card. The database still keeps the old label types — merging them is a later step.
 
-### What the user is doing now
+### Update 2026-12-08 20:30
+The user ran «Графи» (5028 files; his verdict and the vote table: docs/fusion-graph.md → "First run",
+docs/decisions.md → "Open, not decided"). Added: event page with all files and "why together / why apart"
+(`fusion.explain`), orientation as shown (`images.analyze`). Next: his "why apart" screenshots of a split
+shoot (the jubilee) → research the inverted votes (sessions / which pairs teach which graph), then the
+checkboxes task below.
+
+### What the user was doing before
 He installs commit `aafe059…` (or later) and opens «Графи» on his ~5300 files; he will send screenshots: the top (summary + comparison), the votes table, a few events (especially wrong ones). **Read them against docs/fusion-graph.md → "Implemented".** Things to check: are weak-dated website sets split per folder; does the dump folder of saved pictures stay apart; do messenger copies join their originals; are two phones of one family event one event; which votes look absurd (that is a learning problem, not a reason to hand-set a weight).
 
 ### Next tasks, in order

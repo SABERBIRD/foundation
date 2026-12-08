@@ -29,6 +29,35 @@ class Fusion(unittest.TestCase):
         for w in model.weights():
             self.assertTrue(all(abs(x) <= bound for x in w))
 
+    def test_explain_matches_grouping(self):
+        """The page aid «чому окремо» rebuilds the model from its stored table and reports the very
+        average P the grouping compares with 0.5."""
+        F, _ = B.make(40)
+        by_rule = G.candidates(F, by_rule=True)
+        pairs = sorted(set().union(*by_rule.values()))
+        model, L = fusion.learn(F, pairs, by_rule=by_rule)
+        gs = [g for g in fusion.groups(F, pairs, model.score(L), model) if len(g) > 2]
+        m2 = fusion.Model.from_table(model.table(), model.prior)
+        inside = fusion.explain(F, gs[0], None, m2)
+        apart = fusion.explain(F, gs[0], gs[1], m2)
+        self.assertGreaterEqual(inside["p_avg"], 0.5)
+        self.assertLess(apart["p_avg"], 0.5)
+        self.assertEqual(len(inside["graphs"]), len(model.graphs))
+
+    def test_orientation_as_shown(self):
+        """A phone frame stored lying with EXIF "rotate 90°" is vertical (user, 2026-12-08)."""
+        import tempfile, os
+        from PIL import Image
+        from skrynia import images
+        im = Image.new("RGB", (400, 300), (200, 30, 30))
+        ex = im.getexif()
+        ex[0x0112] = 6
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.jpg")
+            im.save(p, exif=ex)
+            info = images.analyze(p)
+        self.assertEqual((info["width"], info["height"]), (300, 400))
+
     def test_unknown_is_no_vote(self):
         from skrynia.facts import Facts
         a = Facts(id="a", ext="jpg", folders=["x"], paths=["x/1.jpg"], names=["1.jpg"], seqs=[])

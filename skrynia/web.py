@@ -1309,6 +1309,90 @@ class App:
             bits.append('<span class="muted">річ — без групи</span>')
         return ('<div class="lcat"><div class="lcat-h">Експеримент</div>' + " · ".join(bits) + '</div>')
 
+    def fusion_event(self, con, res, k, when):
+        """One event of «Графи»: all its files, why they hold together, and, for the pieces lying near it
+        in time, why they are apart — the average of each graph's votes over the pairs between them."""
+        from . import facts, fusion as fu
+        groups = res["groups"]
+        F = facts.load(con)
+        idx = {f.id: i for i, f in enumerate(F)}
+        model = fu.Model.from_table(res["weights"], res["prior"])
+
+        def span_of(gids):
+            ds = sorted((when.get(f) or "") for f in gids if when.get(f))
+            return (ds[0], ds[-1]) if ds else ("", "")
+
+        def span_txt(a, b):
+            return a[:10] if a[:10] == b[:10] else f"{a[:10]} — {b[:10]}"
+
+        def votes_table(ex, apart):
+            if not ex.get("pairs"):
+                return "<p class='muted'>Нема пар для порівняння.</p>"
+            rows = [f"<tr><td><b>будь-які два файли</b></td><td class='muted'>вихідна точка: два випадкові файли "
+                    f"архіву майже ніколи не з однієї зйомки</td><td style='text-align:right'>{ex['start']:+.1f}</td></tr>"]
+            for r in sorted(ex["graphs"], key=lambda r: r["vote"] if apart else -r["vote"]):
+                v = r["vote"]
+                seen = (f"найчастіше «{esc(r['level'])}» ({r['share'] * 100:.0f} % пар)" if r["known"]
+                        else "не знає")
+                if r["known"] and r["known"] < 0.95:
+                    seen += f", знає для {r['known'] * 100:.0f} % пар"
+                col = "#6a8f4e" if v > 0.3 else "#b0573f" if v < -0.3 else "var(--mute)"
+                rows.append(f"<tr><td>{esc(r['graph'])}</td><td>{seen}</td>"
+                            f"<td style='text-align:right;color:{col}'>{v:+.1f}</td></tr>")
+            verdict = ("разом" if ex["p_avg"] >= 0.5 else "окремо")
+            head = (f"<p>Пар: {ex['pairs']}. У середньому ці пари «з однієї зйомки» на <b>{ex['p_avg'] * 100:.0f} %</b> "
+                    f"(щоб бути однією подією, треба в середньому ≥ 50 %) → <b>{verdict}</b>. "
+                    f"Найсильніша пара: {ex['p_max'] * 100:.0f} %.</p>")
+            return (head + "<table><tr><th>Граф</th><th>Що бачить між ними</th><th>Голос у середньому</th></tr>"
+                    + "".join(rows) + "</table>")
+
+        me = [f for f in groups[k] if f in idx]
+        a0, a1 = span_of(me)
+        out = [f"<p><a href='/fusion'>← Події з графів</a></p>",
+               f"<h1>{esc(span_txt(a0, a1))} <span class='badge'>{len(me)} файлів</span></h1>",
+               '<div class="strip" style="flex-wrap:wrap">'
+               + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>'
+                         for f in sorted(me, key=lambda f: when.get(f) or "")) + "</div>",
+               "<h2>Чому ці файли разом</h2>",
+               votes_table(fu.explain(F, [idx[f] for f in me], None, model), apart=False)]
+        # neighbours: other pieces whose time range lies within a day of this one
+        from datetime import datetime, timedelta
+
+        def dt(s_):
+            try:
+                return datetime.fromisoformat(s_[:19])
+            except ValueError:
+                return None
+        lo, hi = dt(a0), dt(a1)
+        near = []
+        if lo and hi:
+            for j, g in enumerate(groups):
+                if j == k:
+                    continue
+                b0, b1 = span_of(g)
+                blo, bhi = dt(b0), dt(b1)
+                if not blo or not bhi:
+                    continue
+                gap = max(timedelta(0), blo - hi, lo - bhi)
+                if gap <= timedelta(days=1):
+                    near.append((gap, -len(g), j))
+        near.sort()
+        out.append(f"<h2>Сусідні пачки (до доби від цієї) — чому окремо</h2>")
+        if not near:
+            out.append("<p class='muted'>Поруч у часі інших пачок нема.</p>")
+        for _gap, _n, j in near[:8]:
+            g = [f for f in groups[j] if f in idx]
+            b0, b1 = span_of(g)
+            sample = g if len(g) <= 12 else [g[x * len(g) // 12] for x in range(12)]
+            ex = fu.explain(F, [idx[f] for f in me], [idx[f] for f in g], model)
+            out.append(f'<div class="event"><a href="/fusion?ev={j}"><b>{esc(span_txt(b0, b1))}</b></a> '
+                       f'<span class="badge">{len(g)} файлів</span>'
+                       f'<div class="strip">' + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>'
+                                                       for f in sample) + "</div>"
+                       f"<details style='margin-top:8px'><summary>Чому окремо від цієї події</summary>"
+                       f"{votes_table(ex, apart=True)}</details></div>")
+        return page("Подія з графів", "".join(out))
+
     def fusion(self, con, q):
         """Events from the fusion of graphs (docs/fusion-graph.md): a check page before they replace the
         old events. Computed on request (seconds), kept in meta 'fusion_events'."""
@@ -1354,21 +1438,26 @@ class App:
                    + "".join(rows_) + "</table></details>")
         # events, newest first
         when = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files WHERE trashed_at IS NULL")}
+        ev_q = (q.get("ev") or [""])[0]
+        if ev_q.isdigit() and int(ev_q) < len(res.get("groups", [])):
+            return self.fusion_event(con, res, int(ev_q), when)
         evs = []
-        for gids in res.get("groups", []):
+        for k_, gids in enumerate(res.get("groups", [])):
             ds = sorted(when.get(f) or "" for f in gids)
-            evs.append((ds[-1], ds[0], gids))
-        evs.sort(reverse=True)
+            evs.append((ds[-1], ds[0], gids, k_))
+        evs.sort(key=lambda e: (e[0], e[1]), reverse=True)
         show_all = bool((q.get("all") or [""])[0])
         lim = len(evs) if show_all else 60
         out.append(f"<h2>Події ({len(evs)})</h2>")
-        for last_, first, gids in evs[:lim]:
+        for last_, first, gids, k_ in evs[:lim]:
             gids = sorted(gids, key=lambda f: when.get(f) or "")
             k = 12
             sample = gids if len(gids) <= k else [gids[j * len(gids) // k] for j in range(k)]
             span = first[:10] if first[:10] == last_[:10] else f"{first[:10]} — {last_[:10]}"
             imgs = "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
-            out.append(f'<div class="event"><b>{esc(span)}</b> <span class="badge">{len(gids)} файлів</span>'
+            out.append(f'<div class="event"><a href="/fusion?ev={k_}"><b>{esc(span)}</b></a> '
+                       f'<span class="badge">{len(gids)} файлів</span> '
+                       f'<a class="muted" href="/fusion?ev={k_}">усі {len(gids)} і чому так</a>'
                        f'<div class="strip">{imgs}</div></div>')
         if len(evs) > lim:
             out.append(f"<p><a href='/fusion?all=1'>показати всі {len(evs)}</a></p>")

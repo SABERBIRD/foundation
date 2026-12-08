@@ -167,7 +167,15 @@ How the weights are learned — what failed and what works (synthetic archive, 5
   among the pairs the others teach on); it has a stated vote +6 (`Picture.unseen`) until the archive shows
   enough such pairs.
 
-Next: run on the user's archive (`/fusion`), compare with the old events; then parts inside an event
+First run on the user's archive (2026-12-08, 5028 files): 306 events (largest 87), 2988 single files; 89 % of
+the new pairs are together in the old events too, the old events hold ~11× more pairs (new = mostly finer).
+The user: fine as a timeline; one-day sets (a 41-file shoot) found whole; big shoots split into pieces
+(18 + 33 + 9 + 25 + …; a jubilee 87 + 19 + 12 + …); a bag shot half a year apart is not joined — expected
+without AI graphs. Learned votes partly inverted (see docs/decisions.md, "Open, not decided"). Added:
+an event page `/fusion?ev=K` with all files, "why together" and "why apart" from its neighbours
+(`fusion.explain`, `Model.from_table`).
+
+Next: read the "why apart" tables of the split shoots, research the inverted votes; then parts inside an event
 (the event's own pause rhythm), stable ids, incremental placement, and switching «Події» to these.
 
 ## Order of work (proposal)
