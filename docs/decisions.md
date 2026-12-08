@@ -146,6 +146,8 @@
 
 - **Never load the CPU to 100 %** (2026-12-08, user: "keep at least ~10 % free, otherwise nothing works"): `skrynia/cpu.py`, set at start of every command. Heavy libraries (CLIP / DINO in torch, numpy's BLAS) get ~90 % of the logical cores and never all of them; the vision model (Ollama) gets the physical cores minus one; the archive's process runs at "below normal" priority, so the user's own programs get the processor first. `SKRYNIA_CPU=70` (percent) changes the share.
 
+- **Background work in its own process; the page keeps normal priority** (2026-12-08, user: "the site still answers my clicks slowly"): the queue worker ran as a thread inside the page's process, and Python runs one thread at a time per process — a long parse, CLIP batch or recount held every click; the low priority added an hour earlier made it worse (it slowed the page too, against Ollama at normal priority). Now `serve` starts `python -m skrynia worker` (low priority, ~90 % threads) and itself stays at normal priority; the header line goes through `status.txt` in the data folder; the worker stops when the page is gone. Also: the hidden-labels set is computed once per request, not once per tile.
+
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
 - story-probe: розбір розповіді порціями (≈20 файлів) + окрема нотатка з віднесених файлів; потоковий вивід з прогресом; кеш кожного запиту до LLM. Причина: один великий запит довго мовчить і ризикує не влізти в контекст.

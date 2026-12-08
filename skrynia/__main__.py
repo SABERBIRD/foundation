@@ -13,7 +13,8 @@ import sys
 
 from . import cpu
 
-cpu.setup()                    # fewer threads + lower priority, before numpy / torch load (user, 2026-12-08)
+# fewer threads + (except for the page) lower priority, before numpy / torch load (user, 2026-12-08)
+cpu.setup(lower="serve" not in sys.argv[1:])
 
 from . import config, db, importer, process  # noqa: E402
 
@@ -80,6 +81,8 @@ def main(argv=None):
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--no-open", action="store_true")
     sub.add_parser("status")
+    p_wrk = sub.add_parser("worker", help=argparse.SUPPRESS)      # started by serve: background work
+    p_wrk.add_argument("--parent", type=int, default=0)
     sub.add_parser("patches", help="експеримент: карти кадру (DINOv2) і сторінка /experiment")
     p_chk = sub.add_parser("check", help="звірити базу з файлами на диску")
     p_chk.add_argument("--full", action="store_true", help="ще й перерахувати хеш кожного файлу (довго)")
@@ -109,6 +112,10 @@ def main(argv=None):
             _out(f"    {p}")
     elif args.cmd == "status":
         cmd_status(con, cfg)
+    elif args.cmd == "worker":
+        con.close()
+        from . import web
+        web.run_worker(cfg, args.parent)
     elif args.cmd == "patches":
         from . import patches
         if not patches.available():

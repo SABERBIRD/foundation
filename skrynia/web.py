@@ -143,7 +143,34 @@ ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:1
 """
 
 
-STATUS = {"text": ""}
+STATUS = {"text": "", "file": None, "read": 0.0, "cached": ""}
+
+
+def set_status(text: str) -> None:
+    """The background worker's line in the header. The worker runs in its own process (serve starts it),
+    so the line goes through a small file in the data folder."""
+    STATUS["text"] = text
+    if STATUS["file"]:
+        try:
+            tmp = STATUS["file"].with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(STATUS["file"])
+        except OSError:
+            pass
+
+
+def status_text() -> str:
+    f = STATUS["file"]
+    if not f:
+        return STATUS["text"]
+    now_ = time.time()
+    if now_ - STATUS["read"] > 1:
+        STATUS["read"] = now_
+        try:
+            STATUS["cached"] = f.read_text(encoding="utf-8")
+        except OSError:
+            STATUS["cached"] = ""
+    return STATUS["cached"]
 # experiment analysis in a background thread: start time and the current step (shown on the page)
 EXPERIMENT = {"running": 0, "step": 0, "steps": 0, "text": "", "frac": None}
 EXP_CACHE = {}               # parsed experiment result (one per analysis)
@@ -165,8 +192,9 @@ def _ago(seconds):
 
 
 def page(title, body):
-    st = (f'<span class="busy" id="busy"{"" if STATUS["text"] else " style=display:none"}>'
-          f'{"⏳ " + esc(STATUS["text"]) if STATUS["text"] else ""}</span>')
+    st_ = status_text()
+    st = (f'<span class="busy" id="busy"{"" if st_ else " style=display:none"}>'
+          f'{"⏳ " + esc(st_) if st_ else ""}</span>')
     return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
 <style>{CSS}</style></head><body>
@@ -227,12 +255,16 @@ class App:
     def hidden(self, con) -> set:
         """Files of labels the user hid «звідусіль, допоки не перемкну» (and of their sub-labels). Display
         only: grouping, search of labels and processing still see them; the label itself stays listed."""
+        cached = getattr(self._tl, "hidden", None)
+        if cached is not None:
+            return cached - getattr(self._tl, "allow", set())
         rows = con.execute("""WITH RECURSIVE h(id) AS (
                                 SELECT id FROM labels WHERE json_extract(extra, '$.hidden') = 1
                                 UNION SELECT l.id FROM labels l JOIN h ON l.parent_id = h.id)
                               SELECT DISTINCT fl.file_id FROM file_labels fl JOIN h ON h.id = fl.label_id
                               WHERE fl.sign = 1""").fetchall()
-        return {r[0] for r in rows} - getattr(self._tl, "allow", set())
+        self._tl.hidden = {r[0] for r in rows}           # once per request: tiles ask for every file
+        return self._tl.hidden - getattr(self._tl, "allow", set())
 
     def visible(self, con, ids):
         """`ids` without hidden files, order kept."""
@@ -1867,6 +1899,7 @@ def make_handler(app: App):
             parts = [p for p in u.path.split("/") if p]
             con = app.con()
             app._tl.allow = set()
+            app._tl.hidden = None
             try:
                 from urllib.parse import unquote
                 parts = [unquote(p) for p in parts]
@@ -1892,7 +1925,7 @@ def make_handler(app: App):
                     self.wfile.write(data)
                     return
                 if head == "status":
-                    data = json.dumps({"text": STATUS["text"]}, ensure_ascii=False).encode("utf-8")
+                    data = json.dumps({"text": status_text()}, ensure_ascii=False).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(data)))
@@ -1936,6 +1969,7 @@ def make_handler(app: App):
             n = int(self.headers.get("Content-Length") or 0)
             form = parse_qs(self.rfile.read(n).decode("utf-8"), keep_blank_values=True)
             con = app.con()
+            app._tl.allow, app._tl.hidden = set(), None
             try:
                 path = urlparse(self.path).path
                 if path == "/mark":
@@ -2107,7 +2141,7 @@ class Worker(threading.Thread):
                              f"CLIP {by['clip']}" if by.get("clip") else "",
                              f"карти кадру {by['patches']}" if by.get("patches") else "",
                              process.vision_eta(by)]
-                    STATUS["text"] = "у черзі: " + ", ".join(p for p in parts if p)
+                    set_status("у черзі: " + ", ".join(p for p in parts if p))
                     r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,
                                           kinds=process.ALL_KINDS)
                     if any(r.values()):
@@ -2122,7 +2156,7 @@ class Worker(threading.Thread):
                         dirty = True
                         continue
                     # усе забрав інший виконавець (команда в іншому вікні) — чекаємо
-                    STATUS["text"] = f"розбір в іншому вікні: у черзі {left}"
+                    set_status(f"розбір в іншому вікні: у черзі {left}")
                     self.stop.wait(3)
                     continue
                 if con.execute("SELECT 1 FROM tasks WHERE kind='regroup' AND state='queued' LIMIT 1").fetchone():
@@ -2131,7 +2165,7 @@ class Worker(threading.Thread):
                     dirty = True                  # кошик змінив склад — перерахувати події
                 # «точно так/ні», «зробити своєю», період → перевірити й поширити твої мітки (швидко)
                 if con.execute("SELECT 1 FROM tasks WHERE kind='recheck' AND state='queued' LIMIT 1").fetchone():
-                    STATUS["text"] = "перевірка твоїх міток"
+                    set_status("перевірка твоїх міток")
                     from . import checks, labelops
                     labelops.auto_merge_same_names(con)
                     labelops.review(con)              # мітки на тих самих файлах — одна (з «Повернути»)
@@ -2140,15 +2174,15 @@ class Worker(threading.Thread):
                                 (db.now(),))
                     con.commit()
                 if dirty:
-                    STATUS["text"] = "перерахунок подій і дублікатів"
+                    set_status("перерахунок подій і дублікатів")
                     process.finish(con, lambda *_: None)
                     if run["t0"]:
                         process.log_run(con, run["n"], time.time() - run["t0"])
                         run.update(t0=None, n={})
                     dirty = False
-                STATUS["text"] = ""
+                set_status("")
             except Exception as e:                # сторінка має жити далі
-                STATUS["text"] = f"помилка фонового розбору: {e}"
+                set_status(f"помилка фонового розбору: {e}")
                 try:
                     con.rollback()
                 except Exception:
@@ -2167,11 +2201,41 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def run_worker(cfg, parent: int = 0) -> None:
+    """The background work in its own process at low priority (python -m skrynia worker), so a long parse,
+    CLIP or a recount never holds the page: the page's process keeps the processor for clicks (Python
+    runs one thread at a time per process). Stops when the page that started it is gone."""
+    from . import cpu
+    STATUS["file"] = cfg.data / "status.txt"
+    w = Worker(cfg)
+    w.start()
+    try:
+        while w.is_alive():
+            if parent and not cpu.alive(parent):
+                break
+            w.stop.wait(2)
+    except KeyboardInterrupt:
+        pass
+    w.stop.set()
+    w.join(timeout=30)
+    set_status("")
+
+
 def serve(cfg, host="127.0.0.1", port=8765, open_browser=True):
+    import os
+    import subprocess
+    import sys
     srv = Server((host, port), make_handler(App(cfg)))
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
-    worker = Worker(cfg)
-    worker.start()
+    STATUS["file"] = cfg.data / "status.txt"
+    try:
+        child = subprocess.Popen([sys.executable, "-m", "skrynia", "--data", str(cfg.data.resolve()), "worker",
+                                  "--parent", str(os.getpid())])
+        worker = None
+    except OSError:                                   # cannot start a process — work in this one as before
+        STATUS["file"] = None
+        child, worker = None, Worker(cfg)
+        worker.start()
     print(f"Скриня: {url}  (зупинити — Ctrl+C). Черга розбирається у фоні.", flush=True)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
@@ -2180,4 +2244,7 @@ def serve(cfg, host="127.0.0.1", port=8765, open_browser=True):
     except KeyboardInterrupt:
         pass
     finally:
-        worker.stop.set()
+        if worker:
+            worker.stop.set()
+        if child and child.poll() is None:
+            child.terminate()

@@ -37,13 +37,35 @@ def ollama_threads() -> int:
     return max(1, phys - 1)
 
 
-def setup() -> None:
-    """Call once at start, BEFORE numpy / torch are imported (their thread pools read these variables)."""
+def setup(lower: bool = True) -> None:
+    """Call once at start, BEFORE numpy / torch are imported (their thread pools read these variables).
+    The page (serve) keeps normal priority — it must answer clicks at once; the background work runs in
+    its own process at low priority (web.serve starts it)."""
     t = str(threads())
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
                 "VECLIB_MAXIMUM_THREADS"):
         os.environ.setdefault(var, t)
-    lower_priority()
+    if lower:
+        lower_priority()
+
+
+def alive(pid: int) -> bool:
+    """Is the process still running (the page that started the background worker)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            k = ctypes.windll.kernel32
+            h = k.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return False
+            code = ctypes.c_ulong()
+            k.GetExitCodeProcess(h, ctypes.byref(code))
+            k.CloseHandle(h)
+            return code.value == 259                       # STILL_ACTIVE
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 def lower_priority() -> None:
