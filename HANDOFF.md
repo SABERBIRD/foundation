@@ -45,8 +45,31 @@
 
 ## Наступні завдання
 
-**START HERE (state at 2026-12-08 evening; last commit — `git log -1`).**
-The v4 experiment has been seen on real data and is **frozen** (verdict and numbers: docs/self-organizing.md → "v4 on real data"; kept: `patches.strict_groups` / `split_chains`). The user wants the working program, not more experiment: **next is the fusion of many graphs — read `docs/fusion-graph.md`** (his requirements, research, proposed design, order of work, open questions). Discussed with the user the same evening: three tiers of facts, one label tree with fixed wide branches (Події stays as a branch; Метадані is service) — all in `docs/decisions.md`. Done: `skrynia/tree.py` (branches on the labels page and the file card). Done the same evening: facts (tiers 1–2) → graphs → fusion with learned weights for "taken in one go", page `/fusion` («Графи») — see docs/fusion-graph.md "Implemented". **Next: the user opens «Графи» on his archive and sends screenshots** (votes table + events); then parts inside events, stable ids, incremental placement, switching «Події».
+**START HERE (state at 2026-12-08 19:45; last commit — `git log -1`). A new chat continues from here.**
+
+### Where we are
+1. **The v4 experiment (`/experiment`, `patches.py`) is frozen** after its real run (4617 photos): one "shoot" of 1205 saved pictures, one "thing" of exactly the 5 % cap, one bag split into 11+ things by place. The user does not want it tuned further. Kept from it: `patches.strict_groups` / `split_chains` (grouping without chains, tests) and benchmark traps. Numbers: docs/self-organizing.md → "v4 on real data".
+2. **The product direction is the fusion of many graphs** — read `docs/fusion-graph.md` first (the user's requirements in his words, research with sources, design, what is implemented, what failed and why).
+3. **Implemented this evening** (not yet seen on the user's archive): `skrynia/facts.py` (tier 1–2 facts per file), `skrynia/graphs.py` (time, where it lay, same picture, GPS, colours, format; candidate pairs per blocking rule), `skrynia/fusion.py` (Fellegi–Sunter votes capped at ±6.9, weights learned by Splink-style EM sessions, events without chains, comparison with old events), page **«Графи» (`/fusion`)** — a check page, the old «Події» are unchanged. Synthetic check: `python -m tests.bench_fusion [events]` (precision 0.996, recall 0.81, 27k files in 6 s); tests `tests.test_fusion`.
+4. **The label tree** (`skrynia/tree.py`): one mechanism (a group = a label with children), fixed wide branches Події, Люди, Тварини, Речі, Місця, Вигляд, Вміст, Проєкти, Інше, Метадані (service, not deletable); shown on «Мітки» and the file card. The database still keeps the old label types — merging them is a later step.
+
+### What the user is doing now
+He installs commit `aafe059…` (or later) and opens «Графи» on his ~5300 files; he will send screenshots: the top (summary + comparison), the votes table, a few events (especially wrong ones). **Read them against docs/fusion-graph.md → "Implemented".** Things to check: are weak-dated website sets split per folder; does the dump folder of saved pictures stay apart; do messenger copies join their originals; are two phones of one family event one event; which votes look absurd (that is a learning problem, not a reason to hand-set a weight).
+
+### Next tasks, in order
+1. **Checkboxes everywhere** (decisions.md, 2026-12-08 "Select many files anywhere"): every list of files (file card «Поруч», similar, duplicates, events, search, label pages, «Графи») — select several and act (add / remove label, trash). Hidden by default; one visible button «Вибрати» in the always-visible bottom panel turns them on.
+2. Fix what the user's «Графи» screenshots show.
+3. **Camera = device, not model** (decisions.md): EXIF body serial, else model + continuity of file numbers; clock offsets between devices from matching frames.
+4. Parts inside an event by the event's own pause rhythm (the old sub-events, which the user liked); stable group ids (overlap matching); incremental placement of new files; then «Події» switch to the fused graph (events = labels under the branch «Події»).
+5. Tier-3 graphs (CLIP look, background, thing, "person present" — one graph for presence, identity decided afterwards), more questions (same thing / place), the user layer (statements are weighed votes with learned per-user trust; renaming is final), a vector index (hnswlib / SQLite extension) when candidate pairs need "k nearest by look".
+6. Ideas recorded: VL-JEPA as a voter / judge with context (docs/fusion-graph.md); the archive moving labels between branches by usage (background → service).
+
+### How to work with this user (learned the hard way today)
+- **Research first, then discuss with him, then code** for anything architectural. Do not "just try" weights or thresholds — he noticed and stopped it ("не переробляй наобум"). If a weight would be hand-set, say so and why (like `Picture.unseen`).
+- Explain decisions **plainly and fully, not compressed**: what the problem is, with his own examples, what changes, what it costs. He reads everything and asks when it is cramped.
+- Every decision of his goes into `docs/decisions.md` immediately (English), even before code.
+- He thinks in principles: no absolute certainty anywhere (not even his own corrections, except names), many weak sources beat one strong, the program must be self-sufficient, groups must not jump, search must be instant.
+- Give the one-line update command with the full SHA after every push that changes code.
 
 Older notes (v4 before the real run):
 The experiment (`/experiment`, `skrynia/patches.py`, history in `docs/self-organizing.md`) is the current focus. **v4 is pushed but NOT yet seen on real data** (~5300 files in the user's archive).
