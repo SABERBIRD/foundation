@@ -98,11 +98,13 @@ def similar_pairs(con, limit: int = 30) -> list[tuple]:
     """Пари міток (твоїх і подій) майже на тих самих файлах: [(src_row, tgt_row, частка)]."""
     rows = con.execute("""SELECT l.* FROM labels l WHERE l.type IN ('tag','entity','collection','event')
                           AND l.parent_id=0""").fetchall()
-    sets = {}
-    for r in rows:
-        s = {x[0] for x in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (r["id"],))}
-        if len(s) >= 2:
-            sets[r["id"]] = (r, s)
+    byid = {r["id"]: r for r in rows}
+    files = {}
+    for lid, fid in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                   WHERE fl.sign=1 AND l.parent_id=0
+                                   AND l.type IN ('tag','entity','collection','event')"""):
+        files.setdefault(lid, set()).add(fid)
+    sets = {lid: (byid[lid], s) for lid, s in files.items() if len(s) >= 2 and lid in byid}
     by_file = {}
     for lid, (_r, s) in sets.items():
         for f in s:

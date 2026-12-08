@@ -988,24 +988,30 @@ def make_handler(app: App):
 
         def send_html(self, body, code=200):
             data = body.encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except (ConnectionError, OSError):
+                pass        # браузер пішов на іншу сторінку, не дочекавшись — не помилка
 
         def send_file(self, path, ctype, cache=True):
             try:
                 data = path.read_bytes()
             except OSError:
                 return self.send_html(page("Нема", "<h1>Файл недоступний</h1><p>Можливо, диск від'єднано.</p>"), 404)
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(data)))
-            if cache:
-                self.send_header("Cache-Control", "max-age=86400")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                if cache:
+                    self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+            except (ConnectionError, OSError):
+                pass
 
         def do_GET(self):
             u = urlparse(self.path)
@@ -1051,6 +1057,8 @@ def make_handler(app: App):
                 if body is None:
                     return self.send_html(page("Нема", "<h1>Сторінку не знайдено</h1>"), 404)
                 return self.send_html(body)
+            except (ConnectionError, BrokenPipeError):
+                return
             except Exception as e:   # сторінка з помилкою замість мовчазного обриву
                 import traceback
                 return self.send_html(page("Помилка", f"<h1>Помилка</h1><pre>{esc(traceback.format_exc())}</pre>"), 500)
@@ -1179,8 +1187,18 @@ class Worker(threading.Thread):
         con.close()
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        import sys
+        if isinstance(sys.exc_info()[1], (ConnectionError, OSError)):
+            return                   # обірване з'єднання (перейшов на іншу сторінку) — не засмічувати консоль
+        super().handle_error(request, client_address)
+
+
 def serve(cfg, host="127.0.0.1", port=8765, open_browser=True):
-    srv = ThreadingHTTPServer((host, port), make_handler(App(cfg)))
+    srv = Server((host, port), make_handler(App(cfg)))
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
     worker = Worker(cfg)
     worker.start()
