@@ -146,6 +146,9 @@ body:not(.picking) .tile .pick,body:not(.picking) .tile input[type=checkbox],bod
 .bar .pickbtn{background:#f3ede2}.pickall{font-size:12px;margin-left:8px;cursor:pointer;color:var(--acc);border:0;background:none;padding:0}
 .bar form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}body.picking .bar .pickbtn{background:var(--acc);color:#fff}
 .pausebtn{border:0;border-radius:12px;padding:2px 10px;font-size:13px;cursor:pointer}
+#loadbar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--warn);z-index:100;transition:width 8s ease-out}
+body.loading #loadbar{width:90%}body.loading::after{content:"⏳ зачекай…";position:fixed;top:8px;right:12px;z-index:101;
+background:#2b2620;color:#f3ede2;padding:3px 10px;border-radius:10px;font-size:13px}
 """
 
 
@@ -215,7 +218,7 @@ def page(title, body):
               'відеокарти — коли комп\'ютер потрібен тобі">⏸ Звільнити комп\'ютер</button>') + '</form>')
     return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
-<style>{CSS}</style></head><body>
+<style>{CSS}</style></head><body><div id="loadbar"></div>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
 <a href="/journal">Журнал</a><a href="/folder">Папки</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a><a href="/fusion">Графи</a>{st}
@@ -253,6 +256,15 @@ def page(title, body):
   }});
   document.addEventListener('pointerup', () => {{ drag = null; }});
   document.addEventListener('pointercancel', () => {{ drag = null; }});
+  // a long click (recount, big page): show that something is happening (user, 2026-12-08)
+  let lt = null;
+  const busy = () => {{ lt = setTimeout(() => document.body.classList.add('loading'), 300); }};
+  document.addEventListener('submit', busy);
+  document.addEventListener('click', e => {{
+    const a = e.target.closest('a[href]');
+    if (a && !a.target && !e.ctrlKey && !e.metaKey && !e.shiftKey && a.getAttribute('href').charAt(0) !== '#') busy();
+  }});
+  window.addEventListener('pageshow', () => {{ clearTimeout(lt); document.body.classList.remove('loading'); }});
   // «Вибрати»: галочки сховані, доки не ввімкнеш (запам'ятовується в цьому браузері)
   window.skPick = function(){{
     const on = document.body.classList.toggle('picking');
@@ -2208,6 +2220,7 @@ class Worker(threading.Thread):
         except Exception:
             pass
         unloaded = False
+        kinds_done = False
         while not self.stop.is_set():
             if (self.cfg.data / "paused").exists():           # «Звільнити комп'ютер»
                 if not unloaded:
@@ -2221,6 +2234,19 @@ class Worker(threading.Thread):
             if unloaded:
                 unloaded = False
                 set_status("")
+            if not kinds_done:
+                # «що це» needs a few CLIP text vectors once — at once, not after the CLIP / parse queue
+                # (user, 2026-12-08: every file «не знає» while CLIP was still embedding pictures)
+                kinds_done = True
+                try:
+                    if clip.available() and not clip.kind_prompts(con):
+                        set_status("«що це»: CLIP рахує підказки (раз, ~1–2 хв)")
+                        clip.kind_prompts(con, compute=True)
+                        con.execute("DELETE FROM meta WHERE key='fusion_events'")   # «Графи» recount with it
+                        con.commit()
+                except Exception as e:
+                    set_status(f"«що це»: CLIP не порахував підказки: {e}")
+                    self.stop.wait(5)
             try:
                 # quick things first, every round — the vision queue (hours of descriptions) must not hold them
                 # back (user, 2026-12-08: «що це» stayed «не знає», events were not rebuilt for hours)
