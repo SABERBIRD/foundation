@@ -64,15 +64,52 @@ def _img_b64(path, side=None) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def _chat(prompt: str, images: list[str], timeout=900) -> dict:
+SYSTEM = ("Ти пишеш ВИКЛЮЧНО українською мовою — грамотно, без російських слів і без слів з інших мов "
+          "(англійською лишай лише назви брендів і написи, як вони є на фото). Якщо не знаєш українського слова — "
+          "опиши простіше, але українською.")
+_RU = re.compile(r"[ыэъёЫЭЪЁ]")
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def language_problem(text: str, keep=()) -> str:
+    """Чи відповідь не українською: російські літери, ієрогліфи, забагато латиниці (мішанина)."""
+    if _RU.search(text):
+        return "російські літери"
+    if _CJK.search(text):
+        return "ієрогліфи"
+    t = re.sub(r"\[[^\]]*\]", " ", text)                  # [мітки] можуть бути латиницею (WAR, byLEUS)
+    for k in keep:
+        t = t.replace(k, " ")
+    words = re.findall(r"[A-Za-zА-Яа-яІіЇїЄєҐґ']{3,}", t)
+    latin = [w for w in words if re.fullmatch(r"[A-Za-z']+", w)]
+    if len(words) >= 6 and len(latin) / len(words) > 0.25:
+        return "мішанина мов"
+    return ""
+
+
+def _chat_once(prompt: str, images: list[str], timeout=900) -> dict:
     body = {"model": MODEL, "stream": False, "format": SCHEMA, "keep_alive": "30m",
             "options": {"temperature": 0.2, "num_predict": 350, "repeat_penalty": 1.15},
-            "messages": [{"role": "user", "content": prompt, "images": images}]}
+            "messages": [{"role": "system", "content": SYSTEM},
+                         {"role": "user", "content": prompt, "images": images}]}
     req = urllib.request.Request(HOST + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.load(r)
     return json.loads(data["message"]["content"])
+
+
+def _chat(prompt: str, images: list[str], timeout=900, keep=()) -> dict:
+    """Запит до моделі; якщо відповідь не українською — ще одна спроба зі строгішою вимогою.
+    Якщо й вона погана — результат позначається «мова», щоб його можна було переробити згодом."""
+    res = _chat_once(prompt, images, timeout)
+    bad = language_problem(res.get("title", "") + " " + res.get("description", ""), keep)
+    if bad:
+        res = _chat_once(prompt + f"\n\nУВАГА: попередня відповідь мала {bad}. Напиши ще раз ЛИШЕ українською.",
+                         images, timeout)
+        bad = language_problem(res.get("title", "") + " " + res.get("description", ""), keep)
+        res["_lang"] = bad or "виправлено з другої спроби"
+    return res
 
 
 # ---------------------------------------------------------------- контекст
@@ -171,10 +208,12 @@ def describe_file(con, cfg, fid: str) -> dict | None:
             ctx.append("Опис сусіднього кадру: " + json.loads(d).get("description", "")[:300])
     prompt = ("Опиши фото для сімейного архіву (2–3 речення) і дай коротку назву (3–6 слів).\n\n"
               "Що архів уже знає про це фото:\n- " + "\n- ".join(ctx or ["нічого"]) + "\n\n" + RULES)
-    res = _chat(prompt, [_img_b64(path)])
+    res = _chat(prompt, [_img_b64(path)], keep=[n for n, _c, _k in mine])
     known = _known_labels(con)
     out = {"title": res.get("title", "")[:120], "description": link(res.get("description", "")[:1500], known),
            "model": MODEL, "version": VERSION}
+    if res.get("_lang"):
+        out["мова"] = res["_lang"]
     db.save_result(con, fid, "describe", MODEL, out, version=VERSION)
     r = con.execute("SELECT body FROM search WHERE file_id=?", (fid,)).fetchone()
     if r is not None:
@@ -216,7 +255,7 @@ def name_event(con, cfg, lid: int) -> dict | None:
     prompt = ("Перед тобою 3 кадри з однієї зйомки (початок, середина, кінець). Дай їй коротку назву (2–6 слів), "
               "як людина підписала б папку: напр. «Фотосесія чорного рюкзака», «Ювілей 50 років», «Прогулянка в Карпатах». "
               "І 1–2 речення опису всієї зйомки.\n\nЩо архів уже знає:\n- " + "\n- ".join(ctx) + "\n\n" + RULES)
-    res = _chat(prompt, [_img_b64(file_path(con, f)) for f in pick])
+    res = _chat(prompt, [_img_b64(file_path(con, f)) for f in pick], keep=[n for n, _c, _k in mine])
     title = re.sub(r"[\[\]«»\"]", "", res.get("title", "")).strip()[:80]
     if not title:
         return None
@@ -254,10 +293,39 @@ def enqueue(con) -> int:
         if ex.get("ai_size") is None or abs(size - ex["ai_size"]) > 0.3 * max(size, 1):
             db.enqueue(con, "vision_event", "", r["id"], priority=60)
             n += 1
-    for (fid,) in con.execute("""SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok' AND f.sensitive=0
-                                 AND f.trashed_at IS NULL AND NOT EXISTS
-                                 (SELECT 1 FROM results r WHERE r.file_id=f.id AND r.step='describe')""").fetchall():
-        db.enqueue(con, "vision_file", fid, priority=85)
+    todo = [r[0] for r in con.execute("""SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok'
+                                         AND f.sensitive=0 AND f.trashed_at IS NULL AND NOT EXISTS
+                                         (SELECT 1 FROM results r WHERE r.file_id=f.id AND r.step='describe')""")]
+    keys = key_frames(con, set(todo))
+    for fid in todo:
+        # спершу ключові кадри (1–3 на частину зйомки), решта — потім, коли модель звільниться
+        pr = 85 if fid in keys else 95
+        db.enqueue(con, "vision_file", fid, priority=pr)
+        con.execute("UPDATE tasks SET priority=? WHERE kind='vision_file' AND file_id=? AND state='queued'", (pr, fid))
         n += 1
     con.commit()
     return n
+
+
+def key_frames(con, pending: set) -> set:
+    """Ключові кадри: на кожну частину зйомки (під-подію, а якщо її нема — подію) 1–3 кадри,
+    рівномірно за часом; файли поза подіями — кожен сам по собі. Частина, де вже є опис, — без нових ключових."""
+    parts = {}
+    for lid, fid, t in con.execute("""SELECT fl.label_id, f.id, f.taken_at FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                      JOIN files f ON f.id=fl.file_id WHERE l.type='event' AND fl.sign=1
+                                      AND f.kind='image' AND f.trashed_at IS NULL AND f.sensitive=0
+                                      AND NOT EXISTS (SELECT 1 FROM labels k WHERE k.parent_id=l.id AND k.type='event'
+                                                      AND EXISTS (SELECT 1 FROM file_labels x WHERE x.label_id=k.id
+                                                                  AND x.file_id=f.id))"""):
+        parts.setdefault(lid, []).append((t or "", fid))
+    in_parts = {f for frames in parts.values() for _, f in frames}
+    keys = {f for f in pending if f not in in_parts}            # поза подіями — кожен сам по собі
+    for frames in parts.values():
+        frames.sort()
+        ids = [f for _, f in frames]
+        if any(f not in pending for f in ids):
+            continue                                            # уже описана — досить
+        k = 1 if len(ids) <= 3 else 2 if len(ids) <= 20 else 3
+        for i in range(k):
+            keys.add(ids[(len(ids) - 1) * i // max(1, k - 1)] if k > 1 else ids[len(ids) // 2])
+    return keys

@@ -276,7 +276,7 @@ KIND_GROUP = {"людина": "Люди", "тварина": "Тварини", "�
 
 def group_of(kind: str | None) -> str:
     if not kind or kind == "мітка":
-        return "Мої мітки"
+        return "Мітки"
     return KIND_GROUP.get(kind, kind[:1].upper() + kind[1:])
 
 

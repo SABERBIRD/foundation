@@ -65,5 +65,33 @@ class Clip(unittest.TestCase):
         self.assertEqual(unsure.get(files[9]), f"suggest:{lid}")    # забутий схожий
 
 
+    def test_spread_and_undo(self):
+        """Мітка на ≥ 80% зйомки, решта виглядає так само → ставиться сама; «Повернути» з журналу
+        прибирає її й запам'ятовує «тут не треба»."""
+        from skrynia import web
+        ev = self.con.execute("""SELECT id FROM labels WHERE type='event' AND parent_id=0
+                                 AND name LIKE 'фотосесія%'""").fetchone()[0]
+        members = [r[0] for r in self.con.execute(
+            "SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1 ORDER BY file_id", (ev,))]
+        rng = np.random.default_rng(7)
+        base = rng.normal(size=192)
+        lid = db.label_id(self.con, "tag", "Сумка Вуді")
+        for i, f in enumerate(members):
+            clip.save(self.con, f, clip._norm(base + rng.normal(scale=0.1, size=192)))
+            if i >= 2:                                       # двох забув позначити
+                db.assign(self.con, f, lid, "user", confidence=0.9)
+        self.con.commit()
+        st = checks.user_marks(self.con)
+        self.assertEqual(st.get("spread"), 2)
+        got = {r[0] for r in self.con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND model='spread'", (lid,))}
+        self.assertEqual(got, set(members[:2]))
+        jid = self.con.execute("SELECT id FROM journal WHERE action='spread' ORDER BY id DESC").fetchone()[0]
+        web.App(self.cfg).undo(self.con, {"id": [str(jid)]})
+        self.assertFalse(self.con.execute("SELECT 1 FROM file_labels WHERE label_id=? AND model='spread'", (lid,)).fetchone())
+        checks.user_marks(self.con)                          # і більше не повертається
+        self.assertFalse(self.con.execute("""SELECT 1 FROM file_labels WHERE label_id=? AND sign=1
+                                             AND file_id IN (?, ?)""", (lid, *members[:2])).fetchone())
+
+
 if __name__ == "__main__":
     unittest.main()

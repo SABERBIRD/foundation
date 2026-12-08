@@ -29,6 +29,9 @@ TRUST_MARKED = 8        # довіра: стільки твоїх позначо
 TRUST_DECISIONS = 5     # … стільки розглянутих пропозицій …
 TRUST_NO_SHARE = 0.10   # … і відхилено не більше цієї частки
 NEGATIVE_SIM = 0.92     # дуже схожий на відхилений тобою — не пропонувати
+SPREAD_SHARE = 0.8      # у зйомці мітка вже на ≥ 80% файлів …
+SPREAD_SIM = 0.85       # … і решта виглядає так само (CLIP) — мітка ставиться сама, без питання
+SPREAD = "spread"
 
 
 def _in_period(taken, period) -> bool:
@@ -75,13 +78,35 @@ def user_marks(con) -> dict:
         negatives = [vecs[f] for f in no if f in vecs]
         fresh = {}                                    # файл → (впевненість, чому)
 
-        # 1) за подією: більшість зйомки вже з цією міткою → решта зйомки, мабуть, теж
+        # 1) за подією: більшість зйомки вже з цією міткою → решта зйомки, мабуть, теж.
+        # Майже вся зйомка (≥ 80%) і решта на вигляд така сама → мітка ставиться сама (з «Повернути» в журналі);
+        # інакше — пропозиція з «?».
+        spread = []
+        already = {r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND model=?", (lid, SPREAD))}
         for members in events.values():
             marked = members & yes
             if len(marked) >= 2 and len(marked) >= EVENT_SHARE * len(members):
+                c_ev = None
+                if np is not None and len(marked) >= SPREAD_SHARE * len(members):
+                    mv = [vecs[f] for f in marked if f in vecs]
+                    if len(mv) >= 2:
+                        c_ev = np.stack(mv).mean(axis=0)
+                        c_ev /= np.linalg.norm(c_ev)
+                        floor_ev = max(SPREAD_SIM, min(float(v @ c_ev) for v in mv) - 0.02)
                 for f in members - yes - no:
-                    if _in_period(taken.get(f), period):
-                        fresh[f] = (0.7, f"можливо, теж «{name}» — та сама зйомка, більшість її файлів уже з цією міткою")
+                    if not _in_period(taken.get(f), period) or f in already:
+                        continue
+                    if c_ev is not None and f in vecs and float(vecs[f] @ c_ev) >= floor_ev:
+                        spread.append(f)
+                        continue
+                    fresh[f] = (0.7, f"можливо, теж «{name}» — та сама зйомка, більшість її файлів уже з цією міткою")
+        if spread:
+            for f in spread:
+                db.assign(con, f, lid, "model", model=SPREAD, confidence=0.85)
+                fresh.pop(f, None)
+            db.log(con, "spread", "label", lid, {"name": name, "files": spread,
+                                                  "чому": "та сама зйомка, майже всі її файли вже з міткою, і ці виглядають так само"})
+            stats["spread"] = stats.get("spread", 0) + len(spread)
 
         # 2) за виглядом (CLIP)
         marked = [f for f in yes if f in vecs]
@@ -106,7 +131,7 @@ def user_marks(con) -> dict:
                 if float(s_all[i]) < floor or n >= SUGGEST_LIMIT:
                     break
                 f = ids[i]
-                if f in yes or f in no or not _in_period(taken.get(f), period):
+                if f in yes or f in no or f in already or f in spread or not _in_period(taken.get(f), period):
                     continue
                 if negatives and max(float(vecs[f] @ v) for v in negatives) >= NEGATIVE_SIM:
                     continue                  # схожий на те, що ти вже відхилив

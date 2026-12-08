@@ -127,6 +127,22 @@ class Core(unittest.TestCase):
         self.assertFalse(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                                    WHERE fl.file_id=? AND l.name=?""", f["id"], db.UNCERTAIN))
 
+    def test_zz_drop_label(self):
+        """× на мітці: з цього файлу прибрано, система більше її сюди не ставить; «Повернути» — як було."""
+        from skrynia import web
+        app = web.App(self.cfg)
+        f = self.file_by("IMG_2036.jpg")["id"]
+        ev = self.q("""SELECT fl.label_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                       WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1""", f)[0][0]
+        lid, was = app.drop(self.con, {"f": [f], "label_id": [str(ev)]})
+        self.assertEqual((lid, was), (ev, 0))
+        events.regroup(self.con)
+        in_event = lambda: bool(self.q("SELECT 1 FROM file_labels WHERE file_id=? AND label_id=? AND sign=1", f, ev))  # noqa: E731
+        self.assertFalse(in_event())
+        app.undrop(self.con, {"f": [f], "label_id": [str(ev)], "was": ["0"]})
+        events.regroup(self.con)
+        self.assertTrue(in_event())
+
     def test_secrets(self):
         f = self.file_by("доступи.txt")
         self.assertEqual(f["sensitive"], 1)
