@@ -4,7 +4,13 @@
 import re
 
 PHONE = re.compile(r"(?<![\d+])(?:\+?38)?[\s(]*0\d{2}[\s)\-]*\d{3}[\s\-]?\d{2}[\s\-]?\d{2}(?!\d)")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[a-z0-9-]+\.)+([a-z]{2,24})(?![\w.-])", re.I)
+# «media_call@2x.png» — це назва картинки для екранів Retina, а не пошта
+FILE_EXT = {"png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "css", "js", "json", "xml", "html", "htm",
+            "pdf", "txt", "mp4", "mp3", "woff", "woff2", "ttf", "eot", "map", "php", "py", "zip"}
+# код і розмітка: номери й «пошти» там — шум
+CODE_EXT = {".css", ".scss", ".less", ".js", ".mjs", ".ts", ".json", ".xml", ".svg", ".map", ".py", ".php",
+            ".java", ".c", ".cpp", ".h", ".cs", ".go", ".rs", ".sql", ".yml", ".yaml", ".ini", ".cfg", ".log"}
 IBAN = re.compile(r"\bUA\s?\d{2}(?:\s?\d){25}\b")
 # номер авто: AA1234BB (латиниця або кирилиця, однаково виглядають)
 PLATE = re.compile(r"(?<![\wА-ЯІЇЄҐ])([ABCEHIKMOPTXАВСЕНІКМОРТХ]{2})\s?(\d{4})\s?([ABCEHIKMOPTXАВСЕНІКМОРТХ]{2})(?![\wА-ЯІЇЄҐ])")
@@ -36,7 +42,8 @@ def extract(text: str, limit: int = 30) -> dict:
     for m in PHONE.finditer(t):
         add("телефон", _phone(m.group(0)))
     for m in EMAIL.finditer(t):
-        add("email", m.group(0).lower().strip("."))
+        if m.group(1).lower() not in FILE_EXT:
+            add("email", m.group(0).lower().strip("."))
     for m in IBAN.finditer(t):
         add("IBAN", re.sub(r"\s", "", m.group(0)))
     for m in PLATE.finditer(t.upper()):

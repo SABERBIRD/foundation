@@ -146,7 +146,7 @@ def parse_file(con, cfg, fid: str) -> str:
                     extra["pages"] = meta["pages"]
                 if meta.get("title"):
                     extra["title"] = meta["title"][:300]
-                ents = entities.extract(body)
+                ents = {} if f["ext"] in entities.CODE_EXT else entities.extract(body)
                 if ents:
                     db.save_result(con, fid, "entities", "regex", ents)
                 for kind in entities.LABEL_KINDS:
