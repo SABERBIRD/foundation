@@ -146,8 +146,9 @@ class App:
     def bulk_bar(self, back, preset=""):
         return f"""<div class="bar"><form id="bulk" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
-Виділеним: <select name="type"><option value="tag">тег</option><option value="entity">сутність (одне й те саме)</option>
-<option value="event">подія</option><option value="collection">колекція</option></select>
+Виділеним: <select name="type" title="Подія — що сталось у певний час. Сутність — хто/що живе роками (я, кіт, персонаж, модель сумки, мої аватарки). Тег — яке це / про що (ескіз, логотип, для Тані). Колекція — добірка, зібрана вручну.">
+<option value="tag">тег — яке це / про що</option><option value="entity">сутність — хто/що (живе роками)</option>
+<option value="event">подія — що сталось тоді-то</option><option value="collection">колекція — моя добірка</option></select>
 <input type="text" name="label" value="{esc(preset)}" placeholder="назва, напр. «Мої аватарки»">
 <button class="yes" name="sign" value="1">✓ точно так</button>
 <button class="no" name="sign" value="-1">✗ точно ні</button>
@@ -299,7 +300,7 @@ class App:
     def labels(self, con, q):
         out = ["<h1>Мітки</h1>"]
         facets = con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall()
-        out.append("<h2>Сигнали й фасети</h2><ul class='tree'>")
+        out.append("<h2>Ознаки (система зчитала з файлів сама)</h2><ul class='tree'>")
         for fct in facets:
             kids = con.execute("""SELECT l.id, l.name, COUNT(DISTINCT fl.file_id) AS n FROM labels l
                                   JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1

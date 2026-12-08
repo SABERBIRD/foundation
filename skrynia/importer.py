@@ -68,6 +68,43 @@ def _copy_hash(src, dst_tmp: Path) -> tuple[str, int]:
     return h.hexdigest(), size
 
 
+def sha256_file(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            buf = f.read(CHUNK)
+            if not buf:
+                break
+            h.update(buf)
+    return h.hexdigest()
+
+
+def check(con, progress=print, full: bool = False) -> dict:
+    """Звірка бази з диском: кожен файл з бази лежить на томі (розмір, за --full ще й хеш),
+    і нема файлів на томі, яких не знає база."""
+    out = {"in_db": 0, "missing": [], "bad": [], "orphans": []}
+    known = set()
+    for r in con.execute("""SELECT f.id, f.size, v.path, l.rel_path FROM files f
+                            JOIN locations l ON l.file_id=f.id JOIN volumes v ON v.id=l.volume_id"""):
+        out["in_db"] += 1
+        p = Path(r["path"]) / r["rel_path"]
+        known.add(os.path.normcase(str(p)))
+        if not p.exists():
+            out["missing"].append(str(p))
+        elif p.stat().st_size != r["size"] or (full and sha256_file(p) != r["id"]):
+            out["bad"].append(str(p))
+        if full and out["in_db"] % 200 == 0:
+            progress(f"  перевірено {out['in_db']}")
+    for (vpath,) in con.execute("SELECT path FROM volumes").fetchall():
+        for dp, dns, fns in os.walk(vpath):
+            dns[:] = [d for d in dns if d != ".incoming"]
+            for fn in fns:
+                p = os.path.join(dp, fn)
+                if os.path.normcase(p) not in known:
+                    out["orphans"].append(p)
+    return out
+
+
 class _BytesReader:
     def __init__(self, data):
         self.data, self.pos = data, 0
@@ -99,15 +136,24 @@ def store(con, src, *, name: str, origin_path: str, rel: str, mtime: float | Non
         mt = mtime if mtime is not None else datetime.now().timestamp()
         d, _src = storage_date(tmp if isinstance(src, (bytes, bytearray)) else Path(src), name, ext, mt)
         sub = f"{d:%Y}/{d:%m}/{d:%Y-%m-%d_%H%M%S}_"
-        n = 4
+        n, orphan = 4, False
         while True:
             rel_path = f"{sub}{fid[:n]}{ext}"
-            if not (vroot / rel_path).exists():
+            cand = vroot / rel_path
+            if not cand.exists():
+                break
+            # файл уже лежить, але в базі його нема: імпорт перервали між копіюванням і записом
+            # у базу — беремо наявний, а не кладемо другий
+            if cand.stat().st_size == size and sha256_file(cand) == fid:
+                orphan = True
                 break
             n += 4
         final = vroot / rel_path
         final.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp, final)
+        if orphan:
+            tmp.unlink(missing_ok=True)
+        else:
+            os.replace(tmp, final)
         try:
             os.chmod(final, 0o444)      # оригінали — лише для читання
         except OSError:

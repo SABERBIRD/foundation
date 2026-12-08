@@ -68,6 +68,8 @@ def main(argv=None):
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--no-open", action="store_true")
     sub.add_parser("status")
+    p_chk = sub.add_parser("check", help="звірити базу з файлами на диску")
+    p_chk.add_argument("--full", action="store_true", help="ще й перерахувати хеш кожного файлу (довго)")
     args = ap.parse_args(argv)
 
     cfg = config.load(args.data)
@@ -84,6 +86,14 @@ def main(argv=None):
         _out("Переглянути: python -m skrynia " + (f'--data "{args.data}" ' if args.data else "") + "serve")
     elif args.cmd == "process":
         cmd_process(con, cfg, everything=args.all)
+    elif args.cmd == "check":
+        r = importer.check(con, _out, full=args.full)
+        _out(f"У базі файлів: {r['in_db']}")
+        _out(f"  на диску є всі: {'так' if not r['missing'] else 'НІ, бракує ' + str(len(r['missing']))}")
+        _out(f"  пошкоджені (інший розмір{'/хеш' if args.full else ''}): {len(r['bad'])}")
+        _out(f"  на диску зайві (бази не знає): {len(r['orphans'])}")
+        for p in (r["missing"] + r["bad"] + r["orphans"])[:20]:
+            _out(f"    {p}")
     elif args.cmd == "status":
         cmd_status(con, cfg)
     elif args.cmd == "serve":
