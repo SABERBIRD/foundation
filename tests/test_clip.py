@@ -38,7 +38,8 @@ class Clip(unittest.TestCase):
         self.assertEqual(n_emb, n_img)
         self.assertGreater(self.done["clip"], 0)
         self.assertTrue(clip.can_search(self.con))
-        self.assertTrue(clip.search_text(self.con, "сумка"))
+        strong, weak = clip.search_text(self.con, "сумка")
+        self.assertTrue(strong or weak)        # фейкові вектори тексту випадкові — сильних може й не бути
         fid = self.ids("IMG_2034")[0]
         sim = clip.similar(self.con, fid)
         self.assertTrue(sim and sim[0][0] != fid)

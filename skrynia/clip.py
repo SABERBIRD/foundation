@@ -150,15 +150,30 @@ def vectors(con) -> dict:
     return {fid: m[i] for i, fid in enumerate(ids)}
 
 
-def search_text(con, text: str, limit: int = 60):
-    """Пошук за змістом: [(file_id, схожість)]. Беремо найкращі й ті, що недалеко від найкращого."""
+def query_vec(text: str):
+    """Текст запиту → вектор. Одне слово («руда») для CLIP двозначне (колір? руда-мінерал?),
+    тож усереднюємо сам запит і «фото: запит» — так модель краще розуміє, що шукаємо на фото."""
+    import numpy as np
+    v = encode_text(text) + encode_text(f"фото: {text}")
+    return v / np.linalg.norm(v)
+
+
+def search_text(con, text: str, limit: int = 120):
+    """Пошук за змістом: (сильні, слабші) — списки [(file_id, схожість)], найсхожіші першими.
+    Сильні — помітно вищі за решту архіву (≥ середнє + 2,5σ і недалеко від найкращого),
+    слабші — ще над загальним фоном (≥ середнє + 1,5σ)."""
     ids, m = matrix(con)
     if not ids:
-        return []
-    s = m @ encode_text(text)
+        return [], []
+    s = m @ query_vec(text)
+    mean, std = float(s.mean()), float(s.std()) or 1e-6
     order = s.argsort()[::-1][:limit]
     top = float(s[order[0]])
-    return [(ids[i], float(s[i])) for i in order if float(s[i]) >= max(top - 0.08, 0.12)]
+    strong_floor = max(mean + 2.5 * std, top - 0.05)
+    weak_floor = mean + 1.5 * std
+    strong = [(ids[i], float(s[i])) for i in order if float(s[i]) >= strong_floor]
+    weak = [(ids[i], float(s[i])) for i in order if weak_floor <= float(s[i]) < strong_floor][:60]
+    return strong[:60], weak
 
 
 def similar(con, fid: str, limit: int = 60):

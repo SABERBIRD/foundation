@@ -503,14 +503,21 @@ class App:
         visual = ""
         if clip.can_search(con):
             try:
-                hits = [h for h in clip.search_text(con, query) if h[0] not in seen]
+                strong, weak = clip.search_text(con, query)
             except Exception as e:
-                hits, visual = [], f'<p class="muted">Пошук за змістом не спрацював: {esc(str(e))}</p>'
-            if hits:
+                strong, weak, visual = [], [], f'<p class="muted">Пошук за змістом не спрацював: {esc(str(e))}</p>'
+            strong = [h for h in strong if h[0] not in seen]
+            weak = [h for h in weak if h[0] not in seen]
+            if strong or weak:
+                allh = strong + weak
                 frows = {r["id"]: r for r in con.execute(
-                    f"SELECT * FROM files WHERE id IN ({','.join('?' * len(hits))})", [h[0] for h in hits])}
-                visual = ("<h2>За змістом картинок</h2>"
-                          + self.grid(con, [frows[h[0]] for h in hits if h[0] in frows], check=True))
+                    f"SELECT * FROM files WHERE id IN ({','.join('?' * len(allh))})", [h[0] for h in allh])}
+                visual = (f'<h2>За змістом картинок <span class="badge">{len(strong)}</span></h2>'
+                          + (self.grid(con, [frows[h[0]] for h in strong if h[0] in frows], check=True) if strong
+                             else '<p class="muted">Нічого явно схожого.</p>'))
+                if weak:
+                    visual += (f'<details style="margin-top:14px"><summary class="muted">Менш схожі ({len(weak)})</summary>'
+                               + self.grid(con, [frows[h[0]] for h in weak if h[0] in frows], check=True) + "</details>")
         else:
             visual = '<p class="muted">Пошук за змістом картинок з\'явиться, коли встановлено CLIP і розібрано фото.</p>'
         return page(f"Пошук: {query}", f'<h1>Пошук: «{esc(query)}»</h1>'
