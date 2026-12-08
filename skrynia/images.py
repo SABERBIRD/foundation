@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover
     HAVE_PIL = False
 
 READABLE = {"jpeg", "png", "gif", "bmp", "tiff", "webp"}
-VERSION = 3   # 2: поворот з EXIF входить у pixel_hash; 3: частки секунди (SubSecTimeOriginal)
+VERSION = 4   # 2: поворот з EXIF у pixel_hash; 3: частки секунди (SubSecTimeOriginal); 4: якість кадру
 
 EXIF_IFD = 0x8769
 GPS_IFD = 0x8825
@@ -195,7 +195,24 @@ def analyze(path) -> dict:
         rgb = oriented.convert("RGB")
         info["dhash"] = dhash(rgb)
         info["palette"] = palette(rgb)
+        info["quality"] = quality(rgb)
     return info
+
+
+def quality(rgb) -> dict:
+    """Якість кадру без нейромереж — для вибору, який з дублікатів лишити.
+    Міряється на зменшеній копії однакового розміру (довша сторона 1024), щоб кадри різної
+    роздільності порівнювались чесно: різкість — дисперсія лапласіана (розмитий кадр — мала),
+    пересвічене/провалене — частка пікселів біля 0 чи 255, контраст — розкид яскравості."""
+    from PIL import ImageFilter, ImageStat
+    g = rgb.convert("L")
+    g.thumbnail((1024, 1024))
+    lap = g.filter(ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], scale=1, offset=128))
+    hist = g.histogram()
+    n = sum(hist) or 1
+    return {"sharp": round(ImageStat.Stat(lap).var[0], 2),
+            "clipped": round((sum(hist[:3]) + sum(hist[253:])) / n, 4),
+            "contrast": round(ImageStat.Stat(g).stddev[0], 2)}
 
 
 def make_preview(path, out_path, side: int = 480) -> bool:

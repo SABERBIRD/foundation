@@ -14,7 +14,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import clip, db, process
+from . import clip, db, dups, process
 from .importer import file_path
 
 SOURCE_UA = db.SOURCES
@@ -90,14 +90,15 @@ def chip(mine: bool) -> str:
     return ('<span class="chip mine" title="твоя мітка">твоя</span>' if mine
             else '<span class="chip auto" title="автоматична мітка — поставила система">авто</span>')
 esc = html.escape
-DATE_SRC_UA = {"exif": "EXIF", "video": "метадані відео", "email": "дата листа", "filename": "назва файлу",
+DATE_SRC_UA = {"user": "твоя дата", "exif": "EXIF", "video": "метадані відео", "email": "дата листа", "filename": "назва файлу",
                "document": "метадані документа", "mtime": "дата зміни файлу", "import": "дата імпорту"}
 
 CSS = """
 :root{--bg:#f6f4ef;--card:#fff;--ink:#22201c;--mute:#7a756b;--line:#e4dfd5;--acc:#8a5a2b;--ok:#2f7d4f;--no:#b23b3b;--warn:#c88a12}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
-header{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:12px 20px;background:#2b2620;color:#f3ede2}
+header{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:12px 20px;background:#2b2620;color:#f3ede2;position:sticky;top:0;z-index:50}
+:target,.sub{scroll-margin-top:120px}.sub:target{background:#f3e7da;border-left-color:var(--acc);border-radius:0 8px 8px 0;padding:8px 12px}
 header a{color:#f3ede2}header .brand{font-weight:700;font-size:18px;letter-spacing:.5px}
 header form{margin-left:auto}header input{padding:6px 10px;border-radius:6px;border:0;width:260px}
 main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4px 0 14px}h2{font-size:17px;margin:22px 0 10px}
@@ -107,7 +108,8 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .tile{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;position:relative}
 .tile img{width:100%;height:130px;object-fit:cover;display:block;background:#ddd}
 .tile .ph{height:130px;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#ece7dc;color:var(--mute);font-weight:600}
-.tile .cap{padding:5px 7px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .cap{padding:5px 7px;font-size:12px;overflow:hidden;overflow-wrap:anywhere}
+.gone .tile{opacity:.55}.gone .tile:hover{opacity:1}
 .tile input[type=checkbox]{position:absolute;top:6px;left:6px;width:18px;height:18px;pointer-events:none;z-index:2}
 .tile .pick{position:absolute;top:0;left:0;width:50%;height:65px;z-index:3;cursor:pointer;touch-action:none}
 .tile .pick:hover{background:linear-gradient(135deg,rgba(255,255,255,.35),transparent 70%)}
@@ -159,7 +161,7 @@ def page(title, body):
 <style>{CSS}</style></head><body>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/dups">Копії й версії</a><a href="/journal">Журнал</a><a href="/trash">Кошик</a>{st}
+<a href="/journal">Журнал</a><a href="/trash">Кошик</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main><script>
 // Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
@@ -234,10 +236,11 @@ class App:
             pic = f'<div class="ph">{esc(ext)}<span style="font-weight:400;font-size:11px">{esc(process.KIND_UA.get(f["kind"], ""))}</span></div>'
         cb = (f'<input type="checkbox" name="f" value="{fid}" form="bulk" tabindex="-1">'
               f'<span class="pick" title="виділити (можна протягнути; Shift — діапазон)"></span>') if check else ""
-        date = (f["taken_at"] or "")[:10]
+        # назва файлу користувачу не потрібна (здебільшого «DSC_0277») — на плитці дата й час; назва — у підказці
+        date = (f["taken_at"] or "")[:16].replace("T", " ")
         q = '<span class="q" title="Система не впевнена — причина на картці файлу">?</span>' if unsure else ""
         return (f'<div class="tile{" unsure" if unsure else ""}">{cb}{q}<a href="/file/{fid}" title="{esc(name)}">{pic}</a>'
-                f'<div class="cap">{esc(name)}<br><span class="muted">{date}</span>{extra}</div></div>')
+                f'<div class="cap">{esc(date)}{extra}</div></div>')
 
     def grid(self, con, rows, *, check=False, trashed=False):
         if not trashed:
@@ -298,7 +301,7 @@ class App:
                                WHERE l.type='service' AND l.name=?""", db.UNCERTAIN), f"/service/{quote(db.UNCERTAIN)}"),
             (db.UNPARSED, n("""SELECT COUNT(DISTINCT file_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                               WHERE l.type='service' AND l.name=?""", db.UNPARSED), f"/service/{quote(db.UNPARSED)}"),
-            ("Груп копій", n("SELECT COUNT(*) FROM labels WHERE type IN ('copies','similar')"), "/dups"),
+            ("Дублікати (службове)", n("SELECT COUNT(*) FROM labels WHERE type IN ('copies','similar')"), "/dups"),
             ("У черзі", n("SELECT COUNT(*) FROM tasks WHERE state='queued'"), None),
         ]
         cards = "".join(f'<div class="stat"><b>{v}</b>' + (f'<a href="{u}">{esc(k)}</a>' if u else esc(k)) + "</div>"
@@ -394,8 +397,9 @@ class App:
                                        WHERE fl.label_id=? AND fl.sign=1 GROUP BY f.id ORDER BY f.taken_at""",
                                     (k["id"],)).fetchall()
                 inside |= {r["id"] for r in krows}
-                sections.append(f'<div class="sub"><h3><a href="/label/{k["id"]}">{esc(k["name"])}</a>'
-                                f'<span class="badge">{len(krows)}</span></h3>{self.grid(con, krows, check=True)}</div>')
+                sections.append(f'<div class="sub" id="e{k["id"]}"><h3><a href="#e{k["id"]}">{esc(k["name"])}</a>'
+                                f'<span class="badge">{len(krows)}</span> <a class="muted" style="font-size:12px;font-weight:400" '
+                                f'href="/label/{k["id"]}?own=1">перейменувати</a></h3>{self.grid(con, krows, check=True)}</div>')
             rest = [r for r in rows if r["id"] not in inside]
             if rest:
                 sections.append(f'<div class="sub"><h3>Без під-події <span class="badge">{len(rest)}</span></h3>'
@@ -480,10 +484,12 @@ class App:
         """«Невпевнено» згруповано за міткою, щодо якої сумнів: поруч — певні файли тієї самої
         мітки для порівняння, і одразу кнопки: належить / ні / усі належать."""
         back = "/service/" + quote(db.UNCERTAIN)
-        by_label, other = {}, {}
+        by_label, other, by_dups = {}, {}, {}
         for r in rows:
             v = json.loads(r["value"]) if r["value"] else {}
-            if v.get("мітка"):
+            if v.get("дублі"):
+                by_dups.setdefault(int(v["дублі"]), {})[r["id"]] = r
+            elif v.get("мітка"):
                 by_label.setdefault(int(v["мітка"]), {})[r["id"]] = (r, v.get("чому", ""))
             else:
                 other[r["id"]] = (r, v.get("чому", ""))
@@ -491,6 +497,20 @@ class App:
         out = [f'<h1>{esc(db.UNCERTAIN)} <span class="badge">{len({r["id"] for r in rows})}</span></h1>'
                '<p class="muted">Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. '
                'Порівняй з файлами, у яких вона впевнена, і натисни «належить» чи «ні».</p>']
+        if by_dups:
+            out.append(f'<h2>Майже однакові кадри <span class="badge">{len(by_dups)}</span></h2>'
+                       '<p class="muted">Система лишає найбільший і найякісніший кадр сама, але тут вони майже рівні. '
+                       'Вибери, який лишити, — решта піде в кошик (відновлюється), а їхні мітки й папки перейдуть на '
+                       'обраний. Або лиши всі — система більше не питатиме.</p>')
+            for lid, items in by_dups.items():
+                tiles = "".join(self.tile(con, r, names.get(fid, "?"), extra=(
+                    f'<div class="why">{r["width"]}×{r["height"]}<form method="post" action="/keep_one">'
+                    f'<input type="hidden" name="g" value="{lid}"><input type="hidden" name="f" value="{fid}">'
+                    f'<input type="hidden" name="back" value="{back}"><button class="yes">✓ Лишити цей</button></form></div>'))
+                    for fid, r in items.items())
+                out.append(f'<div class="event"><div class="grid">{tiles}</div>'
+                           f'<form method="post" action="/keep_all" style="margin-top:8px"><input type="hidden" name="g" value="{lid}">'
+                           f'<input type="hidden" name="back" value="{back}"><button>Лишити всі</button></form></div>')
         for lid, items in sorted(by_label.items(), key=lambda kv: -len(kv[1])):
             lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
             if not lab:
@@ -522,7 +542,8 @@ class App:
             tiles = "".join(self.tile(con, r, names.get(fid, "?"), extra=f'<div class="why">{esc(why)}</div>')
                             for fid, (r, why) in other.items())
             out.append('<div class="event"><b>Дати не збігаються</b><p class="muted">У файлі кілька різних дат '
-                       '(напр. у метаданих і в назві). Система взяла найнадійнішу — її видно на картці файлу.</p>'
+                       '(напр. у метаданих і в назві). Система взяла найнадійнішу. Якщо правильна інша — відкрий файл і '
+                       '«змінити дату».</p>'
                        f'<div class="grid">{tiles}</div></div>')
         return page(db.UNCERTAIN, "".join(out))
 
@@ -584,13 +605,37 @@ class App:
         return page("Мітки", "".join(out))
 
     def dups(self, con, q):
-        out = ["<h1>Копії й версії</h1><p class='muted'>Копія — не помилка: одну фотку часто кладуть навмисно в кілька "
-               "місць (у дві сумки, в архів чату й у сет для сайту). Архів зберігає її один раз, але пам'ятає "
-               "<b>кожне місце</b> — при експорті в папки вона повернеться в кожне. «Копії» — ті самі пікселі з різними "
-               "метаданими; «Версії» — стиснуті, зменшені чи оброблені варіанти. Оригінал — той, де більше метаданих.</p>"]
+        """Службова сторінка: усі групи дублікатів разом з тим, що пішло в кошик, і чому."""
+        out = ["<h1>Дублікати <span class='muted' style='font-size:14px'>службове</span></h1>"
+               "<p class='muted'>Один список на знімок: ті самі пікселі, версії (стиснута, обрізана, повернута) і "
+               "кадри серії «удар в удар». Лишається найбільший і найякісніший, решта — у кошику (відновлюється), "
+               "а їхні мітки й папки — на збереженому. Де система не може обрати сама — питає на «Невпевнено».</p>"]
         exact = con.execute("""SELECT f.*, COUNT(o.id) AS n FROM files f JOIN origins o ON o.file_id=f.id
-                               GROUP BY f.id HAVING n > 1 ORDER BY n DESC LIMIT 300""").fetchall()
-        out.append(f"<h2>Один файл у кількох місцях: {len(exact)}</h2>")
+                               WHERE f.trashed_at IS NULL GROUP BY f.id HAVING n > 1 ORDER BY n DESC LIMIT 300""").fetchall()
+        rows = con.execute("SELECT id, name FROM labels WHERE type IN ('copies','similar') ORDER BY name DESC").fetchall()
+        out.append(f"<h2>Групи: {len(rows)}</h2>")
+        AS = {"копія": "та сама картинка", "версія": "версія", "серія": "кадр серії"}
+        for r in rows:
+            fr = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                                WHERE fl.label_id=? ORDER BY f.trashed_at IS NOT NULL, f.width*f.height DESC""",
+                             (r["id"],)).fetchall()
+            nm = self.names(con, [x["id"] for x in fr])
+            tiles = []
+            for x in fr:
+                v = json.loads(x["value"] or "{}")
+                fx = json.loads(x["extra"] or "{}")
+                if x["trashed_at"]:
+                    why = (fx.get("dedupe") or {}).get("чому", "у кошику")
+                    badge = f' <span class="badge no">у кошику: {esc(why)}</span>'
+                else:
+                    badge = ' <span class="badge solid">лишено</span>'
+                t_ = self.tile(con, x, nm.get(x["id"], "?"),
+                               extra=f'<br><span class="muted">{AS.get(v.get("як"), "")} · {x["width"]}×{x["height"]}</span>'
+                                     f'<br>{badge}')
+                tiles.append(f'<div class="gone">{t_}</div>' if x["trashed_at"] else t_)
+            out.append(f'<div class="event"><div class="grid">{"".join(tiles)}</div></div>')
+        out.append(f"<h2>Один файл у кількох місцях: {len(exact)}</h2><p class='muted'>Той самий вміст байт у байт "
+                   "зберігається один раз; архів пам'ятає кожне місце.</p>")
         names = self.names(con, [x["id"] for x in exact])
         for x in exact:
             paths = "<br>".join(esc(r[0]) for r in con.execute("SELECT rel FROM origins WHERE file_id=? ORDER BY mtime, id",
@@ -598,18 +643,7 @@ class App:
             out.append(f'<div class="event" style="display:flex;gap:12px;align-items:flex-start">'
                        f'<div style="width:150px;flex:none">{self.tile(con, x, names.get(x["id"], "?"))}</div>'
                        f'<div class="muted" style="font-size:13px">{paths}</div></div>')
-        for t, title in (("copies", "Копії (ті самі пікселі)"), ("similar", "Версії (стиснуті, зменшені, оброблені)")):
-            rows = con.execute("SELECT id, name FROM labels WHERE type=? ORDER BY id DESC", (t,)).fetchall()
-            out.append(f"<h2>{title}: {len(rows)}</h2>")
-            for r in rows:
-                fr = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
-                                    WHERE fl.label_id=?""", (r["id"],)).fetchall()
-                nm = self.names(con, [x["id"] for x in fr])
-                tiles = "".join(self.tile(con, x, nm.get(x["id"], "?"),
-                                          extra=' <span class="badge solid">оригінал</span>' if x["value"] and "головна" in x["value"] else "")
-                                for x in fr)
-                out.append(f'<div class="event"><div class="grid">{tiles}</div></div>')
-        return page("Копії й версії", "".join(out))
+        return page("Дублікати", "".join(out))
 
     def file(self, con, q, fid):
         f = con.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
@@ -657,6 +691,7 @@ class App:
 
         # мітки — групами; технічне згорнуто; службове не показується зовсім
         groups_ = {k: [] for k in CATEGORIES}
+        sub_parents = {r["parent_id"] for r in rows if r["type"] == "event" and r["parent_id"] and r["sign"] == 1}
         for lid_, rs in grouped.items():
             r0 = rs[0]
             if r0["type"] in ("space", "service", "copies", "similar", "letter"):
@@ -664,9 +699,13 @@ class App:
             user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
             if user and user["sign"] == -1:
                 continue                                      # «точно ні» — не показувати як мітку
+            if r0["type"] == "event" and r0["parent_id"] == 0 and lid_ in sub_parents:
+                continue                                      # подію видно через її частину: «Подія › частина»
             if r0["type"] == "event":
                 cat = "Подія"
-                shown = (r0["pname"] + " › " if r0["ptype"] == "event" and r0["pname"] else "") + r0["name"]
+                mine_names = {x["name"] for x in rows if x["type"] in ("tag", "entity", "collection") and x["sign"] == 1}
+                sub_part = "" if r0["name"] in mine_names else " › " + r0["name"]
+                shown = (r0["pname"] + sub_part if r0["ptype"] == "event" and r0["pname"] else r0["name"])
             elif r0["type"] in ("tag", "entity", "collection"):
                 from .labelops import group_of
                 cat, shown = group_of(json.loads(r0["lextra"] or "{}").get("kind")), r0["name"]
@@ -695,6 +734,10 @@ class App:
                 + (f'<div class="why" style="margin:2px 0 6px">{esc("; ".join(notes))}</div>' if notes else ""))
         for o in origins:                                     # історія файлу — для експорту назад у папки
             groups_["Звідки"].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])}</div>')
+        for o in con.execute("""SELECT o.rel FROM files d JOIN origins o ON o.file_id=d.id
+                                WHERE d.trashed_at IS NOT NULL AND json_extract(d.extra,'$.dedupe.лишено')=?""", (fid,)):
+            groups_["Звідки"].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])} '
+                                     f'<span class="badge">дубль, у кошику</span></div>')
         blocks = []
         order = CATEGORIES[:2] + [k for k in groups_ if k not in CATEGORIES] + CATEGORIES[2:]
         for cat, items in ((k, groups_[k]) for k in order):
@@ -711,11 +754,25 @@ class App:
         date_cell = (f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">(з: {esc(dsrc)})</span>'
                      + (f'<div style="color:#7a5306;font-size:13px"><span class="q-inline">?</span>{esc(date_doubt)}</div>'
                         if date_doubt else ""))
+        # дата: можна поставити свою (телефон збився з часовим поясом, а в назві — правильна)
+        opts = []
+        for src_, label_ in (("exif", "з EXIF"), ("filename", "з назви")):
+            d_ = ex.get(f"date_{src_}")
+            if d_ and d_[:16] != (f["taken_at"] or "")[:16]:
+                opts.append(f'<button name="use" value="{src_}">взяти {label_}: {esc(d_[:16].replace("T", " "))}</button> ')
+        date_cell += (f'<details style="margin-top:4px"><summary class="muted" style="font-size:12px;cursor:pointer">'
+                      f'змінити дату</summary><form method="post" action="/set_date">'
+                      f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="back" value="/file/{fid}">'
+                      f'{"".join(opts)}<input type="datetime-local" name="date" value="{esc((f["taken_at"] or "")[:16])}"> '
+                      f'<button>Зберегти свою</button>'
+                      + (' <button name="use" value="clear">повернути автоматичну</button>' if ex.get("date_user") else "")
+                      + '</form></details>')
         meta = [("Тип", f'{process.KIND_UA.get(f["kind"], f["kind"])} ({f["sniffed"]})'),
                 ("Розмір", f'{f["size"] / 1e6:.2f} МБ' if f["size"] > 1e5 else f'{f["size"] / 1e3:.1f} КБ'),
                 ("Дата", date_cell)]
         if f["width"]:
             meta.append(("Розмір зображення", f'{f["width"]}×{f["height"]}'))
+        meta.append(("Назва файлу", f'<span class="muted">{esc(name)}</span>'))
         if ex.get("gps"):
             la, lo = ex["gps"]
             meta.append(("GPS", f'<a href="https://www.openstreetmap.org/?mlat={la}&mlon={lo}#map=14/{la}/{lo}">{la}, {lo}</a>'))
@@ -739,7 +796,7 @@ class App:
         same_label = """SELECT DISTINCT f.* FROM file_labels a JOIN labels l ON l.id=a.label_id AND l.type IN ({t})
                         JOIN file_labels b ON b.label_id=a.label_id AND b.sign=1 JOIN files f ON f.id=b.file_id
                         WHERE a.file_id=? AND a.sign=1 AND b.file_id<>? ORDER BY f.taken_at LIMIT {n}"""
-        near = (section("Копії й версії цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
+        near = (section("Дублікати цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
                 + section("Та сама подія", same_label.format(t="'event'", n=120), (fid, fid))
                 + section("З того самого листа", same_label.format(t="'letter'", n=60), (fid, fid))
                 + section("З твоїми мітками", same_label.format(t="'tag','entity','collection'", n=120), (fid, fid),
@@ -756,12 +813,17 @@ class App:
                      f'<p class="muted" style="font-size:12px">{esc(desc.get("model", ""))} — з урахуванням міток і події</p>')
         hid = f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="back" value="/file/{fid}">'
         if f["trashed_at"]:
-            trash = (f'<div class="event" style="background:#f6e3b8">У кошику з {esc(f["trashed_at"][:16].replace("T", " "))}. '
+            dd = ex.get("dedupe") or {}
+            dwhy = (f' Дубль ({esc(dd.get("чому", ""))}) — лишено <a href="/file/{esc(dd["лишено"])}">цей файл</a>.'
+                    if dd.get("лишено") else "")
+            trash = (f'<div class="event" style="background:#f6e3b8">У кошику з {esc(f["trashed_at"][:16].replace("T", " "))}.{dwhy} '
                      f'<form class="inline" method="post" action="/restore">{hid}<button class="yes">↩ Відновити</button></form></div>')
         else:
             trash = (f'<form class="inline" method="post" action="/trash">{hid}'
                      f'<button title="файл лишається на диску, можна відновити">🗑 У кошик</button></form>')
-        return page(name, f"""<h1>{esc(name)}</h1>{trash if f["trashed_at"] else ""}<div class="two"><div class="big">{big}
+        kind_ = process.KIND_UA.get(f["kind"], "файл")
+        heading = f'{kind_[:1].upper()}{kind_[1:]} · {(f["taken_at"] or "")[:16].replace("T", " ")}'
+        return page(heading, f"""<h1>{esc(heading)}</h1>{trash if f["trashed_at"] else ""}<div class="two"><div class="big">{big}
 <p><a href="/orig/{fid}">Відкрити оригінал</a> {"" if f["trashed_at"] else trash}</p>{similar_link}<table>{mtab}</table></div>
 <div>{desch}<h2>Мітки</h2>{labels_html}{add}
 {text}</div></div><h2>Поруч</h2>{near or '<p class="muted">Нічого.</p>'}""")
@@ -975,8 +1037,33 @@ class App:
         with con:
             for fid in fids:
                 con.execute("UPDATE files SET trashed_at=? WHERE id=?", (None if restore else db.now(), fid))
+                if restore:
+                    dups.keep_flag(con, fid)          # повернув дубль — значить, він потрібен
                 db.log(con, "restore" if restore else "trash", "file", fid, {}, user_id=1)
             db.enqueue(con, "regroup", "", 0, priority=40)
+
+    def set_date(self, con, form):
+        """Твоя дата файлу — понад EXIF і назву. Розбір файлу й події перераховуються у фоні."""
+        fid = (form.get("f") or [""])[0]
+        if not re.fullmatch(r"[0-9a-f]{64}", fid):
+            return
+        use = (form.get("use") or [""])[0]
+        raw = (form.get("date") or [""])[0].strip()
+        with con:
+            ex = json.loads(con.execute("SELECT extra FROM files WHERE id=?", (fid,)).fetchone()[0] or "{}")
+            if use == "clear":
+                ex.pop("date_user", None)
+            else:
+                val = ex.get(f"date_{use}") if use in ("exif", "filename") else raw
+                try:
+                    from datetime import datetime
+                    ex["date_user"] = datetime.fromisoformat(val).isoformat()
+                except (TypeError, ValueError):
+                    return
+                con.execute("UPDATE files SET taken_at=?, date_source='user' WHERE id=?", (ex["date_user"], fid))
+            con.execute("UPDATE files SET extra=? WHERE id=?", (db.dumps(ex), fid))
+            db.log(con, "set-date", "file", fid, {"date": ex.get("date_user")}, user_id=1)
+            db.enqueue(con, "parse", fid, priority=5)
 
     def trash_page(self, con, q):
         rows = con.execute("SELECT * FROM files WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC").fetchall()
@@ -1107,6 +1194,14 @@ def make_handler(app: App):
                 if head in routes:
                     return self.send_html(routes[head](con, q))
                 if head == "label" and arg and arg.isdigit():
+                    sub = con.execute("""SELECT parent_id FROM labels WHERE id=? AND type='event' AND parent_id<>0""",
+                                      (int(arg),)).fetchone()
+                    if sub and not q.get("own"):
+                        # під-подія — у своїй події: уся зйомка, прокручена до цієї частини й підсвічена
+                        self.send_response(303)
+                        self.send_header("Location", f"/label/{sub[0]}#e{arg}")
+                        self.end_headers()
+                        return
                     body = app.label(con, q, arg)
                 elif head == "similar" and arg and re.fullmatch(r"[0-9a-f]{64}", arg):
                     body = app.similar(con, q, arg)
@@ -1161,6 +1256,18 @@ def make_handler(app: App):
                     nxt = app.merge(con, form)
                     if not (form.get("back") and nxt):
                         form["back"] = [nxt or f"/label/{(form.get('id') or [''])[0]}"]
+                elif path in ("/keep_one", "/keep_all"):
+                    g = (form.get("g") or [""])[0]
+                    f_ = (form.get("f") or [""])[0]
+                    if g.isdigit():
+                        with con:
+                            if path == "/keep_one" and re.fullmatch(r"[0-9a-f]{64}", f_):
+                                dups.keep_one(con, int(g), f_)
+                                db.enqueue(con, "regroup", "", 0, priority=40)
+                            elif path == "/keep_all":
+                                dups.keep_all(con, int(g))
+                elif path == "/set_date":
+                    app.set_date(con, form)
                 elif path == "/trash":
                     app.trash(con, form)
                 elif path == "/restore":

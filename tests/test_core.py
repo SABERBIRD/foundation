@@ -44,7 +44,7 @@ class Core(unittest.TestCase):
 
     def test_events(self):
         ev = {r["name"]: json.loads(r["extra"])["size"] for r in self.q("SELECT * FROM labels WHERE type='event'")}
-        self.assertEqual(ev.get("Весілля Тані 2019 · 10 серпня 2019"), 8)  # 6 + 2 версії IMG_2035
+        self.assertEqual(ev.get("Весілля Тані 2019 · 10 серпня 2019"), 7)  # 6 + вкладення листа (стиснута з WhatsApp — у кошику)
         self.assertEqual(ev.get("з флешки · 3 липня 2021"), 11)      # дві камери + відео
         self.assertIn("Slide_…", ev)                                  # серія без надійних дат
         self.assertFalse(any("Screenshot" in n for n in ev))
@@ -61,15 +61,35 @@ class Core(unittest.TestCase):
         kids = self.q("SELECT id, extra FROM labels WHERE type='event' AND parent_id=?", ev[0][0])
         self.assertEqual(sorted(json.loads(k[1])["size"] for k in kids), [6, 6, 6])
 
+    def test_zz_sub_event_named_by_label(self):
+        """Твоя мітка на одній частині фотосесії → частина називається нею; інші фото з цією
+        міткою (поза зйомкою) у під-подію не потрапляють."""
+        ev = self.q("SELECT id FROM labels WHERE type='event' AND parent_id=0 AND name LIKE 'фотосесія%'")[0][0]
+        kid = self.q("SELECT id FROM labels WHERE type='event' AND parent_id=? ORDER BY json_extract(extra,'$.start')", ev)[0][0]
+        part = [r[0] for r in self.q("SELECT file_id FROM file_labels WHERE label_id=?", kid)]
+        outside = self.file_by("IMG_2035")["id"]
+        tag = db.label_id(self.con, "tag", "Сумка Вуді")
+        for fid in part + [outside]:
+            db.assign(self.con, fid, tag, "user", confidence=0.9)
+        events.regroup(self.con)
+        self.assertEqual(self.q("SELECT name FROM labels WHERE id=?", kid)[0][0], "Сумка Вуді")
+        self.assertEqual(sorted(r[0] for r in self.q("SELECT file_id FROM file_labels WHERE label_id=?", kid)), sorted(part))
+
     def test_accent_color(self):
         f = self.file_by("сумка з акцентом")
         self.assertIn("помаранчевий", self.labels_of(f["id"], "Колір"))
 
     def test_dups(self):
-        self.assertEqual(len(self.q("SELECT 1 FROM labels WHERE type='copies'")), 1)
-        sim = self.q("SELECT id FROM labels WHERE type='similar'")
-        self.assertEqual(len(sim), 1)
-        self.assertEqual(len(self.q("SELECT 1 FROM file_labels WHERE label_id=?", sim[0][0])), 3)
+        # копії й версії — одна група на знімок; найбільший лишається, решта в кошику
+        groups = self.q("SELECT id FROM labels WHERE type='similar'")
+        self.assertEqual(len(groups), 2)
+        wa = self.file_by("WA0001")
+        self.assertTrue(wa["trashed_at"])
+        self.assertEqual(json.loads(wa["extra"])["dedupe"]["лишено"], self.file_by("IMG_2035")["id"])
+        self.assertFalse(self.file_by("IMG_2035")["trashed_at"])
+        self.assertFalse(self.file_by("фото_рахунку")["trashed_at"])       # вкладення листа не чіпається
+        # мітка папки з кошикового файлу перейшла на збережений
+        self.assertIn("WhatsApp Images", self.labels_of(self.file_by("IMG_2035")["id"], "Папка"))
 
     def test_documents(self):
         pol = self.file_by("поліс.pdf")
@@ -95,6 +115,17 @@ class Core(unittest.TestCase):
         unsure = self.file_by("IMG_20200101_120000")
         self.assertTrue(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                                   WHERE fl.file_id=? AND l.name=?""", unsure["id"], db.UNCERTAIN))
+
+    def test_zz_user_date(self):
+        """Дати в EXIF і в назві різні — береш ту, що з назви; сумнів зникає, дата — «твоя»."""
+        from skrynia import web
+        f = self.file_by("IMG_20200101_120000")
+        web.App(self.cfg).set_date(self.con, {"f": [f["id"]], "use": ["filename"]})
+        process.parse_file(self.con, self.cfg, f["id"])
+        f = self.q("SELECT * FROM files WHERE id=?", f["id"])[0]
+        self.assertEqual((f["taken_at"][:10], f["date_source"]), ("2020-01-01", "user"))
+        self.assertFalse(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                   WHERE fl.file_id=? AND l.name=?""", f["id"], db.UNCERTAIN))
 
     def test_secrets(self):
         f = self.file_by("доступи.txt")
@@ -140,10 +171,12 @@ class Rotated(unittest.TestCase):
             return {r[0] for r in con.execute("""SELECT o.rel FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                        JOIN origins o ON o.file_id=fl.file_id WHERE l.type=? AND fl.file_id IN
                        (SELECT file_id FROM file_labels WHERE label_id=fl.label_id)""", (type_,))}
-        copies = group(None, "copies")
-        self.assertEqual({c.rsplit("/", 1)[-1] for c in copies}, {"IMG_09.jpg", "Copy_09.jpg"})
-        similar = {c.rsplit("/", 1)[-1] for c in group(None, "similar")}
-        self.assertIn("Dragon_121.jpg", similar)
+        group_ = {c.rsplit("/", 1)[-1] for c in group(None, "similar")}
+        self.assertEqual(group_, {"IMG_09.jpg", "Copy_09.jpg", "Dragon_121.jpg"})    # один список
+        trashed = {r[0].rsplit("/", 1)[-1] for r in con.execute(
+            "SELECT o.rel FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NOT NULL")}
+        self.assertEqual(len(trashed & {"IMG_09.jpg", "Copy_09.jpg"}), 1)        # та сама картинка — лишилась одна
+        self.assertNotIn("Dragon_121.jpg", trashed)
 
 
 
@@ -185,6 +218,77 @@ class NeighbourFrames(unittest.TestCase):
             groups.setdefault(lid, set()).add(rel.split("/", 1)[1])
         self.assertEqual(sorted(map(sorted, groups.values())),
                          [["DSC_0277.JPG", "Originals/DSC_0277.JPG"], ["DSC_0278.JPG", "Originals/DSC_0278.JPG"]])
+        # обрізані — у кошику, лишились оригінали
+        left = {r[0].split("/", 1)[1] for r in con.execute(
+            "SELECT o.rel FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NULL")}
+        self.assertEqual(left, {"Originals/DSC_0277.JPG", "Originals/DSC_0278.JPG"})
+
+
+
+class BurstOfFour(unittest.TestCase):
+    """Випадок користувача: DSC_0277 і DSC_0278 (секунда різниці) + обрізана копія кожного.
+    З CLIP — один список з 4; обрізані йдуть у кошик самі; два рівні оригінали — питання
+    на «Невпевнено»; «лишити цей» прибирає інший; повернутий з кошика дубль більше не прибирається."""
+
+    def setUp(self):
+        import os
+        os.environ["SKRYNIA_FAKE_CLIP"] = "1"
+
+    def tearDown(self):
+        import os
+        os.environ.pop("SKRYNIA_FAKE_CLIP", None)
+
+    def test_four_in_one_list(self):
+        from PIL import Image
+        from skrynia import clip
+        tmp = Path(tempfile.mkdtemp())
+        src = tmp / "звалка"
+        (src / "Originals").mkdir(parents=True)
+
+        def scene(shift):
+            img = Image.new("RGB", (300, 200))
+            for x in range(300):
+                for y in range(200):
+                    img.putpixel((x, y), (((x + shift) // 20 * 40) % 256, (y // 25 * 50) % 256, 90))
+            return img
+
+        def save(img, path, sec):
+            ex = Image.Exif()
+            ex[0x010F], ex[0x0110] = "NIKON CORPORATION", "NIKON D7200"
+            ex.get_ifd(0x8769)[36867] = f"2020:08:10 17:11:{sec:02d}"
+            img.save(path, quality=92, exif=ex)
+
+        for name, shift, sec in (("DSC_0277", 0, 8), ("DSC_0278", 1, 9)):
+            img = scene(shift)
+            save(img, src / "Originals" / f"{name}.JPG", sec)
+            save(img.crop((15, 10, 280, 187)), src / f"{name}.JPG", sec)
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        importer.import_folder(con, cfg, str(src), lambda *_: None)
+        process.run_queue(con, cfg, lambda *_: None)
+        self.assertTrue(clip.vectors(con))
+        dups.refresh(con)
+        rel = lambda fid: con.execute("SELECT rel FROM origins WHERE file_id=?", (fid,)).fetchone()[0].split("/", 1)[1]  # noqa: E731
+        groups = con.execute("SELECT id FROM labels WHERE type='similar'").fetchall()
+        self.assertEqual(len(groups), 1)
+        g = groups[0][0]
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM file_labels WHERE label_id=?", (g,)).fetchone()[0], 4)
+        left = sorted(rel(r[0]) for r in con.execute("SELECT id FROM files WHERE trashed_at IS NULL"))
+        self.assertEqual(left, ["Originals/DSC_0277.JPG", "Originals/DSC_0278.JPG"])
+        asked = {r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE model='dups'")}
+        self.assertEqual(sorted(rel(x) for x in asked), left)
+        # ти обрав 0278 — 0277 у кошик, його папка — на 0278
+        keep = next(x for x in asked if "0278" in rel(x))
+        dups.keep_one(con, g, keep)
+        self.assertEqual([rel(r[0]) for r in con.execute("SELECT id FROM files WHERE trashed_at IS NULL")],
+                         ["Originals/DSC_0278.JPG"])
+        self.assertFalse(con.execute("SELECT 1 FROM file_labels WHERE model='dups'").fetchone())
+        # повернув 0277 з кошика — більше не прибирається
+        back = next(x for x in asked if x != keep)
+        con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", (back,))
+        dups.keep_flag(con, back)
+        dups.refresh(con)
+        self.assertFalse(con.execute("SELECT trashed_at FROM files WHERE id=?", (back,)).fetchone()[0])
 
 
 if __name__ == "__main__":

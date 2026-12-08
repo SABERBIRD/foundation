@@ -16,9 +16,9 @@ KIND_UA = {"image": "фото", "document": "документ", "video": "від
            "archive": "архів", "other": "інше"}
 
 # Наскільки джерелу дати можна вірити (для вибору найкращої дати й для групування)
-DATE_RELIABILITY = {"exif": 1.0, "video": 0.9, "filename": 0.8, "document": 0.7, "email": 0.9,
+DATE_RELIABILITY = {"user": 1.0, "exif": 1.0, "video": 0.9, "filename": 0.8, "document": 0.7, "email": 0.9,
                     "mtime": 0.4, "import": 0.1}
-DATE_PRIORITY = ["exif", "video", "email", "filename", "document", "mtime", "import"]
+DATE_PRIORITY = ["user", "exif", "video", "email", "filename", "document", "mtime", "import"]
 
 
 def _unreliable_folders(con, batch_ids) -> set[str]:
@@ -89,7 +89,7 @@ def parse_file(con, cfg, fid: str) -> str:
                         (info["width"], info["height"], info["pixel_hash"], info["dhash"], fid))
             db.save_result(con, fid, "image", "pillow", {k: v for k, v in info.items() if k != "palette"},
                            version=images.VERSION)
-            for k in ("camera", "subsec"):          # для dups: «той самий кадр» чи сусідній
+            for k in ("camera", "subsec", "quality"):   # для dups: той самий кадр чи сусідній, який кращий
                 if info.get(k):
                     extra[k] = info[k]
             if "taken" in info:
@@ -167,7 +167,15 @@ def parse_file(con, cfg, fid: str) -> str:
         else:
             state = "no_reader"
 
-    # ---- дата: найкраща з кандидатів
+    # ---- дата: найкраща з кандидатів; твоя дата — понад усе (телефон міг збитись, а ти виправив назву)
+    if extra.get("date_user"):
+        date_cands.append((datetime.fromisoformat(extra["date_user"]), "user", True))
+    for src_ in ("exif", "filename"):            # кандидати — для кнопок «взяти цю дату» на картці
+        c_ = [d for d in date_cands if d[1] == src_]
+        if c_:
+            extra[f"date_{src_}"] = min(c_, key=lambda x: x[0])[0].isoformat()
+        else:
+            extra.pop(f"date_{src_}", None)
     best = None
     for src in DATE_PRIORITY:
         c = [d for d in date_cands if d[1] == src]
@@ -185,7 +193,7 @@ def parse_file(con, cfg, fid: str) -> str:
 
     exif_d = [d for d in date_cands if d[1] == "exif"]
     name_d = [d for d in date_cands if d[1] == "filename"]
-    if exif_d and name_d and abs((exif_d[0][0] - name_d[0][0]).total_seconds()) > 86400 * 2:
+    if exif_d and name_d and not extra.get("date_user") and abs((exif_d[0][0] - name_d[0][0]).total_seconds()) > 86400 * 2:
         db.mark_uncertain(con, fid, "dates",
                           f"дата EXIF {exif_d[0][0]:%Y-%m-%d} ≠ дата в назві {name_d[0][0]:%Y-%m-%d}")
 
@@ -411,7 +419,8 @@ def finish(con, progress=print) -> dict:
     """Після розбору: дублікати, події, пошуковий індекс міток."""
     from . import dups, events
     d = dups.refresh(con)
-    progress(f"Дублікати: груп копій {d['copies']}, груп схожих {d['similar']}")
+    progress(f"Дублікати: груп {d['groups']}, у кошик (лишено найкращий) {d['trashed']}, "
+             f"чекають твого вибору {d['ask']}")
     e = events.regroup(con)
     progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
              f"«Невпевнено» {e['uncertain']}")

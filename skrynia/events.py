@@ -256,6 +256,29 @@ def _sub_name(parent_lo, parent_hi, part, items):
     return f"{day}{lo:%H:%M}–{hi:%H:%M}" if lo.date() == hi.date() else f"{lo:%Y-%m-%d} – {hi:%Y-%m-%d}"
 
 
+def _label_name(con, part, members):
+    """Твоя мітка, що описує саме цю частину зйомки (сумка на фотосесії): стоїть на ≥ 80% файлів
+    частини й майже не стоїть на решті події. Під-подія бере її назву, але сама мітка лишається
+    окремою — її 2000 інших фото в під-подію не потрапляють. Мітка-людина на всій події не підходить."""
+    if len(part) < 2:
+        return None
+    pset, rest = set(part), set(members) - set(part)
+    q = ",".join("?" * len(members))
+    counts = {}
+    for lid, name, fid in con.execute(f"""SELECT l.id, l.name, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                         WHERE l.type IN ('tag','entity','collection') AND fl.sign=1
+                                         AND (fl.source='user' OR fl.model='suggest') AND fl.file_id IN ({q})""", members):
+        c = counts.setdefault(lid, [name, set(), set()])
+        (c[1] if fid in pset else c[2]).add(fid)
+    best = None
+    for name, inside, outside in counts.values():
+        cover = len(inside) / len(pset)
+        spill = len(outside) / len(rest) if rest else 0
+        if cover >= 0.8 and spill <= 0.2 and (best is None or cover - spill > best[0]):
+            best = (cover - spill, name)
+    return best[1] if best else None
+
+
 def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
     """Записати групи як мітки-події під parent_id: приєднати до наявних (перетин ≥ 30%),
     нові створити, зниклі прибрати. groups: [(members, name, lo, hi)]."""
@@ -352,7 +375,8 @@ def _versions(con):
     """Групи копій/версій: файл → (група, оригінал групи)."""
     out, mains = {}, {}
     for r in con.execute("""SELECT fl.file_id, fl.label_id, fl.value FROM file_labels fl JOIN labels l ON l.id=fl.label_id
-                            WHERE l.type IN ('copies','similar') AND fl.source='model'"""):
+                            JOIN files f ON f.id=fl.file_id
+                            WHERE l.type IN ('copies','similar') AND fl.source='model' AND f.trashed_at IS NULL"""):
         out[r["file_id"]] = r["label_id"]
         if r["value"] and "головна" in r["value"]:
             mains[r["label_id"]] = r["file_id"]
@@ -419,7 +443,8 @@ def regroup(con) -> dict:
         sub = []
         for part in parts:
             ts = [items[m]["t"] for m in part]
-            sub.append((part, _sub_name(plo, phi, part, items), min(ts), max(ts)))
+            name = _label_name(con, part, members) or _sub_name(plo, phi, part, items)
+            sub.append((part, name, min(ts), max(ts)))
         stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
     del stats["_solid"]
     con.commit()
