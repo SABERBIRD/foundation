@@ -307,5 +307,49 @@ class BurstOfFour(unittest.TestCase):
         self.assertFalse(con.execute("SELECT trashed_at FROM files WHERE id=?", (back,)).fetchone()[0])
 
 
+
+class OneShootManyProducts(unittest.TestCase):
+    """Випадок користувача: одна зйомка, кожен виріб — 2 кадри (спереду й ззаду), між виробами пауза,
+    кожен виріб — своя папка. Має бути ОДНА подія з під-подією на кожен виріб, а не 4 події по 2 кадри."""
+
+    def test_products_become_sub_events(self):
+        import os
+        import random
+        from datetime import datetime as dt
+        from PIL import Image, ImageDraw
+        tmp = Path(tempfile.mkdtemp())
+        shoot = tmp / "звалка" / "Фотосесія 2022"
+        t0 = dt(2022, 8, 2, 12, 0).timestamp()
+        rnd = random.Random(5)
+        for k, prod in enumerate(("Окуляри чорні", "Окуляри зелені", "Чохол", "Сумка")):
+            d = shoot / prod
+            d.mkdir(parents=True)
+            for j in range(2):
+                img = Image.new("RGB", (320, 240), (rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)))
+                dr = ImageDraw.Draw(img)
+                for _ in range(12):
+                    x, y = rnd.randrange(320), rnd.randrange(240)
+                    dr.ellipse((x, y, x + 40, y + 30), fill=(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)))
+                p = d / f"Slide_{j + 1}.jpg"
+                img.save(p)
+                ts = t0 + k * 600 + j * 60                   # вироби — через 10 хв, кадри — через хвилину
+                os.utime(p, (ts, ts))
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        importer.import_folder(con, cfg, str(tmp / "звалка"), lambda *_: None)
+        process.run_queue(con, cfg, lambda *_: None)
+        dups.refresh(con)
+        events.regroup(con)
+        tops = con.execute("SELECT id, name FROM labels WHERE type='event' AND parent_id=0").fetchall()
+        self.assertEqual(len(tops), 1, [t[1] for t in tops])
+        subs = con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=?", (tops[0][0],)).fetchall()
+        self.assertEqual(len(subs), 4)
+        sizes = sorted(con.execute("SELECT COUNT(*) FROM file_labels WHERE label_id=?", (s_[0],)).fetchone()[0] for s_ in subs)
+        self.assertEqual(sizes, [2, 2, 2, 2])
+        names = {r[0] for r in con.execute("SELECT name FROM labels WHERE type='event' AND parent_id=?", (tops[0][0],))}
+        self.assertEqual(names, {"Окуляри чорні", "Окуляри зелені", "Чохол", "Сумка"})
+        self.assertTrue(tops[0][1].startswith("Фотосесія 2022"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@
 
 import json
 import math
+import re
 from datetime import datetime
 
 from . import db
@@ -34,6 +35,8 @@ SUB_MIN_SIZE = 3
 CLIP_SAME = 0.88         # косинус ембедингів CLIP: «той самий вигляд» (калібрувати на даних)
 CLIP_DIFF = 0.55         # «зовсім інше»
 CLIP_DROP = 0.10         # під-подія: схожість сусідніх кадрів упала на стільки нижче медіани
+DAY_GAP_H = 3            # зйомка з кількох груп: між групами до 3 год (або той самий день, якщо лише дата) …
+DAY_CLIP = 0.80          # … і той самий вигляд (студія, фон) — середні ембединги груп схожі
 
 
 def _km(a, b):
@@ -195,6 +198,15 @@ def _name(con, members, items):
             counts[last] = counts.get(last, 0) + 1
     from .names import is_generic_folder
     good = [(c, n) for n, c in counts.items() if c >= 0.6 * len(members) and not is_generic_folder(n)]
+    if not good:
+        # кожен виріб у своїй папці («Фотосесія 2022/Окуляри», «Фотосесія 2022/Сумка») — назва за спільною батьківською
+        up = {}
+        for m in members:
+            for f in {f.rsplit("/", 1)[0] for f in items[m]["folders"]
+                      if f.count("/") >= 2 and not is_generic_folder(f.rsplit("/", 1)[-1])}:
+                last = f.rsplit("/", 1)[-1]
+                up[last] = up.get(last, 0) + 1
+        good = [(c, n) for n, c in up.items() if c >= 0.6 * len(members) and not is_generic_folder(n)]
     if max(items[m]["rel"] for m in members) < 0.3:
         # дати лише з імпорту — у назві не дата, а серія/папка
         ser = {}
@@ -247,6 +259,57 @@ def _split(members, items):
             changed = True
             break
     return parts if len(parts) >= 2 else []
+
+
+def _centroid(members, items):
+    vs = [items[m]["vec"] for m in members if items[m].get("vec") is not None]
+    if not vs:
+        return None
+    import numpy as np
+    c = np.stack(vs).mean(axis=0)
+    return c / np.linalg.norm(c)
+
+
+def _parent_folders(members, items) -> set:
+    """Спільні батьківські папки групи (не корінь імпорту): «byLEUS/Фотосесія 2022/Окуляри» → «byLEUS/Фотосесія 2022»."""
+    out = None
+    for m in members:
+        from .names import is_generic_folder
+        ps = {f.rsplit("/", 1)[0] for f in items[m]["folders"] if f.count("/") >= 2}
+        ps = {p for p in ps if not is_generic_folder(p.rsplit("/", 1)[-1])}
+        out = ps if out is None else out & ps
+    return out or set()
+
+
+def _merge_days(comps, items):
+    """Зйомка з кількох дрібних груп (кожен виріб — 2–3 кадри, між виробами пауза) — одна подія,
+    а групи стають її під-подіями. Зливаються сусідні за часом групи одного дня (між ними ≤ 3 год,
+    або той самий день, якщо відома лише дата), якщо вони виглядають однаково (та сама студія/фон,
+    CLIP) або лежать у спільній батьківській папці. Повертає [(усі файли, частини або None)]."""
+    info = []
+    for g in comps:
+        ts = [items[m]["t"] for m in g]
+        info.append({"g": g, "lo": min(ts), "hi": max(ts), "c": _centroid(g, items),
+                     "timed": all(items[m]["has_time"] for m in g),
+                     "rel": max(items[m]["rel"] for m in g), "parents": _parent_folders(g, items)})
+    info.sort(key=lambda x: x["lo"])
+    clusters = []
+    for x in info:
+        cur = clusters[-1] if clusters else None
+        if cur and x["rel"] >= 0.3 and cur["rel"] >= 0.3:
+            gap_ok = ((x["lo"] - cur["hi"]).total_seconds() <= DAY_GAP_H * 3600 if x["timed"] and cur["timed"]
+                      else x["lo"].date() == cur["hi"].date())
+            look = (x["c"] is not None and cur["c"] is not None and float(x["c"] @ cur["c"]) >= DAY_CLIP)
+            folder = bool(x["parents"] & cur["parents"])
+            if gap_ok and (look or folder):
+                cur["parts"].append(x["g"])
+                cur["hi"] = max(cur["hi"], x["hi"])
+                cur["parents"] &= x["parents"]
+                if x["c"] is not None:
+                    cur["c"] = _centroid([m for p in cur["parts"] for m in p], items)
+                continue
+        clusters.append({**x, "parts": [x["g"]]})
+    return [([m for p in c["parts"] for m in p], c["parts"] if len(c["parts"]) >= 2 else None) for c in clusters]
 
 
 def _sub_name(parent_lo, parent_hi, part, items):
@@ -311,6 +374,8 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
                                     (ex.get("last_batch", 0), lo.isoformat(), hi.isoformat())).fetchone())
             if ex.get("ai_title") and parent_id == 0:
                 name = f"{ex['ai_title']} · {human_date(lo, hi)}"
+            elif ex.get("ai_title") and parent_id and re.match(r"^(\d{4}-\d\d-\d\d )?\d\d:\d\d", name):
+                name = ex["ai_title"]          # частина зйомки: що знято (від моделі зору) замість часу
             if not ex.get("renamed") and not con.execute(
                     "SELECT 1 FROM labels WHERE type='event' AND parent_id=? AND name=? AND id<>?",
                     (parent_id, name, lid)).fetchone():
@@ -419,7 +484,18 @@ def regroup(con) -> dict:
     by_group = {}
     for f, (g, _main) in vg.items():
         by_group.setdefault(g, []).append(f)
-    for members in sorted(comps, key=lambda g: min(items[m]["t"] for m in g)):
+    # назви старих подій — щоб група, яка стала під-подією, не втратила свою назву (твою чи від моделі)
+    old_names = {}
+    for r in con.execute("SELECT id, name, extra FROM labels WHERE type='event' AND parent_id=0").fetchall():
+        ex = json.loads(r["extra"] or "{}")
+        from .vision import language_problem
+        if ex.get("renamed") or (ex.get("ai_title") and not language_problem(ex["ai_title"])):
+            fs = frozenset(x[0] for x in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (r["id"],)))
+            old_names[fs] = r["name"] if ex.get("renamed") else ex["ai_title"]
+    merged = _merge_days(comps, items)
+    parts_of = []
+    for members, parts in sorted(merged, key=lambda x: min(items[m]["t"] for m in x[0])):
+        parts_of.append(parts)
         name, lo, hi = _name(con, members, items)
         # версії (оброблена для сайту, стиснута в месенджері) — теж у події свого оригіналу
         expanded = list(members)
@@ -436,14 +512,19 @@ def regroup(con) -> dict:
     stats["events"] = len(tops)
     stats["files"] = sum(len(m) for _, m in tops)
 
-    for (lid, _expanded), members in zip(tops, origs):
+    for (lid, _expanded), members, given in zip(tops, origs, parts_of):
         ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
         plo, phi = datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
-        parts = _split(members, items)
+        parts = given or _split(members, items)
         sub = []
         for part in parts:
             ts = [items[m]["t"] for m in part]
-            name = _label_name(con, part, members) or _sub_name(plo, phi, part, items)
+            pset = set(part)
+            old = next((n for fs, n in old_names.items() if len(fs & pset) >= 0.8 * max(len(fs), len(pset))), None)
+            folder_ = _name(con, part, items)[0] if given else ""
+            folder_ = folder_.split(" · ")[0] if " · " in folder_ else None     # своя папка виробу → її назва
+            name = _label_name(con, part, members) or (old.split(" · ")[0] if old else None) \
+                or folder_ or _sub_name(plo, phi, part, items)
             sub.append((part, name, min(ts), max(ts)))
         stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
     del stats["_solid"]

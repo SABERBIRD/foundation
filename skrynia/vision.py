@@ -229,6 +229,7 @@ def name_event(con, cfg, lid: int) -> dict | None:
     lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
     if not lab or lab["type"] != "event":
         return None
+    part = lab["parent_id"] != 0           # частина зйомки (під-подія): назва — що саме знімали, без дати
     ex = json.loads(lab["extra"] or "{}")
     rows = con.execute("""SELECT f.id FROM file_labels fl JOIN files f ON f.id=fl.file_id
                           WHERE fl.label_id=? AND fl.sign=1 AND f.kind='image' AND f.sensitive=0 AND f.trashed_at IS NULL
@@ -252,9 +253,16 @@ def name_event(con, cfg, lid: int) -> dict | None:
                                          AND fl.file_id IN ({",".join("?" * min(len(members), 300))})""", members[:300])]
     if cams:
         ctx.append("Камери: " + ", ".join(cams[:3]))
-    prompt = ("Перед тобою 3 кадри з однієї зйомки (початок, середина, кінець). Дай їй коротку назву (2–6 слів), "
-              "як людина підписала б папку: напр. «Фотосесія чорного рюкзака», «Ювілей 50 років», «Прогулянка в Карпатах». "
-              "І 1–2 речення опису всієї зйомки.\n\nЩо архів уже знає:\n- " + "\n- ".join(ctx) + "\n\n" + RULES)
+    if part:
+        parent = con.execute("SELECT name FROM labels WHERE id=?", (lab["parent_id"],)).fetchone()
+        ctx.insert(0, f"Це частина більшої зйомки [{parent[0]}]" if parent else "Це частина більшої зйомки")
+        prompt = ("Перед тобою кадри однієї частини зйомки (зазвичай один виріб чи одна модель). Назви, що саме тут "
+                  "знято (2–5 слів), напр. «Чорний чохол для окулярів», «Бордова сумка через плече». "
+                  "І 1 речення опису.\n\nЩо архів уже знає:\n- " + "\n- ".join(ctx) + "\n\n" + RULES)
+    else:
+        prompt = ("Перед тобою 3 кадри з однієї зйомки (початок, середина, кінець). Дай їй коротку назву (2–6 слів), "
+                  "як людина підписала б папку: напр. «Фотосесія чорного рюкзака», «Ювілей 50 років», «Прогулянка в Карпатах». "
+                  "І 1–2 речення опису всієї зйомки.\n\nЩо архів уже знає:\n- " + "\n- ".join(ctx) + "\n\n" + RULES)
     res = _chat(prompt, [_img_b64(file_path(con, f)) for f in pick], keep=[n for n, _c, _k in mine])
     title = re.sub(r"[\[\]«»\"]", "", res.get("title", "")).strip()[:80]
     if not title:
@@ -262,7 +270,13 @@ def name_event(con, cfg, lid: int) -> dict | None:
     ex.update({"ai_title": title, "ai_summary": link(res.get("description", "")[:800], _known_labels(con)),
                "ai_model": MODEL, "ai_size": len(members)})
     con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
-    if not ex.get("renamed") and ex.get("start"):
+    if part:
+        if not ex.get("renamed") and not con.execute(
+                "SELECT 1 FROM labels WHERE type='event' AND parent_id=? AND name=? AND id<>?",
+                (lab["parent_id"], title, lid)).fetchone():
+            con.execute("UPDATE labels SET name=?, extra=? WHERE id=?",
+                        (title, db.dumps({**ex, "renamed": False}), lid))
+    elif not ex.get("renamed") and ex.get("start"):
         rename_event(con, lid, f"{title} · {human_date(*_span(ex))}")
     return {"title": title}
 
@@ -285,10 +299,13 @@ def enqueue(con) -> int:
     if not available():
         return 0
     n = 0
-    for r in con.execute("SELECT id, extra FROM labels WHERE type='event' AND parent_id=0").fetchall():
+    for r in con.execute("SELECT id, name, parent_id, extra FROM labels WHERE type='event'").fetchall():
         ex = json.loads(r["extra"] or "{}")
         size = ex.get("size", 0)
         if ex.get("renamed"):
+            continue
+        # під-подія — лише якщо в неї назва-час («12:00–12:05»), тобто нічого кращого нема
+        if r["parent_id"] and not re.match(r"^(\d{4}-\d\d-\d\d )?\d\d:\d\d", r["name"]):
             continue
         if ex.get("ai_size") is None or abs(size - ex["ai_size"]) > 0.3 * max(size, 1):
             db.enqueue(con, "vision_event", "", r["id"], priority=60)
