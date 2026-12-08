@@ -374,6 +374,11 @@ def regroup(con) -> dict:
     vg = _versions(con)
     # подія — щонайменше два РІЗНІ знімки: два файли однієї картинки (Logo.png + Logo.jpg) — не подія
     comps = [g for g in comps if len({vg[m][0] if m in vg else m for m in g}) >= 2]
+    # «Це не подія» від користувача: такий набір більше не збирається (перетин ≥ 70%)
+    row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
+    dismissed = [set(x) for x in json.loads(row[0])] if row else []
+    if dismissed:
+        comps = [g for g in comps if not any(len(set(g) & d) >= 0.7 * len(set(g) | d) for d in dismissed)]
     last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
     vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
         "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=-1")}

@@ -247,6 +247,7 @@ class App:
 Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="напр. «Мої аватарки»">
 <button class="yes" name="sign" value="1">✓ точно так</button>
 <button class="no" name="sign" value="-1">✗ точно ні</button>
+<button formaction="/unlabel" title="просто прибрати цю мітку з виділених (не «точно ні»)">− зняти мітку</button>
 <button formaction="/trash" title="прибрати з архіву (файл лишається в кошику, можна відновити)">🗑 У кошик</button>
 <span class="muted">— «залізобетон»: автоматика це не змінить</span></form></div>"""
 
@@ -381,6 +382,14 @@ class App:
                      + "</datalist>")
         if aliases:
             merge += f' <span class="muted">Також відома як: {esc(", ".join(aliases))}</span>'
+        if lab["type"] in ("tag", "entity", "collection", "smart", "event"):
+            what = ("Це не подія" if lab["type"] == "event" and not is_mine(lab["type"], lab["extra"])
+                    else "Видалити мітку")
+            hint = ("система запам'ятає й більше не збиратиме ці файли в подію; самі файли лишаться"
+                    if lab["type"] == "event" else "мітка зникне з усіх файлів; самі файли лишаться")
+            merge += (f' <form class="inline" method="post" action="/label_delete" '
+                      f'onsubmit="return confirm(\'{what}? {hint}.\')"><input type="hidden" name="id" value="{lab["id"]}">'
+                      f'<button class="no" title="{hint}">🗑 {what}</button></form>')
         return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p><p>{merge}</p>
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
@@ -839,6 +848,57 @@ class App:
             db.enqueue(con, "recheck", "", tgt, priority=90)
         return f"/label/{tgt}"
 
+    def delete_label(self, con, form):
+        """Видалити мітку. Твою — повністю (з усіх файлів). Автоматичну подію — «це не подія»:
+        система запам'ятовує цей набір файлів і більше не збирає його в подію.
+        Ознаки (папка, камера…) не видаляються — це зчитане з файлу."""
+        lid = (form.get("id") or [""])[0]
+        if not lid.isdigit():
+            return "/labels"
+        with con:
+            lab = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
+            if not lab or lab["type"] in ("facet", "service", "space", "copies", "similar", "letter"):
+                return "/labels"
+            ids = [lab["id"]] + [r[0] for r in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'",
+                                                             (lab["id"],))]
+            fids = [r[0] for r in con.execute(
+                f"SELECT DISTINCT file_id FROM file_labels WHERE label_id IN ({','.join('?' * len(ids))})", ids)]
+            if lab["type"] == "event" and lab["parent_id"] == 0:
+                row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
+                dismissed = json.loads(row[0]) if row else []
+                dismissed.append(sorted(fids))
+                con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)",
+                            (db.dumps(dismissed[-500:]),))
+            unsure = db.label_id(con, "service", db.UNCERTAIN)
+            for i in ids:
+                con.execute("DELETE FROM file_labels WHERE label_id=?", (i,))
+                con.execute("DELETE FROM file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
+                con.execute("DELETE FROM labels WHERE id=?", (i,))
+            for fid in fids:
+                process.reindex_labels(con, fid)
+            db.log(con, "delete-label", "label", lab["id"], {"name": lab["name"], "type": lab["type"], "files": fids},
+                   user_id=1)
+        return "/events" if lab["type"] == "event" else "/labels"
+
+    def unlabel(self, con, form):
+        """Зняти мітку з виділених файлів — просто прибрати (не «точно ні»)."""
+        fids = [x for x in form.get("f", []) if re.fullmatch(r"[0-9a-f]{64}", x)]
+        name = (form.get("label") or [""])[0].strip()
+        lid = (form.get("label_id") or [""])[0]
+        lid = find_label(con, name) if name else (int(lid) if lid.isdigit() else None)
+        if not (fids and lid):
+            return
+        with con:
+            unsure = db.label_id(con, "service", db.UNCERTAIN)
+            for fid in fids:
+                con.execute("""DELETE FROM file_labels WHERE file_id=? AND label_id=?
+                               AND (source='user' OR (source='model' AND model='suggest'))""", (fid, lid))
+                con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND json_extract(value,'$.мітка')=?",
+                            (fid, unsure, lid))
+                process.reindex_labels(con, fid)
+                db.log(con, "unlabel", "file", fid, {"label": lid}, user_id=1)
+            db.enqueue(con, "recheck", "", lid, priority=90)
+
     def trash(self, con, form, restore=False):
         """У кошик: файл зникає з подій, міток і пошуку, але лишається на диску (поки є місце).
         Нічого не видаляється назавжди без окремої дії."""
@@ -1000,6 +1060,10 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/label_delete":
+                    form["back"] = [app.delete_label(con, form)]
+                elif path == "/unlabel":
+                    app.unlabel(con, form)
                 elif path == "/merge":
                     nxt = app.merge(con, form)
                     if nxt:
