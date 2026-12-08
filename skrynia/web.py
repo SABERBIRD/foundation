@@ -172,7 +172,7 @@ def page(title, body):
 <style>{CSS}</style></head><body>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/journal">Журнал</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a><a href="/fusion">Графи</a>{st}
+<a href="/journal">Журнал</a><a href="/folder">Папки</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a><a href="/fusion">Графи</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main><script>
 // Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
@@ -820,8 +820,12 @@ class App:
                 f'<span class="lchip{" unsure" if notes else ""}" title="{esc("; ".join(notes))}">{q_}'
                 f'<a href="/label/{lid_}">{esc(shown)}</a>{ctl}</span>'
                 + (f'<div class="why" style="margin:2px 0 6px">{esc("; ".join(notes))}</div>' if notes else ""))
+        from . import folders as fo
         for o in origins:                                     # історія файлу — для експорту назад у папки
-            groups_[tree.SERVICE].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])}</div>')
+            segs = " / ".join(f'<a class="muted" href="/folder?p={quote(pre)}" title="папка: що в ній, забути її">'
+                              f'{esc(nm_)}</a>' for nm_, pre in fo.crumbs(o["rel"]))
+            groups_[tree.SERVICE].append(f'<div class="muted" style="font-size:12px">{segs}'
+                                         f'{" / " if segs else ""}{esc(o["rel"].rsplit("/", 1)[-1])}</div>')
         for o in con.execute("""SELECT o.rel FROM files d JOIN origins o ON o.file_id=d.id
                                 WHERE d.trashed_at IS NOT NULL AND json_extract(d.extra,'$.dedupe.лишено')=?""", (fid,)):
             groups_[tree.SERVICE].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])} '
@@ -989,7 +993,7 @@ class App:
                "rename": "перейменування", "set-date": "своя дата", "keep-all": "лишити всі",
                "delete-label": "видалив мітку", "spread": "мітку поставила система", "undo": "повернуто",
                "merge-auto": "мітки злила система", "merge": "об'єднання міток", "distinct": "мітки різні",
-               "part-of": "мітка — частина іншої"}
+               "part-of": "мітка — частина іншої", "forget-folder": "забув папку"}
         tr = []
         for r in rows:
             d = json.loads(r["data"] or "{}")
@@ -997,6 +1001,9 @@ class App:
             if r["action"] == "merge-auto":
                 what = (f'«{esc(d.get("src", {}).get("name", ""))}» + «{esc(d.get("tgt_name", ""))}» → '
                         f'«<a href="/label/{esc(r["entity_id"])}">{esc(d.get("name", ""))}</a>» — {esc(d.get("чому", ""))}')
+            if r["action"] == "forget-folder":
+                what = (f'«{esc(r["entity_id"])}»: прибрано місць {len(d.get("rows", []))}, '
+                        f'у кошик {len(d.get("trashed", []))} файлів, що лежали лише там')
             if r["action"] == "spread":
                 what = (f'«<a href="/label/{esc(r["entity_id"])}">{esc(d.get("name", ""))}</a>» на {len(d.get("files", []))} '
                         f'файлів — {esc(d.get("чому", ""))}')
@@ -1005,11 +1012,11 @@ class App:
                 sk = d["скасовано"].get("пропущено", 0)
                 undo = '<span class="badge">повернуто</span>' + (
                     f' <span class="muted" style="font-size:12px">{sk} файлів ти вже змінював після — їх не чіпав</span>' if sk else "")
-            elif r["action"] in ("spread", "trash", "merge-auto"):
+            elif r["action"] in ("spread", "trash", "merge-auto", "forget-folder"):
                 undo = (f'<form class="inline" method="post" action="/undo"><input type="hidden" name="id" value="{r["id"]}">'
                         f'<input type="hidden" name="back" value="/journal"><button>↩ Повернути</button></form>')
             tr.append(f'<tr><td class="muted">{esc(r["at"][:19].replace("T", " "))}</td>'
-                      f'<td>{esc(ACT.get(r["action"], r["action"]))}</td><td>{esc(r["entity"])} {esc(r["entity_id"][:12])}</td>'
+                      f'<td>{esc(ACT.get(r["action"], r["action"]))}</td><td>{esc(r["entity"])} {esc(r["entity_id"][:12] if r["entity"] != "folder" else "")}</td>'
                       f'<td style="font-size:12px">{what}</td><td>{undo}</td></tr>')
         return page("Журнал", "<h1>Журнал змін</h1><p class='muted'>«Повернути» відкочує лише саму цю дію. "
                               "Те, що ти змінював пізніше на тих самих файлах, лишається, як ти вирішив.</p>"
@@ -1043,6 +1050,9 @@ class App:
                     con.execute("UPDATE file_labels SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
                                 (f, lid))
                     process.reindex_labels(con, f)
+            elif row["action"] == "forget-folder":
+                from . import folders as fo
+                skipped = fo.unforget(con, d)
             elif row["action"] == "merge-auto":
                 from . import labelops
                 labelops.unmerge(con, int(row["entity_id"]), d)
@@ -1308,6 +1318,43 @@ class App:
         else:
             bits.append('<span class="muted">річ — без групи</span>')
         return ('<div class="lcat"><div class="lcat-h">Експеримент</div>' + " · ".join(bits) + '</div>')
+
+    def folder(self, con, q):
+        """A folder the files came from: its subfolders and what «Забути цю папку» would do."""
+        from . import folders as fo
+        pre = (q.get("p") or [""])[0].strip("/")
+        out = []
+        crumbs = ['<a href="/folder">Усі папки</a>'] + [
+            f'<a href="/folder?p={quote(p_)}">{esc(n_)}</a>' for n_, p_ in fo.crumbs(pre + "/x")] if pre else []
+        if crumbs:
+            out.append("<p>" + " / ".join(crumbs) + "</p>")
+        out.append(f"<h1>{esc(pre.rsplit('/', 1)[-1]) if pre else 'Папки, звідки взято файли'}</h1>")
+        subs = fo.children(con, pre)
+        if pre:
+            s_ = fo.summary(con, pre)
+            if not s_["placements"]:
+                out.append("<p class='muted'>У цій папці архів не має жодного файлу (можливо, її вже забуто).</p>")
+                return page("Папка", "".join(out))
+            out.append(f"<p>Файлів у цій папці й нижче: <b>{s_['files']}</b> (місць: {s_['placements']}). "
+                       f"З них лежать ще й деінде: <b>{s_['keep']}</b>, лише тут: <b>{len(s_['only_here'])}</b>.</p>")
+            out.append("<details class='lcat' open><summary>Забути цю папку</summary>"
+                       "<p>Архів прибере лише те, що ці файли <b>лежали в цій папці</b> (і в її підпапках): папка перестане "
+                       "впливати на події, дати й мітки. Самі файли й інші їхні місця лишаються. "
+                       f"{len(s_['only_here'])} файлів, які лежали лише тут, підуть у кошик, як завжди. "
+                       "Скасувати можна в журналі («↩ Повернути»).</p>"
+                       f"<form method='post' action='/forget_folder'><input type='hidden' name='p' value='{esc(pre)}'>"
+                       "<label><input type='checkbox' name='sure' value='1' required> так, це тестова / зайва папка</label> "
+                       f"<button class='no'>Забути «{esc(pre.rsplit('/', 1)[-1])}»</button></form></details>")
+            if s_["only_here"]:
+                sample = s_["only_here"][:24]
+                out.append(f"<h2>Лежать лише тут ({len(s_['only_here'])})</h2><div class='strip' style='flex-wrap:wrap'>"
+                           + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
+                           + "</div>")
+        if subs:
+            out.append(f"<h2>Підпапки ({len(subs)})</h2><table><tr><th>Папка</th><th>Місць файлів</th></tr>"
+                       + "".join(f'<tr><td><a href="/folder?p={quote((pre + "/" if pre else "") + n_)}">{esc(n_)}</a></td>'
+                                 f'<td>{c_}</td></tr>' for n_, c_ in subs) + "</table>")
+        return page("Папка", "".join(out))
 
     def fusion_event(self, con, res, k, when):
         """One event of «Графи»: all its files, why they hold together, and, for the pieces lying near it
@@ -1766,7 +1813,7 @@ def make_handler(app: App):
                     self.wfile.write(data)
                     return
                 routes = {"fusion": app.fusion, "experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
-                          "journal": app.journal}
+                          "journal": app.journal, "folder": app.folder}
                 if head in routes:
                     return self.send_html(routes[head](con, q))
                 if head == "label" and arg and arg.isdigit():
@@ -1893,6 +1940,12 @@ def make_handler(app: App):
                         threading.Thread(target=_run, daemon=True).start()
                 elif path == "/set_date":
                     app.set_date(con, form)
+                elif path == "/forget_folder":
+                    from . import folders as fo
+                    pre = (form.get("p") or [""])[0].strip("/")
+                    if pre and (form.get("sure") or [""])[0] == "1":
+                        fo.forget(con, pre)
+                        form["back"] = ["/journal"]
                 elif path == "/trash":
                     app.trash(con, form)
                 elif path == "/restore":
