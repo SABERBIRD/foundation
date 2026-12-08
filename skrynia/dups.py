@@ -114,6 +114,17 @@ def refresh(con) -> dict:
                     dsu.union(a["id"], b["id"])
                     for x in (a["id"], b["id"]):
                         dist[x] = min(dist.get(x, 64), d)
+    # ті самі пікселі, але різний EXIF-поворот → версії одна одної (повернута)
+    by_raw = {}
+    for r in rows:
+        by_raw.setdefault(r["pixel_hash"].split(":")[0], {}).setdefault(r["pixel_hash"], r["id"])
+    for variants in by_raw.values():
+        ids = list(variants.values())
+        for x in ids[1:]:
+            dsu.union(ids[0], x)
+        if len(ids) > 1:
+            for x in ids:
+                dist[x] = 0
     groups = {}
     for x in dist:
         groups.setdefault(dsu.find(x), []).append(x)

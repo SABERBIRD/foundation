@@ -113,5 +113,38 @@ class Core(unittest.TestCase):
         self.assertEqual(names.parse_filename_date("Screenshot_2023-04-15-18-30-00")[0].hour, 18)
 
 
+
+class Rotated(unittest.TestCase):
+    """Ті самі пікселі, але інший EXIF-поворот — не копія, а версія (повернута)."""
+
+    def test_rotated_is_version_not_copy(self):
+        from PIL import Image
+        tmp = Path(tempfile.mkdtemp())
+        src = tmp / "звалка"
+        src.mkdir()
+        img = Image.new("RGB", (64, 40))
+        for x in range(64):
+            for y in range(40):
+                img.putpixel((x, y), ((x * 4) % 256, (y * 6) % 256, (x * y) % 256))
+        img.save(src / "IMG_09.jpg", quality=95)
+        img.save(src / "Copy_09.jpg", quality=95, comment=b"other bytes")
+        ex = Image.Exif()
+        ex[0x0112] = 6                                   # повернути на 90°
+        img.save(src / "Dragon_121.jpg", quality=95, exif=ex)
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        importer.import_folder(con, cfg, str(src), lambda *_: None)
+        process.run_queue(con, cfg, lambda *_: None)
+        dups.refresh(con)
+        def group(name, type_):
+            return {r[0] for r in con.execute("""SELECT o.rel FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                       JOIN origins o ON o.file_id=fl.file_id WHERE l.type=? AND fl.file_id IN
+                       (SELECT file_id FROM file_labels WHERE label_id=fl.label_id)""", (type_,))}
+        copies = group(None, "copies")
+        self.assertEqual({c.rsplit("/", 1)[-1] for c in copies}, {"IMG_09.jpg", "Copy_09.jpg"})
+        similar = {c.rsplit("/", 1)[-1] for c in group(None, "similar")}
+        self.assertIn("Dragon_121.jpg", similar)
+
+
 if __name__ == "__main__":
     unittest.main()

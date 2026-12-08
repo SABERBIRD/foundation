@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover
     HAVE_PIL = False
 
 READABLE = {"jpeg", "png", "gif", "bmp", "tiff", "webp"}
-VERSION = 1
+VERSION = 2   # 2: поворот з EXIF входить у pixel_hash
 
 EXIF_IFD = 0x8769
 GPS_IFD = 0x8825
@@ -181,7 +181,13 @@ def analyze(path) -> dict:
         h = hashlib.sha256()
         h.update(f"{img.mode}|{img.size}".encode())
         h.update(img.tobytes())
-        info["pixel_hash"] = h.hexdigest()
+        # Пікселі ті самі, але інший EXIF-поворот — на екрані це інша картинка (повернута),
+        # отже не «копія», а версія. Поворот дописується до хешу: «<хеш пікселів>:r<1..8>».
+        try:
+            orient = int(img.getexif().get(0x0112) or 1)
+        except Exception:
+            orient = 1
+        info["pixel_hash"] = h.hexdigest() + (f":r{orient}" if orient != 1 else "")
         oriented = ImageOps.exif_transpose(img) if img.format in ("JPEG", "TIFF", "WEBP", "PNG") else img
         rgb = oriented.convert("RGB")
         info["dhash"] = dhash(rgb)
