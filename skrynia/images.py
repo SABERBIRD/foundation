@@ -136,7 +136,9 @@ def palette(img) -> list[tuple[str, float, str]]:
     але кидаються в око (помаранчевий клапан на чорній сумці). (колір, частка, роль)."""
     small = img.convert("RGB").resize((64, 64))
     counts, vivid = {}, {}
-    for r, g, b in small.getdata():
+    raw = small.tobytes()
+    for i in range(0, len(raw), 3):
+        r, g, b = raw[i], raw[i + 1], raw[i + 2]
         h, s_, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
         name = _named_color(h, s_, v)
         counts[name] = counts.get(name, 0) + 1
@@ -156,7 +158,7 @@ def palette(img) -> list[tuple[str, float, str]]:
 
 def dhash(img) -> str:
     g = img.convert("L").resize((9, 8), Image.LANCZOS)
-    px = list(g.getdata())
+    px = list(g.tobytes())
     bits = 0
     for row in range(8):
         for col in range(8):

@@ -43,7 +43,7 @@ LABEL_TYPES = {
 UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS = {
     1: """
@@ -190,6 +190,18 @@ MIGRATIONS = {
     # 2: задачу «забирає» один виконавець (сторінка й командний рядок можуть працювати разом)
     2: """
     ALTER TABLE tasks ADD COLUMN started_at TEXT;
+    """,
+    # 3: ембединги (CLIP тощо) — з назвою й версією моделі; похідне, перераховується
+    3: """
+    CREATE TABLE embeddings(
+        file_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        dim INTEGER NOT NULL,
+        vec BLOB NOT NULL,                         -- float32, нормований
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(file_id, model)
+    );
     """,
 }
 

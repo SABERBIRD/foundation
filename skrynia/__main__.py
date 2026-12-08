@@ -27,12 +27,16 @@ def cmd_process(con, cfg, everything=False, queue_only=False):
     n = process.requeue_unparsed(con)
     if n:
         _out(f"Знову в черзі (з'явився читач): {n}")
+    n = process.requeue_clip(con)
+    if n:
+        _out(f"CLIP: у черзі на схожість за виглядом {n}")
     if queue_only:
         _out(f"У черзі: {process.queued(con)}. Розбере сторінка (serve), якщо вона запущена.")
         return
     _out("Розбір файлів…")
     r = process.run_queue(con, cfg, _out)
-    _out(f"  готово: розібрано {r.get('ok', 0)}, без читача вмісту {r.get('no_reader', 0)}, помилок {r.get('error', 0)}")
+    _out(f"  готово: розібрано {r.get('ok', 0)}, без читача вмісту {r.get('no_reader', 0)}, "
+         f"CLIP {r.get('clip', 0)}, помилок {r.get('error', 0)}")
     process.finish(con, _out)
 
 

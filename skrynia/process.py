@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from . import db, docs, entities, images, media, names
+from . import clip, db, docs, entities, images, media, names
 from .importer import file_path, store
 
 KIND_UA = {"image": "фото", "document": "документ", "video": "відео", "audio": "аудіо",
@@ -108,6 +108,8 @@ def parse_file(con, cfg, fid: str) -> str:
             if info.get("frames", 1) > 1:
                 sig("Анімація", "так", 0.5)
             images.make_preview(path, preview_path(cfg, fid))
+            if clip.available():
+                db.enqueue(con, "clip", fid, priority=30)
         except Exception as e:
             state = "error"
             flags.append(f"помилка читання зображення: {e}")
@@ -242,50 +244,105 @@ def requeue_unparsed(con) -> int:
     return n
 
 
-def _claim(con):
-    """Забрати одну задачу розбору. Атомарно: два виконавці (сторінка й командний рядок)
-    не візьмуть ту саму. Задачі, що «зависли» > 10 хв (процес зупинили), повертаються в чергу."""
-    con.execute("""UPDATE tasks SET state='queued' WHERE state='running' AND kind='parse'
+KINDS = ("parse", "clip")
+
+
+def _claim(con, kind=None, n=1):
+    """Забрати задачі (атомарно: два виконавці — сторінка й командний рядок — не візьмуть ту саму).
+    Задачі, що «зависли» > 10 хв (процес зупинили), повертаються в чергу."""
+    con.execute("""UPDATE tasks SET state='queued' WHERE state='running'
                    AND julianday(started_at) < julianday('now') - 10.0/1440""")
-    while True:
-        task = con.execute("""SELECT id, file_id FROM tasks WHERE state='queued' AND kind='parse'
-                              ORDER BY priority, id LIMIT 1""").fetchone()
+    got = []
+    while len(got) < n:
+        task = con.execute(f"""SELECT id, kind, file_id FROM tasks WHERE state='queued'
+                               AND kind IN ({",".join("?" * len(KINDS))}) {"AND kind=?" if kind else ""}
+                               ORDER BY priority, id LIMIT 1""", (*KINDS, *([kind] if kind else []))).fetchone()
         if not task:
-            con.commit()
-            return None
+            break
         cur = con.execute("UPDATE tasks SET state='running', started_at=? WHERE id=? AND state='queued'",
                           (db.now(), task["id"]))
         con.commit()
         if cur.rowcount:
-            return task
+            got.append(task)
+            kind = task["kind"]          # пачка — лише одного виду
+    con.commit()
+    return got
 
 
 def queued(con) -> int:
-    return con.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running') AND kind='parse'").fetchone()[0]
+    return con.execute(f"""SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running')
+                           AND kind IN ({",".join("?" * len(KINDS))})""", KINDS).fetchone()[0]
+
+
+def requeue_clip(con) -> int:
+    if not clip.available():
+        return 0
+    ids = clip.missing(con)
+    for fid in ids:
+        db.enqueue(con, "clip", fid, priority=30)
+    con.commit()
+    return len(ids)
+
+
+def _do_clip(con, cfg, tasks):
+    paths = []
+    for t in tasks:
+        p = preview_path(cfg, t["file_id"])
+        paths.append(p if p.exists() else file_path(con, t["file_id"]))
+    vecs = clip.encode_images(paths)
+    for t, v in zip(tasks, vecs):
+        if v is not None:
+            clip.save(con, t["file_id"], v)
+            con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?", (db.now(), t["id"]))
+        else:
+            con.execute("UPDATE tasks SET state='error', error='не вдалося прочитати', attempts=attempts+1 WHERE id=?",
+                        (t["id"],))
+    return sum(v is not None for v in vecs)
 
 
 def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None) -> dict:
-    done = {"ok": 0, "no_reader": 0, "error": 0}
+    done = {"ok": 0, "no_reader": 0, "error": 0, "clip": 0}
     n = 0
+    clip_note = False
     while not (stop and stop.is_set()):
-        task = _claim(con)
-        if not task:
+        tasks = _claim(con, n=16)
+        if not tasks:
             break
-        try:
-            state = parse_file(con, cfg, task["file_id"])
-            done[state] = done.get(state, 0) + 1
-            con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
-                        (db.now(), task["id"]))
-        except Exception as e:
-            con.rollback()
-            done["error"] += 1
-            con.execute("UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
-                        (repr(e)[:500], task["id"]))
-            progress(f"  ! розбір {task['file_id'][:10]}: {e}")
-        con.commit()                 # кожен файл — окремо: сторінка бачить прогрес, Ctrl+C нічого не губить
-        n += 1
-        if n % 25 == 0:
-            progress(f"  розібрано {n}, у черзі {queued(con)}")
+        if tasks[0]["kind"] == "clip":
+            if not clip_note:
+                progress("  CLIP: схожість за виглядом (перший раз модель вантажиться ~хвилину)…")
+                clip_note = True
+            try:
+                done["clip"] += _do_clip(con, cfg, tasks)
+            except Exception as e:
+                con.rollback()
+                for t in tasks:
+                    con.execute("UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
+                                (repr(e)[:500], t["id"]))
+                done["error"] += len(tasks)
+                progress(f"  ! CLIP: {e}")
+            con.commit()
+            n += len(tasks)
+        else:
+            # розбір — по одному файлу; решту взятих повернути
+            for t in tasks[1:]:
+                con.execute("UPDATE tasks SET state='queued' WHERE id=?", (t["id"],))
+            task = tasks[0]
+            try:
+                state = parse_file(con, cfg, task["file_id"])
+                done[state] = done.get(state, 0) + 1
+                con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
+                            (db.now(), task["id"]))
+            except Exception as e:
+                con.rollback()
+                done["error"] += 1
+                con.execute("UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
+                            (repr(e)[:500], task["id"]))
+                progress(f"  ! розбір {task['file_id'][:10]}: {e}")
+            con.commit()             # кожен файл — окремо: сторінка бачить прогрес, Ctrl+C нічого не губить
+            n += 1
+        if n % 25 < (16 if tasks[0]["kind"] == "clip" else 1):
+            progress(f"  оброблено {n}, у черзі {queued(con)}")
         if limit and n >= limit:
             break
     return done
@@ -299,7 +356,12 @@ def finish(con, progress=print) -> dict:
     e = events.regroup(con)
     progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
              f"«Невпевнено» {e['uncertain']}")
+    from . import checks
+    c = checks.user_marks(con)
+    if c.get("labels"):
+        progress(f"Перевірка твоїх міток за виглядом: не схожих на решту {c['outliers']}, "
+                 f"схожих, але не позначених {c['suggested']}")
     for (fid,) in con.execute("SELECT id FROM files").fetchall():
         reindex_labels(con, fid)
     con.commit()
-    return {"dups": d, "events": e}
+    return {"dups": d, "events": e, "checks": c}

@@ -47,10 +47,14 @@ def _rebuild(con, type_, groups, conf_of):
     used = set()
     for members in groups:
         members = sorted(members)
-        key = members[0][:12]
-        lid = db.label_id(con, type_, key)
-        used.add(lid)
         main = max(members, key=lambda m: (_meta_richness(con, m), m))
+        # назва за головним файлом: «Версії · IMG_20220608_181710.jpg» замість хешу
+        o = con.execute("SELECT rel FROM origins WHERE file_id=? ORDER BY id LIMIT 1", (main,)).fetchone()
+        title = ("Копії" if type_ == "copies" else "Версії") + " · " + (o[0].rsplit("/", 1)[-1] if o else main[:12])
+        lid = db.label_id(con, type_, title, extra={"key": members[0][:12]})
+        if lid in used:
+            lid = db.label_id(con, type_, f"{title} ({main[:6]})")
+        used.add(lid)
         for m in members:
             db.assign(con, m, lid, "model", model=MODEL, confidence=conf_of(m, members),
                       value={"головна": True} if m == main else None)

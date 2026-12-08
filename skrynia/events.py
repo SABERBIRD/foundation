@@ -31,6 +31,9 @@ TIGHT_FOLDER_DAYS = 14
 SUB_MIN_GAP = 5 * 60     # під-події: пауза ≥ 5 хв …
 SUB_FACTOR = 4           # … і ≥ 4× медіанної паузи між кадрами
 SUB_MIN_SIZE = 3
+CLIP_SAME = 0.88         # косинус ембедингів CLIP: «той самий вигляд» (калібрувати на даних)
+CLIP_DIFF = 0.55         # «зовсім інше»
+CLIP_DROP = 0.10         # під-подія: схожість сусідніх кадрів упала на стільки нижче медіани
 
 
 def _km(a, b):
@@ -62,6 +65,13 @@ def _load(con):
         else:
             v = json.loads(r["value"] or "{}")
             it["series"].append((r["name"], v.get("folder", ""), v.get("n")))
+    try:
+        from . import clip
+        for fid, v in clip.vectors(con).items():
+            if fid in items:
+                items[fid]["vec"] = v
+    except Exception:          # без numpy/CLIP — без схожості вигляду
+        pass
     for r in con.execute("SELECT file_id, rel FROM origins"):
         it = items.get(r["file_id"])
         if it and "/" in r["rel"]:
@@ -101,6 +111,13 @@ def _pair_score(a, b, tight) -> float:
                 score += 0.2
             elif d > 30 and gap_h < 2:
                 score -= 0.3
+    va, vb = a.get("vec"), b.get("vec")
+    if va is not None and vb is not None and ts > 0:
+        cos = float(va @ vb)
+        if cos >= CLIP_SAME:
+            score += 0.15          # той самий вигляд (та сама сцена/річ)
+        elif cos < CLIP_DIFF:
+            score -= 0.15          # зовсім інше, хоч і поруч у часі
     for sa, fa, na in a["series"]:
         for sb, fb, nb in b["series"]:
             if sa == sb and fa == fb and na is not None and nb is not None and 0 < abs(na - nb) <= 3:
@@ -184,9 +201,17 @@ def _split(members, items):
     gaps = [(items[b]["t"] - items[a]["t"]).total_seconds() for a, b in zip(timed, timed[1:])]
     med = sorted(gaps)[len(gaps) // 2]
     thr = max(SUB_MIN_GAP, SUB_FACTOR * med)
+    # схожість сусідніх кадрів (CLIP): різке падіння = змінилась модель/річ
+    sims = [float(items[a]["vec"] @ items[b]["vec"]) if items[a].get("vec") is not None
+            and items[b].get("vec") is not None else None for a, b in zip(timed, timed[1:])]
+    known = sorted(x for x in sims if x is not None)
+    med_sim = known[len(known) // 2] if len(known) >= 5 else None
     parts, cur = [], [timed[0]]
-    for m, g in zip(timed[1:], gaps):
-        if g >= thr:
+    for m, g, sim in zip(timed[1:], gaps, sims):
+        # вигляд різко змінився І була хоч якась пауза (фотограф міняє сумку/модель) — межа
+        visual = (med_sim is not None and sim is not None and sim < med_sim - CLIP_DROP
+                  and g >= max(60, 2 * med))
+        if g >= thr or visual:
             parts.append(cur)
             cur = []
         cur.append(m)
