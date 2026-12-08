@@ -127,7 +127,12 @@ What the literature says and what we take:
 - **Multi-view fusion (SNF/ANF)**: separate similarity graphs per view (time, look, background, thing, people, place, text) fused by exchanging neighbourhoods, so a link supported by several views is reinforced and a link from one noisy view fades — the "2D → 3D" effect.
 - **Few labels**: ask only the most informative questions (pairs on the boundary between two groups), one decision fixes many frames.
 
-Order of work after the v4 verdict: (1) camera as source + per-camera clock offset; (2) EM-learned weights instead of constants; (3) user decisions as must/cannot links; (4) view-wise graphs fused instead of one sum, if (1)–(3) are not enough.
+Order of work after the v4 verdict — **decided by the user (2026-12-08)**:
+- **Fusion of separate graphs is the architecture, not a fallback.** One graph per view: time (per camera), place (GPS), look (whole frame), background, thing, people, file context (folder, name, sequence numbers, format), camera settings, the user's own decisions, the user's stories (text / voice notes: "all of this is one event"). The more graphs agree, the stronger the link; no single graph dominates, the system leans on whichever are available.
+- **No view is trusted blindly — per file, not per view.** Any view can be wrong for some files: a phone spoofed into Lima (GPS and clock both shifted; the camera image is still right), timezone auto-switch, clocks minutes off, one person with heavy filters (look disagrees, GPS/time agree). So each view gets a reliability *per file*, estimated from agreement with the other views and with the file's neighbours in its own camera sequence (a GPS jump to another continent between two frames a minute apart on the same phone = that file's GPS and time are suspect, not the event). A suspect view is down-weighted for that file only; the others carry the decision. Wi-Fi-connected phones keep correct time/GPS — a reason why one camera of a group can correct another.
+- **The user's decisions are a soft graph too (~90%, not ±∞).** A tag, ×, "these are one", a typed date strengthen or weaken edges in the relevant graphs (a typed time strengthens the time graph for those files), but can be outvoted when everything else strongly disagrees — the user also mis-tags or misses files; the disagreement is then shown as «?», not silently overruled.
+- **Weights learned per archive** (EM, above) instead of hand-set constants — for every graph, including how much the user's own decisions are worth.
+- Camera as its own clock + estimated offsets between cameras.
 
 ## Phases
 
