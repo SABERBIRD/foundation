@@ -66,6 +66,12 @@ Descriptions as a graph postponed — they were written with context (decisions.
 (`folders.py`, `/folder`), hide a label's files everywhere, user label «Таня» no longer swallowed by the
 folder's event. All in decisions.md (end). Waiting for his run: check the longest outings (chaining risk).
 
+22:20: user decisions recorded (trust learned per kind of statement, name finality undecided, old events
+retired, kind graph, screenshots described too, free-the-computer button). Implemented: ticks on «Графи»,
+pause button, monotone votes, «що це» graph, «Події» from fused graphs (`events.regroup_fused`). Next:
+his labels as a layer that grows by itself (decisions.md), context-free descriptions incl. screenshots,
+per-domain trust.
+
 ### What the user was doing before
 He installs commit `aafe059…` (or later) and opens «Графи» on his ~5300 files; he will send screenshots: the top (summary + comparison), the votes table, a few events (especially wrong ones). **Read them against docs/fusion-graph.md → "Implemented".** Things to check: are weak-dated website sets split per folder; does the dump folder of saved pictures stay apart; do messenger copies join their originals; are two phones of one family event one event; which votes look absurd (that is a learning problem, not a reason to hand-set a weight).
 

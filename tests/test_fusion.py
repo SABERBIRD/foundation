@@ -2,6 +2,8 @@
 
 import unittest
 
+import numpy as np
+
 from skrynia import fusion, graphs as G
 from tests import bench_fusion as B
 
@@ -107,6 +109,20 @@ class Fusion(unittest.TestCase):
         prec, rec = B.pair_scores(sess, truth)
         self.assertGreater(prec, 0.95)
         self.assertGreaterEqual(rec, B.pair_scores(gs, truth)[1])
+
+    def test_farther_never_votes_more_together(self):
+        """User, 2026-12-08: "same camera, over a week" was learned +0.9 and glued months together."""
+        v = fusion._non_increasing(np.array([2.4, 2.5, 1.9, 1.9, 1.8, 3.3, 1.1]), np.ones(7))
+        self.assertTrue(all(v[i] >= v[i + 1] for i in range(len(v) - 1)))
+        F, _ = B.make(40)
+        by_rule = G.candidates(F, by_rule=True)
+        pairs = sorted(set().union(*by_rule.values()))
+        model, _ = fusion.learn(F, pairs, by_rule=by_rule)
+        for c, g in enumerate(model.graphs):
+            w = model.weights()[c]
+            for run in g.monotone:
+                r = list(run)
+                self.assertTrue(all(w[r[i]] >= w[r[i + 1]] - 1e-6 for i in range(len(r) - 1)), g.name)
 
     def test_unknown_is_no_vote(self):
         from skrynia.facts import Facts

@@ -140,10 +140,22 @@ button.yes{color:var(--ok)}button.no{color:var(--no)}form.inline{display:inline}
 .bar input[type=text]{padding:5px 8px;border-radius:6px;border:0;width:240px}
 ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:18px;margin:4px 0 10px}
 .facet{display:inline-block;margin:0 10px 6px 0}
+.tile.mini{flex:none;width:94px;border:0;border-radius:4px}.tile.mini img{width:94px;height:70px;border-radius:4px}
+.tile.mini .pick{height:35px}.strip .tile.mini{margin:0}
+body:not(.picking) .tile .pick,body:not(.picking) .tile input[type=checkbox],body:not(.picking) .when-pick,body:not(.picking) .pickall{display:none}
+.bar .pickbtn{background:#f3ede2}.pickall{font-size:12px;margin-left:8px;cursor:pointer;color:var(--acc);border:0;background:none;padding:0}
+.bar form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}body.picking .bar .pickbtn{background:var(--acc);color:#fff}
+.pausebtn{border:0;border-radius:12px;padding:2px 10px;font-size:13px;cursor:pointer}
 """
 
 
 STATUS = {"text": "", "file": None, "read": 0.0, "cached": ""}
+
+
+def is_paused() -> bool:
+    """«Звільнити комп'ютер»: a flag file in the data folder, read by the page and the worker process."""
+    d = STATUS.get("data")
+    return bool(d and (d / "paused").exists())
 
 
 def set_status(text: str) -> None:
@@ -195,6 +207,12 @@ def page(title, body):
     st_ = status_text()
     st = (f'<span class="busy" id="busy"{"" if st_ else " style=display:none"}>'
           f'{"⏳ " + esc(st_) if st_ else ""}</span>')
+    paused = is_paused()
+    st += ('<form method="post" action="/pause" style="margin:0"><input type="hidden" name="back" value="">'
+           + ('<button class="pausebtn" style="background:#6a8f4e;color:#fff" title="фонові розрахунки на паузі; '
+              'натисни, щоб архів рахував далі">▶ Рахувати далі</button>' if paused else
+              '<button class="pausebtn" title="поставити всі фонові розрахунки на паузу й вивантажити модель зору з '
+              'відеокарти — коли комп\'ютер потрібен тобі">⏸ Звільнити комп\'ютер</button>') + '</form>')
     return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
 <style>{CSS}</style></head><body>
@@ -235,6 +253,21 @@ def page(title, body):
   }});
   document.addEventListener('pointerup', () => {{ drag = null; }});
   document.addEventListener('pointercancel', () => {{ drag = null; }});
+  // «Вибрати»: галочки сховані, доки не ввімкнеш (запам'ятовується в цьому браузері)
+  window.skPick = function(){{
+    const on = document.body.classList.toggle('picking');
+    try {{ localStorage.setItem('skrynia-pick', on ? '1' : ''); }} catch (e) {{}}
+    if (!on) boxes().forEach(b => b.checked = false);
+  }};
+  try {{ if (localStorage.getItem('skrynia-pick')) document.body.classList.add('picking'); }} catch (e) {{}}
+  // «усі» біля групи — виділити / зняти всі її файли
+  document.addEventListener('click', e => {{
+    const b = e.target.closest('.pickall');
+    if (!b) return;
+    const box = Array.from(b.closest('.event, .sub, .pickgroup').querySelectorAll('.tile input[type=checkbox]'));
+    const mode = !box.every(x => x.checked);
+    box.forEach(x => x.checked = mode);
+  }});
   // живий статус фонового розбору
   const st = document.getElementById('busy');
   if (st) setInterval(() => fetch('/status').then(r => r.json()).then(j => {{
@@ -265,6 +298,14 @@ class App:
                               WHERE fl.sign = 1""").fetchall()
         self._tl.hidden = {r[0] for r in rows}           # once per request: tiles ask for every file
         return self._tl.hidden - getattr(self._tl, "allow", set())
+
+    def mini(self, fid) -> str:
+        """A small thumbnail that can be ticked (strips on «Графи»)."""
+        return (f'<div class="tile mini"><input type="checkbox" name="f" value="{fid}" form="bulk" tabindex="-1">'
+                f'<span class="pick" title="виділити (можна протягнути; Shift — діапазон)"></span>'
+                f'<a href="/file/{fid}"><img loading="lazy" src="/thumb/{fid}"></a></div>')
+
+    PICKALL = '<button type="button" class="pickall" title="виділити / зняти всі файли цієї групи">☑ усі</button>'
 
     def visible(self, con, ids):
         """`ids` without hidden files, order kept."""
@@ -363,7 +404,8 @@ class App:
         return '<datalist id="labnames">' + "".join(f'<option value="{esc(n)}">' for n in dict.fromkeys(names_)) + "</datalist>"
 
     def bulk_bar(self, back, preset=""):
-        return f"""<div class="bar"><form id="bulk" method="post" action="/mark">
+        return f"""<div class="bar"><button type="button" class="pickbtn" onclick="skPick()" title="увімкнути галочки на плитках: потім виділи файли й зроби з ними щось одним махом">☑ Вибрати</button>
+<form id="bulk" class="when-pick" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
 Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" list="labnames" placeholder="напр. «Мої аватарки»" ondrop="return false" maxlength="80">
 <button class="yes" name="sign" value="1">+ мітка</button>
@@ -422,8 +464,9 @@ class App:
         return "".join(out)
 
     def events(self, con, q):
-        return page("Події", f"<h1>Події</h1><p class='muted'>Знайдено за сигналами (час, серії назв, камера, "
-                             f"папка, GPS), без моделей.</p>{self.events_list(con)}")
+        return page("Події", f"<h1>Події</h1><p class='muted'>Зйомки з графів: подія — усе, знято за один вихід, "
+                             f"під-події — що саме знято. Чому так — на сторінці <a href='/fusion'>«Графи»</a>.</p>"
+                             f"{self.events_list(con)}")
 
     def label(self, con, q, lid):
         lab = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
@@ -1073,7 +1116,8 @@ class App:
                "delete-label": "видалив мітку", "spread": "мітку поставила система", "undo": "повернуто",
                "merge-auto": "мітки злила система", "merge": "об'єднання міток", "distinct": "мітки різні",
                "part-of": "мітка — частина іншої", "forget-folder": "забув папку", "hide-label": "сховав файли мітки",
-               "unhide-label": "знову показав файли мітки"}
+               "unhide-label": "знову показав файли мітки",
+               "pause": "звільнив комп'ютер (пауза)", "resume": "рахувати далі"}
         tr = []
         for r in rows:
             d = json.loads(r["data"] or "{}")
@@ -1428,7 +1472,7 @@ class App:
             if s_["only_here"]:
                 sample = self.visible(con, s_["only_here"])[:24]
                 out.append(f"<h2>Лежать лише тут ({len(s_['only_here'])})</h2><div class='strip' style='flex-wrap:wrap'>"
-                           + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
+                           + "".join(self.mini(f) for f in sample)
                            + "</div>")
         if subs:
             out.append(f"<h2>Підпапки ({len(subs)})</h2><table><tr><th>Папка</th><th>Місць файлів</th></tr>"
@@ -1464,7 +1508,8 @@ class App:
                 if r["known"] and r["known"] < 0.95:
                     seen += f", знає для {r['known'] * 100:.0f} % пар"
                 col = "#6a8f4e" if v > 0.3 else "#b0573f" if v < -0.3 else "var(--mute)"
-                rows.append(f"<tr><td>{esc(r['graph'])}</td><td>{seen}</td>"
+                gname = r["graph"] + (" (CLIP)" if r["graph"] in ("вигляд", "що це") else "")
+                rows.append(f"<tr><td>{esc(gname)}</td><td>{seen}</td>"
                             f"<td style='text-align:right;color:{col}'>{v:+.1f}</td></tr>")
             verdict = ("разом" if ex["p_avg"] >= 0.5 else "окремо")
             head = (f"<p>Пар: {ex['pairs']}. У середньому ці пари «з однієї зйомки» на <b>{ex['p_avg'] * 100:.0f} %</b> "
@@ -1477,9 +1522,9 @@ class App:
         a0, a1 = span_of(me)
         out = [f"<p><a href='/fusion'>← Події з графів</a></p>",
                f"<h1>{esc(span_txt(a0, a1))} <span class='badge'>{len(me)} файлів</span></h1>",
-               '<div class="strip" style="flex-wrap:wrap">'
-               + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>'
-                         for f in sorted(self.visible(con, me), key=lambda f: when.get(f) or "")) + "</div>",
+               '<div class="pickgroup">' + self.PICKALL + '<div class="strip" style="flex-wrap:wrap">'
+               + "".join(self.mini(f) for f in sorted(self.visible(con, me), key=lambda f: when.get(f) or ""))
+               + "</div></div>",
                (lambda ps: f"<p class='muted'>Частина зйомки, де всього {len(ps)} частин(и) — "
                            f"<a href='/fusion?all=1#p{k}'>подивитись усю зйомку</a>.</p>" if len(ps) > 1 else "")(
                    next((ps for ps in res.get("sessions", []) if k in ps), [k])),
@@ -1518,10 +1563,11 @@ class App:
             ex = fu.explain(F, [idx[f] for f in me], [idx[f] for f in g], model)
             out.append(f'<div class="event"><a href="/fusion?ev={j}"><b>{esc(span_txt(b0, b1))}</b></a> '
                        f'<span class="badge">{len(g)} файлів</span>'
-                       f'<div class="strip">' + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>'
-                                                       for f in sample) + "</div>"
+                       + self.PICKALL + f'<div class="strip" style="flex-wrap:wrap">'
+                       + "".join(self.mini(f) for f in sorted(gv, key=lambda f: when.get(f) or "")) + "</div>"
                        f"<details style='margin-top:8px'><summary>Чому окремо від цієї події</summary>"
                        f"{votes_table(ex, apart=True)}</details></div>")
+        out.append(self.bulk_bar(f"/fusion?ev={k}"))
         return page("Подія з графів", "".join(out))
 
     def fusion(self, con, q):
@@ -1547,8 +1593,8 @@ class App:
                "<p class='muted'>Два рівні. <b>Зйомка</b> — усе, знято за один вихід: кадри з годинником, що знає "
                f"момент, ідуть підряд без паузи, довшої за <b>{pause_txt}</b> (цю паузу система вивчила з твого архіву). "
                "<b>Частини</b> всередині зйомки — що саме знято: тут кожен граф голосує за пару файлів, а скільки важить "
-               "кожен голос, система теж вивчила сама. Жоден голос не буває певним на всі сто. Теперішні події поки не "
-               "змінюються.</p>",
+               "кожен голос, система теж вивчила сама. Жоден голос не буває певним на всі сто. Сторінка «Події» тепер "
+               "будується з цього: зйомка — подія, частини — під-події.</p>",
                f"<form method='get' action='/fusion'><input type='hidden' name='run' value='1'>"
                f"<button>Перерахувати</button> <span class='muted'>пораховано {esc(res.get('computed', '')[:16].replace('T', ' '))}, "
                f"{res.get('seconds', 0)} с</span></form>"]
@@ -1568,7 +1614,8 @@ class App:
             v = w["vote"]
             bar = (f'<span style="display:inline-block;height:10px;width:{min(120, abs(v) * 17):.0f}px;'
                    f'background:{"#6a8f4e" if v > 0 else "#b0573f"};border-radius:2px"></span>')
-            name = "" if w["graph"] == last else f"<b>{esc(w['graph'])}</b>"
+            gn = w["graph"] + (" (CLIP)" if w["graph"] in ("вигляд", "що це") else "")
+            name = "" if w["graph"] == last else f"<b>{esc(gn)}</b>"
             last = w["graph"]
             rows_.append(f"<tr><td>{name}</td><td>{esc(w['level'])}</td>"
                          f"<td style='text-align:right'>{'за' if v > 0.3 else 'проти' if v < -0.3 else 'не важить'} {v:+.1f}</td>"
@@ -1593,7 +1640,12 @@ class App:
         def thumbs(gids, k=12):
             gids = sorted(gids, key=lambda f: when.get(f) or "")
             sample = gids if len(gids) <= k else [gids[j * len(gids) // k] for j in range(k)]
-            return "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
+            rest = [f for f in gids if f not in set(sample)]     # not shown, but «усі» selects them too
+            return ("".join(self.mini(f) for f in sample)
+                    + "".join(f'<span class="tile" style="display:none"><input type="checkbox" name="f" value="{f}" '
+                              f'form="bulk"></span>' for f in rest)
+                    + (f'<span class="muted" style="align-self:center;font-size:12px;padding:0 6px">+{len(rest)}</span>'
+                       if rest else ""))
         evs = []
         for ps in res.get("sessions", []):
             files = [f for p in ps for f in groups[p]]
@@ -1604,7 +1656,7 @@ class App:
         lim = len(evs) if show_all else 60
         out.append(f"<h2>Зйомки ({len(evs)})</h2>")
         for last_, first, ps in evs[:lim]:
-            parts_ = [(p, self.visible(con, groups[p])) for p in ps]
+            parts_ = [(p, [f for f in self.visible(con, groups[p]) if f in when]) for p in ps]   # bin: gone
             parts_ = [(p, g) for p, g in parts_ if g]
             if not parts_:
                 continue
@@ -1613,19 +1665,20 @@ class App:
             if len(parts_) == 1:
                 p, g = parts_[0]
                 out.append(f'<div class="event" id="p{p}"><a href="/fusion?ev={p}">{head}</a> '
-                           f'<a class="muted" href="/fusion?ev={p}">усі {len(g)} і чому так</a>'
+                           f'<a class="muted" href="/fusion?ev={p}">усі {len(g)} і чому так</a>{self.PICKALL}'
                            f'<div class="strip">{thumbs(g)}</div></div>')
                 continue
             rows_ = []
             for p, g in parts_:
                 a, b = span_of(g)
                 rows_.append(f'<div class="sub" id="p{p}"><a href="/fusion?ev={p}">частина · {len(g)} файлів</a> '
-                             f'<span class="muted" style="font-size:13px">{esc(span_txt(a, b))}</span>'
+                             f'<span class="muted" style="font-size:13px">{esc(span_txt(a, b))}</span>{self.PICKALL}'
                              f'<div class="strip">{thumbs(g, 10)}</div></div>')
-            out.append(f'<div class="event">{head} <span class="badge">частин: {len(parts_)}</span>'
+            out.append(f'<div class="event">{head} <span class="badge">частин: {len(parts_)}</span>{self.PICKALL}'
                        + "".join(rows_) + '</div>')
         if len(evs) > lim:
             out.append(f"<p><a href='/fusion?all=1'>показати всі {len(evs)}</a></p>")
+        out.append(self.bulk_bar("/fusion?all=1" if show_all else "/fusion"))
         return page("Події з графів", "".join(out))
 
     def experiment(self, con, q):
@@ -2061,6 +2114,18 @@ def make_handler(app: App):
                         threading.Thread(target=_run, daemon=True).start()
                 elif path == "/set_date":
                     app.set_date(con, form)
+                elif path == "/pause":
+                    flag = app.cfg.data / "paused"
+                    if flag.exists():
+                        flag.unlink()
+                        db.log(con, "resume", "worker", "", {}, user_id=1)
+                    else:
+                        flag.write_text(db.now(), encoding="utf-8")
+                        db.log(con, "pause", "worker", "", {}, user_id=1)
+                    con.commit()
+                    ref = self.headers.get("Referer") or "/"
+                    u_ = urlparse(ref)
+                    form["back"] = [(u_.path or "/") + (("?" + u_.query) if u_.query else "")]
                 elif path == "/hide_label":
                     lid_ = (form.get("id") or [""])[0]
                     if lid_.isdigit():
@@ -2131,7 +2196,20 @@ class Worker(threading.Thread):
             con.commit()
         except Exception:
             pass
+        unloaded = False
         while not self.stop.is_set():
+            if (self.cfg.data / "paused").exists():           # «Звільнити комп'ютер»
+                if not unloaded:
+                    from . import vision
+                    vision.unload()
+                    clip.unload()
+                    unloaded = True
+                set_status("розрахунки на паузі — комп'ютер вільний")
+                self.stop.wait(2)
+                continue
+            if unloaded:
+                unloaded = False
+                set_status("")
             try:
                 left = process.queued(con, process.ALL_KINDS)
                 if left:
@@ -2175,6 +2253,10 @@ class Worker(threading.Thread):
                     con.commit()
                 if dirty:
                     set_status("перерахунок подій і дублікатів")
+                    try:
+                        clip.kind_prompts(con, compute=True)    # «що це» graph: prompt vectors once per model
+                    except Exception:
+                        pass
                     process.finish(con, lambda *_: None)
                     if run["t0"]:
                         process.log_run(con, run["n"], time.time() - run["t0"])
@@ -2227,7 +2309,7 @@ def serve(cfg, host="127.0.0.1", port=8765, open_browser=True):
     import sys
     srv = Server((host, port), make_handler(App(cfg)))
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
-    STATUS["file"] = cfg.data / "status.txt"
+    STATUS["file"], STATUS["data"] = cfg.data / "status.txt", cfg.data
     try:
         child = subprocess.Popen([sys.executable, "-m", "skrynia", "--data", str(cfg.data.resolve()), "worker",
                                   "--parent", str(os.getpid())])

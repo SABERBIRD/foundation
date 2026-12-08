@@ -27,6 +27,9 @@ class Graph:
     name = ""
     family = ""
     levels: list[str] = []          # human-readable, most "together" first
+    # runs of levels that are ordered by closeness: a farther level may never vote MORE "together" than a
+    # closer one (user, 2026-12-08: "same camera, over a week" was learned as +0.9 and glued months together)
+    monotone: list = []
 
     def level(self, a: Facts, b: Facts):
         """Index into `levels`, or None = this graph does not know."""
@@ -56,6 +59,7 @@ class Time(Graph):
     precise only between two reliable times of the SAME camera; between cameras clocks may be off by
     minutes or hours; a weak date (file name, mtime, document) knows the day, not the moment."""
     name, family = "час", "time"
+    monotone = [range(0, 7), range(7, 12), range(12, 17), range(17, 20)]
     SAME = [MIN, 10 * MIN, HOUR, 6 * HOUR, DAY, 7 * DAY]
     OTHER = [10 * MIN, HOUR, 6 * HOUR, DAY]
     WEAK = [DAY, 3 * DAY]
@@ -125,6 +129,7 @@ class Picture(Graph):
     rule = "picture"
     unseen = {0: 6.0}
     name, family = "той самий кадр", "picture"
+    monotone = [range(0, 3)]
     levels = ["той самий кадр", "дуже схожий", "різні"]
 
     def level(self, a, b):
@@ -145,6 +150,7 @@ def km(p, q):
 class Place(Graph):
     rule = "gps"
     name, family = "GPS", "gps"
+    monotone = [range(0, 4)]
     levels = ["≤ 300 м", "≤ 3 км", "≤ 30 км", "далі"]
 
     def level(self, a, b):
@@ -156,6 +162,7 @@ class Place(Graph):
 class Colour(Graph):
     """Named colours of the picture (tier 2, no AI): share of colours in common."""
     name, family = "кольори", "colour"
+    monotone = [range(0, 3)]
     levels = ["майже ті самі", "частково", "різні"]
 
     def level(self, a, b):
@@ -187,6 +194,7 @@ class Look(Graph):
     only 1 random pair in 1000 / 100 / 20" — so another model or another archive re-calibrates itself."""
     rule = "look"
     name, family = "вигляд", "look"
+    monotone = [range(0, 5)]
     RARE = (0.001, 0.01, 0.05, 0.25)
     levels = ["дуже схожі (як 1 з 1000 випадкових пар)", "схожі (1 зі 100)", "трохи схожі (1 з 20)",
               "звичайно", "різні"]
@@ -224,10 +232,22 @@ class Look(Graph):
         return len(self.edges)
 
 
+class Kind(Graph):
+    """What kind of picture: photo / screenshot / digital drawing / sketch on paper / document (CLIP, by the
+    nearest of a few text prompts — clip.KINDS). A screenshot among the photos of a shoot got there otherwise."""
+    name, family = "що це", "kind"
+    levels = ["той самий вид", "різний вид"]
+
+    def level(self, a, b):
+        if not a.kind_pic or not b.kind_pic:
+            return None
+        return 0 if a.kind_pic == b.kind_pic else 1
+
+
 # The camera is already inside Time (same camera / different cameras): a separate camera graph would count
 # the same evidence twice (docs/fusion-graph.md, point 3) — on the synthetic archive it made EM split
 # "photos from the Canon" from "the rest" instead of "together" from "not together".
-EVENT_GRAPHS = [Time(), Location(), Picture(), Place(), Colour(), Format(), Look()]
+EVENT_GRAPHS = [Time(), Location(), Picture(), Place(), Colour(), Format(), Look(), Kind()]
 
 
 # ---------------------------------------------------------------- candidate pairs (blocking)

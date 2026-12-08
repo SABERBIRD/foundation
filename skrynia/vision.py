@@ -348,3 +348,13 @@ def key_frames(con, pending: set) -> set:
         for i in range(k):
             keys.add(ids[(len(ids) - 1) * i // max(1, k - 1)] if k > 1 else ids[len(ids) // 2])
     return keys
+
+
+def unload() -> None:
+    """Free the GPU: ask Ollama to drop the vision model from memory now («Звільнити комп'ютер»)."""
+    try:
+        req = urllib.request.Request(HOST + "/api/generate", data=json.dumps({"model": MODEL, "keep_alive": 0}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass

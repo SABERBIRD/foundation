@@ -201,3 +201,41 @@ def missing(con) -> list[str]:
     return [r[0] for r in con.execute(
         """SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok' AND f.trashed_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.file_id=f.id AND e.model=?)""", (model_name(),))]
+
+
+def unload() -> None:
+    """Free the memory the CLIP model holds (it loads again on the next use)."""
+    global _model
+    with _lock:
+        _model = None
+
+
+# ---------------------------------------------------------------- what kind of picture (user, 2026-12-08)
+
+KINDS = {
+    "фото": ["a photo", "a photograph of people or a place", "a product photo"],
+    "скріншот": ["a screenshot of a phone screen", "a screenshot of a computer screen", "a screenshot of an app"],
+    "цифровий малюнок": ["a digital illustration", "a digital drawing", "a logo or graphic design"],
+    "ескіз на папері": ["a photo of a hand-drawn sketch on paper", "a pencil drawing on paper", "a pattern drawn on paper"],
+    "документ": ["a scanned document", "a photo of a printed document", "a photo of a receipt"],
+}
+
+
+def kind_prompts(con, compute: bool = False):
+    """{kind: mean text vector} for the current model, kept in meta; computed only where the model can run
+    (the worker), the page just reads them. None when not yet computed."""
+    import json
+    import numpy as np
+    key = "clip_kinds"
+    row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    if row:
+        d = json.loads(row[0])
+        if d.get("model") == model_name() and set(d.get("kinds", {})) == set(KINDS):
+            return {k: np.asarray(v, "float32") for k, v in d["kinds"].items()}
+    if not compute or not available():
+        return None
+    out = {k: _norm(np.mean([encode_text(t) for t in ts], axis=0)) for k, ts in KINDS.items()}
+    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+                (key, json.dumps({"model": model_name(), "kinds": {k: v.tolist() for k, v in out.items()}})))
+    con.commit()
+    return out

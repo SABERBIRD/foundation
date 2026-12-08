@@ -95,6 +95,23 @@ class Model:
         return rows
 
 
+def _non_increasing(v, w):
+    """Weighted isotonic regression (pool adjacent violators): the closest non-increasing sequence."""
+    blocks = []                                    # [value, weight, length]
+    for x, wt in zip(v, w):
+        blocks.append([float(x), float(wt), 1])
+        while len(blocks) > 1 and blocks[-2][0] < blocks[-1][0]:
+            b = blocks.pop()
+            a = blocks[-1]
+            tot = a[1] + b[1]
+            a[0] = (a[0] * a[1] + b[0] * b[1]) / tot
+            a[1], a[2] = tot, a[2] + b[2]
+    out = []
+    for val, _wt, n in blocks:
+        out += [val] * n
+    return np.array(out)
+
+
 def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tuple[Model, np.ndarray]:
     """Learn m, u and the prior for one question on this archive, without anyone marking files.
 
@@ -170,6 +187,23 @@ def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tu
                 w = np.array([x[1] for x in got[c]]) + 1e-9
                 avg = sum(x[0] * wi for x, wi in zip(got[c], w)) / w.sum()
                 m[c] = avg / avg.sum()
+    # order by closeness (graph.monotone): pool adjacent violators on the votes, weighted by how often each
+    # level was seen — the learned weights stay the archive's own, only an impossible order is removed
+    cnt = [np.bincount(L_all[:, c][L_all[:, c] >= 0], minlength=nl[c]).astype("float64") + 1.0
+           for c in range(len(graphs))]
+    for c, g in enumerate(graphs):
+        changed = False
+        v = np.log(m[c] / u[c])
+        for run in g.monotone:
+            idx = list(run)
+            new = _non_increasing(v[idx], cnt[c][idx])
+            if not np.allclose(new, v[idx]):
+                v[idx] = new
+                changed = True
+        if changed:
+            m[c] = u[c] * np.exp(v)
+            m[c] = np.clip(m[c] / m[c].sum(), EPS, 1 - EPS)
+            m[c] = m[c] / m[c].sum()
     # levels learning cannot see (Picture "the same picture"): the graph's stated vote, until enough are seen
     for c, g in enumerate(graphs):
         for lvl, vote in g.unseen.items():

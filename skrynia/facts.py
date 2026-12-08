@@ -42,7 +42,7 @@ class Facts:
     """One file. Plain attributes; None = unknown (a graph then says "don't know")."""
     __slots__ = ("id", "size", "ext", "kind", "w", "h", "t", "t_src", "dates", "camera", "subsec", "gps",
                  "paths", "folders", "names", "seqs", "pixel", "dhash", "colours", "sharp", "contrast",
-                 "look")
+                 "look", "kind_pic")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -82,6 +82,18 @@ def load(con, ids=None) -> list[Facts]:
             looks[r[0]] = v / n if n else None
     except Exception:
         looks = {}
+    kinds = {}
+    try:                                   # what kind of picture: photo / screenshot / drawing / sketch / document
+        from . import clip
+        pr = clip.kind_prompts(con)
+        if pr and looks:
+            names_k = list(pr)
+            P = np.stack([pr[k] for k in names_k])
+            for fid, v in looks.items():
+                if v is not None:
+                    kinds[fid] = names_k[int(np.argmax(P @ v))]
+    except Exception:
+        kinds = {}
     out = []
     for r in rows:
         ex = json.loads(r["extra"] or "{}")
@@ -108,5 +120,5 @@ def load(con, ids=None) -> list[Facts]:
             paths=rels, folders=sorted({x.rsplit("/", 1)[0] if "/" in x else "" for x in rels}),
             names=names, seqs=[s for s in (name_sequence(n) for n in names) if s],
             pixel=r["pixel_hash"], dhash=r["dhash"], colours=colours.get(r["id"], {}),
-            sharp=q.get("sharp"), contrast=q.get("contrast"), look=looks.get(r["id"])))
+            sharp=q.get("sharp"), contrast=q.get("contrast"), look=looks.get(r["id"]), kind_pic=kinds.get(r["id"])))
     return out

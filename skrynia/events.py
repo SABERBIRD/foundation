@@ -484,12 +484,27 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
 
 
 def _drop_if_empty(con, lid):
+    """An event with no file left in it goes. Files the user excluded («точно ні») do not keep it alive
+    (user, 2026-12-08: an event whose two files he both excluded stayed, "no files in it")."""
     for (kid,) in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (lid,)).fetchall():
         con.execute("DELETE FROM file_labels WHERE label_id=? AND source='model' AND model=?", (kid, MODEL))
         _drop_if_empty(con, kid)
-    if not con.execute("SELECT 1 FROM file_labels WHERE label_id=?", (lid,)).fetchone() and \
+    if not con.execute("SELECT 1 FROM file_labels WHERE label_id=? AND sign=1", (lid,)).fetchone() and \
             not con.execute("SELECT 1 FROM labels WHERE parent_id=?", (lid,)).fetchone():
+        con.execute("DELETE FROM file_labels WHERE label_id=?", (lid,))
         con.execute("DELETE FROM labels WHERE id=?", (lid,))
+
+
+def drop_empty_events(con) -> int:
+    """Every event (and sub-event) without a single file that is in it."""
+    n = 0
+    for (lid,) in con.execute("""SELECT id FROM labels l WHERE type='event' AND NOT EXISTS
+                                 (SELECT 1 FROM file_labels fl WHERE fl.label_id=l.id AND fl.sign=1)
+                                 AND NOT EXISTS (SELECT 1 FROM labels k WHERE k.parent_id=l.id)""").fetchall():
+        con.execute("DELETE FROM file_labels WHERE label_id=?", (lid,))
+        con.execute("DELETE FROM labels WHERE id=?", (lid,))
+        n += 1
+    return n
 
 
 def _versions(con):
@@ -583,6 +598,73 @@ def regroup(con) -> dict:
                 or folder_ or _sub_name(plo, phi, part, items)
             sub.append((part, name, min(ts), max(ts)))
         stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
+    del stats["_solid"]
+    con.commit()
+    return stats
+
+
+def regroup_fused(con) -> dict:
+    """«Події» from the fused graphs (user, 2026-12-08: retire the old events): an outing is an event,
+    its parts are sub-events (only when there are two or more). Existing events are matched by overlap,
+    so names (yours, the vision model's) stay; old events nothing matches go — except those you named,
+    which become your labels with all their files."""
+    from . import fusion
+    items = _load(con)
+    res = fusion.events(con)
+    res["compare"] = fusion.compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
+    res["computed"] = db.now()
+    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fusion_events', ?)", (db.dumps(res),))
+    vg = _versions(con)
+    row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
+    dismissed = [set(x) for x in json.loads(row[0])] if row else []
+    last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
+    vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
+        "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=-1")}
+    solid = {(r["file_id"], r["label_id"]) for r in con.execute(
+        "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=1")}
+    stats = {"events": 0, "sub": 0, "new": 0, "files": 0, "uncertain": 0, "_solid": solid, "named_kept": 0}
+    best = {}
+    groups, parts_of = [], []
+    for ps in res["sessions"]:
+        parts = [[f for f in res["groups"][p] if f in items] for p in ps]
+        parts = [p for p in parts if p]
+        members = [f for p in parts for f in p]
+        if len({vg[m][0] if m in vg else m for m in members}) < 2:
+            continue                                   # one picture (or its versions) is not an event
+        if any(len(set(members) & d) >= 0.7 * len(set(members) | d) for d in dismissed):
+            continue                                   # «Це не подія»
+        for m in members:
+            best[m] = 1.0
+        name, lo, hi = _name(con, members, items)
+        groups.append((members, name, lo, hi))
+        parts_of.append(parts)
+    # events the user named and nothing matches any more → his labels (before _sync drops them)
+    named = {r["id"]: r for r in con.execute("""SELECT * FROM labels WHERE type='event' AND parent_id=0
+                                               AND json_extract(extra, '$.renamed')""")}
+    if named:
+        sets = [set(g[0]) for g in groups]
+        for lid, r in named.items():
+            fs = {x[0] for x in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (lid,))}
+            if fs and not any(len(fs & g) / len(fs | g) >= 0.3 for g in sets):
+                from . import labelops
+                labelops.to_tag(con, lid)
+                stats["named_kept"] += 1
+    tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats)
+    stats["events"] = len(tops)
+    stats["files"] = sum(len(m) for _, m in tops)
+    for (lid, members), parts in zip(tops, parts_of):
+        sub = []
+        if len(parts) > 1:
+            ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+            plo, phi = datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
+            for part in parts:
+                ts = [items[m]["t"] for m in part]
+                folder_ = _name(con, part, items)[0]
+                folder_ = folder_.split(" · ")[0] if " · " in folder_ else None
+                nm = _label_name(con, part, members) or folder_ or _sub_name(plo, phi, part, items)
+                sub.append((part, nm, min(ts), max(ts)))
+        stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
+    stats["dropped_empty"] = drop_empty_events(con)
     del stats["_solid"]
     con.commit()
     return stats

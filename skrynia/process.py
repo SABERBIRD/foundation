@@ -511,7 +511,11 @@ def finish(con, progress=print) -> dict:
     d = dups.refresh(con)
     progress(f"Дублікати: груп {d['groups']}, у кошик (лишено найкращий) {d['trashed']}, "
              f"чекають твого вибору {d['ask']}")
-    e = events.regroup(con)
+    try:
+        e = events.regroup_fused(con)              # «Події» from the fused graphs (user, 2026-12-08)
+    except Exception as ex:                        # e.g. scipy missing — the old way, but say so
+        progress(f"Події з графів не вдались ({ex}); старий спосіб")
+        e = events.regroup(con)
     progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
              f"«Невпевнено» {e['uncertain']}")
     # твої мітки без жодного файлу (зняв з усіх) — прибрати
