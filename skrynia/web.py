@@ -54,7 +54,10 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .tile img{width:100%;height:130px;object-fit:cover;display:block;background:#ddd}
 .tile .ph{height:130px;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#ece7dc;color:var(--mute);font-weight:600}
 .tile .cap{padding:5px 7px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile input[type=checkbox]{position:absolute;top:6px;left:6px;width:18px;height:18px}
+.tile input[type=checkbox]{position:absolute;top:6px;left:6px;width:18px;height:18px;pointer-events:none;z-index:2}
+.tile .pick{position:absolute;top:0;left:0;width:50%;height:65px;z-index:3;cursor:pointer;touch-action:none}
+.tile .pick:hover{background:linear-gradient(135deg,rgba(255,255,255,.35),transparent 70%)}
+.tile:has(input:checked){outline:3px solid var(--acc)}
 .tile.unsure{outline:2px solid var(--warn)}
 .tile .q{position:absolute;top:6px;right:6px;width:20px;height:20px;border-radius:50%;background:var(--warn);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
 .tile .why{white-space:normal;font-size:12px;color:#7a5306;margin-top:4px}.tile .why form{margin-top:4px}
@@ -89,7 +92,8 @@ STATUS = {"text": ""}     # що зараз робить фоновий вико
 
 
 def page(title, body):
-    st = f'<span class="busy">⏳ {esc(STATUS["text"])}</span>' if STATUS["text"] else ""
+    st = (f'<span class="busy" id="busy"{"" if STATUS["text"] else " style=display:none"}>'
+          f'{"⏳ " + esc(STATUS["text"]) if STATUS["text"] else ""}</span>')
     return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
 <style>{CSS}</style></head><body>
@@ -97,7 +101,48 @@ def page(title, body):
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
 <a href="/dups">Копії й версії</a><a href="/journal">Журнал</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
-<main>{body}</main></body></html>"""
+<main>{body}</main><script>
+// Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
+// Shift+клік — діапазон. Працює мишею й пальцем.
+(function(){{
+  const boxes = () => Array.from(document.querySelectorAll('.tile input[type=checkbox]'));
+  let drag = null, last = null;
+  function cbAt(x, y){{
+    const el = document.elementFromPoint(x, y);
+    const t = el && el.closest('.tile');
+    return t ? t.querySelector('input[type=checkbox]') : null;
+  }}
+  document.addEventListener('pointerdown', e => {{
+    const pick = e.target.closest('.pick');
+    if (!pick) return;
+    e.preventDefault();
+    const cb = pick.closest('.tile').querySelector('input[type=checkbox]');
+    const all = boxes();
+    if (e.shiftKey && last !== null) {{
+      const a = all.indexOf(last), b = all.indexOf(cb);
+      const mode = !cb.checked;
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) all[i].checked = mode;
+      last = cb; return;
+    }}
+    drag = {{mode: !cb.checked}};
+    cb.checked = drag.mode; last = cb;
+  }});
+  document.addEventListener('pointermove', e => {{
+    if (!drag) return;
+    const cb = cbAt(e.clientX, e.clientY);
+    if (cb) {{ cb.checked = drag.mode; last = cb; }}
+  }});
+  document.addEventListener('pointerup', () => {{ drag = null; }});
+  document.addEventListener('pointercancel', () => {{ drag = null; }});
+  // живий статус фонового розбору
+  const st = document.getElementById('busy');
+  if (st) setInterval(() => fetch('/status').then(r => r.json()).then(j => {{
+    st.textContent = j.text ? '⏳ ' + j.text : '';
+    st.style.display = j.text ? '' : 'none';
+  }}).catch(() => {{}}), 3000);
+}})();
+</script>
+</body></html>"""
 
 
 class App:
@@ -127,7 +172,8 @@ class App:
         else:
             ext = (f["ext"] or "").lstrip(".").upper() or "?"
             pic = f'<div class="ph">{esc(ext)}<span style="font-weight:400;font-size:11px">{esc(process.KIND_UA.get(f["kind"], ""))}</span></div>'
-        cb = f'<input type="checkbox" name="f" value="{fid}" form="bulk">' if check else ""
+        cb = (f'<input type="checkbox" name="f" value="{fid}" form="bulk" tabindex="-1">'
+              f'<span class="pick" title="виділити (можна протягнути; Shift — діапазон)"></span>') if check else ""
         date = (f["taken_at"] or "")[:10]
         q = '<span class="q" title="Система не впевнена — причина на картці файлу">?</span>' if unsure else ""
         return (f'<div class="tile{" unsure" if unsure else ""}">{cb}{q}<a href="/file/{fid}" title="{esc(name)}">{pic}</a>'
@@ -250,6 +296,19 @@ class App:
         if lab["type"] in ("event", "tag", "collection", "entity"):
             rename = (f'<form class="inline" method="post" action="/rename"><input type="hidden" name="id" value="{lab["id"]}">'
                       f'<input name="name" value="{esc(lab["name"])}" style="width:280px"> <button>Перейменувати</button></form>')
+        own = ""
+        if not is_mine(lab["type"], lab["extra"]) and lab["type"] in ("facet", "event") and parent is not None or \
+                lab["type"] == "event":
+            own = (f'<form class="inline" method="post" action="/adopt"><input type="hidden" name="id" value="{lab["id"]}">'
+                   f'<button title="усі ці файли отримають твою мітку з такою назвою; далі вона сама пропонуватиметься '
+                   f'схожим файлам і файлам з тих самих зйомок">Зробити своєю міткою</button></form>')
+        if is_mine(lab["type"], lab["extra"]) and lab["type"] != "event":
+            per = ex.get("period") or {}
+            own = (f'<form class="inline" method="post" action="/period"><input type="hidden" name="id" value="{lab["id"]}">'
+                   f'Період: з <input type="date" name="from" value="{esc(per.get("from", ""))}"> '
+                   f'по <input type="date" name="to" value="{esc(per.get("to", ""))}"> <button>Зберегти</button>'
+                   f' <span class="muted" style="font-size:13px">— поза періодом мітка сама не поширюється '
+                   f'(порожньо — без обмежень)</span></form>')
         near = ""
         if lab["type"] == "event" and ex.get("start"):
             nrows = con.execute("""SELECT * FROM files WHERE taken_at BETWEEN datetime(?, '-6 hours') AND datetime(?, '+6 hours')
@@ -284,7 +343,7 @@ class App:
         preset = lab["name"] if lab["type"] in ("event", "tag", "collection", "entity") else ""
         bar = self.bulk_bar(f"/label/{lab['id']}", preset) + \
             f'<input type="hidden" name="label_id" value="{lab["id"]}" form="bulk">' if lab["type"] != "service" else self.bulk_bar(f"/label/{lab['id']}")
-        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename}</p>
+        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p>
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
     def service(self, con, q, name):
@@ -655,7 +714,7 @@ class App:
                 con.execute("""DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='model'
                                AND model IN (?, ?)""", (fid, unsure, f"events:{lid}", f"suggest:{lid}"))
                 if sign == -1:
-                    con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model='clip-suggest'",
+                    con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model IN ('suggest','clip-suggest')",
                                 (fid, lid))
                 process.reindex_labels(con, fid)
             # перевірка інших файлів з цією міткою — лише у фонову чергу, не зараз
@@ -672,6 +731,44 @@ class App:
                 con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
                 db.log(con, "unmark", "file", fid, {"label": int(lid)}, user_id=1)
                 process.reindex_labels(con, fid)
+
+    def adopt(self, con, form):
+        """Автоматичну мітку (папку, подію) зробити своєю: усі її файли — твоя мітка з тією самою назвою."""
+        lid = (form.get("id") or [""])[0]
+        if not lid.isdigit():
+            return None
+        with con:
+            lab = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
+            if not lab:
+                return None
+            row = con.execute("SELECT id FROM labels WHERE type='tag' AND parent_id=0 AND name=?", (lab["name"],)).fetchone()
+            new = row[0] if row else db.label_id(con, "tag", lab["name"])
+            fids = [r[0] for r in con.execute(
+                "SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1", (lab["id"],))]
+            for fid in fids:
+                db.assign(con, fid, new, "user", confidence=0.9)
+                con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
+                            (fid, new))
+                process.reindex_labels(con, fid)
+            db.log(con, "adopt", "label", new, {"from": lab["id"], "files": len(fids)}, user_id=1)
+            db.enqueue(con, "recheck", "", new, priority=90)
+        return f"/label/{new}"
+
+    def period(self, con, form):
+        lid = (form.get("id") or [""])[0]
+        if not lid.isdigit():
+            return
+        lo = (form.get("from") or [""])[0][:10]
+        hi = (form.get("to") or [""])[0][:10]
+        with con:
+            ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (int(lid),)).fetchone()[0])
+            if lo or hi:
+                ex["period"] = {"from": lo, "to": hi}
+            else:
+                ex.pop("period", None)
+            con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), int(lid)))
+            db.log(con, "period", "label", lid, {"from": lo, "to": hi}, user_id=1)
+            db.enqueue(con, "recheck", "", int(lid), priority=90)
 
     def rename(self, con, form):
         lid = (form.get("id") or [""])[0]
@@ -733,6 +830,14 @@ def make_handler(app: App):
                     if ctype.startswith("text/"):
                         ctype += "; charset=utf-8"
                     return self.send_file(p, ctype, cache=False) if p else self.send_html(page("Нема", "<h1>Нема</h1>"), 404)
+                if head == "status":
+                    data = json.dumps({"text": STATUS["text"]}, ensure_ascii=False).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 routes = {"events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
                           "journal": app.journal}
                 if head in routes:
@@ -764,6 +869,13 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/adopt":
+                    nxt = app.adopt(con, form)
+                    if nxt:
+                        form["back"] = [nxt]
+                elif path == "/period":
+                    app.period(con, form)
+                    form.setdefault("back", [f"/label/{(form.get('id') or [''])[0]}"])
                 elif path == "/unmark":
                     app.unmark(con, form)
                 elif path == "/rename":
@@ -817,6 +929,14 @@ class Worker(threading.Thread):
                     STATUS["text"] = f"розбір в іншому вікні: у черзі {left}"
                     self.stop.wait(3)
                     continue
+                # «точно так/ні», «зробити своєю», період → перевірити й поширити твої мітки (швидко)
+                if con.execute("SELECT 1 FROM tasks WHERE kind='recheck' AND state='queued' LIMIT 1").fetchone():
+                    STATUS["text"] = "перевірка твоїх міток"
+                    from . import checks
+                    checks.user_marks(con)
+                    con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='recheck' AND state='queued'",
+                                (db.now(),))
+                    con.commit()
                 if dirty:
                     STATUS["text"] = "перерахунок подій і дублікатів"
                     process.finish(con, lambda *_: None)
