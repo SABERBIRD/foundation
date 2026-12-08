@@ -55,6 +55,14 @@ User's verdict on real data so far:
 - the red bag on a box on a stone: only 2 frames found out of ~8 similar ones (user to check where the rest went: date / «Звідки» of a missing one);
 - v3.2 (median bar, big-cluster split, no flicker) is pushed but NOT yet seen on real data.
 
+Latest real run (journal, user, 14:11): 3627 photos → 192 backgrounds, **2 things** (!), 310 shoots, 224 s; the next run was still going after 250 s with 231 maps queued. "2 things" means a collapse — check whether this run was v3.2 or older, and debug on real data (log cluster sizes at each step: HDBSCAN → split_loose → merge_indistinct → prototype merge → b/w model merge → shoot links).
+
+Experiment page gaps reported by the user (fix first, he cannot inspect results otherwise):
+- shoots have no «усі N» expand (backgrounds and things have one), so a shoot of 62 photos shows only 10 and he thought sets were small;
+- shoot / background / thing names are not links, and the file card shows no experiment background/thing — he cannot find where frames went (e.g. the red bag on the box: the 10-photo background vs the 62-photo shoot);
+- progress is unclear: show which step is running and how far (maps done/queued, analysis step and %), not just seconds;
+- analysis got slow on real data (224 s for 3627; synthetic 5300 was ~35 s) — profile on real data.
+
 **The user's principle — the next step (do this instead of more rules):** no hand-written rules per signal (no "weak date joins strong date", no special time/GPS rules). One **evidence graph**: frames are nodes; every signal is a weighted edge — near-duplicate/same photo (strongest), whole-frame similarity, same background cluster, same thing/model, same folder, time proximity, GPS proximity. Groups (shoots, things, places) are **communities** of this graph (e.g. Leiden/Louvain or HDBSCAN on a graph distance), with automatic granularity (stability + sibling distinctness). Two groups that share members or many near-identical frames merge by themselves because the edges between them are dense — e.g. the two boat "days". Replace `_link_by_shoot`, the weak-day move and similar special cases in `patches.analyze` with this. Keep the user's constraints (× / "це різні" / "просто папка") as cannot-link edges.
 
 Pending user questions (not answered yet): the junk plan (skip system/temp/shortcuts at import, hide icons/fonts/installers, receipts via OCR, «Можливо, хлам» page with one decision per group, dry-run preview before importing a whole PC — user was offered "points 1 and 5 first"). Vision model: still describing in the background (key frames first); quality concerns: Russian / mixed-language text (now checked and retried).
