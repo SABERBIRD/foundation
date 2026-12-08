@@ -1284,9 +1284,11 @@ class App:
         left = con.execute("SELECT COUNT(*) FROM tasks WHERE kind='patches' AND state IN ('queued','running')").fetchone()[0]
         res = patches.cached(con)
         head = ['<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
-                '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. Фон від предмета відрізняється без '
-                'жодних припущень, де предмет: фон — те, що повторюється на багатьох фото в різні дні, предмет — '
-                'рідше. Групи — HDBSCAN: без порогів, хто нікуди не підходить — поки без групи.</p>']
+                '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. <b>Предмет</b> — те, що в кадрі виділяється '
+                'серед решти (метод TokenCut), де б він не був і якого б розміру не був; <b>фон</b> — усе інше. '
+                '«Фон» — це вигляд заднього плану, не GPS. Групи — HDBSCAN: без порогів; розмиті групи-«смітники» '
+                'діляться далі; хто нікуди не підходить — поки без групи. «Перерахувати» — заново порахувати групи '
+                'з уже готових карт кадру (секунди).</p>']
         err = con.execute("SELECT value FROM meta WHERE key='experiment_error'").fetchone()
         if err and (not res or err[0] and True):
             head.append(f'<div class="event" style="background:#f3d3d3">Аналіз упав — скинь скрін цього блоку:'
@@ -1316,30 +1318,35 @@ class App:
                              more[:300])]) + '</details>')
             return f'<div class="strip">{imgs}</div>{extra}'
         out = head
-        out.append(f'<h2>Підсумок</h2><p>Фото: {res["n"]}. Місць/фонів, що повторюються: <b>{len(res["places"])}</b> '
-                   f'(без місця: {res["no_place"]}). Речей: <b>{len(res["things"])}</b> (кадри з окремим предметом без '
-                   f'групи: {res["no_thing"]}; кадри без окремого предмета: {res["uniform"]}). Наборів «той самий день × '
-                   f'те саме місце»: <b>{len(res["sets"])}</b>. Зараз подій на цих фото: {res["events_now"]}.</p>')
-        out.append('<h2>Місця й фони, що повторюються</h2><p class="muted">Те, що стоїть позаду. Багато днів — '
+        if res.get("version", 1) < 2:
+            out.append('<div class="event" style="background:#f6e3b8">Це результат старої версії аналізу. '
+                       'Натисни «Перерахувати».</div>')
+            return page("Експеримент", "".join(out))
+        out.append(f'<h2>Підсумок</h2><p>Фото: {res["n"]}. Фонів, що повторюються: <b>{len(res["places"])}</b> '
+                   f'(без групи: {res["no_place"]}). Речей: <b>{len(res["things"])}</b> (кадри з предметом, але без '
+                   f'групи: {res["no_thing"]}; кадри без окремого предмета — пейзаж, крупний план: {res["uniform"]}). '
+                   f'Зйомок (днів з ≥ 2 фото): <b>{len(res["sets"])}</b>. Зараз подій на цих фото: {res["events_now"]}.</p>')
+        out.append('<h2>Фони, що повторюються</h2><p class="muted">Те, що позаду предмета. Багато днів — '
                    'студія чи місце, куди повертались.</p>')
         for p in res["places"][:40]:
-            out.append(f'<div class="event"><b>Місце {p["id"] + 1}</b> <span class="badge">{p["n"]} фото</span>'
+            out.append(f'<div class="event"><b>Фон {p["id"] + 1}</b> <span class="badge">{p["n"]} фото</span>'
                        f'<span class="badge">днів: {p["days"]}</span> <span class="muted">{esc(p["from"])} — {esc(p["to"])}</span>'
                        f'{strip(p["sample"], p["all"])}</div>')
-        out.append('<h2>Речі, що переходять з фону на фон</h2><p class="muted">Те, що на передньому плані. '
-                   'Багато різних місць — та сама річ у різних зйомках.</p>')
+        out.append('<h2>Речі</h2><p class="muted">Те, що виділяється в кадрі. Багато різних фонів — '
+                   'та сама річ у різних зйомках.</p>')
         for t in res["things"][:60]:
             out.append(f'<div class="event"><b>Річ {t["id"] + 1}</b> <span class="badge">{t["n"]} фото</span>'
-                       f'<span class="badge">місць: {t["places"]}</span><span class="badge">днів: {t["days"]}</span> '
+                       f'<span class="badge">фонів: {t["places"]}</span><span class="badge">днів: {t["days"]}</span> '
                        f'<span class="muted">{esc(t["from"])} — {esc(t["to"])}</span>{strip(t["sample"], t["all"])}</div>')
-        out.append('<h2>Набори: той самий день × те саме місце</h2><p class="muted">Так система бачила б зйомки; '
-                   'частини — за річчю.</p>')
+        out.append('<h2>Зйомки по днях</h2><p class="muted">Так система бачила б зйомки: день, усередині — '
+                   'частини за річчю; фони цього дня — підписом.</p>')
         for st in res["sets"][-80:][::-1]:
             parts = "".join(
                 f'<div style="margin:6px 0"><span class="muted">{"річ " + str(pt["thing"] + 1) if pt["thing"] >= 0 else "без речі"}'
                 f' · {len(pt["files"])}</span>{strip(pt["files"][:10])}</div>' for pt in st["parts"])
-            out.append(f'<div class="event"><b>{esc(st["day"])}</b> · місце {st["place"] + 1} '
-                       f'<span class="badge">{st["n"]} фото</span>{parts}</div>')
+            bgs = ", ".join(str(b + 1) for b in st.get("places", [])) or "—"
+            out.append(f'<div class="event"><b>{esc(st["day"])}</b> <span class="badge">{st["n"]} фото</span>'
+                       f'<span class="muted"> фони: {esc(bgs)}</span>{parts}</div>')
         return page("Експеримент", "".join(out))
 
     def trash_page(self, con, q):

@@ -34,7 +34,10 @@ DIM = 96                   # patch vectors are randomly projected 384 → 96 to 
 WORDS = 128                # visual vocabulary size
 SEGMENTS = 4               # segments per photo
 DISTINCT = 1.5             # clusters stay apart only if their centres are > 1.5× their inner spread apart
-BG_MARGIN = 0.5            # segments within e^0.5 ≈ 1.6× of the most widespread segment's day count are background
+BG_MARGIN = 0.5            # (v1, unused since v2)
+TAU = 0.2                  # TokenCut edge threshold (paper default)
+FG_MAX = 0.85              # object covering > 85% of the frame = no separate subject (close-up / scene)
+LOOSE = 1.6                # a cluster whose inner spread is > 1.6× the median spread is a catch-all → split            # segments within e^0.5 ≈ 1.6× of the most widespread segment's day count are background
 _lock = threading.Lock()
 _model = None
 
@@ -189,10 +192,60 @@ def _load_all(cfg, con):
     return ids, cls, tok, days
 
 
-def analyze(cfg, con, progress=lambda *_: None) -> dict:
-    """Places, things and sets from the patch maps. Stored in meta 'experiment' for the page."""
+def tokencut(x, tau=TAU):
+    """Foreground of one photo by TokenCut (Wang et al., CVPR 2022): patches are graph nodes, edges = patch
+    similarity above tau; the normalized cut's second smallest generalized eigenvector splits the graph,
+    and the part holding the patch with the largest |value| is the salient object. No position or size
+    prior, no frequency rule (the earlier "rarer = subject" rule inverted on a product-heavy archive)."""
     import numpy as np
-    from sklearn.cluster import HDBSCAN, MiniBatchKMeans
+    from scipy.linalg import eigh
+    A = x @ x.T
+    W = np.where(A > tau, 1.0, 1e-5)
+    d = W.sum(axis=1)
+    _vals, vecs = eigh(np.diag(d) - W, np.diag(d), subset_by_index=[1, 1])
+    v = vecs[:, 0]
+    part = v > v.mean()
+    if not part[int(np.argmax(np.abs(v)))]:
+        part = ~part
+    return part
+
+
+def split_loose(X, labels, min_size=8, rounds=3):
+    """A cluster much looser than the others is a catch-all ("place" with a third of the archive, "thing 38"
+    on every table): re-cluster its members; what still fits nowhere becomes "not grouped yet"."""
+    import numpy as np
+    from sklearn.cluster import HDBSCAN
+    labels = np.array(labels)
+    for _ in range(rounds):
+        ks = [k for k in set(labels.tolist()) if k >= 0]
+        if len(ks) < 2:
+            return labels
+        tight = {}
+        for k in ks:
+            m = X[labels == k]
+            c = m.mean(axis=0)
+            c /= np.linalg.norm(c) + 1e-8
+            tight[k] = float((m @ c).mean())
+        med = float(np.median(list(tight.values())))
+        loose = [k for k in ks if (labels == k).sum() >= min_size and 1 - tight[k] > LOOSE * (1 - med)]
+        if not loose:
+            return labels
+        nxt = max(ks) + 1
+        for k in loose:
+            idx = np.where(labels == k)[0]
+            sub = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(X[idx])
+            for s_ in set(sub.tolist()):
+                labels[idx[sub == s_]] = -1 if s_ < 0 else nxt + s_
+            nxt += max(sub.max() + 1, 0)
+    return labels
+
+
+def analyze(cfg, con, progress=lambda *_: None) -> dict:
+    """Backgrounds, things and shoots from the patch maps. Stored in meta 'experiment' for the page.
+    v2 (after the user's screenshots): subject = TokenCut foreground (not "rarer"), loose catch-all clusters
+    are split, a set is a shoot day (not day × background)."""
+    import numpy as np
+    from sklearn.cluster import HDBSCAN
     t0 = time.time()
     ids, _cls, tok, days = _load_all(cfg, con)
     n = len(ids)
@@ -201,58 +254,37 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
         con.commit()
         return res
-    progress(f"Експеримент: {n} фото, словник ознак…")
+    progress(f"Експеримент: {n} фото, предмет і фон на кожному (TokenCut)…")
     T = np.stack(tok)                                             # [n, 256, DIM]
-    flat = T.reshape(-1, DIM)
-    rng = np.random.default_rng(1)
-    sample = flat[rng.choice(len(flat), size=min(len(flat), 150_000), replace=False)]
-    km = MiniBatchKMeans(n_clusters=min(WORDS, max(8, n // 2)), random_state=0, n_init=3, batch_size=4096).fit(sample)
-    words = km.predict(flat).reshape(n, -1)                       # [n, 256]
-    # how widely each visual word recurs: on how many different days it covers ≥ 3% of a photo
-    wdays = {}
-    for i in range(n):
-        u, c = np.unique(words[i], return_counts=True)
-        for w, k in zip(u, c):
-            if k >= 8:
-                wdays.setdefault(int(w), set()).add(days[i] or f"?{i}")
-    spread = np.zeros(km.n_clusters)
-    for w, d in wdays.items():
-        spread[w] = np.log1p(len(d))
-    progress("Експеримент: фон і предмет на кожному фото…")
     bg, subj, has_subj, subj_mask = [], [], [], []
     for i in range(n):
         x = T[i]
-        a = _segments(x, SEGMENTS)
-        segs = [s for s in range(SEGMENTS) if (a == s).any()]
-        common = {s: float(spread[words[i][a == s]].mean()) for s in segs}
-        top = max(common.values())
-        # every segment about as widespread as the most widespread one is background (planks, paving and
-        # shadows are several segments of one background); the rarer ones are the subject
-        back = [s for s in segs if common[s] >= top - BG_MARGIN]
-        is_bg = np.isin(a, back)
-        wgt = spread[words[i][is_bg]] ** 2 + 1e-3                  # the most widespread patches define the place
-        mb = (x[is_bg] * wgt[:, None]).sum(axis=0)
+        fg = tokencut(x)
+        share = fg.mean()
+        ok = 2 / len(fg) <= share <= FG_MAX                       # no clear object: the whole frame is the scene
+        bmask = ~fg if ok else np.ones(len(fg), bool)
+        mb = x[bmask].mean(axis=0)
         mb /= np.linalg.norm(mb) + 1e-8
-        rest = x[~is_bg]
-        subj_mask.append(~is_bg)
         bg.append(mb)
-        if len(rest) >= 4:
-            ms = rest.mean(axis=0)
+        if ok:
+            ms = x[fg].mean(axis=0)
             ms /= np.linalg.norm(ms) + 1e-8
-            distinct = float(ms @ mb) < 0.9                       # one uniform scene → no separate subject
         else:
-            ms, distinct = mb, False
+            ms = mb
         subj.append(ms)
-        has_subj.append(distinct)
+        has_subj.append(bool(ok))
+        subj_mask.append(fg if ok else np.zeros(len(fg), bool))
     BG, SJ = np.stack(bg), np.stack(subj)
     progress("Експеримент: групи (HDBSCAN)…")
-    place = merge_indistinct(BG, HDBSCAN(min_cluster_size=4, min_samples=2, copy=True).fit_predict(BG))
+    place = HDBSCAN(min_cluster_size=4, min_samples=2, copy=True).fit_predict(BG)
+    place = merge_indistinct(BG, split_loose(BG, place))
     sj_idx = [i for i in range(n) if has_subj[i]]
     thing = np.full(n, -1)
     if len(sj_idx) >= 6:
-        thing[sj_idx] = merge_indistinct(SJ[sj_idx], HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(SJ[sj_idx]))
+        lab = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(SJ[sj_idx])
+        thing[sj_idx] = merge_indistinct(SJ[sj_idx], split_loose(SJ[sj_idx], lab))
     # A thing is also found as a small part of other frames (a red bag on a person in a grey city):
-    # its prototype is the mean of its members' subject patches; a frame contains it if one of its patches is
+    # its prototype is the mean of its members' object patches; a frame contains it if one of its patches is
     # as close to the prototype as the members' own best patches are (scale-free, no position or size).
     # The same test merges two thing clusters when most frames of one contain the other's thing.
     order = sorted({int(k) for k in thing if k >= 0}, key=lambda t: -int((thing == t).sum()))
@@ -270,12 +302,12 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
             if has[um].mean() >= 0.5:
                 thing[um] = t
         thing[(thing < 0) & has] = t
-    # summaries
+
     def group(labels):
         g = {}
-        for i, lab in enumerate(labels):
-            if lab >= 0:
-                g.setdefault(int(lab), []).append(i)
+        for i, lab_ in enumerate(labels):
+            if lab_ >= 0:
+                g.setdefault(int(lab_), []).append(i)
         return g
     places, things = group(place), group(thing)
 
@@ -294,32 +326,33 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
         pl = {int(place[i]) for i in mem if place[i] >= 0}
         res_things.append({"id": t, "n": len(mem), "places": len(pl), "days": len(ds), "from": ds[0] if ds else "",
                            "to": ds[-1] if ds else "", "sample": sample_ids(mem), "all": [ids[i] for i in mem]})
+    # a set is a shoot day; inside — parts by thing, and the backgrounds it used as tags
     sets = {}
     for i in range(n):
-        if place[i] >= 0 and days[i]:
-            sets.setdefault((days[i], int(place[i])), []).append(i)
+        if days[i]:
+            sets.setdefault(days[i], []).append(i)
     res_sets = []
-    for (day, p), mem in sorted(sets.items()):
+    for day, mem in sorted(sets.items()):
         if len(mem) < 2:
             continue
         parts = {}
         for i in mem:
             parts.setdefault(int(thing[i]), []).append(ids[i])
-        res_sets.append({"day": day, "place": p, "n": len(mem),
-                         "parts": [{"thing": k, "files": v} for k, v in sorted(parts.items(), key=lambda x: -len(x[1]))]})
-    # current events on the same files, for comparison
+        bgs = sorted({int(place[i]) for i in mem if place[i] >= 0})
+        res_sets.append({"day": day, "n": len(mem), "places": bgs,
+                         "parts": [{"thing": k, "files": v} for k, v in sorted(parts.items(), key=lambda x: (x[0] < 0, -len(x[1])))]})
     q = ",".join("?" * min(n, 900))
     cur_events = con.execute(f"""SELECT COUNT(DISTINCT fl.label_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                                 WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1
                                 AND fl.file_id IN ({q})""", ids[:900]).fetchone()[0]
-    res = {"n": n, "computed": db.now(), "seconds": round(time.time() - t0, 1),
+    res = {"n": n, "computed": db.now(), "seconds": round(time.time() - t0, 1), "version": 2,
            "places": res_places, "things": res_things, "sets": res_sets,
            "no_place": int((place < 0).sum()), "no_thing": int(sum(1 for i in sj_idx if thing[i] < 0)),
            "uniform": n - len(sj_idx), "events_now": cur_events, "model": model_name()}
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
     con.execute("DELETE FROM meta WHERE key='experiment_error'")
-    db.log(con, "experiment", "patches", "", {"фото": n, "місць": len(res_places), "речей": len(res_things),
-                                               "наборів": len(res_sets), "секунд": res["seconds"]})
+    db.log(con, "experiment", "patches", "", {"фото": n, "фонів": len(res_places), "речей": len(res_things),
+                                               "зйомок": len(res_sets), "секунд": res["seconds"]})
     con.commit()
     return res
 

@@ -42,6 +42,14 @@ User's corrections to the first draft:
 
 No change to existing labels. The user installs `timm` and `scikit-learn` (DINOv2-small, ~90 MB, downloads on first run; works on CPU) and runs one command that computes the patch maps in the background. A new page «Експеримент: що знайшлось» shows, on the user's real photos: recurring backgrounds/places (photos, days, date range), things that move between backgrounds, and sets (same day × same place, split by subject) next to the current event count. The user judges whether the grouping is right before any redesign. Code: `skrynia/patches.py` (model, storage, analysis), page `/experiment`, CLI `patches`.
 
+### Experiment v1 → v2 (user's verdict, 2026-12-08, 1835 real photos)
+
+v1 results: backgrounds "relatively OK" except one catch-all "place" holding a third of the archive and one shoot split into several "places" (angles of the same table); two ends of Kharkiv merged (it is the *look* of the background, not GPS). Things were bad: the subject/background rule "rarer = subject" **inverted** on a product-heavy archive (the same red bag on gravel, grass and rock became 9 "things", each actually a background; a person in a light jacket became a "thing"; "thing 38" swallowed every white table); front/back of one bag split.
+
+v2 changes: subject = **TokenCut** foreground (normalized cut on the photo's own patch graph, Wang et al. CVPR 2022) — no frequency or position rule; loose catch-all clusters are re-clustered (`split_loose`, spread > 1.6× median); a set is a **shoot day** with things as parts and backgrounds as tags; "place" renamed "background". On synthetic data with known answers (12 backgrounds, 150 things, 1835 photos): v1 23 / 94, v2 12 / 147, 9 s.
+
+Open question to the user: is a "thing" a *model* (same cut, any colour) or an *exact item* (this colour and print)? Probably both — model as the parent, variants under it.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
