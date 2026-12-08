@@ -1287,6 +1287,13 @@ class App:
                 '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. Фон від предмета відрізняється без '
                 'жодних припущень, де предмет: фон — те, що повторюється на багатьох фото в різні дні, предмет — '
                 'рідше. Групи — HDBSCAN: без порогів, хто нікуди не підходить — поки без групи.</p>']
+        err = con.execute("SELECT value FROM meta WHERE key='experiment_error'").fetchone()
+        if err and (not res or err[0] and True):
+            head.append(f'<div class="event" style="background:#f3d3d3">Аналіз упав — скинь скрін цього блоку:'
+                        f'<pre class="text">{esc(err[0])}</pre></div>')
+        if not patches.can_analyze():
+            head.append('<div class="event">Для аналізу потрібна ще одна бібліотека. Зупини сторінку (Ctrl+C) і в PowerShell: '
+                        '<code>pip install scikit-learn</code>, потім запусти сторінку знову.</div>')
         if not patches.available():
             head.append('<div class="event">Модель ще не встановлена. У PowerShell: <code>pip install timm scikit-learn</code>, '
                         'потім <code>python -m skrynia --data "W:\\Скриня" patches</code>.</div>')
@@ -1565,7 +1572,14 @@ def make_handler(app: App):
                 elif path == "/experiment":
                     from . import patches
                     if patches.can_analyze():
-                        patches.analyze(app.cfg, con)
+                        try:
+                            patches.analyze(app.cfg, con)
+                        except Exception:              # show the error on the page instead of losing it
+                            import traceback
+                            con.rollback()
+                            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment_error', ?)",
+                                        (traceback.format_exc()[-3000:],))
+                            con.commit()
                 elif path == "/set_date":
                     app.set_date(con, form)
                 elif path == "/trash":

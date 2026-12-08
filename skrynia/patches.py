@@ -317,6 +317,7 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
            "no_place": int((place < 0).sum()), "no_thing": int(sum(1 for i in sj_idx if thing[i] < 0)),
            "uniform": n - len(sj_idx), "events_now": cur_events, "model": model_name()}
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment', ?)", (db.dumps(res),))
+    con.execute("DELETE FROM meta WHERE key='experiment_error'")
     db.log(con, "experiment", "patches", "", {"фото": n, "місць": len(res_places), "речей": len(res_things),
                                                "наборів": len(res_sets), "секунд": res["seconds"]})
     con.commit()
