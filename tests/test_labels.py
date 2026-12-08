@@ -67,5 +67,20 @@ class Labels(unittest.TestCase):
         self.assertNotIn("Весілля Тетяни", tags)
 
 
+    def test_kind_change_and_period(self):
+        t = self.tag("Куб", self.files("Весілля Тані 2019"))
+        lid = labelops.set_kind(self.con, t, "бренд")
+        self.assertEqual(labelops.group_of("бренд"), "Бренди")
+        ev = labelops.set_kind(self.con, lid, "подія")
+        import json
+        ex = json.loads(self.con.execute("SELECT extra FROM labels WHERE id=?", (ev,)).fetchone()[0])
+        self.assertEqual(ex["period"]["from"], "2019-08-10")          # рамки — з дат файлів
+        back = labelops.set_kind(self.con, ev, "мем")
+        row = self.con.execute("SELECT type, extra FROM labels WHERE id=?", (back,)).fetchone()
+        self.assertEqual(row[0], "tag")
+        self.assertEqual(json.loads(row[1])["kind"], "мем")
+        self.assertEqual(labelops.group_of("мем"), "Мем")
+
+
 if __name__ == "__main__":
     unittest.main()

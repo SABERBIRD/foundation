@@ -98,10 +98,16 @@ def _user_labels(con, fids) -> list[tuple[str, int]]:
     if not fids:
         return []
     q = ",".join("?" * len(fids))
-    rows = con.execute(f"""SELECT l.name, COUNT(DISTINCT fl.file_id) n FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    rows = con.execute(f"""SELECT l.name, COUNT(DISTINCT fl.file_id) n, json_extract(l.extra,'$.kind') k
+                           FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                            WHERE fl.file_id IN ({q}) AND fl.sign=1 AND l.type IN ('tag','entity','collection')
                            GROUP BY l.id ORDER BY n DESC LIMIT 12""", fids).fetchall()
-    return [(r[0], r[1]) for r in rows]
+    return [(r[0], r[1], r[2] if r[2] and r[2] != "мітка" else "") for r in rows]
+
+
+def _fmt(n, k) -> str:
+    """«[Андрій] (людина)» — вид мітки підказує моделі, що це."""
+    return f"[{n}]" + (f" ({k})" if k else "")
 
 
 def _folders(con, fids) -> list[str]:
@@ -141,7 +147,8 @@ def describe_file(con, cfg, fid: str) -> dict | None:
         ctx.append("Папки, де лежав: " + ", ".join(f"«{x}»" for x in folders))
     mine = _user_labels(con, [fid])
     if mine:
-        ctx.append("Мітки власника на цьому фото: " + ", ".join(f"[{n}] (усього {_total(con, n)} файлів в архіві)" for n, _ in mine))
+        ctx.append("Мітки власника на цьому фото: " + ", ".join(
+            f"{_fmt(n, k)} — усього {_total(con, n)} файлів в архіві" for n, _c, k in mine))
     ev = con.execute("""SELECT l.id, l.name, l.extra FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                         WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1 LIMIT 1""", (fid,)).fetchone()
     if ev:
@@ -149,9 +156,11 @@ def describe_file(con, cfg, fid: str) -> dict | None:
         ex = json.loads(ev["extra"] or "{}")
         ctx.append(f"Це кадр із зйомки [{ev['name']}] ({len(members)} файлів)"
                    + (f": {ex['ai_summary']}" if ex.get("ai_summary") else ""))
-        common = [(n, c) for n, c in _user_labels(con, members) if (n, c) not in mine]
+        mine_names = {n for n, _c, _k in mine}
+        common = [x for x in _user_labels(con, members) if x[0] not in mine_names]
         if common:
-            ctx.append("У цій зйомці часто трапляються мітки: " + ", ".join(f"[{n}] ({c} кадрів)" for n, c in common[:6]))
+            ctx.append("У цій зйомці часто трапляються мітки: " + ", ".join(
+                f"{_fmt(n, k)} — {c} кадрів" for n, c, k in common[:6]))
         near = con.execute(f"""SELECT data FROM results WHERE step='describe' AND file_id IN
                                ({",".join("?" * min(len(members), 300))}) AND file_id<>? LIMIT 2""",
                            (*members[:300], fid)).fetchall()
@@ -195,7 +204,7 @@ def name_event(con, cfg, lid: int) -> dict | None:
         ctx.append("Папки, де лежали файли: " + ", ".join(f"«{x}»" for x in folders))
     mine = _user_labels(con, members[:500])
     if mine:
-        ctx.append("Мітки власника в цій зйомці: " + ", ".join(f"[{n}] ({c} кадрів)" for n, c in mine))
+        ctx.append("Мітки власника в цій зйомці: " + ", ".join(f"{_fmt(n, k)} — {c} кадрів" for n, c, k in mine))
     cams = [r[0] for r in con.execute(f"""SELECT DISTINCT l.name FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                                          JOIN labels p ON p.id=l.parent_id WHERE p.name='Камера'
                                          AND fl.file_id IN ({",".join("?" * min(len(members), 300))})""", members[:300])]

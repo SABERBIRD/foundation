@@ -419,14 +419,17 @@ class App:
                             OR (type='event' AND parent_id=0) ORDER BY name LIMIT 800"""))
                      + "</datalist>")
         _ = aliases
-        if lab["type"] == "event" and lab["parent_id"] == 0:
-            merge += (f' <form class="inline" method="post" action="/to_tag"><input type="hidden" name="id" value="{lab["id"]}">'
-                      f'<button title="це не окрема зйомка, а просто мітка (напр. назва сумки) — файли лишаться з цією міткою">'
-                      f'🏷 Зробити звичайною міткою</button></form>')
-        if lab["type"] in ("tag", "entity", "collection"):
-            merge += (f' <form class="inline" method="post" action="/to_event"><input type="hidden" name="id" value="{lab["id"]}">'
-                      f'<button title="зробити з мітки подію (зйомку) з цією назвою — напр. якщо подію раніше злито в мітку">'
-                      f'📅 Це подія</button></form>')
+        if lab["type"] in ("tag", "entity", "collection") or (lab["type"] == "event" and lab["parent_id"] == 0):
+            from .labelops import KINDS
+            cur = "подія" if lab["type"] == "event" else (ex.get("kind") or "мітка")
+            merge = (f'<form class="inline" method="post" action="/kind"><input type="hidden" name="id" value="{lab["id"]}">'
+                     f'Що це: <input name="kind" value="{esc(cur)}" list="kinds" style="width:120px" '
+                     f'title="можна вписати свій вид"> <button title="«подія» — отримає часові рамки з дат своїх файлів">'
+                     f'Змінити</button><datalist id="kinds">' + "".join(f'<option value="{k}">' for k in KINDS)
+                     + "</datalist></form><br>" + merge)
+        if lab["type"] == "event" and lab["parent_id"] == 0 and (ex.get("period") or {}).get("auto"):
+            p_ = ex["period"]
+            merge += f' <span class="muted">Приблизні рамки з дат файлів: {esc(p_["from"])} — {esc(p_["to"])}</span>'
         if lab["type"] in ("tag", "entity", "collection", "smart", "event"):
             what = ("Це не подія" if lab["type"] == "event" and not is_mine(lab["type"], lab["extra"])
                     else "Видалити мітку")
@@ -533,9 +536,15 @@ class App:
         out = ["<h1>Мітки</h1><p class='muted'>Групами. Технічне згорнуто. Пошук угорі шукає й за словами з назв міток.</p>"]
         tags = con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart') GROUP BY l.id HAVING n > 0 "
                                    "ORDER BY n DESC, l.name").fetchall()
-        out.append(f'<div class="lcat"><div class="lcat-h">Мої мітки</div>'
-                   + (items(tags) or "<span class='muted'>Ще нема. Виділи файли й впиши назву мітки внизу сторінки.</span>")
-                   + "</div>")
+        from .labelops import group_of
+        by_kind = {}
+        for r in tags:
+            by_kind.setdefault(group_of(json.loads(r["extra"] or "{}").get("kind")), []).append(r)
+        if not by_kind:
+            out.append("<div class='lcat'><div class='lcat-h'>Мої мітки</div><span class='muted'>Ще нема. "
+                       "Виділи файли й впиши назву мітки внизу сторінки.</span></div>")
+        for g in sorted(by_kind, key=lambda g: (g != "Мої мітки", g)):
+            out.append(f'<div class="lcat"><div class="lcat-h">{esc(g)}</div>{items(by_kind[g])}</div>')
         evs = con.execute(count + " WHERE l.type='event' AND l.parent_id=0 GROUP BY l.id HAVING n > 0 "
                                   "ORDER BY json_extract(l.extra,'$.start') DESC").fetchall()
         if evs:
@@ -659,7 +668,9 @@ class App:
                 cat = "Подія"
                 shown = (r0["pname"] + " › " if r0["ptype"] == "event" and r0["pname"] else "") + r0["name"]
             elif r0["type"] in ("tag", "entity", "collection"):
-                cat, shown = "Мої мітки", r0["name"]
+                from .labelops import group_of
+                cat, shown = group_of(json.loads(r0["lextra"] or "{}").get("kind")), r0["name"]
+                groups_.setdefault(cat, [])
             else:
                 cat = FACET_CATEGORY.get(r0["pname"] or "", "Технічне")
                 shown = (r0["pname"] + ": " if cat in ("Технічне", "У тексті", "Хто") else "") + r0["name"]
@@ -685,7 +696,8 @@ class App:
         for o in origins:                                     # історія файлу — для експорту назад у папки
             groups_["Звідки"].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])}</div>')
         blocks = []
-        for cat, items in groups_.items():
+        order = CATEGORIES[:2] + [k for k in groups_ if k not in CATEGORIES] + CATEGORIES[2:]
+        for cat, items in ((k, groups_[k]) for k in order):
             if not items:
                 continue
             body = "".join(items)
@@ -1123,6 +1135,12 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/kind":
+                    from . import labelops
+                    lid_ = (form.get("id") or [""])[0]
+                    with con:
+                        nid = labelops.set_kind(con, int(lid_), (form.get("kind") or [""])[0]) if lid_.isdigit() else None
+                    form["back"] = [f"/label/{nid or lid_}"]
                 elif path == "/to_tag":
                     from . import labelops
                     lid_ = (form.get("id") or [""])[0]

@@ -152,7 +152,8 @@ def to_event(con, tag_id: int) -> int | None:
         return None
     fs = _files(con, tag_id)
     _undismiss(con, fs)
-    ev = db.label_id(con, "event", _free(con, "event", tag["name"], -1), 0, extra={"renamed": True, "made_by": "user"})
+    ev = db.label_id(con, "event", _free(con, "event", tag["name"], -1), 0,
+                     extra={"renamed": True, "made_by": "user", "kind": "подія"})
     _move(con, tag_id, ev)
     _drop(con, tag_id)
     db.log(con, "to-event", "label", ev, {"from": tag["name"], "files": len(fs)})
@@ -262,6 +263,58 @@ def auto_tidy(con) -> int:
 
 
 auto_merge_same_names = auto_tidy           # стара назва функції
+
+
+# ---------------------------------------------------------------- вид мітки
+
+# Що це за мітка — змінюється будь-коли («Куб»: геометрія → бренд → мем → подія). Подія — особливий вид:
+# має часові рамки й «Поруч» за зйомкою. Решта — підпис групи на картці файлу.
+KINDS = ["мітка", "подія", "людина", "тварина", "виріб", "бренд", "місце", "проєкт", "документ"]
+KIND_GROUP = {"людина": "Люди", "тварина": "Тварини", "виріб": "Вироби", "бренд": "Бренди", "місце": "Місця",
+              "проєкт": "Проєкти", "документ": "Документи"}
+
+
+def group_of(kind: str | None) -> str:
+    if not kind or kind == "мітка":
+        return "Мої мітки"
+    return KIND_GROUP.get(kind, kind[:1].upper() + kind[1:])
+
+
+def period_from_files(con, lid) -> dict | None:
+    """Приблизні часові рамки з дат файлів мітки (спершу надійні дати; немає — будь-які)."""
+    rows = con.execute("""SELECT f.taken_at, f.date_source FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                          WHERE fl.label_id=? AND fl.sign=1 AND f.taken_at IS NOT NULL""", (lid,)).fetchall()
+    good = [r[0] for r in rows if r[1] in ("exif", "video", "filename", "email", "document")] or [r[0] for r in rows]
+    if not good:
+        return None
+    return {"from": min(good)[:10], "to": max(good)[:10], "auto": True}
+
+
+def set_kind(con, lid: int, kind: str) -> int | None:
+    """Змінити вид мітки. → подія: мітка стає подією з рамками з дат своїх файлів.
+    Подія → інший вид: стає звичайною міткою цього виду. Повертає id (може змінитись)."""
+    kind = (kind or "мітка").strip().lower()[:30] or "мітка"
+    lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
+    if not lab:
+        return None
+    is_event = lab["type"] == "event" and lab["parent_id"] == 0
+    if kind == "подія" and not is_event:
+        if lab["type"] not in USER_TYPES:
+            return lid
+        lid = to_event(con, lid)
+    elif kind != "подія" and is_event:
+        lid = to_tag(con, lid)
+    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+    ex["kind"] = kind
+    if kind == "подія":
+        per = period_from_files(con, lid)
+        if per and not (ex.get("period") and not ex["period"].get("auto")):
+            ex["period"] = per                       # приблизні рамки; твої власні не чіпаються
+            ex.setdefault("start", per["from"] + "T00:00:00")
+            ex.setdefault("end", per["to"] + "T23:59:59")
+    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+    db.log(con, "kind", "label", lid, {"kind": kind})
+    return lid
 
 
 def similar_pairs(con, limit: int = 30) -> list[tuple]:
