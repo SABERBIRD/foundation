@@ -47,7 +47,7 @@ def valid_name(name: str) -> bool:
     """Назва мітки — коротка фраза, а не шлях до файлу, що випадково потрапив у поле."""
     if len(name) > 80:
         return False
-    if "/" in name or "\\" in name:
+    if name.count("/") >= 2 or "\\" in name:      # «Енн/Вуді» — можна; «папка/папка/файл» — ні
         return False
     if re.search(r"\.(jpe?g|png|gif|webp|heic|pdf|docx?|xlsx?|mp4|mov|txt)$", name, re.I):
         return False
@@ -852,7 +852,20 @@ class App:
             sex = json.loads(src["extra"] or "{}")
             tex["aliases"] = sorted(set(tex.get("aliases", []) + [src["name"]] + sex.get("aliases", [])) - {into})
             con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(tex), tgt))
-            if is_mine(src["type"], src["extra"]):     # свою мітку — прибрати; автоматичну (папку) лишити
+            if src["type"] == "event" and src["parent_id"] == 0:
+                # подія, об'єднана з міткою, — більше не окрема подія: набір запам'ятовується, щоб не зібрався знову
+                row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
+                dismissed = json.loads(row[0]) if row else []
+                dismissed.append(sorted(fids))
+                con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)",
+                            (db.dumps(dismissed[-500:]),))
+                kids = [r[0] for r in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (src["id"],))]
+                unsure = db.label_id(con, "service", db.UNCERTAIN)
+                for i in [src["id"], *kids]:
+                    con.execute("DELETE FROM file_labels WHERE label_id=?", (i,))
+                    con.execute("DELETE FROM file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
+                    con.execute("DELETE FROM labels WHERE id=?", (i,))
+            elif is_mine(src["type"], src["extra"]):     # свою мітку — прибрати; автоматичну (папку) лишити
                 con.execute("DELETE FROM file_labels WHERE label_id=?", (src["id"],))
                 con.execute("DELETE FROM labels WHERE id=?", (src["id"],))
             for fid in fids:
@@ -1079,8 +1092,7 @@ def make_handler(app: App):
                     app.unlabel(con, form)
                 elif path == "/merge":
                     nxt = app.merge(con, form)
-                    if nxt:
-                        form["back"] = [nxt]
+                    form["back"] = [nxt or f"/label/{(form.get('id') or [''])[0]}"]
                 elif path == "/trash":
                     app.trash(con, form)
                 elif path == "/restore":
