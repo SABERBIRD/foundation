@@ -1530,6 +1530,11 @@ class App:
                         else "не знає")
                 if r["known"] and r["known"] < 0.95:
                     seen += f", знає для {r['known'] * 100:.0f} % пар"
+                if r["graph"] == "що це" and ex.get("kinds_a"):        # which kind, not only "the same"
+                    ka = ", ".join(f"{k} {n}" for k, n in ex["kinds_a"].items())
+                    seen += (f"<br><span class='muted'>тут: {esc(ka)}" + (
+                        f"; там: {esc(', '.join(f'{k} {n}' for k, n in ex['kinds_b'].items()))}"
+                        if ex.get("kinds_b") else "") + "</span>")
                 col = "#6a8f4e" if v > 0.3 else "#b0573f" if v < -0.3 else "var(--mute)"
                 gname = r["graph"] + (" (CLIP)" if r["graph"] in ("вигляд", "що це") else "")
                 rows.append(f"<tr><td>{esc(gname)}</td><td>{seen}</td>"

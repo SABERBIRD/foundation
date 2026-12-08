@@ -417,8 +417,15 @@ def explain(F, A, B, model, max_pairs=20000, seed=1) -> dict:
         rows.append({"graph": g.name, "known": round(float(known.mean()), 3),
                      "vote": round(float(W[c][col[known]].sum() / len(col)), 2),   # unknown counts as 0
                      "level": g.levels[top], "share": round(float(cnt[top] / known.sum()), 3)})
+    def kinds(ix):
+        out = {}
+        for i in ix:
+            k = getattr(F[i], "kind_pic", None) or "не знає"
+            out[k] = out.get(k, 0) + 1
+        return dict(sorted(out.items(), key=lambda x: -x[1]))
     return {"pairs": len(prs), "p_avg": round(float(P.mean()), 3), "p_max": round(float(P.max()), 3),
-            "start": round(math.log(model.prior / (1 - model.prior)), 2), "graphs": rows}
+            "start": round(math.log(model.prior / (1 - model.prior)), 2), "graphs": rows,
+            "kinds_a": kinds(A), "kinds_b": kinds(B) if B is not None else None}
 
 
 def compare(con, groups_ids) -> dict:
