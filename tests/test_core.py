@@ -385,5 +385,45 @@ class ProjectFolder(unittest.TestCase):
         self.assertFalse(con.execute("SELECT 1 FROM files WHERE trashed_at IS NOT NULL").fetchone())
 
 
+
+class PersonalProject(unittest.TestCase):
+    """Папка «Ремонт квартири» (фото + документи в підпапках) — один проєкт (без моделі — правило, з «?»);
+    «Фото» з папками за роками — сховище, не проєкт; «ні, просто папка» — мітка зникає й більше не ставиться."""
+
+    def test_structure(self):
+        from PIL import Image
+        from skrynia import structure
+        tmp = Path(tempfile.mkdtemp())
+        root = tmp / "Диск"
+        rem = root / "Ремонт квартири"
+        for sub in ("Фото кухні", "Фото ванної"):
+            (rem / sub).mkdir(parents=True)
+            for i in range(3):
+                Image.new("RGB", (40, 40), (i * 60, 80, 120 if "кух" in sub else 200)).save(rem / sub / f"{i}.jpg")
+        (rem / "Кошторис").mkdir()
+        for i in range(3):
+            (rem / "Кошторис" / f"рахунок {i}.txt").write_text(f"Плитка {i}: 1200 грн")
+        for y in (2015, 2017, 2019, 2021, 2023):
+            (root / "Фото" / str(y)).mkdir(parents=True)
+            for i in range(2):
+                Image.new("RGB", (40, 40), (y % 255, i * 90, 10)).save(root / "Фото" / str(y) / f"{i}.jpg")
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        importer.import_folder(con, cfg, str(root), lambda *_: None)
+        process.run_queue(con, cfg, lambda *_: None)
+        process.finish(con, lambda *_: None)
+        projs = con.execute("""SELECT id, name, extra FROM labels WHERE type='collection'
+                               AND json_extract(extra,'$.personal')""").fetchall()
+        self.assertEqual([p_[1] for p_ in projs], ["Ремонт квартири"])
+        lid = projs[0][0]
+        self.assertFalse(json.loads(projs[0][2])["sure"])
+        self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM file_labels WHERE label_id=?", (lid,)).fetchone()[0], 9)
+        structure.not_project(con, lid)
+        con.execute("UPDATE batches SET stats=json_remove(stats, '$.structure')")
+        structure.check_batches(con, lambda *_: None)                   # повторна перевірка — не повертає
+        self.assertFalse(con.execute("""SELECT 1 FROM labels WHERE type='collection'
+                                        AND json_extract(extra,'$.personal')""").fetchone())
+
+
 if __name__ == "__main__":
     unittest.main()

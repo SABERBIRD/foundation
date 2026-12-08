@@ -391,7 +391,15 @@ class App:
             own = (f'<form class="inline" method="post" action="/adopt"><input type="hidden" name="id" value="{lab["id"]}">'
                    f'<button title="усі файли папки отримають мітку з такою назвою; далі вона сама шукатиме '
                    f'схожі файли й файли з тих самих зйомок">Зробити з папки мітку</button></form>')
-        if is_mine(lab["type"], lab["extra"]) and lab["type"] != "event":
+        if ex.get("personal"):
+            own = (f'<span class="muted">Папка «{esc(ex.get("project_root", ""))}» — один проєкт'
+                   f'{"" if ex.get("sure") else " (система не певна)"}.</span> '
+                   f'<form class="inline" method="post" action="/project"><input type="hidden" name="id" value="{lab["id"]}">'
+                   f'<input type="hidden" name="back" value="/label/{lab["id"]}">'
+                   + ('' if ex.get("sure") else '<button class="yes" name="act" value="yes">✓ Так, один проєкт</button> ')
+                   + '<button class="no" name="act" value="no" title="мітка проєкту зникне; мітки папок лишаться">'
+                     '✗ Ні, просто папка</button></form>')
+        elif is_mine(lab["type"], lab["extra"]) and lab["type"] != "event":
             per = ex.get("period") or {}
             own = (f'<form class="inline" method="post" action="/period"><input type="hidden" name="id" value="{lab["id"]}">'
                    f'Період: з <input type="date" name="from" value="{esc(per.get("from", ""))}"> '
@@ -519,6 +527,19 @@ class App:
         pairs = [p_ for p_ in labelops.similar_pairs(con) if p_[0]["type"] != "event" and p_[1]["type"] != "event"]
         parts = labelops.part_pairs(con, limit=5)
         pairs = pairs[:5]
+        projs = [r for r in con.execute("""SELECT * FROM labels WHERE type='collection'
+                                             AND json_extract(extra,'$.personal') AND NOT json_extract(extra,'$.sure')""")]
+        if projs:
+            out.append('<h2>Папки — один проєкт?</h2><p class="muted">Система вважає, що ці папки були на комп\'ютері '
+                       'одним цілим, але не певна. Поки ти не скажеш інакше, кожна лишається одним проєктом.</p>')
+            for r in projs:
+                ex_ = json.loads(r["extra"] or "{}")
+                n_ = con.execute("SELECT COUNT(DISTINCT file_id) FROM file_labels WHERE label_id=?", (r["id"],)).fetchone()[0]
+                out.append(f'<div class="event">«<a href="/label/{r["id"]}">{esc(r["name"])}</a>» '
+                           f'<span class="muted">({esc(ex_.get("project_root", ""))}, {n_} файлів — {esc(ex_.get("why", ""))})</span> '
+                           f'<form class="inline" method="post" action="/project"><input type="hidden" name="id" value="{r["id"]}">'
+                           f'<input type="hidden" name="back" value="{back}"><button class="yes" name="act" value="yes">✓ Так, один проєкт</button> '
+                           f'<button class="no" name="act" value="no">✗ Ні, просто папка</button></form></div>')
         if pairs or parts:
             out.append('<h2>Мітки</h2><p class="muted">Система переглядає мітки сама. Тут — те, що вона не вирішує без тебе.</p>')
         def lbtn(a_, b_, act, text, cls=""):
@@ -1429,6 +1450,14 @@ def make_handler(app: App):
                     app.undrop(con, form)
                 elif path == "/undo":
                     app.undo(con, form)
+                elif path == "/project":
+                    from . import structure
+                    id_, act = (form.get("id") or [""])[0], (form.get("act") or [""])[0]
+                    if id_.isdigit():
+                        with con:
+                            (structure.confirm if act == "yes" else structure.not_project)(con, int(id_))
+                        if act != "yes" and (form.get("back") or [""])[0].startswith("/label/"):
+                            form["back"] = ["/labels"]
                 elif path == "/label_pair":
                     from . import labelops
                     a_, b_, act = (form.get("a") or [""])[0], (form.get("b") or [""])[0], (form.get("act") or [""])[0]

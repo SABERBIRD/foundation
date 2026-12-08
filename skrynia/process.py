@@ -479,7 +479,8 @@ def log_run(con, counts: dict, seconds: float) -> None:
 
 def finish(con, progress=print) -> dict:
     """Після розбору: дублікати, події, пошуковий індекс міток."""
-    from . import dups, events
+    from . import dups, events, structure
+    structure.check_batches(con, progress)         # яка папка була одним цілим (раз на імпорт)
     d = dups.refresh(con)
     progress(f"Дублікати: груп {d['groups']}, у кошик (лишено найкращий) {d['trashed']}, "
              f"чекають твого вибору {d['ask']}")
