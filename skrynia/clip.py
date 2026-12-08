@@ -62,10 +62,20 @@ def _load():
             if fake():
                 _model = "fake"
             else:
+                # модель уже скачана — не стукати в інтернет (Hugging Face) при кожному запуску;
+                # перший раз (кешу ще нема) — скачати
+                os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+                os.environ["HF_HUB_OFFLINE"] = "1"
+                os.environ["TRANSFORMERS_OFFLINE"] = "1"
                 import open_clip
                 import torch
                 torch.set_num_threads(max(1, (os.cpu_count() or 2) - 1))
-                m, _, pre = open_clip.create_model_and_transforms(MODEL[0], pretrained=MODEL[1], device="cpu")
+                try:
+                    m, _, pre = open_clip.create_model_and_transforms(MODEL[0], pretrained=MODEL[1], device="cpu")
+                except Exception:
+                    os.environ["HF_HUB_OFFLINE"] = "0"
+                    os.environ["TRANSFORMERS_OFFLINE"] = "0"
+                    m, _, pre = open_clip.create_model_and_transforms(MODEL[0], pretrained=MODEL[1], device="cpu")
                 m.eval()
                 _model = (m, pre, open_clip.get_tokenizer(MODEL[0]), torch)
     return _model
