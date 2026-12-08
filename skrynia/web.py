@@ -501,6 +501,16 @@ class App:
         mine = [r for r in allrows if is_mine(r["type"], r["extra"]) and r["n"] > 0]
         out.append(f"<h2>Твої мітки {chip(True)}</h2>" + (f"<p>{items(mine)}</p>" if mine else
                    "<p class='muted'>Ще нема. Виділи файли й впиши назву мітки внизу сторінки.</p>"))
+        from . import labelops
+        pairs = labelops.similar_pairs(con)
+        if pairs:
+            out.append("<h2>Можливо, одне й те саме</h2><p class='muted'>Ці мітки стоять майже на тих самих файлах.</p>")
+            for a, b, share in pairs:
+                out.append(f'<div class="event"><a href="/label/{a["id"]}">{esc(a["name"])}</a> і '
+                           f'<a href="/label/{b["id"]}">{esc(b["name"])}</a> <span class="muted">— спільних файлів {share:.0%}</span> '
+                           f'<form class="inline" method="post" action="/merge"><input type="hidden" name="id" value="{a["id"]}">'
+                           f'<input type="hidden" name="into" value="{esc(b["name"])}"><input type="hidden" name="back" value="/labels">'
+                           f'<button>Об\'єднати в «{esc(b["name"])}»</button></form></div>')
         auto = [r for r in allrows if not is_mine(r["type"], r["extra"])]
         out.append(f"<h2>Автоматичні {chip(False)}</h2>")
         if auto:
@@ -831,6 +841,7 @@ class App:
         into = (form.get("into") or [""])[0].strip()
         if not (lid.isdigit() and into and valid_name(into)):
             return None
+        from . import labelops
         with con:
             src = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
             if not src:
@@ -838,40 +849,8 @@ class App:
             tgt = find_label(con, into) or db.label_id(con, "tag", into)
             if tgt == src["id"]:
                 return None
-            fids = [r[0] for r in con.execute("SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1",
-                                              (src["id"],))]
-            for fid in fids:
-                db.assign(con, fid, tgt, "user", confidence=0.9)
-                con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
-                            (fid, tgt))
-            for (fid,) in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1",
-                                      (src["id"],)).fetchall():
-                db.assign(con, fid, tgt, "user", sign=-1, confidence=0.9)
-                con.execute("UPDATE file_labels SET solid=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, tgt))
-            tex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (tgt,)).fetchone()[0])
-            sex = json.loads(src["extra"] or "{}")
-            tex["aliases"] = sorted(set(tex.get("aliases", []) + [src["name"]] + sex.get("aliases", [])) - {into})
-            con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(tex), tgt))
-            if src["type"] == "event" and src["parent_id"] == 0:
-                # подія, об'єднана з міткою, — більше не окрема подія: набір запам'ятовується, щоб не зібрався знову
-                row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
-                dismissed = json.loads(row[0]) if row else []
-                dismissed.append(sorted(fids))
-                con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)",
-                            (db.dumps(dismissed[-500:]),))
-                kids = [r[0] for r in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (src["id"],))]
-                unsure = db.label_id(con, "service", db.UNCERTAIN)
-                for i in [src["id"], *kids]:
-                    con.execute("DELETE FROM file_labels WHERE label_id=?", (i,))
-                    con.execute("DELETE FROM file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
-                    con.execute("DELETE FROM labels WHERE id=?", (i,))
-            elif is_mine(src["type"], src["extra"]):     # свою мітку — прибрати; автоматичну (папку) лишити
-                con.execute("DELETE FROM file_labels WHERE label_id=?", (src["id"],))
-                con.execute("DELETE FROM labels WHERE id=?", (src["id"],))
-            for fid in fids:
+            for fid in labelops.merge(con, src["id"], tgt):
                 process.reindex_labels(con, fid)
-            db.log(con, "merge", "label", tgt, {"from": src["name"], "files": len(fids)}, user_id=1)
-            db.enqueue(con, "recheck", "", tgt, priority=90)
         return f"/label/{tgt}"
 
     def delete_label(self, con, form):
@@ -1092,7 +1071,8 @@ def make_handler(app: App):
                     app.unlabel(con, form)
                 elif path == "/merge":
                     nxt = app.merge(con, form)
-                    form["back"] = [nxt or f"/label/{(form.get('id') or [''])[0]}"]
+                    if not (form.get("back") and nxt):
+                        form["back"] = [nxt or f"/label/{(form.get('id') or [''])[0]}"]
                 elif path == "/trash":
                     app.trash(con, form)
                 elif path == "/restore":
@@ -1175,7 +1155,8 @@ class Worker(threading.Thread):
                 # «точно так/ні», «зробити своєю», період → перевірити й поширити твої мітки (швидко)
                 if con.execute("SELECT 1 FROM tasks WHERE kind='recheck' AND state='queued' LIMIT 1").fetchone():
                     STATUS["text"] = "перевірка твоїх міток"
-                    from . import checks
+                    from . import checks, labelops
+                    labelops.auto_merge_same_names(con)
                     checks.user_marks(con)
                     con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='recheck' AND state='queued'",
                                 (db.now(),))
