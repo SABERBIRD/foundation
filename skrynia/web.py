@@ -221,6 +221,23 @@ def page(title, body):
 class App:
     def __init__(self, cfg):
         self.cfg = cfg
+        self._tl = threading.local()           # per request: files the open label page may still show
+
+    # ------------------------------------------------------------ сховані мітки (user, 2026-12-08)
+    def hidden(self, con) -> set:
+        """Files of labels the user hid «звідусіль, допоки не перемкну» (and of their sub-labels). Display
+        only: grouping, search of labels and processing still see them; the label itself stays listed."""
+        rows = con.execute("""WITH RECURSIVE h(id) AS (
+                                SELECT id FROM labels WHERE json_extract(extra, '$.hidden') = 1
+                                UNION SELECT l.id FROM labels l JOIN h ON l.parent_id = h.id)
+                              SELECT DISTINCT fl.file_id FROM file_labels fl JOIN h ON h.id = fl.label_id
+                              WHERE fl.sign = 1""").fetchall()
+        return {r[0] for r in rows} - getattr(self._tl, "allow", set())
+
+    def visible(self, con, ids):
+        """`ids` without hidden files, order kept."""
+        hid = self.hidden(con)
+        return [i for i in ids if i not in hid] if hid else list(ids)
 
     def con(self):
         return db.connect(self.cfg.db_path)
@@ -240,6 +257,8 @@ class App:
 
     def tile(self, con, f, name, *, check=False, unsure=False, extra=""):
         fid = f["id"]
+        if fid in self.hidden(con):
+            return ""
         if self.has_thumb(fid):
             pic = f'<img loading="lazy" src="/thumb/{fid}" alt="">'
         else:
@@ -256,6 +275,9 @@ class App:
     def grid(self, con, rows, *, check=False, trashed=False):
         if not trashed:
             rows = [r for r in rows if "trashed_at" not in r.keys() or not r["trashed_at"]]
+        hid = self.hidden(con)
+        if hid:
+            rows = [r for r in rows if r["id"] not in hid]
         ids = [r["id"] for r in rows]
         names = self.names(con, ids)
         unsure = self.unsure_set(con, ids)
@@ -280,7 +302,9 @@ class App:
     def strip(self, con, label_id, n=10):
         rows = con.execute("""SELECT f.id, f.ext FROM file_labels fl JOIN files f ON f.id=fl.file_id
                               WHERE fl.label_id=? AND fl.sign=1 AND f.trashed_at IS NULL
-                              GROUP BY f.id ORDER BY f.taken_at LIMIT ?""", (label_id, n)).fetchall()
+                              GROUP BY f.id ORDER BY f.taken_at LIMIT ?""", (label_id, n * 3)).fetchall()
+        keep = set(self.visible(con, [r["id"] for r in rows]))
+        rows = [r for r in rows if r["id"] in keep][:n]
         parts = []
         for r in rows:
             parts.append(f'<img loading="lazy" src="/thumb/{r["id"]}">' if self.has_thumb(r["id"])
@@ -380,7 +404,24 @@ class App:
                               AND f.id NOT IN (SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1)
                               GROUP BY f.id ORDER BY f.taken_at, f.id LIMIT 2000""", (lab["id"], lab["id"])).fetchall()
         ex = json.loads(lab["extra"] or "{}")
+        self._tl.allow = {r["id"] for r in rows}     # its own page shows its files even when hidden
         info = f'<span class="badge">{len(rows)} файлів</span>'
+        anc_hidden = con.execute("""WITH RECURSIVE a(id, pid) AS (SELECT id, parent_id FROM labels WHERE id=?
+                                    UNION SELECT l.id, l.parent_id FROM labels l JOIN a ON l.id = a.pid)
+                                    SELECT 1 FROM a JOIN labels l ON l.id=a.id
+                                    WHERE json_extract(l.extra, '$.hidden') = 1 LIMIT 1""", (lab["id"],)).fetchone()
+        hide_btn = (f'<form class="inline" method="post" action="/hide_label"><input type="hidden" name="id" value="{lab["id"]}">'
+                    + (f'<button class="yes" title="файли знову видно всюди">👁 Показувати файли всюди</button>'
+                       if ex.get("hidden") else
+                       f'<button title="файли цієї мітки зникнуть з усіх списків, подій і пошуку, поки не перемкнеш назад; '
+                       f'сама мітка лишається в списку й пошуку">🙈 Сховати файли звідусіль</button>')
+                    + '</form>')
+        banner = ""
+        if ex.get("hidden"):
+            banner = ('<p class="badge warn" style="font-size:14px;padding:6px 10px">Файли цієї мітки сховано звідусіль '
+                      '(видно лише тут). Сама мітка лишається в списку й пошуку; групування їх і далі враховує.</p>')
+        elif anc_hidden:
+            info += '<span class="badge warn">сховано разом з вищою міткою</span>'
         if "confidence" in ex:
             info += '<span class="badge warn">є сумніви</span>' if ex["confidence"] < 0.65 else ""
         rename = ""
@@ -391,8 +432,10 @@ class App:
         if lab["type"] == "facet" and parent is not None and parent["name"] == "Папка":
             # папка — зчитане з файлу; з неї можна зробити мітку, що сама шукатиме схожі файли
             own = (f'<form class="inline" method="post" action="/adopt"><input type="hidden" name="id" value="{lab["id"]}">'
-                   f'<button title="усі файли папки отримають мітку з такою назвою; далі вона сама шукатиме '
-                   f'схожі файли й файли з тих самих зйомок">Зробити з папки мітку</button></form>')
+                   f'<button title="далі мітка сама шукатиме схожі файли й файли з тих самих зйомок; папка лишається, '
+                   f'як була">Поставити мітку «{esc(lab["name"])}» на всі {len(rows)} файлів папки</button></form>'
+                   f' <span class="muted" style="font-size:13px">Це назва папки, зчитана з диска. Свою мітку з такою самою '
+                   f'назвою можна ставити й окремо, на вибрані файли — «+ мітка».</span>')
         if ex.get("personal"):
             own = (f'<span class="muted">Папка «{esc(ex.get("project_root", ""))}» — один проєкт'
                    f'{"" if ex.get("sure") else " (система не певна)"}.</span> '
@@ -489,7 +532,7 @@ class App:
                              '<p class="muted" style="font-size:12px">Зливаються, якщо той самий день (для точних дат — '
                              'до 3 год) і схожий фон (≥ 0,80; для неточних дат ≥ 0,72, або ≥ 0,65 зі спільним коренем) '
                              'чи спільна папка. Пришли скрін цієї таблиці — підкручу пороги.</p></details>')
-        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p><p>{merge}</p>{why_apart}
+        return page(title, f"""<h1>{esc(title)} {info}</h1>{banner}<p>{rename} {own} {hide_btn}</p><p>{merge}</p>{why_apart}
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
     def service(self, con, q, name):
@@ -595,6 +638,7 @@ class App:
                 out.append(f'<div class="event"><div class="grid">{tiles}</div>'
                            f'<form method="post" action="/keep_all" style="margin-top:8px"><input type="hidden" name="g" value="{lid}">'
                            f'<input type="hidden" name="back" value="{back}"><button>Лишити всі</button></form></div>')
+        hid_ = self.hidden(con)
         for lid, items in sorted(by_label.items(), key=lambda kv: -len(kv[1])):
             lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
             if not lab:
@@ -604,7 +648,8 @@ class App:
                                    GROUP BY f.id ORDER BY f.taken_at LIMIT 10""", (lid, *items)).fetchall()
             strip = "".join(f'<a href="/file/{r["id"]}"><img loading="lazy" src="/thumb/{r["id"]}"></a>'
                             if self.has_thumb(r["id"])
-                            else f'<div class="ph">{esc((r["ext"] or "?").lstrip(".").upper())}</div>' for r in sure)
+                            else f'<div class="ph">{esc((r["ext"] or "?").lstrip(".").upper())}</div>' for r in sure
+                            if r["id"] not in hid_)
             tiles = []
             for fid, (r, why) in items.items():
                 tiles.append(self.tile(con, r, names.get(fid, "?"), extra=(
@@ -634,7 +679,9 @@ class App:
     def labels(self, con, q):
         def items(rows):
             return "".join(f'<span class="lchip{" mine" if is_mine(r["type"], r["extra"]) else ""}">'
-                           f'<a href="/label/{r["id"]}">{esc(r["name"])}</a> <span class="muted">{r["n"]}</span>&nbsp;</span>'
+                           f'<a href="/label/{r["id"]}">{esc(r["name"])}</a> <span class="muted">{r["n"]}</span>'
+                           + (' <span title="файли сховано звідусіль">🙈</span>'
+                              if json.loads(r["extra"] or "{}").get("hidden") else "") + '&nbsp;</span>'
                            for r in rows)
         count = """SELECT l.id, l.name, l.type, l.extra, COUNT(DISTINCT fl.file_id) AS n FROM labels l
                    LEFT JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1"""
@@ -993,7 +1040,8 @@ class App:
                "rename": "перейменування", "set-date": "своя дата", "keep-all": "лишити всі",
                "delete-label": "видалив мітку", "spread": "мітку поставила система", "undo": "повернуто",
                "merge-auto": "мітки злила система", "merge": "об'єднання міток", "distinct": "мітки різні",
-               "part-of": "мітка — частина іншої", "forget-folder": "забув папку"}
+               "part-of": "мітка — частина іншої", "forget-folder": "забув папку", "hide-label": "сховав файли мітки",
+               "unhide-label": "знову показав файли мітки"}
         tr = []
         for r in rows:
             d = json.loads(r["data"] or "{}")
@@ -1346,7 +1394,7 @@ class App:
                        "<label><input type='checkbox' name='sure' value='1' required> так, це тестова / зайва папка</label> "
                        f"<button class='no'>Забути «{esc(pre.rsplit('/', 1)[-1])}»</button></form></details>")
             if s_["only_here"]:
-                sample = s_["only_here"][:24]
+                sample = self.visible(con, s_["only_here"])[:24]
                 out.append(f"<h2>Лежать лише тут ({len(s_['only_here'])})</h2><div class='strip' style='flex-wrap:wrap'>"
                            + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
                            + "</div>")
@@ -1399,7 +1447,10 @@ class App:
                f"<h1>{esc(span_txt(a0, a1))} <span class='badge'>{len(me)} файлів</span></h1>",
                '<div class="strip" style="flex-wrap:wrap">'
                + "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>'
-                         for f in sorted(me, key=lambda f: when.get(f) or "")) + "</div>",
+                         for f in sorted(self.visible(con, me), key=lambda f: when.get(f) or "")) + "</div>",
+               (lambda ps: f"<p class='muted'>Частина зйомки, де всього {len(ps)} частин(и) — "
+                           f"<a href='/fusion?all=1#p{k}'>подивитись усю зйомку</a>.</p>" if len(ps) > 1 else "")(
+                   next((ps for ps in res.get("sessions", []) if k in ps), [k])),
                "<h2>Чому ці файли разом</h2>",
                votes_table(fu.explain(F, [idx[f] for f in me], None, model), apart=False)]
         # neighbours: other pieces whose time range lies within a day of this one
@@ -1424,13 +1475,14 @@ class App:
                 if gap <= timedelta(days=1):
                     near.append((gap, -len(g), j))
         near.sort()
-        out.append(f"<h2>Сусідні пачки (до доби від цієї) — чому окремо</h2>")
+        out.append(f"<h2>Сусідні частини (до доби від цієї) — чому окремо</h2>")
         if not near:
             out.append("<p class='muted'>Поруч у часі інших пачок нема.</p>")
         for _gap, _n, j in near[:8]:
             g = [f for f in groups[j] if f in idx]
             b0, b1 = span_of(g)
-            sample = g if len(g) <= 12 else [g[x * len(g) // 12] for x in range(12)]
+            gv = self.visible(con, g)
+            sample = gv if len(gv) <= 12 else [gv[x * len(gv) // 12] for x in range(12)]
             ex = fu.explain(F, [idx[f] for f in me], [idx[f] for f in g], model)
             out.append(f'<div class="event"><a href="/fusion?ev={j}"><b>{esc(span_txt(b0, b1))}</b></a> '
                        f'<span class="badge">{len(g)} файлів</span>'
@@ -1449,16 +1501,22 @@ class App:
         if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in fu.G.EVENT_GRAPHS} \
                 or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in fu.G.EVENT_GRAPHS):
             res = None                       # computed by an older version (other graphs / levels): recompute
+        if res is not None and "sessions" not in res:
+            res = None
         if (q.get("run") or [""])[0] or res is None:
             res = fu.events(con)
-            res["compare"] = fu.compare(con, res["groups"])
+            res["compare"] = fu.compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
             res["computed"] = db.now()
             con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fusion_events', ?)", (db.dumps(res),))
             con.commit()
+        pause = res.get("pause")
+        pause_txt = (f"{pause / 3600:.1f} год" if pause and pause >= 3600 else f"{pause / 60:.0f} хв" if pause else "—")
         out = ["<h1>Події з графів <span class='muted' style='font-size:14px'>перевірка</span></h1>",
-               "<p class='muted'>Кожен граф голосує за пару файлів: «знято за один підхід» чи ні. Скільки важить "
-               "кожен голос, система вивчила сама на твоєму архіві. Жоден голос не буває певним на всі сто. "
-               "Теперішні події поки не змінюються.</p>",
+               "<p class='muted'>Два рівні. <b>Зйомка</b> — усе, знято за один вихід: кадри з годинником, що знає "
+               f"момент, ідуть підряд без паузи, довшої за <b>{pause_txt}</b> (цю паузу система вивчила з твого архіву). "
+               "<b>Частини</b> всередині зйомки — що саме знято: тут кожен граф голосує за пару файлів, а скільки важить "
+               "кожен голос, система теж вивчила сама. Жоден голос не буває певним на всі сто. Теперішні події поки не "
+               "змінюються.</p>",
                f"<form method='get' action='/fusion'><input type='hidden' name='run' value='1'>"
                f"<button>Перерахувати</button> <span class='muted'>пораховано {esc(res.get('computed', '')[:16].replace('T', ' '))}, "
                f"{res.get('seconds', 0)} с</span></form>"]
@@ -1466,10 +1524,10 @@ class App:
         cmp_ = res.get("compare") or {}
         g = tr.get("групи без ланцюжків", {})
         out.append(f"<p>Файлів: {tr.get('факти', {}).get('files', 0)}. Пар для порівняння: {tr.get('пари-кандидати', {}).get('pairs', 0)}. "
-                   f"Подій: <b>{g.get('events', 0)}</b> (найбільша — {g.get('largest', 0)} файлів), "
-                   f"файлів сам на сам: {g.get('single', 0)}. Теперішніх подій: {cmp_.get('old_events', 0)}.</p>")
+                   f"Зйомок: <b>{len(res.get('sessions', []))}</b>, частин у них: {len(res.get('groups', []))}. "
+                   f"Теперішніх подій: {cmp_.get('old_events', 0)}.</p>")
         if cmp_.get("pairs_new"):
-            out.append(f"<p class='muted'>Порівняння з теперішніми подіями (пари файлів): з пар у нових подіях "
+            out.append(f"<p class='muted'>Порівняння зйомок з теперішніми подіями (пари файлів): з пар у зйомках "
                        f"{cmp_['pairs_both']} з {cmp_['pairs_new']} разом і в теперішніх; з теперішніх пар нові події "
                        f"зберегли {cmp_['pairs_both']} з {cmp_['pairs_old']}.</p>")
         # learned votes
@@ -1491,24 +1549,49 @@ class App:
         ev_q = (q.get("ev") or [""])[0]
         if ev_q.isdigit() and int(ev_q) < len(res.get("groups", [])):
             return self.fusion_event(con, res, int(ev_q), when)
-        evs = []
-        for k_, gids in enumerate(res.get("groups", [])):
+        groups = res.get("groups", [])
+
+        def span_of(gids):
             ds = sorted(when.get(f) or "" for f in gids)
-            evs.append((ds[-1], ds[0], gids, k_))
+            return (ds[0], ds[-1]) if ds else ("", "")
+
+        def span_txt(a, b):
+            return a[:10] if a[:10] == b[:10] else f"{a[:10]} — {b[:10]}"
+
+        def thumbs(gids, k=12):
+            gids = sorted(gids, key=lambda f: when.get(f) or "")
+            sample = gids if len(gids) <= k else [gids[j * len(gids) // k] for j in range(k)]
+            return "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
+        evs = []
+        for ps in res.get("sessions", []):
+            files = [f for p in ps for f in groups[p]]
+            a, b = span_of(files)
+            evs.append((b, a, ps))
         evs.sort(key=lambda e: (e[0], e[1]), reverse=True)
         show_all = bool((q.get("all") or [""])[0])
         lim = len(evs) if show_all else 60
-        out.append(f"<h2>Події ({len(evs)})</h2>")
-        for last_, first, gids, k_ in evs[:lim]:
-            gids = sorted(gids, key=lambda f: when.get(f) or "")
-            k = 12
-            sample = gids if len(gids) <= k else [gids[j * len(gids) // k] for j in range(k)]
-            span = first[:10] if first[:10] == last_[:10] else f"{first[:10]} — {last_[:10]}"
-            imgs = "".join(f'<a href="/file/{f}"><img loading="lazy" src="/thumb/{f}"></a>' for f in sample)
-            out.append(f'<div class="event"><a href="/fusion?ev={k_}"><b>{esc(span)}</b></a> '
-                       f'<span class="badge">{len(gids)} файлів</span> '
-                       f'<a class="muted" href="/fusion?ev={k_}">усі {len(gids)} і чому так</a>'
-                       f'<div class="strip">{imgs}</div></div>')
+        out.append(f"<h2>Зйомки ({len(evs)})</h2>")
+        for last_, first, ps in evs[:lim]:
+            parts_ = [(p, self.visible(con, groups[p])) for p in ps]
+            parts_ = [(p, g) for p, g in parts_ if g]
+            if not parts_:
+                continue
+            n = sum(len(g) for _, g in parts_)
+            head = (f'<b>{esc(span_txt(first, last_))}</b> <span class="badge">{n} файлів</span>')
+            if len(parts_) == 1:
+                p, g = parts_[0]
+                out.append(f'<div class="event" id="p{p}"><a href="/fusion?ev={p}">{head}</a> '
+                           f'<a class="muted" href="/fusion?ev={p}">усі {len(g)} і чому так</a>'
+                           f'<div class="strip">{thumbs(g)}</div></div>')
+                continue
+            rows_ = []
+            for p, g in parts_:
+                a, b = span_of(g)
+                rows_.append(f'<div class="sub" id="p{p}"><a href="/fusion?ev={p}">частина · {len(g)} файлів</a> '
+                             f'<span class="muted" style="font-size:13px">{esc(span_txt(a, b))}</span>'
+                             f'<div class="strip">{thumbs(g, 10)}</div></div>')
+            out.append(f'<div class="event">{head} <span class="badge">частин: {len(parts_)}</span>'
+                       + "".join(rows_) + '</div>')
         if len(evs) > lim:
             out.append(f"<p><a href='/fusion?all=1'>показати всі {len(evs)}</a></p>")
         return page("Події з графів", "".join(out))
@@ -1574,7 +1657,10 @@ class App:
                     rows_by[r["id"]] = r
             return [rows_by[ids[i]] for i in members if ids[i] in rows_by]
 
+        hid_x = self.hidden(con)
+
         def strip(members, k=10, expand=True):
+            members = [i for i in members if ids[i] not in hid_x]
             sample = members if len(members) <= k else [members[j * len(members) // k] for j in range(k)]
             imgs = "".join(f'<a href="/file/{ids[i]}"><img loading="lazy" src="/thumb/{ids[i]}"></a>' for i in sample)
             more = ""
@@ -1780,6 +1866,7 @@ def make_handler(app: App):
             q = parse_qs(u.query)
             parts = [p for p in u.path.split("/") if p]
             con = app.con()
+            app._tl.allow = set()
             try:
                 from urllib.parse import unquote
                 parts = [unquote(p) for p in parts]
@@ -1940,6 +2027,21 @@ def make_handler(app: App):
                         threading.Thread(target=_run, daemon=True).start()
                 elif path == "/set_date":
                     app.set_date(con, form)
+                elif path == "/hide_label":
+                    lid_ = (form.get("id") or [""])[0]
+                    if lid_.isdigit():
+                        with con:
+                            r_ = con.execute("SELECT extra FROM labels WHERE id=?", (int(lid_),)).fetchone()
+                            if r_:
+                                ex_ = json.loads(r_[0] or "{}")
+                                if ex_.get("hidden"):
+                                    ex_.pop("hidden")
+                                else:
+                                    ex_["hidden"] = 1
+                                con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex_), int(lid_)))
+                                db.log(con, "hide-label" if ex_.get("hidden") else "unhide-label", "label", lid_, {},
+                                       user_id=1)
+                        form.setdefault("back", [f"/label/{lid_}"])
                 elif path == "/forget_folder":
                     from . import folders as fo
                     pre = (form.get("p") or [""])[0].strip("/")

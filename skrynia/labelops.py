@@ -213,6 +213,9 @@ def auto_tidy(con) -> int:
                            OR (l.type='event' AND l.parent_id=0)""", USER_TYPES).fetchall()
     groups = {}
     for r in rows:
+        if r["type"] == "event" and not _is_mine(r):
+            continue          # an event named by the system after its folder («Таня · 1 травня 2021») is not a
+            #                   label of the same name: the user's «Таня» vanished into it (user, 2026-12-08)
         if base(r["name"]) and "project_root" not in (r["extra"] or ""):
             groups.setdefault(base(r["name"]), []).append(r)
     for same in groups.values():
@@ -238,6 +241,10 @@ def auto_tidy(con) -> int:
         rx = json.loads(r["extra"] or "{}")
         if not fs or rx.get("made_by") == "user" or rx.get("project_root") or not looks_like_event(con, fs):
             continue                                   # a project label never turns into an event
+        if not EVENT_WORDS.search(r["name"].lower()) and con.execute(
+                "SELECT 1 FROM file_labels WHERE label_id=? AND source='user' AND sign=1 LIMIT 1", (r["id"],)).fetchone():
+            continue          # put on files by the user and named like the folder only («Таня»): a person or a
+            #                   thing more likely than the shoot — his label stays (user, 2026-12-08)
         if not (EVENT_WORDS.search(r["name"].lower()) or _folder_named(con, fs, r["name"])):
             continue
         best, inter = None, 0

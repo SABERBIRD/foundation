@@ -194,8 +194,10 @@ def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tu
     return model, L
 
 
-def groups(F, pairs, P, model, max_full=2500) -> list[list[int]]:
-    """Events from pair probabilities, without chains. Returns lists of indices into F (singles included)."""
+def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
+    """Events from pair probabilities, without chains. Returns lists of indices into F (singles included).
+    `score(L)` scores pairs not among the candidates (default: the model's own score)."""
+    score = score or model.score
     from scipy.cluster.hierarchy import fcluster, linkage
     from scipy.spatial.distance import squareform
     n = len(F)
@@ -224,7 +226,7 @@ def groups(F, pairs, P, model, max_full=2500) -> list[list[int]]:
         # every pair inside the component (missing ones scored now), then average linkage at P = 0.5
         todo = [(mem[x], mem[y]) for x in range(len(mem)) for y in range(x + 1, len(mem))
                 if (mem[x], mem[y]) not in known]
-        extra = dict(zip(todo, model.score(_levels(F, todo, model.graphs)))) if todo else {}
+        extra = dict(zip(todo, score(_levels(F, todo, model.graphs)))) if todo else {}
         k = len(mem)
         D = np.zeros((k, k))
         for x in range(k):
@@ -235,6 +237,88 @@ def groups(F, pairs, P, model, max_full=2500) -> list[list[int]]:
         for c in np.unique(lab):
             out.append([mem[x] for x in np.where(lab == c)[0]])
     return out
+
+
+def _gmm1(x, k, rounds=300):
+    """1-D Gaussian mixture by EM: (weights, means, sds, log-likelihood)."""
+    mu = np.quantile(x, np.linspace(0.1, 0.95, k))
+    sd = np.full(k, x.std() / k + 1e-3)
+    w = np.full(k, 1.0 / k)
+    ll = -np.inf
+    for _ in range(rounds):
+        pdf = w / (sd * math.sqrt(2 * math.pi)) * np.exp(-0.5 * ((x[:, None] - mu) / sd) ** 2) + 1e-300
+        tot = pdf.sum(1, keepdims=True)
+        ll_ = float(np.log(tot).sum())
+        r = pdf / tot
+        n = r.sum(0) + 1e-9
+        mu = (r * x[:, None]).sum(0) / n
+        sd = np.sqrt((r * (x[:, None] - mu) ** 2).sum(0) / n) + 1e-2
+        w = n / n.sum()
+        if ll_ - ll < 1e-6:
+            break
+        ll = ll_
+    return w, mu, sd, ll
+
+
+def rhythm(ts) -> float | None:
+    """The pause that separates two outings, learned from this archive's own clock (no hand-set hours).
+
+    Pauses between consecutive pictures come in humps on a log scale: bursts (seconds), inside an outing
+    (minutes), between outings (hours to weeks). A Gaussian mixture is fitted by EM with 2–4 humps (the
+    number chosen by BIC); the outing boundary is where a pause becomes as likely to belong to the LONGEST
+    hump as to the one below it (the adaptive gap idea of photo event clustering: Platt et al., PhotoTOC
+    2003; Cooper et al., ACM TOMCCAP 2005)."""
+    t = np.unique(np.asarray([x for x in ts if x is not None], "float64"))
+    if len(t) < 20:
+        return None
+    x = np.log1p(np.diff(t))
+    best = None
+    for k in (2, 3, 4):
+        if len(x) < 10 * k:
+            break
+        w, mu, sd, ll = _gmm1(x, k)
+        bic = (3 * k - 1) * math.log(len(x)) - 2 * ll
+        if best is None or bic < best[0]:
+            best = (bic, w, mu, sd)
+    _, w, mu, sd = best
+    order = np.argsort(mu)
+    hi, lo = order[-1], order[-2]
+    grid = np.linspace(mu[lo], mu[hi], 2000)
+    a = w[lo] / sd[lo] * np.exp(-0.5 * ((grid - mu[lo]) / sd[lo]) ** 2)
+    b = w[hi] / sd[hi] * np.exp(-0.5 * ((grid - mu[hi]) / sd[hi]) ** 2)
+    k = int(np.argmax(b >= a)) if (b >= a).any() else len(grid) - 1
+    return float(np.expm1(grid[k]))
+
+
+def sessions(F, parts, trace=None):
+    """Level 1 over the parts of level 2: outings (user, 2026-12-08: time means the outing, the folder the
+    product). Why not one more learned Fellegi–Sunter question: nothing but time itself shows that two
+    pictures in different product folders were one outing, so EM taught on folder-chosen pairs learns
+    "same part" again (tried on the synthetic archive: not one part joined).
+    So: pictures with a clock that knows the moment are laid on one time line; a pause longer than the
+    learned `rhythm` ends an outing. A part is never split — it joins the outing where most of its timed
+    pictures are; a part without such pictures (copy dates only) stays its own outing, so a dump folder
+    copied on one day never becomes one."""
+    timed = sorted((F[i].t, p) for p, part in enumerate(parts) for i in part
+                   if F[i].t is not None and F[i].reliable)
+    gap = rhythm([t for t, _ in timed])
+    run_of, run, last = {}, 0, None
+    votes = {}
+    for t, p in timed:
+        if last is not None and gap is not None and t - last > gap:
+            run += 1
+        last = t
+        votes.setdefault(p, {})
+        votes[p][run] = votes[p].get(run, 0) + 1
+    by = {}
+    for p in range(len(parts)):
+        key = ("run", max(votes[p], key=votes[p].get)) if p in votes and gap is not None else ("own", p)
+        by.setdefault(key, []).append(p)
+    out = sorted(by.values(), key=lambda ps: -sum(len(parts[p]) for p in ps))
+    if trace is not None:
+        trace.append({"step": "зйомки (рівень 1)", "pause": round(gap) if gap else None,
+                      "outings": sum(1 for ps in out if sum(len(parts[p]) for p in ps) > 1)})
+    return out, gap
 
 
 def events(con, trace=None) -> dict:
@@ -258,7 +342,16 @@ def events(con, trace=None) -> dict:
     trace.append({"step": "групи без ланцюжків", "events": sum(1 for s in sizes if s > 1),
                   "single": sum(1 for s in sizes if s == 1), "largest": sizes[0] if sizes else 0,
                   "s": round(time.time() - t1, 1)})
-    return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in gs if len(g) > 1],
+    outs, gap = sessions(F, gs, trace)
+    # parts kept: every part of an outing of 2+ files (a lone picture inside a walk too); lone files apart
+    parts, sess = [], []
+    for ps in outs:
+        if sum(len(gs[p]) for p in ps) < 2:
+            continue
+        sess.append(list(range(len(parts), len(parts) + len(ps))))
+        parts.extend(sorted((gs[p] for p in ps), key=len, reverse=True))
+    return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in parts], "sessions": sess,
+            "pause": gap,
             "weights": model.table(), "params": {g.name: g.params() for g in model.graphs}, "prior": model.prior, "trace": trace, "seconds": round(time.time() - t0, 1)}
 
 

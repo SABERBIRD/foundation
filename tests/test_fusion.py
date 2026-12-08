@@ -81,6 +81,33 @@ class Fusion(unittest.TestCase):
         top = sum(1 for i, j in same if g.level(F[i], F[j]) <= 1) / len(same)
         self.assertGreater(top, 0.5)
 
+    def test_rhythm_learns_the_pause_between_outings(self):
+        """Pauses inside outings (seconds–minutes) and between them (days): the boundary falls between."""
+        import random
+        rnd = random.Random(1)
+        ts, t = [], 0.0
+        for _ in range(60):
+            t += rnd.uniform(1, 10) * 86400
+            for _ in range(rnd.randint(5, 30)):
+                t += rnd.uniform(5, 600)
+                ts.append(t)
+        gap = fusion.rhythm(ts)
+        self.assertGreater(gap, 15 * 60)
+        self.assertLess(gap, 86400)
+
+    def test_outings_join_parts_without_splitting_them(self):
+        F, truth = B.make(60)
+        by_rule = G.candidates(F, by_rule=True)
+        pairs = sorted(set().union(*by_rule.values()))
+        model, L = fusion.learn(F, pairs, by_rule=by_rule)
+        gs = fusion.groups(F, pairs, model.score(L), model)
+        outs, _ = fusion.sessions(F, gs)
+        self.assertEqual(sorted(p for ps in outs for p in ps), list(range(len(gs))))   # every part once
+        sess = [[i for p in ps for i in gs[p]] for ps in outs]
+        prec, rec = B.pair_scores(sess, truth)
+        self.assertGreater(prec, 0.95)
+        self.assertGreaterEqual(rec, B.pair_scores(gs, truth)[1])
+
     def test_unknown_is_no_vote(self):
         from skrynia.facts import Facts
         a = Facts(id="a", ext="jpg", folders=["x"], paths=["x/1.jpg"], names=["1.jpg"], seqs=[])

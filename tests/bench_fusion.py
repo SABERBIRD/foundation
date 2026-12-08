@@ -153,8 +153,16 @@ def main():
     multi = [g for g in gs if len(g) > 1]
     print(f"events {len(multi)} (+{len(gs) - len(multi)} single), largest {max(len(g) for g in gs)}; "
           f"pairs: precision {prec:.3f}, recall {rec:.3f}")
-    for w in model.table():
-        print(f"  {w['graph']:>14} | {w['level']:<28} vote {w['vote']:+.2f}")
+    if os.environ.get("BENCH_VOTES"):
+        for w in model.table():
+            print(f"  {w['graph']:>14} | {w['level']:<28} vote {w['vote']:+.2f}")
+    # level 1: outings over the parts
+    outs, gap = fusion.sessions(F, gs)
+    sess = [[i for p in ps for i in gs[p]] for ps in outs]
+    sp, sr = pair_scores(sess, truth)
+    multi = [g for g in sess if len(g) > 1]
+    print(f"outings {len(multi)}, largest {max(len(g) for g in sess)}, learned pause {gap / 60:.0f} min; "
+          f"pairs: precision {sp:.3f}, recall {sr:.3f}")
 
 
 if __name__ == "__main__":

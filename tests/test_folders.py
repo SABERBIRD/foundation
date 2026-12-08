@@ -50,3 +50,31 @@ class ForgetFolder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabelNamedLikeFolder(unittest.TestCase):
+    """User, 2026-12-08: his label «Таня» on a few files of folder «Таня» vanished into the system's event
+    «Таня · <date>» (same name without the date) and became the event's name. The label must stay his."""
+
+    def test_label_survives(self):
+        from PIL import Image
+        from skrynia import labelops, web
+        tmp = Path(tempfile.mkdtemp())
+        src = tmp / "звалка" / "Таня"
+        src.mkdir(parents=True)
+        for i in range(8):
+            im = Image.new("RGB", (64, 48), (30 * i, 100, 100))
+            ex = im.getexif()
+            ex[0x0110] = "Phone"
+            ex.get_ifd(0x8769)[0x9003] = f"2021:05:01 10:{i:02d}:00"
+            im.save(src / f"IMG_{i}.jpg", exif=ex)
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        importer.import_folder(con, cfg, str(tmp / "звалка"), lambda *_: None)
+        process.run_queue(con, cfg, lambda *_: None)
+        fids = [r[0] for r in con.execute("SELECT id FROM files")]
+        web.App(cfg).mark(con, {"f": fids[:3], "label": ["Таня"]})
+        labelops.auto_tidy(con)
+        tag = con.execute("SELECT id FROM labels WHERE type='tag' AND name='Таня'").fetchone()
+        self.assertIsNotNone(tag)
+        self.assertFalse(con.execute("SELECT 1 FROM labels WHERE type='event' AND name='Таня'").fetchone())
