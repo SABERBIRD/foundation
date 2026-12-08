@@ -48,7 +48,9 @@ v1 results: backgrounds "relatively OK" except one catch-all "place" holding a t
 
 v2 changes: subject = **TokenCut** foreground (normalized cut on the photo's own patch graph, Wang et al. CVPR 2022) — no frequency or position rule; loose catch-all clusters are re-clustered (`split_loose`, spread > 1.6× median); a set is a **shoot day** with things as parts and backgrounds as tags; "place" renamed "background". On synthetic data with known answers (12 backgrounds, 150 things, 1835 photos): v1 23 / 94, v2 12 / 147, 9 s.
 
-Open question to the user: is a "thing" a *model* (same cut, any colour) or an *exact item* (this colour and print)? Probably both — model as the parent, variants under it.
+User's answer: a thing is the **model** (he thinks and labels in model names); variants (black, white, purple with eyes, with cats…) go under it.
+
+v3: a second DINOv2 pass on a **black-and-white copy** (`patches_gray`, `<id>.g.npz`) — without colour the features see cut, seams, shape → **models**; colour clusters inside a model → **variants**. **Shoot context**: clusters whose frames alternate within 3 min at least twice on one day merge (front/back of one bag); backgrounds likewise within 10 min or within 300 m by GPS (one place, two angles — the user's place 71 vs 32). Only clusters living mostly on that day are merged, so long-lived models/studios shot side by side are not glued. Synthetic check (40 models, 150 variants, 12 backgrounds, 1835 photos): 50 / 157 / 12, 10 s.
 
 ## Phases
 

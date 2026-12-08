@@ -91,22 +91,25 @@ def _load():
     return _model
 
 
-def _image(path):
+def _image(path, gray=False):
     from PIL import Image, ImageOps
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
+        if gray:                                  # colour removed: DINOv2 then sees cut, seams, shape — the *model*
+            im = im.convert("L").convert("RGB")
         return im.resize((SIDE, SIDE))            # whole frame, no crop: the subject can be anywhere
 
 
-def encode(paths):
-    """[(cls[384 or DIM], patches[256, DIM])] — one pass per photo; None for unreadable files."""
+def encode(paths, gray=False):
+    """[(cls[384 or DIM], patches[256, DIM])] — one pass per photo; None for unreadable files.
+    gray=True: the same on a black-and-white copy (model-level features, colour-invariant)."""
     import numpy as np
     out = []
     if fake():
         W = np.random.default_rng(7).normal(size=(125, 384)).astype("float32")
         for p in paths:
             try:
-                a = np.asarray(_image(p).resize((16, 16)), dtype="float32").reshape(-1, 3) / 255.0
+                a = np.asarray(_image(p, gray).resize((16, 16)), dtype="float32").reshape(-1, 3) / 255.0
             except Exception:
                 out.append(None)
                 continue
@@ -121,7 +124,7 @@ def encode(paths):
     batch, keep = [], []
     for p in paths:
         try:
-            a = (np.asarray(_image(p), dtype="float32") / 255.0 - mean) / std
+            a = (np.asarray(_image(p, gray), dtype="float32") / 255.0 - mean) / std
             batch.append(a.transpose(2, 0, 1))
             keep.append(True)
         except Exception:
@@ -148,38 +151,46 @@ def _finish(cls, tok):
     return cls.astype("float16"), tok.astype("float16")
 
 
-def save(cfg, con, fid, enc):
+def gray_path_of(cfg, fid) -> Path:
+    return store_dir(cfg) / fid[:2] / f"{fid}.g.npz"
+
+
+def save(cfg, con, fid, enc, gray=False):
     import numpy as np
-    p = path_of(cfg, fid)
+    p = gray_path_of(cfg, fid) if gray else path_of(cfg, fid)
     p.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(p, cls=enc[0], tok=enc[1])
-    db.save_result(con, fid, "patches", model_name(), {"file": str(p.relative_to(cfg.data))})
+    db.save_result(con, fid, "patches_gray" if gray else "patches", model_name(), {"file": str(p.relative_to(cfg.data))})
 
 
-def missing(con) -> list[str]:
+def missing(con, step="patches") -> list[str]:
     return [r[0] for r in con.execute(
         """SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok' AND f.trashed_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM results r WHERE r.file_id=f.id AND r.step='patches' AND r.model=?)""",
-        (model_name(),))]
+           AND NOT EXISTS (SELECT 1 FROM results r WHERE r.file_id=f.id AND r.step=? AND r.model=?)""",
+        (step, model_name()))]
 
 
 def requeue(con) -> int:
+    """Colour maps first (priority 45), then black-and-white maps for model-level grouping (46)."""
     if not available():
         return 0
-    ids = missing(con)
-    for fid in ids:
-        db.enqueue(con, "patches", fid, priority=45)
+    n = 0
+    for step, pr in (("patches", 45), ("patches_gray", 46)):
+        for fid in missing(con, step):
+            db.enqueue(con, step, fid, priority=pr)
+            n += 1
     con.commit()
-    return len(ids)
+    return n
 
 
 # ---------------------------------------------------------------- analysis
 
 def _load_all(cfg, con):
     import numpy as np
-    rows = con.execute("""SELECT f.id, f.taken_at, f.date_source FROM files f JOIN results r ON r.file_id=f.id
+    rows = con.execute("""SELECT f.id, f.taken_at, f.date_source, f.extra FROM files f JOIN results r ON r.file_id=f.id
                           WHERE r.step='patches' AND r.model=? AND f.trashed_at IS NULL""", (model_name(),)).fetchall()
     ids, cls, tok, days = [], [], [], []
+    ctx = {"t": [], "gps": [], "gray": []}           # shoot context: exact time (reliable only), GPS, b/w patches
     for r in rows:
         p = path_of(cfg, r["id"])
         if not p.exists():
@@ -187,9 +198,25 @@ def _load_all(cfg, con):
         with np.load(p) as z:
             cls.append(z["cls"].astype("float32"))
             tok.append(z["tok"].astype("float32"))
+        g = gray_path_of(cfg, r["id"])
+        if g.exists():
+            with np.load(g) as z:
+                ctx["gray"].append(z["tok"].astype("float32"))
+        else:
+            ctx["gray"].append(None)
         ids.append(r["id"])
         days.append((r["taken_at"] or "")[:10])
+        reliable = r["date_source"] in ("exif", "video", "user") and r["taken_at"]
+        ctx["t"].append(_seconds(r["taken_at"]) if reliable else None)
+        ex = json.loads(r["extra"] or "{}")
+        ctx["gps"].append(tuple(ex["gps"]) if ex.get("gps") else None)
+    _load_all.ctx = ctx
     return ids, cls, tok, days
+
+
+def _seconds(iso):
+    from datetime import datetime
+    return datetime.fromisoformat(iso[:19]).timestamp()
 
 
 def tokencut(x, tau=TAU):
@@ -303,6 +330,30 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
                 thing[um] = t
         thing[(thing < 0) & has] = t
 
+    # ---- model vs variant: the same thing on the black-and-white maps (no colour) is the *model*
+    ctx = getattr(_load_all, "ctx", {"t": [None] * n, "gps": [None] * n, "gray": [None] * n})
+    gray_ok = sum(g is not None for g in ctx["gray"]) >= 0.8 * n
+    variant = thing.copy()
+    if gray_ok and len(sj_idx) >= 6:
+        G = [ctx["gray"][i] if ctx["gray"][i] is not None else T[i] for i in range(n)]
+        SG = np.stack([(lambda v: v / (np.linalg.norm(v) + 1e-8))(G[i][subj_mask[i]].mean(axis=0)) for i in sj_idx])
+        lab = HDBSCAN(min_cluster_size=3, min_samples=2, copy=True).fit_predict(SG)
+        model = np.full(n, -1)
+        model[sj_idx] = merge_indistinct(SG, split_loose(SG, lab))
+        # a colour cluster belongs to the model most of its frames are in (photos without a model join it)
+        for v in {int(k) for k in variant if k >= 0}:
+            vm = variant == v
+            ms = [int(m) for m in model[vm] if m >= 0]
+            if ms:
+                model[vm & (model < 0)] = max(set(ms), key=ms.count)
+    else:
+        model = thing.copy()
+    # ---- shoot context: frames shot one after another are the same item from another side, and the same
+    # place from another angle (reliable times only; GPS when present)
+    model = _link_by_shoot(model, days, ctx["t"], None, max_gap=180)
+    place = _link_by_shoot(place, days, ctx["t"], ctx["gps"], max_gap=600)
+    thing = model
+
     def group(labels):
         g = {}
         for i, lab_ in enumerate(labels):
@@ -324,8 +375,13 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
     for t, mem in sorted(things.items(), key=lambda x: -len(x[1])):
         ds = sorted({days[i] for i in mem if days[i]})
         pl = {int(place[i]) for i in mem if place[i] >= 0}
+        vs = {}
+        for i in mem:
+            vs.setdefault(int(variant[i]), []).append(i)
+        variants = [{"n": len(v), "sample": sample_ids(v, 6)} for k, v in sorted(vs.items(), key=lambda x: -len(x[1]))]
         res_things.append({"id": t, "n": len(mem), "places": len(pl), "days": len(ds), "from": ds[0] if ds else "",
-                           "to": ds[-1] if ds else "", "sample": sample_ids(mem), "all": [ids[i] for i in mem]})
+                           "to": ds[-1] if ds else "", "sample": sample_ids(mem), "all": [ids[i] for i in mem],
+                           "variants": variants if len(variants) > 1 else []})
     # a set is a shoot day; inside — parts by thing, and the backgrounds it used as tags
     sets = {}
     for i in range(n):
@@ -345,7 +401,7 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
     cur_events = con.execute(f"""SELECT COUNT(DISTINCT fl.label_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                                 WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1
                                 AND fl.file_id IN ({q})""", ids[:900]).fetchone()[0]
-    res = {"n": n, "computed": db.now(), "seconds": round(time.time() - t0, 1), "version": 2,
+    res = {"n": n, "computed": db.now(), "seconds": round(time.time() - t0, 1), "version": 3, "gray": gray_ok,
            "places": res_places, "things": res_things, "sets": res_sets,
            "no_place": int((place < 0).sum()), "no_thing": int(sum(1 for i in sj_idx if thing[i] < 0)),
            "uniform": n - len(sj_idx), "events_now": cur_events, "model": model_name()}
@@ -374,6 +430,63 @@ def _segments(x, k, iters=12):
                 v = x[a == s].mean(axis=0)
                 c[s] = v / (np.linalg.norm(v) + 1e-8)
     return a
+
+
+def _link_by_shoot(labels, days, times, gps, max_gap):
+    """Merge two clusters when, on one day, their frames alternate within max_gap seconds at least twice
+    (front/back of one bag; one place from two angles) — or, for places, when frames of one day are taken
+    within 300 m (GPS). Only for clusters that live mostly on that day, so long-lived models/studios
+    shot side by side are not glued together."""
+    import numpy as np
+    labels = np.array(labels)
+    n = len(labels)
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    on_day = {}
+    for i in range(n):
+        if labels[i] >= 0:
+            on_day.setdefault(int(labels[i]), []).append(days[i])
+    def local(k, day):
+        ds = on_day.get(k, [])
+        return ds and ds.count(day) >= 0.7 * len(ds)
+    pairs = {}
+    idx = sorted((i for i in range(n) if times[i] is not None and labels[i] >= 0), key=lambda i: times[i])
+    for a, b in zip(idx, idx[1:]):
+        if days[a] == days[b] and times[b] - times[a] <= max_gap and labels[a] != labels[b]:
+            key = tuple(sorted((int(labels[a]), int(labels[b])))) + (days[a],)
+            pairs[key] = pairs.get(key, 0) + 1
+    if gps is not None:
+        by_day = {}
+        for i in range(n):
+            if gps[i] and labels[i] >= 0:
+                by_day.setdefault(days[i], []).append(i)
+        for day, mem in by_day.items():
+            for x in range(len(mem)):
+                for y in range(x + 1, min(len(mem), x + 40)):
+                    a, b = mem[x], mem[y]
+                    if labels[a] != labels[b] and _km(gps[a], gps[b]) <= 0.3:
+                        key = tuple(sorted((int(labels[a]), int(labels[b])))) + (day,)
+                        pairs[key] = pairs.get(key, 0) + 1
+    for (a, b, day), cnt in pairs.items():
+        if cnt >= 2 and local(a, day) and local(b, day):
+            parent[find(b)] = find(a)
+    for i in range(n):
+        if labels[i] >= 0:
+            labels[i] = find(int(labels[i]))
+    return labels
+
+
+def _km(a, b):
+    import math
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371 * 2 * math.asin(min(1, math.sqrt(h)))
 
 
 def merge_indistinct(X, labels):

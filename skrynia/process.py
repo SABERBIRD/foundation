@@ -293,8 +293,8 @@ def requeue_unparsed(con) -> int:
 
 
 KINDS = ("parse", "clip")                          # командний рядок: розбір і CLIP
-ALL_KINDS = ("parse", "clip", "patches", "vision_event", "vision_file")   # сторінка у фоні — ще й модель зору
-PATCH_KINDS = ("patches",)                       # experiment: DINOv2 patch maps (docs/self-organizing.md)
+ALL_KINDS = ("parse", "clip", "patches", "patches_gray", "vision_event", "vision_file")   # сторінка у фоні — ще й модель зору
+PATCH_KINDS = ("patches", "patches_gray")                       # experiment: DINOv2 patch maps (docs/self-organizing.md)
 
 
 def _claim(con, kind=None, n=1, kinds=KINDS):
@@ -315,7 +315,7 @@ def _claim(con, kind=None, n=1, kinds=KINDS):
         if cur.rowcount:
             got.append(task)
             kind = task["kind"]          # пачка — лише одного виду
-            if kind not in ("clip", "patches"):
+            if kind not in ("clip", "patches", "patches_gray"):
                 break
     con.commit()
     return got
@@ -430,16 +430,17 @@ def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None, kin
             if limit and n >= limit:
                 break
             continue
-        if tasks[0]["kind"] == "patches":
+        if tasks[0]["kind"] in ("patches", "patches_gray"):
             from . import patches
+            gray = tasks[0]["kind"] == "patches_gray"
             try:
                 paths = []
                 for t in tasks:
                     p = preview_path(cfg, t["file_id"])
                     paths.append(p if p.exists() else file_path(con, t["file_id"]))
-                for t, enc in zip(tasks, patches.encode(paths)):
+                for t, enc in zip(tasks, patches.encode(paths, gray=gray)):
                     if enc is not None:
-                        patches.save(cfg, con, t["file_id"], enc)
+                        patches.save(cfg, con, t["file_id"], enc, gray=gray)
                         con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
                                     (db.now(), t["id"]))
                         done["patches"] = done.get("patches", 0) + 1
@@ -488,7 +489,7 @@ def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None, kin
                 progress(f"  ! розбір {task['file_id'][:10]}: {e}")
             con.commit()             # кожен файл — окремо: сторінка бачить прогрес, Ctrl+C нічого не губить
             n += 1
-        if n % 25 < (16 if tasks[0]["kind"] in ("clip", "patches") else 1):
+        if n % 25 < (16 if tasks[0]["kind"] in ("clip", "patches", "patches_gray") else 1):
             progress(f"  оброблено {n}, у черзі {queued(con)}")
         if limit and n >= limit:
             break

@@ -1281,7 +1281,9 @@ class App:
         have = con.execute("SELECT COUNT(*) FROM results WHERE step='patches' AND model=?",
                            (patches.model_name(),)).fetchone()[0]
         total = con.execute("SELECT COUNT(*) FROM files WHERE kind='image' AND parse_state='ok' AND trashed_at IS NULL").fetchone()[0]
-        left = con.execute("SELECT COUNT(*) FROM tasks WHERE kind='patches' AND state IN ('queued','running')").fetchone()[0]
+        left = con.execute("SELECT COUNT(*) FROM tasks WHERE kind IN ('patches','patches_gray') AND state IN ('queued','running')").fetchone()[0]
+        have_g = con.execute("SELECT COUNT(*) FROM results WHERE step='patches_gray' AND model=?",
+                             (patches.model_name(),)).fetchone()[0]
         res = patches.cached(con)
         head = ['<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
                 '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. <b>Предмет</b> — те, що в кадрі виділяється '
@@ -1299,7 +1301,8 @@ class App:
         if not patches.available():
             head.append('<div class="event">Модель ще не встановлена. У PowerShell: <code>pip install timm scikit-learn</code>, '
                         'потім <code>python -m skrynia --data "W:\\Скриня" patches</code>.</div>')
-        head.append(f'<p>Карти кадру: <b>{have}</b> з {total} фото' + (f', у черзі {left}' if left else "") +
+        head.append(f'<p>Карти кадру: <b>{have}</b> з {total} фото, чорно-білі (для моделей): <b>{have_g}</b>'
+                    + (f', у черзі {left}' if left else "") +
                     (f'. Аналіз: {esc(res["computed"][:16].replace("T", " "))}, {res.get("n", 0)} фото, {res.get("seconds", "?")} с'
                      if res else ". Аналізу ще нема") +
                     ' <form class="inline" method="post" action="/experiment"><input type="hidden" name="back" value="/experiment">'
@@ -1318,7 +1321,7 @@ class App:
                              more[:300])]) + '</details>')
             return f'<div class="strip">{imgs}</div>{extra}'
         out = head
-        if res.get("version", 1) < 2:
+        if res.get("version", 1) < 3:
             out.append('<div class="event" style="background:#f6e3b8">Це результат старої версії аналізу. '
                        'Натисни «Перерахувати».</div>')
             return page("Експеримент", "".join(out))
@@ -1332,12 +1335,17 @@ class App:
             out.append(f'<div class="event"><b>Фон {p["id"] + 1}</b> <span class="badge">{p["n"]} фото</span>'
                        f'<span class="badge">днів: {p["days"]}</span> <span class="muted">{esc(p["from"])} — {esc(p["to"])}</span>'
                        f'{strip(p["sample"], p["all"])}</div>')
-        out.append('<h2>Речі</h2><p class="muted">Те, що виділяється в кадрі. Багато різних фонів — '
-                   'та сама річ у різних зйомках.</p>')
+        out.append('<h2>Речі (моделі)</h2><p class="muted">Те, що виділяється в кадрі. ' + (
+            'Модель — за чорно-білою картою кадру (крій, шви, форма — без кольору); усередині — варіанти за кольором і малюнком. '
+            if res.get("gray") else 'Чорно-білі карти ще не готові — поки групи лише за кольоровими (ближче до варіантів, ніж до моделей). ')
+            + 'Кадри підряд в одній зйомці (перед і зад) зливаються в одну річ.</p>')
         for t in res["things"][:60]:
             out.append(f'<div class="event"><b>Річ {t["id"] + 1}</b> <span class="badge">{t["n"]} фото</span>'
                        f'<span class="badge">фонів: {t["places"]}</span><span class="badge">днів: {t["days"]}</span> '
-                       f'<span class="muted">{esc(t["from"])} — {esc(t["to"])}</span>{strip(t["sample"], t["all"])}</div>')
+                       f'<span class="muted">{esc(t["from"])} — {esc(t["to"])}</span>{strip(t["sample"], t["all"])}'
+                       + "".join(f'<div style="margin:4px 0 0 14px"><span class="muted">варіант {k + 1} · {v["n"]}</span>'
+                                 f'{strip(v["sample"])}</div>' for k, v in enumerate(t.get("variants", [])))
+                       + '</div>')
         out.append('<h2>Зйомки по днях</h2><p class="muted">Так система бачила б зйомки: день, усередині — '
                    'частини за річчю; фони цього дня — підписом.</p>')
         for st in res["sets"][-80:][::-1]:

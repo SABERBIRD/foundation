@@ -63,9 +63,9 @@ class Experiment(unittest.TestCase):
         con = db.open_db(cfg)
         importer.import_folder(con, cfg, str(src), lambda *_: None)
         process.run_queue(con, cfg, lambda *_: None)
-        self.assertEqual(patches.requeue(con), len(shots))
+        self.assertEqual(patches.requeue(con), 2 * len(shots))           # colour + black-and-white maps
         r = process.run_queue(con, cfg, lambda *_: None, kinds=process.PATCH_KINDS)
-        self.assertEqual(r.get("patches"), len(shots))
+        self.assertEqual(r.get("patches"), 2 * len(shots))
         res = patches.analyze(cfg, con)
         # the grey studio is used on 8 days — ONE background, not split per shoot (the catch-all/split fix)
         studio = [p for p in res["places"] if p["days"] >= 6]
@@ -75,11 +75,30 @@ class Experiment(unittest.TestCase):
         self.assertEqual(len(res["sets"]), 10)
         # things: the fake colour vectors only check the pipeline; quality is judged on real photos
         self.assertGreaterEqual(len(res["things"]), 4)
-        self.assertEqual(res["version"], 2)
+        self.assertEqual(res["version"], 3)
+        self.assertTrue(res["gray"])
         # the page renders
         from skrynia import web
         html = web.App(cfg).experiment(con, {})
         self.assertIn("Фони, що повторюються", html)
+
+
+    def test_link_by_shoot(self):
+        """Front and back of one bag alternate within a minute on one day → one thing; two models that both
+        live on many days are not glued just because they were shot side by side once."""
+        import numpy as np
+        days = ["2021-07-16"] * 6 + ["2021-08-01", "2021-09-01"]
+        t0 = 1_626_430_000
+        times = [t0, t0 + 40, t0 + 80, t0 + 120, t0 + 160, t0 + 200, t0 + 9e6, t0 + 9.5e6]
+        labels = np.array([1, 2, 1, 2, 1, 2, 3, 3])                       # 1 = front, 2 = back
+        out = patches._link_by_shoot(labels, days, times, None, max_gap=180)
+        self.assertEqual(len(set(out[:6].tolist())), 1)
+        self.assertEqual(out[6], 3)
+        gps = [(50.0, 36.23)] * 3 + [(50.001, 36.231)] * 3 + [None, None]   # two angles, 100 m apart
+        places = np.array([5, 5, 5, 6, 6, 6, -1, -1])
+        times_none = [None] * 8
+        out2 = patches._link_by_shoot(places, days, times_none, gps, max_gap=600)
+        self.assertEqual(len(set(out2[:6].tolist())), 1)
 
 
 if __name__ == "__main__":
