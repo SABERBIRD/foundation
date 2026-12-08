@@ -952,6 +952,17 @@ class App:
                                 WHERE d.trashed_at IS NOT NULL AND json_extract(d.extra,'$.dedupe.лишено')=?""", (fid,)):
             groups_[tree.SERVICE].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])} '
                                      f'<span class="badge">дубль, у кошику</span></div>')
+        try:                                                  # «що це» (CLIP): what the graph thinks this picture is
+            ko = clip.kind_of(con, fid)
+        except Exception:
+            ko = None
+        if ko:
+            kname, shares = ko
+            rest = ", ".join(f"{k} {v * 100:.0f} %" for k, v in sorted(shares.items(), key=lambda x: -x[1]) if k != kname
+                             and v >= 0.01)
+            groups_.setdefault("Вигляд", []).insert(0, (
+                f'<span class="lchip" title="так вирішив CLIP для графа «що це»; інші варіанти: {esc(rest or "—")}">'
+                f'Що це: {esc(kname)} <span class="muted">{shares[kname] * 100:.0f} %</span>&nbsp;</span>'))
         blocks = []
         order = tree.order(groups_)
         for cat, items in ((k, groups_[k]) for k in order):

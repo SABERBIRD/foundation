@@ -239,3 +239,19 @@ def kind_prompts(con, compute: bool = False):
                 (key, json.dumps({"model": model_name(), "kinds": {k: v.tolist() for k, v in out.items()}})))
     con.commit()
     return out
+
+
+def kind_of(con, fid):
+    """(kind, {kind: share}) for one file — what CLIP thinks the picture is; None when it cannot say yet."""
+    import numpy as np
+    pr = kind_prompts(con)
+    row = con.execute("SELECT vec FROM embeddings WHERE file_id=? AND model=?", (fid, model_name())).fetchone()
+    if not pr or not row:
+        return None
+    v = np.frombuffer(row[0], dtype="float32")
+    v = v / (np.linalg.norm(v) or 1.0)
+    names = list(pr)
+    sims = np.array([float(pr[k] @ v) for k in names])
+    p = np.exp((sims - sims.max()) * 100.0)            # CLIP's own logit scale
+    p = p / p.sum()
+    return names[int(np.argmax(sims))], {k: float(x) for k, x in zip(names, p)}
