@@ -146,5 +146,46 @@ class Rotated(unittest.TestCase):
         self.assertIn("Dragon_121.jpg", similar)
 
 
+
+class NeighbourFrames(unittest.TestCase):
+    """DSC_0277 і DSC_0278 (кадри з різницею в секунду) — не версії одне одного;
+    обрізана копія DSC_0277 (той самий час з EXIF) — версія свого оригіналу."""
+
+    def test_frames_vs_versions(self):
+        from PIL import Image
+        tmp = Path(tempfile.mkdtemp())
+        src = tmp / "звалка"
+        (src / "Originals").mkdir(parents=True)
+
+        def scene(shift):
+            img = Image.new("RGB", (300, 200))
+            for x in range(300):
+                for y in range(200):
+                    img.putpixel((x, y), (((x + shift) // 20 * 40) % 256, (y // 25 * 50) % 256, 90))
+            return img
+
+        def save(img, path, sec):
+            ex = Image.Exif()
+            ex[0x010F], ex[0x0110] = "NIKON CORPORATION", "NIKON D7200"
+            ex.get_ifd(0x8769)[36867] = f"2020:08:10 17:11:{sec:02d}"
+            img.save(path, quality=92, exif=ex)
+
+        for name, shift, sec in (("DSC_0277", 0, 8), ("DSC_0278", 1, 9)):
+            img = scene(shift)
+            save(img, src / "Originals" / f"{name}.JPG", sec)
+            save(img.crop((15, 10, 280, 187)), src / f"{name}.JPG", sec)     # обрізана для показу
+        cfg = config.load(str(tmp / "дані"))
+        con = db.open_db(cfg)
+        importer.import_folder(con, cfg, str(src), lambda *_: None)
+        process.run_queue(con, cfg, lambda *_: None)
+        dups.refresh(con)
+        groups = {}
+        for lid, rel in con.execute("""SELECT fl.label_id, o.rel FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                       JOIN origins o ON o.file_id=fl.file_id WHERE l.type='similar'"""):
+            groups.setdefault(lid, set()).add(rel.split("/", 1)[1])
+        self.assertEqual(sorted(map(sorted, groups.values())),
+                         [["DSC_0277.JPG", "Originals/DSC_0277.JPG"], ["DSC_0278.JPG", "Originals/DSC_0278.JPG"]])
+
+
 if __name__ == "__main__":
     unittest.main()

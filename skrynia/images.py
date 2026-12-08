@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover
     HAVE_PIL = False
 
 READABLE = {"jpeg", "png", "gif", "bmp", "tiff", "webp"}
-VERSION = 2   # 2: поворот з EXIF входить у pixel_hash
+VERSION = 3   # 2: поворот з EXIF входить у pixel_hash; 3: частки секунди (SubSecTimeOriginal)
 
 EXIF_IFD = 0x8769
 GPS_IFD = 0x8825
@@ -82,6 +82,9 @@ def read_exif(img) -> dict:
     if taken:
         out["taken"] = taken.isoformat()
         out["taken_tag"] = "DateTimeOriginal" if sub.get(36867) else "DateTime"
+        ss = str(sub.get(37521) or "").strip().strip("\x00")      # SubSecTimeOriginal
+        if ss.isdigit():
+            out["subsec"] = ss
     make = str(exif.get(271) or "").strip().strip("\x00")
     model = str(exif.get(272) or "").strip().strip("\x00")
     if model:

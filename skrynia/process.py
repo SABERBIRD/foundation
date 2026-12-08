@@ -89,6 +89,9 @@ def parse_file(con, cfg, fid: str) -> str:
                         (info["width"], info["height"], info["pixel_hash"], info["dhash"], fid))
             db.save_result(con, fid, "image", "pillow", {k: v for k, v in info.items() if k != "palette"},
                            version=images.VERSION)
+            for k in ("camera", "subsec"):          # для dups: «той самий кадр» чи сусідній
+                if info.get(k):
+                    extra[k] = info[k]
             if "taken" in info:
                 date_cands.append((datetime.fromisoformat(info["taken"]), "exif", True))
             sig("Камера", info.get("camera"))

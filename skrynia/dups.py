@@ -8,8 +8,10 @@
 
 import json
 
-from . import db
+from . import db, names
 from .images import hamming
+
+SAME_SHOT_CLIP = 0.85    # той самий кадр (час з EXIF до секунди), але обрізаний — CLIP не мусить бути ≥ 0,92
 
 SIMILAR_MAX = 5          # біт із 64
 ASPECT_TOL = 0.03        # версія — те саме співвідношення сторін (±3%)
@@ -65,9 +67,39 @@ def _rebuild(con, type_, groups, conf_of):
             con.execute("DELETE FROM labels WHERE id=?", (lid,))
 
 
+def _shot(r):
+    """Що відомо про момент зйомки: камера, час з EXIF до секунди, частки секунди, номер у серії назв."""
+    if r["date_source"] != "exif" or not r["taken_at"]:
+        return None
+    try:
+        ex = json.loads(r["extra"] or "{}")
+    except ValueError:
+        ex = {}
+    if not ex.get("camera"):
+        return None
+    stem = (r["rel"] or "").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return {"camera": ex["camera"], "taken": r["taken_at"][:19], "subsec": ex.get("subsec"),
+            "series": names.series(stem) if stem else None}
+
+
+def _other_frame(a, b) -> bool:
+    """Два різні кадри тієї самої камери: інший час зйомки, інші частки секунди
+    або сусідні номери в тій самій серії назв (DSC_0277 / DSC_0278)."""
+    if not a or not b or a["camera"] != b["camera"]:
+        return False
+    if a["taken"] != b["taken"]:
+        return True
+    if a["subsec"] and b["subsec"] and a["subsec"] != b["subsec"]:
+        return True
+    sa, sb = a["series"], b["series"]
+    return bool(sa and sb and sa[0] == sb[0] and sa[1] != sb[1])
+
+
 def refresh(con) -> dict:
-    rows = con.execute("""SELECT id, pixel_hash, dhash, width, height FROM files
-                          WHERE pixel_hash IS NOT NULL AND trashed_at IS NULL""").fetchall()
+    rows = con.execute("""SELECT id, pixel_hash, dhash, width, height, taken_at, date_source, extra,
+                                 (SELECT rel FROM origins o WHERE o.file_id=files.id ORDER BY o.id LIMIT 1) AS rel
+                          FROM files WHERE pixel_hash IS NOT NULL AND trashed_at IS NULL""").fetchall()
+    shot = {r["id"]: _shot(r) for r in rows}
     try:
         from . import clip
         vecs = clip.vectors(con)
@@ -101,6 +133,8 @@ def refresh(con) -> dict:
                 d = hamming(a["dhash"], b["dhash"])
                 if d > SIMILAR_MAX:
                     continue
+                if _other_frame(shot[a["id"]], shot[b["id"]]):
+                    continue          # сусідні кадри серії (DSC_0277 / DSC_0278) — не версії
                 # різні кадри однієї зйомки на тому самому фоні теж мають близький dHash —
                 # версія ж має ті самі пропорції й майже той самий вигляд
                 ra = a["width"] / a["height"] if a["height"] else 0
@@ -114,6 +148,26 @@ def refresh(con) -> dict:
                     dsu.union(a["id"], b["id"])
                     for x in (a["id"], b["id"]):
                         dist[x] = min(dist.get(x, 64), d)
+    # той самий кадр: та сама камера й час з EXIF до секунди (оброблена/обрізана копія
+    # зберігає час зйомки, а dHash після обрізання вже інший)
+    by_shot = {}
+    for r in {r["pixel_hash"]: r for r in rows}.values():
+        s = shot[r["id"]]
+        if s:
+            by_shot.setdefault((s["camera"], s["taken"]), []).append(r["id"])
+    for ids in by_shot.values():
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                a, b = ids[i], ids[j]
+                if _other_frame(shot[a], shot[b]):
+                    continue
+                va, vb = vecs.get(a), vecs.get(b)
+                if va is not None and vb is not None and float(va @ vb) < SAME_SHOT_CLIP:
+                    continue
+                dsu.union(a, b)
+                for x in (a, b):
+                    dist[x] = min(dist.get(x, 64), 2)
+
     # ті самі пікселі, але різний EXIF-поворот → версії одна одної (повернута)
     by_raw = {}
     for r in rows:
