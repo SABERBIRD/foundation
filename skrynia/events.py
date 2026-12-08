@@ -167,11 +167,27 @@ def _components(items, tight):
     return [g for g in groups.values() if len(g) >= 2], best
 
 
+MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня",
+          "жовтня", "листопада", "грудня"]
+
+
+def human_date(lo, hi) -> str:
+    """«14 лютого 2020», «3–5 липня 2021», «31 жовтня – 3 грудня 2019»."""
+    if lo.date() == hi.date():
+        return f"{lo.day} {MONTHS[lo.month - 1]} {lo.year}"
+    if (lo.year, lo.month) == (hi.year, hi.month):
+        return f"{lo.day}–{hi.day} {MONTHS[lo.month - 1]} {lo.year}"
+    if lo.year == hi.year:
+        return f"{lo.day} {MONTHS[lo.month - 1]} – {hi.day} {MONTHS[hi.month - 1]} {lo.year}"
+    return f"{lo:%d.%m.%Y} – {hi:%d.%m.%Y}"
+
+
 def _name(con, members, items):
+    """Назва події: спершу ЩО (папка, якщо більшість файлів з однієї змістовної папки), потім КОЛИ
+    людською мовою. Справжню назву («фотосесія сумки Вуді») згодом дасть модель/розповідь."""
     ts = sorted(items[m]["t"] for m in members)
     lo, hi = ts[0], ts[-1]
-    when = f"{lo:%Y-%m-%d}" if lo.date() == hi.date() else (
-        f"{lo:%Y-%m-%d} – {hi:%d.%m}" if lo.year == hi.year else f"{lo:%Y-%m-%d} – {hi:%Y-%m-%d}")
+    when = human_date(lo, hi)
     counts = {}
     for m in members:
         for f in items[m]["folders"]:
@@ -185,9 +201,9 @@ def _name(con, members, items):
         for m in members:
             for s, _f, _n in items[m]["series"]:
                 ser[s] = ser.get(s, 0) + 1
-        what = max(ser, key=ser.get).replace("{дата}", "") if ser else "без дати"
+        what = max(ser, key=ser.get).replace("{дата}", "").replace("#", "…") if ser else "без дати"
         return (f"{what} · {max(good)[1]}" if good else what), lo, hi
-    return f"{when} · {max(good)[1]}" if good else when, lo, hi
+    return f"{max(good)[1]} · {when}" if good else when, lo, hi
 
 
 def _split(members, items):
@@ -291,6 +307,8 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
                 db.clear_uncertain(con, m, f"events:{lid}")
                 continue
             c = round(best.get(m, LINK), 2)
+            if c < WEAK and _visual_support(m, members, items) >= CLIP_SAME - 0.03:
+                c = max(c, 0.75)       # дата/назва слабкі, але на вигляд — та сама зйомка
             prev = con.execute("SELECT confirmations FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model=?",
                                (m, lid, MODEL)).fetchone()
             db.assign(con, m, lid, "model", model=MODEL, confidence=c, confirm=bool(prev) and grew)
@@ -326,10 +344,34 @@ def _drop_if_empty(con, lid):
         con.execute("DELETE FROM labels WHERE id=?", (lid,))
 
 
+def _versions(con):
+    """Групи копій/версій: файл → (група, оригінал групи)."""
+    out, mains = {}, {}
+    for r in con.execute("""SELECT fl.file_id, fl.label_id, fl.value FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                            WHERE l.type IN ('copies','similar') AND fl.source='model'"""):
+        out[r["file_id"]] = r["label_id"]
+        if r["value"] and "головна" in r["value"]:
+            mains[r["label_id"]] = r["file_id"]
+    return {f: (g, mains.get(g)) for f, g in out.items()}
+
+
+def _visual_support(m, members, items) -> float:
+    """Середня схожість файлу з 3 найсхожішими іншими файлами події (CLIP) або 0."""
+    v = items.get(m, {}).get("vec")
+    if v is None:
+        return 0.0
+    sims = sorted((float(v @ items[o]["vec"]) for o in members[:300]
+                   if o != m and items.get(o, {}).get("vec") is not None), reverse=True)[:3]
+    return sum(sims) / len(sims) if sims else 0.0
+
+
 def regroup(con) -> dict:
     items = _load(con)
     tight = _tight_folders(items)
     comps, best = _components(items, tight)
+    vg = _versions(con)
+    # подія — щонайменше два РІЗНІ знімки: два файли однієї картинки (Logo.png + Logo.jpg) — не подія
+    comps = [g for g in comps if len({vg[m][0] if m in vg else m for m in g}) >= 2]
     last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
     vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
         "SELECT file_id, label_id FROM file_labels WHERE source='user' AND sign=-1")}
@@ -340,15 +382,28 @@ def regroup(con) -> dict:
                    AND label_id IN (SELECT id FROM labels WHERE type='service')""")
     stats = {"events": 0, "sub": 0, "new": 0, "files": 0, "uncertain": 0, "_solid": solid}
 
-    groups = []
+    groups, origs = [], []
+    by_group = {}
+    for f, (g, _main) in vg.items():
+        by_group.setdefault(g, []).append(f)
     for members in sorted(comps, key=lambda g: min(items[m]["t"] for m in g)):
         name, lo, hi = _name(con, members, items)
-        groups.append((members, name, lo, hi))
+        # версії (оброблена для сайту, стиснута в месенджері) — теж у події свого оригіналу
+        expanded = list(members)
+        for m in members:
+            g, main = vg.get(m, (None, None))
+            if g is not None and main == m:
+                for other in by_group[g]:
+                    if other not in expanded:
+                        expanded.append(other)
+                        best[other] = max(best.get(other, 0), 0.8)
+        groups.append((expanded, name, lo, hi))
+        origs.append(members)
     tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats)
     stats["events"] = len(tops)
     stats["files"] = sum(len(m) for _, m in tops)
 
-    for lid, members in tops:
+    for (lid, _expanded), members in zip(tops, origs):
         ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
         plo, phi = datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
         parts = _split(members, items)

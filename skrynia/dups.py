@@ -11,7 +11,9 @@ import json
 from . import db
 from .images import hamming
 
-SIMILAR_MAX = 6          # біт із 64
+SIMILAR_MAX = 5          # біт із 64
+ASPECT_TOL = 0.03        # версія — те саме співвідношення сторін (±3%)
+CLIP_VERSION = 0.92      # і, якщо є CLIP, майже той самий вигляд
 MIN_BITS = 8
 MODEL = "dups-v1"
 
@@ -64,8 +66,13 @@ def _rebuild(con, type_, groups, conf_of):
 
 
 def refresh(con) -> dict:
-    rows = con.execute("""SELECT id, pixel_hash, dhash FROM files
+    rows = con.execute("""SELECT id, pixel_hash, dhash, width, height FROM files
                           WHERE pixel_hash IS NOT NULL AND trashed_at IS NULL""").fetchall()
+    try:
+        from . import clip
+        vecs = clip.vectors(con)
+    except Exception:
+        vecs = {}
     by_px = {}
     for r in rows:
         by_px.setdefault(r["pixel_hash"], []).append(r["id"])
@@ -92,7 +99,18 @@ def refresh(con) -> dict:
             for j in range(i + 1, len(bucket)):
                 a, b = bucket[i], bucket[j]
                 d = hamming(a["dhash"], b["dhash"])
-                if d <= SIMILAR_MAX:
+                if d > SIMILAR_MAX:
+                    continue
+                # різні кадри однієї зйомки на тому самому фоні теж мають близький dHash —
+                # версія ж має ті самі пропорції й майже той самий вигляд
+                ra = a["width"] / a["height"] if a["height"] else 0
+                rb = b["width"] / b["height"] if b["height"] else 0
+                if not ra or not rb or abs(ra - rb) / max(ra, rb) > ASPECT_TOL:
+                    continue
+                va, vb = vecs.get(a["id"]), vecs.get(b["id"])
+                if va is not None and vb is not None and float(va @ vb) < CLIP_VERSION:
+                    continue
+                if True:
                     dsu.union(a["id"], b["id"])
                     for x in (a["id"], b["id"]):
                         dist[x] = min(dist.get(x, 64), d)

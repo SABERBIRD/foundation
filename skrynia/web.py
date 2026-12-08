@@ -9,6 +9,7 @@ import json
 import mimetypes
 import re
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
@@ -60,6 +61,8 @@ main{padding:18px 20px;max-width:1400px;margin:0 auto}h1{font-size:22px;margin:4
 .legend{font-size:13px;color:var(--mute);margin:6px 0 10px}.legend .dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--warn);color:#fff;font-size:10px;text-align:center;line-height:14px;font-weight:700;vertical-align:middle}
 .sub{border-left:3px solid var(--line);padding-left:12px;margin:18px 0}.sub h3{margin:0 0 8px;font-size:15px}
 .bar select{padding:5px;border-radius:6px;border:0}
+.q-inline{display:inline-block;width:16px;height:16px;border-radius:50%;background:var(--warn);color:#fff;font-size:11px;font-weight:700;text-align:center;line-height:16px;margin-right:5px}
+details.near{margin:8px 0 14px}details.near summary{cursor:pointer;margin-bottom:8px}
 .busy{background:#c88a12;color:#fff;border-radius:12px;padding:2px 10px;font-size:13px}
 .chip{display:inline-block;font-size:11px;padding:0 7px;border-radius:10px;margin-left:6px;vertical-align:middle}
 .chip.mine{background:var(--acc);color:#fff}.chip.auto{border:1px solid #b9b2a5;color:var(--mute)}
@@ -290,6 +293,8 @@ class App:
             return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
         rows = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
                               WHERE fl.label_id=? ORDER BY f.taken_at""", (lab["id"],)).fetchall()
+        if name == db.UNCERTAIN:
+            return self.uncertain(con, rows)
         names = self.names(con, list({r["id"] for r in rows}))
         per = {}
         for r in rows:
@@ -316,6 +321,56 @@ class App:
                               "шляхом і метаданими. Коли з'явиться читач — розбереться сам."}.get(name, "")
         return page(name, f'<h1>{esc(name)} <span class="badge">{len(rows)}</span></h1><p class="muted">{intro}</p>'
                           f'<div class="grid">{tiles}</div>{self.bulk_bar("/service/" + quote(name))}')
+
+    def uncertain(self, con, rows):
+        """«Невпевнено» згруповано за міткою, щодо якої сумнів: поруч — певні файли тієї самої
+        мітки для порівняння, і одразу кнопки: належить / ні / усі належать."""
+        back = "/service/" + quote(db.UNCERTAIN)
+        by_label, other = {}, {}
+        for r in rows:
+            v = json.loads(r["value"]) if r["value"] else {}
+            if v.get("мітка"):
+                by_label.setdefault(int(v["мітка"]), {})[r["id"]] = (r, v.get("чому", ""))
+            else:
+                other[r["id"]] = (r, v.get("чому", ""))
+        names = self.names(con, list({r["id"] for r in rows}))
+        out = [f'<h1>{esc(db.UNCERTAIN)} <span class="badge">{len({r["id"] for r in rows})}</span></h1>'
+               '<p class="muted">Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. '
+               'Порівняй з файлами, у яких вона впевнена, і натисни «належить» чи «ні».</p>']
+        for lid, items in sorted(by_label.items(), key=lambda kv: -len(kv[1])):
+            lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
+            if not lab:
+                continue
+            sure = con.execute(f"""SELECT f.id, f.ext FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                                   WHERE fl.label_id=? AND fl.sign=1 AND f.id NOT IN ({",".join("?" * len(items))})
+                                   GROUP BY f.id ORDER BY f.taken_at LIMIT 10""", (lid, *items)).fetchall()
+            strip = "".join(f'<a href="/file/{r["id"]}"><img loading="lazy" src="/thumb/{r["id"]}"></a>'
+                            if self.has_thumb(r["id"])
+                            else f'<div class="ph">{esc((r["ext"] or "?").lstrip(".").upper())}</div>' for r in sure)
+            tiles = []
+            for fid, (r, why) in items.items():
+                tiles.append(self.tile(con, r, names.get(fid, "?"), extra=(
+                    f'<div class="why">{esc(why)}<form method="post" action="/mark"><input type="hidden" name="f" value="{fid}">'
+                    f'<input type="hidden" name="label_id" value="{lid}"><input type="hidden" name="back" value="{back}">'
+                    f'<button class="yes" name="sign" value="1">✓ належить</button> '
+                    f'<button class="no" name="sign" value="-1">✗ ні</button></form></div>')))
+            all_f = "".join(f'<input type="hidden" name="f" value="{fid}">' for fid in items)
+            out.append(
+                f'<div class="event"><b>«<a href="/label/{lid}">{esc(lab["name"])}</a>»</b>'
+                f'<span class="muted"> — у цих файлах система впевнена:</span>'
+                f'<div class="strip">{strip or "<span class=muted>ще нема</span>"}</div>'
+                f'<p class="muted" style="margin:10px 0 6px">А в цих — ні:</p><div class="grid">{"".join(tiles)}</div>'
+                f'<form method="post" action="/mark" style="margin-top:8px">{all_f}'
+                f'<input type="hidden" name="label_id" value="{lid}"><input type="hidden" name="back" value="{back}">'
+                f'<button class="yes" name="sign" value="1">✓ усі належать</button> '
+                f'<button class="no" name="sign" value="-1">✗ жоден не належить</button></form></div>')
+        if other:
+            tiles = "".join(self.tile(con, r, names.get(fid, "?"), extra=f'<div class="why">{esc(why)}</div>')
+                            for fid, (r, why) in other.items())
+            out.append('<div class="event"><b>Дати не збігаються</b><p class="muted">У файлі кілька різних дат '
+                       '(напр. у метаданих і в назві). Система взяла найнадійнішу — її видно на картці файлу.</p>'
+                       f'<div class="grid">{tiles}</div></div>')
+        return page(db.UNCERTAIN, "".join(out))
 
     def labels(self, con, q):
         def items(rows):
@@ -379,10 +434,11 @@ class App:
         if not f:
             return None
         ex = json.loads(f["extra"] or "{}")
-        origins = con.execute("SELECT * FROM origins WHERE file_id=? ORDER BY id", (fid,)).fetchall()
+        origins = con.execute("SELECT * FROM origins WHERE file_id=? ORDER BY COALESCE(mtime, seen_at), id", (fid,)).fetchall()
         name = origins[-1]["rel"].rsplit("/", 1)[-1] if origins else fid[:10]
+        # оригінал відкривається в тій самій вкладці — «назад» повертає сюди
         if self.has_thumb(fid):
-            big = f'<a href="/orig/{fid}" target="_blank"><img src="/thumb/{fid}"></a>'
+            big = f'<a href="/orig/{fid}" title="відкрити оригінал"><img src="/thumb/{fid}"></a>'
         else:
             big = f'<div class="tile"><div class="ph">{esc((f["ext"] or "?").lstrip(".").upper())}</div></div>'
         txt = db.get_result(con, fid, "text")
@@ -393,95 +449,117 @@ class App:
         if ents:
             text += "<h2>Знайдено в тексті</h2><table>" + "".join(
                 f"<tr><th>{esc(k)}</th><td>{esc(', '.join(v))}</td></tr>" for k, v in ents.items()) + "</table>"
-        rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, l.extra AS lextra, p.name AS pname FROM file_labels fl
+        rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, l.extra AS lextra, p.name AS pname,
+                              p.type AS ptype FROM file_labels fl
                               JOIN labels l ON l.id=fl.label_id LEFT JOIN labels p ON p.id=l.parent_id
                               WHERE fl.file_id=? ORDER BY l.type, p.name, l.name""", (fid,)).fetchall()
-        # один рядок на мітку: усі джерела разом (сигнал + модель + твоє «залізобетон»)
+        # сумніви — не окрема мітка, а стан тієї мітки, щодо якої сумнів
+        doubts, date_doubt = {}, ""
+        for r in rows:
+            if r["type"] == "service" and r["name"] == db.UNCERTAIN and r["value"]:
+                v = json.loads(r["value"])
+                if v.get("мітка"):
+                    doubts.setdefault(int(v["мітка"]), []).append(v.get("чому", ""))
+                elif r["model"] == "dates":
+                    date_doubt = v.get("чому", "")
         grouped = {}
         for r in rows:
-            if r["type"] == "space":
-                continue
             grouped.setdefault(r["label_id"], []).append(r)
-        lrows = []
-        for lid_, rs in grouped.items():
-            r0 = rs[0]
-            nm = (r0["pname"] + " › " if r0["pname"] else "") + r0["name"]
-            user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
-            auto = [r for r in rs if r is not user]
-            badges, why = "", []
-            if user:
-                badges += (f'<span class="badge {"solid" if user["sign"] == 1 else "no"}">залізобетон: '
-                           f'{"так" if user["sign"] == 1 else "ні"}</span>')
-            conf_n = max((r["confirmations"] for r in auto), default=1)
-            if conf_n > 1:
-                badges += f'<span class="badge">підтверджень {conf_n}</span>'
-            for r in auto:
-                if r["value"]:
-                    v = json.loads(r["value"])
-                    if isinstance(v, dict):
-                        if v.get("чому"):
-                            why.append(esc(v["чому"]))
-                        if v.get("роль") == "акцент":
-                            why.append("акцентний колір")
-            src = ", ".join(dict.fromkeys(  # noqa: F841 — джерело є в журналі; назовні лише «твоя/авто»
-                SOURCE_UA.get(r["source"], r["source"]) + (f' · {r["model"]}' if r["model"] not in ("", "signal", "owner") else "")
-                for r in rs))
-            conf = max((r["confidence"] for r in auto), default=1.0)
+
+        def buttons(lid_, user):
             hidden = (f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="label_id" value="{lid_}">'
                       f'<input type="hidden" name="back" value="/file/{fid}">')
             if user:
-                btn = (f'<form class="inline" method="post" action="/unmark">{hidden}'
-                       f'<button title="зняти своє рішення — знову вирішує система">зняти</button></form>')
+                return (f'<form class="inline" method="post" action="/unmark">{hidden}'
+                        f'<button title="зняти своє рішення — знову вирішує система">зняти</button></form>')
+            return (f'<form class="inline" method="post" action="/mark">{hidden}'
+                    f'<button class="yes" name="sign" value="1" title="так, правильно">✓</button> '
+                    f'<button class="no" name="sign" value="-1" title="ні, неправильно">✗</button></form>')
+
+        def row(lid_, rs, shown_name):
+            r0 = rs[0]
+            user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
+            badge, notes = "", []
+            if user:
+                badge = (f'<span class="badge {"solid" if user["sign"] == 1 else "no"}">'
+                         f'{"твоє: так" if user["sign"] == 1 else "твоє: ні"}</span>')
+            for r in rs:
+                if r["value"] and r is not user:
+                    v = json.loads(r["value"])
+                    if isinstance(v, dict) and v.get("роль") == "акцент":
+                        notes.append("акцентний колір")
+            q_ = ""
+            if lid_ in doubts and not user:
+                q_ = '<span class="q-inline" title="система не впевнена">?</span>'
+                notes += doubts[lid_]
+            return (f'<tr><td>{q_}<a href="/label/{lid_}">{esc(shown_name)}</a>'
+                    f'{chip(is_mine(r0["type"], r0["lextra"]) or bool(user))}{badge}'
+                    f'<div class="muted" style="font-size:12px">{esc("; ".join(dict.fromkeys(notes)))}</div></td>'
+                    f'<td>{buttons(lid_, user)}</td></tr>')
+
+        # подія — окремим блоком угорі: це «що за зйомка/день», а не просто ознака
+        ev_rows, lrows = [], []
+        for lid_, rs in grouped.items():
+            r0 = rs[0]
+            if r0["type"] in ("space", "service", "copies", "similar", "letter"):
+                continue
+            if r0["type"] == "event":
+                shown = (r0["pname"] + " › " if r0["ptype"] == "event" and r0["pname"] else "") + r0["name"]
+                ev_rows.append(row(lid_, rs, shown))
             else:
-                btn = (f'<form class="inline" method="post" action="/mark">{hidden}'
-                       f'<button class="yes" name="sign" value="1" title="точно так">✓</button> '
-                       f'<button class="no" name="sign" value="-1" title="точно ні">✗</button></form>')
-            lrows.append(f'<tr><td><a href="/label/{lid_}">{esc(nm)}</a>{chip(is_mine(r0["type"], r0["lextra"]) or bool(user))}'
-                         f'{badges}<div class="muted" style="font-size:12px">{"; ".join(why)}</div></td>'
-                         f'<td>{btn}</td></tr>')
+                lrows.append(row(lid_, rs, (r0["pname"] + " › " if r0["pname"] else "") + r0["name"]))
+        # звідки прийшов — службові мітки: не знімаються, бо це історія файлу (потрібна для експорту назад у папки)
+        for o in origins:
+            lrows.append(f'<tr><td><span class="muted">Звідки ›</span> {esc(o["rel"])}'
+                         f'<span class="chip auto" title="історія файлу — не змінюється">службова</span>'
+                         f'<div class="muted" style="font-size:12px">{esc((o["mtime"] or "")[:16].replace("T", " "))}</div></td><td></td></tr>')
+        evh = (f'<h2>Подія</h2><p class="muted" style="font-size:13px">Подія — файли, що зняті разом '
+               f'(одна зйомка чи день): система знаходить їх за часом, виглядом, папкою, камерою.</p>'
+               f'<table>{"".join(ev_rows)}</table>') if ev_rows else ""
+        dsrc = DATE_SRC_UA.get(f["date_source"], f["date_source"] or "")
+        date_cell = (f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">(з: {esc(dsrc)})</span>'
+                     + (f'<div style="color:#7a5306;font-size:13px"><span class="q-inline">?</span>{esc(date_doubt)}</div>'
+                        if date_doubt else ""))
         meta = [("Тип", f'{process.KIND_UA.get(f["kind"], f["kind"])} ({f["sniffed"]})'),
                 ("Розмір", f'{f["size"] / 1e6:.2f} МБ' if f["size"] > 1e5 else f'{f["size"] / 1e3:.1f} КБ'),
-                ("Дата", f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">({esc(DATE_SRC_UA.get(f["date_source"], f["date_source"] or ""))})</span>'),
-                ("Розбір", f'{esc(f["parse_state"])} {esc(f["reader"] or "")}')]
+                ("Дата", date_cell)]
         if f["width"]:
             meta.append(("Розмір зображення", f'{f["width"]}×{f["height"]}'))
         if ex.get("gps"):
             la, lo = ex["gps"]
-            meta.append(("GPS", f'<a href="https://www.openstreetmap.org/?mlat={la}&mlon={lo}#map=14/{la}/{lo}" target="_blank">{la}, {lo}</a>'))
+            meta.append(("GPS", f'<a href="https://www.openstreetmap.org/?mlat={la}&mlon={lo}#map=14/{la}/{lo}">{la}, {lo}</a>'))
         if ex.get("duration"):
             meta.append(("Тривалість", f'{ex["duration"]} с'))
         if ex.get("title"):
             meta.append(("Назва в документі", esc(ex["title"])))
         if ex.get("pages"):
             meta.append(("Сторінок", ex["pages"]))
-        meta.append(("ID (SHA-256)", f'<span class="muted" style="font-size:12px;word-break:break-all">{fid}</span>'))
+        if f["parse_state"] != "ok":
+            meta.append(("Розбір", "вміст не розібрано (формат поки не підтримується)"))
         mtab = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in meta)
-        def place_rows(fids, mark_other):
-            rows_ = con.execute(f"""SELECT o.*, o.file_id = ? AS self FROM origins o WHERE o.file_id IN ({",".join("?" * len(fids))})
-                                    ORDER BY COALESCE(o.mtime, o.seen_at), o.id""", (fid, *fids)).fetchall()
-            return "".join(f'<tr><td>{esc(o["rel"])}'
-                           + ('' if o["self"] or not mark_other else
-                              f' <a class="muted" href="/file/{o["file_id"]}">(інша версія)</a>')
-                           + f'</td><td class="muted">{esc((o["mtime"] or "")[:16].replace("T", " "))}</td></tr>' for o in rows_)
-        kin = [r[0] for r in con.execute("""SELECT DISTINCT b.file_id FROM file_labels a JOIN labels l ON l.id=a.label_id
-                                            AND l.type IN ('copies','similar') JOIN file_labels b ON b.label_id=a.label_id
-                                            WHERE a.file_id=? AND b.file_id<>?""", (fid, fid))]
-        orig = place_rows([fid, *kin], True)
-        # сусіди: та сама подія / схожі
-        near = con.execute("""SELECT DISTINCT f.* FROM file_labels a JOIN labels l ON l.id=a.label_id AND l.type IN ('event','copies','similar','letter')
-                              JOIN file_labels b ON b.label_id=a.label_id JOIN files f ON f.id=b.file_id
-                              WHERE a.file_id=? AND b.file_id<>? ORDER BY f.taken_at LIMIT 40""", (fid, fid)).fetchall()
-        nearh = ("<h2>Поруч (та сама подія, копії, лист)</h2>" + self.grid(con, near)) if near else ""
+
+        # поруч — окремими розділами, що згортаються
+        def section(title, sql, args, open_=True):
+            rs = con.execute(sql, args).fetchall()
+            if not rs:
+                return ""
+            return (f'<details{" open" if open_ else ""} class="near"><summary><b>{title}</b> '
+                    f'<span class="badge">{len(rs)}</span></summary>{self.grid(con, rs)}</details>')
+        same_label = """SELECT DISTINCT f.* FROM file_labels a JOIN labels l ON l.id=a.label_id AND l.type IN ({t})
+                        JOIN file_labels b ON b.label_id=a.label_id AND b.sign=1 JOIN files f ON f.id=b.file_id
+                        WHERE a.file_id=? AND a.sign=1 AND b.file_id<>? ORDER BY f.taken_at LIMIT {n}"""
+        near = (section("Копії й версії цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
+                + section("Та сама подія", same_label.format(t="'event'", n=120), (fid, fid))
+                + section("З того самого листа", same_label.format(t="'letter'", n=60), (fid, fid)))
+        similar_link = (f'<p><a href="/similar/{fid}">Знайти схожі за виглядом →</a></p>'
+                        if con.execute("SELECT 1 FROM embeddings WHERE file_id=?", (fid,)).fetchone() else "")
         add = f"""<form method="post" action="/mark" style="margin-top:10px"><input type="hidden" name="f" value="{fid}">
 <input type="hidden" name="back" value="/file/{fid}"><input name="label" placeholder="нова мітка, напр. «мій логотип»" style="width:260px">
-<button class="yes" name="sign" value="1">✓ точно так</button> <button class="no" name="sign" value="-1">✗ точно ні</button></form>"""
+<button class="yes" name="sign" value="1">✓ так</button> <button class="no" name="sign" value="-1">✗ ні</button></form>"""
         return page(name, f"""<h1>{esc(name)}</h1><div class="two"><div class="big">{big}
-<p><a href="/orig/{fid}" target="_blank">Відкрити оригінал</a></p><table>{mtab}</table>
-<h2>Де лежав</h2><p class="muted" style="font-size:13px">Усі місця, звідки прийшов цей файл (і його копії/версії), від найдавнішого.
-Кожне місце зберігається — при експорті в папки файл повернеться в кожне.</p><table>{orig}</table>
-{f'<p><a href="/similar/{fid}">Знайти схожі за виглядом →</a></p>' if con.execute("SELECT 1 FROM embeddings WHERE file_id=?", (fid,)).fetchone() else ""}</div>
-<div><h2>Мітки</h2><table><tr><th>Мітка</th><th></th></tr>{''.join(lrows)}</table>{add}
-{text}</div></div>{nearh}""")
+<p><a href="/orig/{fid}">Відкрити оригінал</a></p>{similar_link}<table>{mtab}</table></div>
+<div>{evh}<h2>Мітки</h2><table>{''.join(lrows)}</table>{add}
+{text}</div></div><h2>Поруч</h2>{near or '<p class="muted">Нічого.</p>'}""")
 
     def search(self, con, q):
         query = (q.get("q") or [""])[0].strip()
@@ -715,6 +793,7 @@ class Worker(threading.Thread):
     def run(self):
         con = db.connect(self.cfg.db_path)
         dirty = True                              # при старті — раз перерахувати
+        run = {"t0": None, "n": {}}               # для запису в журнал: скільки й як довго
         try:
             process.requeue_unparsed(con)
             process.requeue_clip(con)
@@ -728,6 +807,10 @@ class Worker(threading.Thread):
                     STATUS["text"] = f"розбір: у черзі {left}"
                     r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop)
                     if any(r.values()):
+                        if not run["t0"]:
+                            run["t0"] = time.time()
+                        for k, v in r.items():
+                            run["n"][k] = run["n"].get(k, 0) + v
                         dirty = True
                         continue
                     # усе забрав інший виконавець (команда в іншому вікні) — чекаємо
@@ -737,6 +820,9 @@ class Worker(threading.Thread):
                 if dirty:
                     STATUS["text"] = "перерахунок подій і дублікатів"
                     process.finish(con, lambda *_: None)
+                    if run["t0"]:
+                        process.log_run(con, run["n"], time.time() - run["t0"])
+                        run.update(t0=None, n={})
                     dirty = False
                 STATUS["text"] = ""
             except Exception as e:                # сторінка має жити далі

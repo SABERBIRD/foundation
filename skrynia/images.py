@@ -196,7 +196,7 @@ def make_preview(path, out_path, side: int = 480) -> bool:
             img = ImageOps.exif_transpose(img)
             img.thumbnail((side, side))
             if img.mode not in ("RGB", "L"):
-                bg = Image.new("RGB", img.size, (255, 255, 255))
+                bg = Image.new("RGB", img.size, (190, 190, 190))
                 rgba = img.convert("RGBA")
                 bg.paste(rgba, mask=rgba.split()[-1])
                 img = bg

@@ -174,11 +174,9 @@ def parse_file(con, cfg, fid: str) -> str:
     if best is None:
         best = (datetime.fromisoformat(f["added_at"][:19]), "import", True)
     taken, dsrc, has_time = best
-    sig("Рік", f"{taken:%Y}", DATE_RELIABILITY[dsrc], {"джерело": dsrc})
-    sig("Місяць", f"{taken:%Y-%m}", DATE_RELIABILITY[dsrc], {"джерело": dsrc})
-    sig("Джерело дати", {"exif": "EXIF", "video": "метадані відео", "email": "дата листа",
-                        "filename": "назва файлу", "document": "метадані документа",
-                        "mtime": "дата зміни файлу", "import": "дата імпорту"}[dsrc], 0.3)
+    # одна мітка дати (рік-місяць) — для швидкої навігації; точна дата й її джерело — у даних файлу
+    if dsrc != "import":
+        sig("Дата", f"{taken:%Y-%m}", DATE_RELIABILITY[dsrc], {"джерело": dsrc})
     extra["date_has_time"] = has_time
     extra["date_reliability"] = DATE_RELIABILITY[dsrc]
 
@@ -346,6 +344,14 @@ def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None) -> 
         if limit and n >= limit:
             break
     return done
+
+
+def log_run(con, counts: dict, seconds: float) -> None:
+    """Запис у журнал: скільки й як довго розбиралось (видно на сторінці «Журнал»)."""
+    db.log(con, "process", "queue", "", {"розібрано": counts.get("ok", 0), "без читача": counts.get("no_reader", 0),
+                                         "CLIP": counts.get("clip", 0), "помилок": counts.get("error", 0),
+                                         "секунд": round(seconds, 1)}, user_id=None)
+    con.commit()
 
 
 def finish(con, progress=print) -> dict:

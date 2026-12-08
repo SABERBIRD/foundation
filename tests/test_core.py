@@ -44,9 +44,9 @@ class Core(unittest.TestCase):
 
     def test_events(self):
         ev = {r["name"]: json.loads(r["extra"])["size"] for r in self.q("SELECT * FROM labels WHERE type='event'")}
-        self.assertEqual(ev.get("2019-08-10 · Весілля Тані 2019"), 6)
-        self.assertEqual(ev.get("2021-07-03 · з флешки"), 11)      # дві камери + відео
-        self.assertIn("Slide_#", ev)                                # серія без надійних дат
+        self.assertEqual(ev.get("Весілля Тані 2019 · 10 серпня 2019"), 8)  # 6 + 2 версії IMG_2035
+        self.assertEqual(ev.get("з флешки · 3 липня 2021"), 11)      # дві камери + відео
+        self.assertIn("Slide_…", ev)                                  # серія без надійних дат
         self.assertFalse(any("Screenshot" in n for n in ev))
 
     def test_series_across_years_is_not_event(self):
@@ -56,7 +56,7 @@ class Core(unittest.TestCase):
         self.assertIn("Аватар #", self.labels_of(f["id"], "Серія назви"))
 
     def test_sub_events(self):
-        ev = self.q("SELECT id FROM labels WHERE type='event' AND parent_id=0 AND name LIKE '2022-06-08%'")
+        ev = self.q("SELECT id FROM labels WHERE type='event' AND parent_id=0 AND name LIKE 'фотосесія%'")
         self.assertEqual(len(ev), 1)
         kids = self.q("SELECT id, extra FROM labels WHERE type='event' AND parent_id=?", ev[0][0])
         self.assertEqual(sorted(json.loads(k[1])["size"] for k in kids), [6, 6, 6])
