@@ -98,6 +98,24 @@ Today «Об'єднати» (`labelops`) simply moves all files of label B to la
 - **The missed third group.** With A and B now one, every other group whose members are tied to A ∪ B as strongly as A and B are tied to each other (the overlap test of "Living groups") is proposed to join — e.g. three groups the system kept apart, and the user merged two of them. Its frames are checked one by one: the ones that fit move in, the rest stay. Proposed, not done silently: one question on «Невпевнено» ("Додати сюди ще ці 37?").
 - **The user's merge itself is never undone** by the check; it only adds sub-labels or proposals. Bounded like every reorganisation (≤ 3 passes, journal entry with «Повернути»).
 
+## What is an "event"? Two axes instead of one word (discussion, 2026-12-08)
+
+The user still cannot say what an "event" is: is the yearly family gathering in the village one event or one per year? Is a bag (shoot, website card, client's photo from abroad) an event? The word mixes two different things, so requirements for it cannot be stated. Proposal:
+
+- **Session ("зйомка")** — the only group defined by time: frames taken in one go, the camera never put away for long *relative to this session's own rhythm*. Automatic, unambiguous, never named by hand unless the user wants. Inside a session — **parts** by the same rhythm: turning a bag on the table takes seconds, swapping the product takes minutes, so a pause much longer than the typical one starts a new part (what the old sub-events did well — the user liked it). Parts get the thing's name.
+- **Labels** — everything else, of any kind, any depth, spanning any time: a model of a bag with variants as sub-labels; a person; a place; and "occasions" too — "Новий рік 2021 у селі" is a label holding the sessions of those days, "Свята в селі" a label holding those occasions. An occasion is just a label of kind «подія» (as today), never a separate mechanism.
+- So: the page «Події» becomes «Зйомки» (sessions, newest first, with parts); labels are where meaning lives. Test for any group: "was the camera in hand continuously?" → session; otherwise → label.
+
+### Dates are evidence too
+
+- Every file may have several date candidates: EXIF, file name, folder name, file mtime, document metadata. They often disagree (a photographer renamed files to the delivery date, or kept the shot date in the name and rewrote EXIF). No candidate is "right" by rule.
+- The session decides: a candidate that agrees with the other frames of the same session (same look, same things, same folder, consecutive numbers) wins. Frames without a usable date get the session's time range as an *inferred* date (marked as such, shown with «?»).
+- Without any group evidence: the earliest plausible candidate (the user's argument: nobody sets a date earlier than the shot by accident) — and the conflict stays visible on the card (today's «дати не збігаються»), the user's own date always wins.
+
+### Everything known from the start goes into the graph
+
+Before any model: file name (words, sequence numbers — consecutive numbers are strong evidence of one session), folder and its name, format (one JPEG among PNGs — weakly "made separately or got here by accident"), camera make/model and lens (very strong for sessions), resolution/orientation, size, GPS, all date candidates. Each is one more LLR term in `evidence`; nothing gets a rule of its own.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
