@@ -45,6 +45,20 @@
 
 ## Наступні завдання
 
+**START HERE (state at 2026-12-08 14:05, end of a long chat; last commit — `git log -1`).**
+The experiment (`/experiment`, `skrynia/patches.py`, design + version history in `docs/self-organizing.md`) is the current focus. The user's archive now has ~5300 files (1835 had patch maps at the last real run).
+
+User's verdict on real data so far:
+- backgrounds: "relatively OK" except catch-alls (one background of 240/1800) and one place split by angle; shoot days look "very decent from far away";
+- things: weak in v1/v2 (inverted subject rule, a "thing" of 1310/1835, people counted as things); v3 with black-and-white maps put the whole 2021-07-16 red owl-bag shoot into ONE model across 8 backgrounds — the desired behaviour;
+- the boat trip is split into two "days" (2019-08-10 and 2020-01-05) with the same backgrounds and things, and some thumbnails look identical in both — either duplicates on disk or the same photos;
+- the red bag on a box on a stone: only 2 frames found out of ~8 similar ones (user to check where the rest went: date / «Звідки» of a missing one);
+- v3.2 (median bar, big-cluster split, no flicker) is pushed but NOT yet seen on real data.
+
+**The user's principle — the next step (do this instead of more rules):** no hand-written rules per signal (no "weak date joins strong date", no special time/GPS rules). One **evidence graph**: frames are nodes; every signal is a weighted edge — near-duplicate/same photo (strongest), whole-frame similarity, same background cluster, same thing/model, same folder, time proximity, GPS proximity. Groups (shoots, things, places) are **communities** of this graph (e.g. Leiden/Louvain or HDBSCAN on a graph distance), with automatic granularity (stability + sibling distinctness). Two groups that share members or many near-identical frames merge by themselves because the edges between them are dense — e.g. the two boat "days". Replace `_link_by_shoot`, the weak-day move and similar special cases in `patches.analyze` with this. Keep the user's constraints (× / "це різні" / "просто папка") as cannot-link edges.
+
+Pending user questions (not answered yet): the junk plan (skip system/temp/shortcuts at import, hide icons/fonts/installers, receipts via OCR, «Можливо, хлам» page with one decision per group, dry-run preview before importing a whole PC — user was offered "points 1 and 5 first"). Vision model: still describing in the background (key frames first); quality concerns: Russian / mixed-language text (now checked and retried).
+
 0a. **Cornerstone (user, 2026-12-08): self-organizing labels** — see `docs/self-organizing.md` (section «Revised plan»). **Current step: the experiment** (DINOv2 patch maps → places / things / sets on page `/experiment`, nothing else changes). Implemented (`patches.py`, `/experiment`). Next: the user installs `timm scikit-learn`, runs it on real photos and gives a verdict; then tune segmentation/merging on his data before any redesign. Stop tuning per-signal thresholds; hidden multi-view clusters (whole / background / subject), automatic granularity by stability and sibling distinctness, interpretation (place / product / shoot), cluster-level naming that contrasts siblings, preview page before switching.
 0. ~~Дублікати одним списком, під-подія з назвою мітки й відкриття в контексті, своя дата, плитки без назв, закріплена шапка~~ — зроблено 2026-12-08 (коміт після `c0d4354`). **Чекає перевірки на даних користувача**: пороги серії (`dups.BURST_*`), ваги балу якості (`dups.score`), `CLEAR_MARGIN`.
    2026-12-08 (далі): мітки без «твоя/авто», × на кожній, «+ мітка» з підказками; мітка сама доставляється на решту зйомки з «Повернути» в журналі; модель зору — ключові кадри спершу й перевірка мови.

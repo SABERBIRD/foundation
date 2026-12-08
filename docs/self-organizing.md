@@ -58,6 +58,10 @@ v3.2 (user feedback on v2/v3, 1835 → 5300 photos): one background held 240 of 
 
 Note: people are "things" for now (whatever stands out in the frame — at a jubilee, the guests); faces will move to «Хто» later.
 
+### Next: one evidence graph instead of special rules (user, 2026-12-08)
+
+The user rejected per-signal rules (weak date joins strong date, shoot-alternation links): "it should understand by itself that everything is identical — people, clothes, water, boat". Design: frames = nodes; edges from every signal with weights (same/near-duplicate photo ≫ whole-frame similarity, same background, same model/variant, same folder, time and GPS proximity); communities of the graph = shoots / things / places at automatically chosen granularity (stability, sibling distinctness). Shared or near-identical frames make two groups merge by density of edges, not by a rule. User decisions become cannot-link / must-link edges. `_link_by_shoot` and the weak-day move in `analyze` are stop-gaps to be replaced.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
