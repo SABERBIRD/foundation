@@ -24,7 +24,7 @@ import re
 import time
 import urllib.request
 
-from . import db, names
+from . import cpu, db, names
 
 HOST = os.environ.get("SKRYNIA_OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 MODEL = os.environ.get("SKRYNIA_VISION_MODEL", "qwen2.5vl:7b")
@@ -89,7 +89,7 @@ def language_problem(text: str, keep=()) -> str:
 
 def _chat_once(prompt: str, images: list[str], timeout=900) -> dict:
     body = {"model": MODEL, "stream": False, "format": SCHEMA, "keep_alive": "30m",
-            "options": {"temperature": 0.2, "num_predict": 350, "repeat_penalty": 1.15},
+            "options": {"temperature": 0.2, "num_predict": 350, "repeat_penalty": 1.15, "num_thread": cpu.ollama_threads()},
             "messages": [{"role": "system", "content": SYSTEM},
                          {"role": "user", "content": prompt, "images": images}]}
     req = urllib.request.Request(HOST + "/api/chat", data=json.dumps(body).encode(),

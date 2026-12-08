@@ -19,7 +19,7 @@ import os
 import re
 import urllib.request
 
-from . import db, names
+from . import cpu, db, names
 
 HOST = os.environ.get("SKRYNIA_OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 TEXT_MODEL = os.environ.get("SKRYNIA_TEXT_MODEL", "qwen3:8b")
@@ -110,7 +110,7 @@ def _ask(text: str) -> list:
         "«Різне». Для вкладених бери найзовнішню папку-проєкт. Якщо не впевнена — sure=false.\n"
         "Відповідай українською, path — точно як у дереві.\n\n" + text)
     body = {"model": TEXT_MODEL, "stream": False, "format": SCHEMA, "think": False, "keep_alive": "10m",
-            "options": {"temperature": 0.1, "num_predict": 800},
+            "options": {"temperature": 0.1, "num_predict": 800, "num_thread": cpu.ollama_threads()},
             "messages": [{"role": "user", "content": prompt}]}
     req = urllib.request.Request(HOST + "/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})

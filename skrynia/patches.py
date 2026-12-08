@@ -83,6 +83,8 @@ def _load():
         if _model is None and not fake():
             import timm
             import torch
+            from . import cpu
+            cpu.torch_threads(torch)
             m = timm.create_model(MODEL, pretrained=True, img_size=SIDE, num_classes=0)
             m.eval()
             torch.set_grad_enabled(False)

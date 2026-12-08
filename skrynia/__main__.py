@@ -11,7 +11,11 @@
 import argparse
 import sys
 
-from . import config, db, importer, process
+from . import cpu
+
+cpu.setup()                    # fewer threads + lower priority, before numpy / torch load (user, 2026-12-08)
+
+from . import config, db, importer, process  # noqa: E402
 
 
 def _out(msg):

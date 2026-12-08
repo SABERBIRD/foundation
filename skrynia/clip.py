@@ -69,7 +69,8 @@ def _load():
                 os.environ["TRANSFORMERS_OFFLINE"] = "1"
                 import open_clip
                 import torch
-                torch.set_num_threads(max(1, (os.cpu_count() or 2) - 1))
+                from . import cpu
+                cpu.torch_threads(torch)
                 try:
                     m, _, pre = open_clip.create_model_and_transforms(MODEL[0], pretrained=MODEL[1], device="cpu")
                 except Exception:

@@ -144,6 +144,8 @@
 - **Hide a label's files everywhere until switched back** (2026-12-08, user): a toggle on the label page («🙈 Сховати файли звідусіль»); its files vanish from every list, event, search result and «Графи», the label itself stays in «Мітки» (marked 🙈) and in search, and its own page still shows them. Display only — grouping and processing still see the files. Sub-labels are hidden with their parent. Journal: «сховав / знову показав файли мітки».
 - **A user label named like a folder stays a label** (2026-12-08, user: «Таня» vanished): the system's event named after the folder («Таня · 1 травня 2021») no longer merges with a same-named label (only user-named events do), and a label the user put on files is turned into an event only with an event word in its name, not by a folder-name match. The folder page button now says what it does: «Поставити мітку «Таня» на всі N файлів папки».
 
+- **Never load the CPU to 100 %** (2026-12-08, user: "keep at least ~10 % free, otherwise nothing works"): `skrynia/cpu.py`, set at start of every command. Heavy libraries (CLIP / DINO in torch, numpy's BLAS) get ~90 % of the logical cores and never all of them; the vision model (Ollama) gets the physical cores minus one; the archive's process runs at "below normal" priority, so the user's own programs get the processor first. `SKRYNIA_CPU=70` (percent) changes the share.
+
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
 - story-probe: розбір розповіді порціями (≈20 файлів) + окрема нотатка з віднесених файлів; потоковий вивід з прогресом; кеш кожного запиту до LLM. Причина: один великий запит довго мовчить і ризикує не влізти в контекст.
