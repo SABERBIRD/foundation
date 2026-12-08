@@ -133,6 +133,17 @@ Order of work after the v4 verdict — **decided by the user (2026-12-08)**:
 - **The user's decisions are a soft graph too (~90%, not ±∞).** A tag, ×, "these are one", a typed date strengthen or weaken edges in the relevant graphs (a typed time strengthens the time graph for those files), but can be outvoted when everything else strongly disagrees — the user also mis-tags or misses files; the disagreement is then shown as «?», not silently overruled.
 - **Weights learned per archive** (EM, above) instead of hand-set constants — for every graph, including how much the user's own decisions are worth.
 - Camera as its own clock + estimated offsets between cameras.
+- **File context is several graphs, not one** (user): full path (identical names "Slide 1…N" in different folders are different files — the whole path tells them apart), folder, file name alone (camera numbering with a date, or a bulk rename 1…N by a photographer / marketer — the name graph learns which), metadata. Some people sort into folders, others dump everything into one folder but name files well: the learned weights decide, per archive, which of these graphs carries information.
+
+### Many graphs must stay cheap
+
+The user's concern: 60 graphs × a minute per file is impossible. How it stays fast (the standard record-linkage practice):
+- **Heavy work once per file, never per graph**: one DINOv2 pass, one CLIP pass, one face pass, text extraction — at import, in the background. Every graph is then a *comparison* of already stored numbers (time difference, path equality, cosine of two stored vectors): microseconds per pair.
+- **Never all pairs.** 1 million files would be ~500 billion pairs. Candidate pairs come from cheap "blocking": same camera within a day, same folder, k nearest neighbours in each vector view (approximate nearest-neighbour search), same dHash bucket, same GPS cell. Only these candidates are scored by all graphs — a few dozen per file, so cost grows ~linearly with the archive.
+- **Incremental**: a new file is compared only with its candidates; the rest of the graph does not change.
+- The v4 experiment still builds a dense n × n matrix (fine for ~10k photos); switching to candidate pairs is the step before the product.
+
+Precedent for "many noisy sources beat a few good ones": weak supervision (Snorkel) combines many noisy labelling heuristics, learning each one's accuracy without ground truth — the same idea as our per-graph learned weights; record linkage (Fellegi–Sunter, Splink) learns per-field match weights by EM and uses blocking to stay tractable at census scale.
 
 ## Phases
 
