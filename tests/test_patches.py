@@ -101,5 +101,22 @@ class Experiment(unittest.TestCase):
         self.assertEqual(len(set(out2[:6].tolist())), 1)
 
 
+    def test_weak_time_is_a_hypothesis(self):
+        """A weak time (file mtime) links two things only if the background agrees."""
+        import numpy as np
+        days = ["2022-08-02"] * 6
+        t0 = 1_659_430_000
+        weak = [t0 + 30 * k for k in range(6)]
+        things = np.array([1, 2, 1, 2, 1, 2])
+        same_bg = np.array([7, 7, 7, 7, 7, 7])
+        out = patches._link_by_shoot(things, days, [None] * 6, None, 180, weak=weak,
+                                     agree=lambda a, b: same_bg[a] == same_bg[b])
+        self.assertEqual(len(set(out.tolist())), 1)
+        other_bg = np.array([7, 8, 7, 8, 7, 8])
+        out2 = patches._link_by_shoot(things, days, [None] * 6, None, 180, weak=weak,
+                                      agree=lambda a, b: other_bg[a] == other_bg[b])
+        self.assertEqual(len(set(out2.tolist())), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

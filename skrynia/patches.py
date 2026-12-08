@@ -190,7 +190,7 @@ def _load_all(cfg, con):
     rows = con.execute("""SELECT f.id, f.taken_at, f.date_source, f.extra FROM files f JOIN results r ON r.file_id=f.id
                           WHERE r.step='patches' AND r.model=? AND f.trashed_at IS NULL""", (model_name(),)).fetchall()
     ids, cls, tok, days = [], [], [], []
-    ctx = {"t": [], "gps": [], "gray": []}           # shoot context: exact time (reliable only), GPS, b/w patches
+    ctx = {"t": [], "tw": [], "gps": [], "gray": []}  # shoot context: reliable time, weak time, GPS, b/w patches
     for r in rows:
         p = path_of(cfg, r["id"])
         if not p.exists():
@@ -208,6 +208,8 @@ def _load_all(cfg, con):
         days.append((r["taken_at"] or "")[:10])
         reliable = r["date_source"] in ("exif", "video", "user") and r["taken_at"]
         ctx["t"].append(_seconds(r["taken_at"]) if reliable else None)
+        weak = r["date_source"] in ("mtime", "filename", "document") and r["taken_at"]
+        ctx["tw"].append(_seconds(r["taken_at"]) if weak else None)
         ex = json.loads(r["extra"] or "{}")
         ctx["gps"].append(tuple(ex["gps"]) if ex.get("gps") else None)
     _load_all.ctx = ctx
@@ -332,6 +334,7 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
 
     # ---- model vs variant: the same thing on the black-and-white maps (no colour) is the *model*
     ctx = getattr(_load_all, "ctx", {"t": [None] * n, "gps": [None] * n, "gray": [None] * n})
+    ctx.setdefault("tw", [None] * n)
     gray_ok = sum(g is not None for g in ctx["gray"]) >= 0.8 * n
     variant = thing.copy()
     if gray_ok and len(sj_idx) >= 6:
@@ -350,8 +353,12 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
         model = thing.copy()
     # ---- shoot context: frames shot one after another are the same item from another side, and the same
     # place from another angle (reliable times only; GPS when present)
-    model = _link_by_shoot(model, days, ctx["t"], None, max_gap=180)
-    place = _link_by_shoot(place, days, ctx["t"], ctx["gps"], max_gap=600)
+    # Weak times (file mtime / name) are only a hypothesis: such a pair counts only if the other signals
+    # agree — same background for joining two things, same thing for joining two backgrounds.
+    model = _link_by_shoot(model, days, ctx["t"], None, max_gap=180, weak=ctx["tw"],
+                           agree=lambda a, b: place[a] >= 0 and place[a] == place[b])
+    place = _link_by_shoot(place, days, ctx["t"], ctx["gps"], max_gap=600, weak=ctx["tw"],
+                           agree=lambda a, b: model[a] >= 0 and model[a] == model[b])
     thing = model
 
     def group(labels):
@@ -393,7 +400,9 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
             continue
         parts = {}
         for i in mem:
-            parts.setdefault(int(thing[i]), []).append(ids[i])
+            # -2: has a subject that occurs nowhere else yet (only this shoot); -1: no separate subject
+            k = int(thing[i]) if thing[i] >= 0 else (-2 if has_subj[i] else -1)
+            parts.setdefault(k, []).append(ids[i])
         bgs = sorted({int(place[i]) for i in mem if place[i] >= 0})
         res_sets.append({"day": day, "n": len(mem), "places": bgs,
                          "parts": [{"thing": k, "files": v} for k, v in sorted(parts.items(), key=lambda x: (x[0] < 0, -len(x[1])))]})
@@ -432,7 +441,7 @@ def _segments(x, k, iters=12):
     return a
 
 
-def _link_by_shoot(labels, days, times, gps, max_gap):
+def _link_by_shoot(labels, days, times, gps, max_gap, weak=None, agree=None):
     """Merge two clusters when, on one day, their frames alternate within max_gap seconds at least twice
     (front/back of one bag; one place from two angles) — or, for places, when frames of one day are taken
     within 300 m (GPS). Only for clusters that live mostly on that day, so long-lived models/studios
@@ -461,6 +470,13 @@ def _link_by_shoot(labels, days, times, gps, max_gap):
         if days[a] == days[b] and times[b] - times[a] <= max_gap and labels[a] != labels[b]:
             key = tuple(sorted((int(labels[a]), int(labels[b])))) + (days[a],)
             pairs[key] = pairs.get(key, 0) + 1
+    if weak is not None and agree is not None:
+        # hypothesis from a weak time, accepted only where the other signals agree (counts double the bar)
+        widx = sorted((i for i in range(n) if weak[i] is not None and labels[i] >= 0), key=lambda i: weak[i])
+        for a, b in zip(widx, widx[1:]):
+            if days[a] == days[b] and weak[b] - weak[a] <= max_gap and labels[a] != labels[b] and agree(a, b):
+                key = tuple(sorted((int(labels[a]), int(labels[b])))) + (days[a],)
+                pairs[key] = pairs.get(key, 0) + 0.5
     if gps is not None:
         by_day = {}
         for i in range(n):

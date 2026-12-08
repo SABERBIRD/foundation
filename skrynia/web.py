@@ -159,7 +159,8 @@ ul.tree{list-style:none;padding-left:0}ul.tree ul{list-style:none;padding-left:1
 """
 
 
-STATUS = {"text": ""}     # що зараз робить фоновий виконавець — показується в шапці
+STATUS = {"text": ""}
+EXPERIMENT = {"running": 0}   # experiment analysis in a background thread (start time) — page shows «рахую…»     # що зараз робить фоновий виконавець — показується в шапці
 
 
 def page(title, body):
@@ -1285,7 +1286,8 @@ class App:
         have_g = con.execute("SELECT COUNT(*) FROM results WHERE step='patches_gray' AND model=?",
                              (patches.model_name(),)).fetchone()[0]
         res = patches.cached(con)
-        head = ['<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
+        running = EXPERIMENT["running"]
+        head = [('<meta http-equiv="refresh" content="4">' if running else "") + '<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
                 '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. <b>Предмет</b> — те, що в кадрі виділяється '
                 'серед решти (метод TokenCut), де б він не був і якого б розміру не був; <b>фон</b> — усе інше. '
                 '«Фон» — це вигляд заднього плану, не GPS. Групи — HDBSCAN: без порогів; розмиті групи-«смітники» '
@@ -1301,12 +1303,16 @@ class App:
         if not patches.available():
             head.append('<div class="event">Модель ще не встановлена. У PowerShell: <code>pip install timm scikit-learn</code>, '
                         'потім <code>python -m skrynia --data "W:\\Скриня" patches</code>.</div>')
+        if running:
+            head.append(f'<div class="event" style="background:#f6e3b8">⏳ Рахую групи… ({int(time.time() - running)} с). '
+                        f'Сторінка оновиться сама.</div>')
         head.append(f'<p>Карти кадру: <b>{have}</b> з {total} фото, чорно-білі (для моделей): <b>{have_g}</b>'
                     + (f', у черзі {left}' if left else "") +
                     (f'. Аналіз: {esc(res["computed"][:16].replace("T", " "))}, {res.get("n", 0)} фото, {res.get("seconds", "?")} с'
                      if res else ". Аналізу ще нема") +
                     ' <form class="inline" method="post" action="/experiment"><input type="hidden" name="back" value="/experiment">'
-                    f'<button{"" if patches.can_analyze() and have >= 8 else " disabled"}>Перерахувати</button></form></p>')
+                    f'<button{"" if patches.can_analyze() and have >= 8 and not running else " disabled"}>'
+                    f'{"Рахую…" if running else "Перерахувати"}</button></form></p>')
         if not res or not res.get("places") and not res.get("things"):
             if res and res.get("note"):
                 head.append(f'<p class="muted">{esc(res["note"])}</p>')
@@ -1350,9 +1356,9 @@ class App:
                    'частини за річчю; фони цього дня — підписом.</p>')
         for st in res["sets"][-80:][::-1]:
             parts = "".join(
-                f'<div style="margin:6px 0"><span class="muted">{"річ " + str(pt["thing"] + 1) if pt["thing"] >= 0 else "без речі"}'
+                f'<div style="margin:6px 0"><span class="muted">{"річ " + str(pt["thing"] + 1) if pt["thing"] >= 0 else ("річ лише з цієї зйомки" if pt["thing"] == -2 else "без окремої речі (пейзаж, крупний план)")}'
                 f' · {len(pt["files"])}</span>{strip(pt["files"][:10])}</div>' for pt in st["parts"])
-            bgs = ", ".join(str(b + 1) for b in st.get("places", [])) or "—"
+            bgs = ", ".join(str(b + 1) for b in st.get("places", [])) or "лише цього дня"
             out.append(f'<div class="event"><b>{esc(st["day"])}</b> <span class="badge">{st["n"]} фото</span>'
                        f'<span class="muted"> фони: {esc(bgs)}</span>{parts}</div>')
         return page("Експеримент", "".join(out))
@@ -1586,15 +1592,24 @@ def make_handler(app: App):
                                 dups.keep_all(con, int(g))
                 elif path == "/experiment":
                     from . import patches
-                    if patches.can_analyze():
-                        try:
-                            patches.analyze(app.cfg, con)
-                        except Exception:              # show the error on the page instead of losing it
-                            import traceback
-                            con.rollback()
-                            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment_error', ?)",
-                                        (traceback.format_exc()[-3000:],))
-                            con.commit()
+                    if patches.can_analyze() and not EXPERIMENT["running"]:
+                        # in the background: the page answers at once with «рахую…» and refreshes itself
+                        EXPERIMENT["running"] = time.time()
+
+                        def _run(cfg=app.cfg):
+                            c2 = db.connect(cfg.db_path)
+                            try:
+                                patches.analyze(cfg, c2)
+                            except Exception:              # shown on the page instead of being lost
+                                import traceback
+                                c2.rollback()
+                                c2.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('experiment_error', ?)",
+                                           (traceback.format_exc()[-3000:],))
+                                c2.commit()
+                            finally:
+                                c2.close()
+                                EXPERIMENT["running"] = 0
+                        threading.Thread(target=_run, daemon=True).start()
                 elif path == "/set_date":
                     app.set_date(con, form)
                 elif path == "/trash":

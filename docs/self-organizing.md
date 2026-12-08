@@ -52,6 +52,8 @@ User's answer: a thing is the **model** (he thinks and labels in model names); v
 
 v3: a second DINOv2 pass on a **black-and-white copy** (`patches_gray`, `<id>.g.npz`) — without colour the features see cut, seams, shape → **models**; colour clusters inside a model → **variants**. **Shoot context**: clusters whose frames alternate within 3 min at least twice on one day merge (front/back of one bag); backgrounds likewise within 10 min or within 300 m by GPS (one place, two angles — the user's place 71 vs 32). Only clusters living mostly on that day are merged, so long-lived models/studios shot side by side are not glued. Synthetic check (40 models, 150 variants, 12 backgrounds, 1835 photos): 50 / 157 / 12, 10 s.
 
+v3.1 (user feedback): **weak times are a hypothesis** — pairs of frames close by file mtime / name count (half weight) only if the other signals agree (same background to join things, same thing to join backgrounds). «Перерахувати» runs in a background thread; the page shows «Рахую…» and refreshes itself. Things/backgrounds that occur only on one day are shown as «лише з цієї зйомки», not as «—» (a cluster needs repeats to exist). B/W pass: it removes hue only, not brightness, so dark-on-dark frames are not made worse; it helps where one model is made in several colours.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
