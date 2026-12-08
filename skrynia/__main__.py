@@ -75,8 +75,8 @@ def main(argv=None):
     if args.cmd == "import":
         _out(f"Архів: {cfg.data}")
         s = importer.import_folder(con, cfg, args.folder, _out)
-        _out(f"Імпорт: нових {s['new']} ({s['bytes_new'] / 1e6:.1f} МБ), уже були в архіві {s['copies']}, "
-             f"помилок {s['errors']}, {s['seconds']} с")
+        _out(f"Імпорт: нових {s['new']} ({s['bytes_new'] / 1e6:.1f} МБ), копій того, що вже є (збережено раз) "
+             f"{s['copies']}, імпортовано раніше {s['unchanged']}, помилок {s['errors']}, {s['seconds']} с")
         if s["mtime_unreliable"]:
             _out(f"  дати зміни файлів не враховуються (схоже на дату копіювання): {len(s['mtime_unreliable'])} папок")
         if not args.no_process:

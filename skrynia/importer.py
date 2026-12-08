@@ -180,15 +180,22 @@ def import_folder(con, cfg, root: str, progress=print) -> dict:
     files.sort()
     progress(f"Знайдено файлів: {len(files)}")
 
-    stats = {"files": len(files), "new": 0, "copies": 0, "errors": 0, "bytes_new": 0}
+    stats = {"files": len(files), "new": 0, "copies": 0, "unchanged": 0, "errors": 0, "bytes_new": 0}
     entries = []
     for i, p in enumerate(files, 1):
         try:
             st = p.stat()
             rel = (Path(root_p.name) / p.relative_to(root_p)).as_posix()
+            entries.append((rel, st.st_mtime))
+            # той самий шлях, розмір і дата зміни, що вже імпортовано, — не читати файл удруге
+            known = con.execute("""SELECT 1 FROM origins o JOIN files f ON f.id=o.file_id
+                                   WHERE o.path=? AND o.mtime=? AND f.size=?""",
+                                (str(p), _iso_ts(st.st_mtime), st.st_size)).fetchone()
+            if known:
+                stats["unchanged"] += 1
+                continue
             fid, new = store(con, p, name=p.name, origin_path=str(p), rel=rel, mtime=st.st_mtime,
                              ctime=st.st_ctime, batch_id=batch)
-            entries.append((rel, st.st_mtime))
             if new:
                 stats["new"] += 1
                 stats["bytes_new"] += st.st_size
@@ -198,9 +205,11 @@ def import_folder(con, cfg, root: str, progress=print) -> dict:
             stats["errors"] += 1
             stats.setdefault("error_list", []).append(f"{p}: {e}")
             progress(f"  ! {p.name}: {e}")
-        if i % 50 == 0:
-            con.commit()
-            progress(f"  {i}/{len(files)}  нових {stats['new']}, копій {stats['copies']}")
+        finally:
+            if i % 50 == 0 or i == len(files):
+                con.commit()
+                progress(f"  {i}/{len(files)}  нових {stats['new']}, копій уже наявного {stats['copies']}, "
+                         f"вже імпортовано раніше {stats['unchanged']}")
     stats["mtime_unreliable"] = _unreliable_mtime_folders(entries)
     stats["seconds"] = round((datetime.now() - t0).total_seconds(), 1)
     with con:
