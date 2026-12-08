@@ -307,7 +307,8 @@ def enqueue(con) -> int:
         # під-подія — лише якщо в неї назва-час («12:00–12:05»), тобто нічого кращого нема
         if r["parent_id"] and not re.match(r"^(\d{4}-\d\d-\d\d )?\d\d:\d\d", r["name"]):
             continue
-        if ex.get("ai_size") is None or abs(size - ex["ai_size"]) > 0.3 * max(size, 1):
+        if ex.get("ai_size") is None or abs(size - ex["ai_size"]) > 0.3 * max(size, 1) \
+                or language_problem(ex.get("ai_title", "")):        # old titles in Russian / mixed — redo
             db.enqueue(con, "vision_event", "", r["id"], priority=60)
             n += 1
     todo = [r[0] for r in con.execute("""SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok'
