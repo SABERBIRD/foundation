@@ -42,6 +42,7 @@ LABEL_TYPES = {
 
 UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
+SENSITIVE = "Чутливе"
 
 SCHEMA_VERSION = 3
 

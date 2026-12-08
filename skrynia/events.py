@@ -284,6 +284,8 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
             grew = bool(con.execute("""SELECT 1 FROM files WHERE batch_id > ? AND taken_at
                                        BETWEEN datetime(?, '-1 day') AND datetime(?, '+1 day') LIMIT 1""",
                                     (ex.get("last_batch", 0), lo.isoformat(), hi.isoformat())).fetchone())
+            if ex.get("ai_title") and parent_id == 0:
+                name = f"{ex['ai_title']} · {human_date(lo, hi)}"
             if not ex.get("renamed") and not con.execute(
                     "SELECT 1 FROM labels WHERE type='event' AND parent_id=? AND name=? AND id<>?",
                     (parent_id, name, lid)).fetchone():

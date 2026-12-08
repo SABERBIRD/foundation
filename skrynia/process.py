@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from . import clip, db, docs, entities, images, media, names
+from . import clip, db, docs, entities, images, media, names, secrets
 from .importer import file_path, store
 
 KIND_UA = {"image": "фото", "document": "документ", "video": "відео", "audio": "аудіо",
@@ -186,6 +186,24 @@ def parse_file(con, cfg, fid: str) -> str:
         db.mark_uncertain(con, fid, "dates",
                           f"дата EXIF {exif_d[0][0]:%Y-%m-%d} ≠ дата в назві {name_d[0][0]:%Y-%m-%d}")
 
+    # ---- чутливе: ключі, токени, паролі (рішення користувача — головне)
+    sens_lid = db.label_id(con, "service", db.SENSITIVE)
+    db.unassign(con, fid, sens_lid, "signal", "signal")
+    db.clear_uncertain(con, fid, "secrets")
+    found = secrets.scan(body) if body else {"strong": [], "weak": []}
+    if "sensitive_user" in extra:
+        sensitive = bool(extra["sensitive_user"])
+    elif found["strong"] or found["weak"]:
+        sensitive = True
+        why = ", ".join(found["strong"] or found["weak"])
+        db.assign(con, fid, sens_lid, "signal", model="signal", value={"чому": f"знайдено: {why}"},
+                  confidence=1.0 if found["strong"] else 0.5)
+        if not found["strong"]:
+            db.mark_uncertain(con, fid, "secrets", f"схоже на чутливе ({why}), але не напевно", 0.5, about=sens_lid)
+    else:
+        sensitive = False
+    con.execute("UPDATE files SET sensitive=? WHERE id=?", (1 if sensitive else 0, fid))
+
     # ---- стан розбору
     unparsed = db.label_id(con, "service", db.UNPARSED)
     if state == "ok":
@@ -242,19 +260,20 @@ def requeue_unparsed(con) -> int:
     return n
 
 
-KINDS = ("parse", "clip")
+KINDS = ("parse", "clip")                          # командний рядок: розбір і CLIP
+ALL_KINDS = ("parse", "clip", "vision_event", "vision_file")   # сторінка у фоні — ще й модель зору
 
 
-def _claim(con, kind=None, n=1):
+def _claim(con, kind=None, n=1, kinds=KINDS):
     """Забрати задачі (атомарно: два виконавці — сторінка й командний рядок — не візьмуть ту саму).
     Задачі, що «зависли» > 10 хв (процес зупинили), повертаються в чергу."""
     con.execute("""UPDATE tasks SET state='queued' WHERE state='running'
                    AND julianday(started_at) < julianday('now') - 10.0/1440""")
     got = []
     while len(got) < n:
-        task = con.execute(f"""SELECT id, kind, file_id FROM tasks WHERE state='queued'
-                               AND kind IN ({",".join("?" * len(KINDS))}) {"AND kind=?" if kind else ""}
-                               ORDER BY priority, id LIMIT 1""", (*KINDS, *([kind] if kind else []))).fetchone()
+        task = con.execute(f"""SELECT id, kind, file_id, label_id, attempts FROM tasks WHERE state='queued'
+                               AND kind IN ({",".join("?" * len(kinds))}) {"AND kind=?" if kind else ""}
+                               ORDER BY priority, id LIMIT 1""", (*kinds, *([kind] if kind else []))).fetchone()
         if not task:
             break
         cur = con.execute("UPDATE tasks SET state='running', started_at=? WHERE id=? AND state='queued'",
@@ -263,13 +282,15 @@ def _claim(con, kind=None, n=1):
         if cur.rowcount:
             got.append(task)
             kind = task["kind"]          # пачка — лише одного виду
+            if kind != "clip":
+                break
     con.commit()
     return got
 
 
-def queued(con) -> int:
+def queued(con, kinds=KINDS) -> int:
     return con.execute(f"""SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running')
-                           AND kind IN ({",".join("?" * len(KINDS))})""", KINDS).fetchone()[0]
+                           AND kind IN ({",".join("?" * len(kinds))})""", kinds).fetchone()[0]
 
 
 def requeue_clip(con) -> int:
@@ -298,14 +319,43 @@ def _do_clip(con, cfg, tasks):
     return sum(v is not None for v in vecs)
 
 
-def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None) -> dict:
-    done = {"ok": 0, "no_reader": 0, "error": 0, "clip": 0}
+def _do_vision(con, cfg, task) -> bool:
+    from . import vision
+    if task["kind"] == "vision_event":
+        return vision.name_event(con, cfg, task["label_id"]) is not None
+    return vision.describe_file(con, cfg, task["file_id"]) is not None
+
+
+def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None, kinds=KINDS) -> dict:
+    done = {"ok": 0, "no_reader": 0, "error": 0, "clip": 0, "vision": 0}
     n = 0
     clip_note = False
     while not (stop and stop.is_set()):
-        tasks = _claim(con, n=16)
+        tasks = _claim(con, n=16, kinds=kinds)
         if not tasks:
             break
+        if tasks[0]["kind"].startswith("vision"):
+            t = tasks[0]
+            try:
+                ok = _do_vision(con, cfg, t)
+                con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?", (db.now(), t["id"]))
+                done["vision"] += 1 if ok else 0
+            except Exception as e:
+                con.rollback()
+                # модель недоступна чи збій — спробувати пізніше (до 3 разів)
+                con.execute("UPDATE tasks SET state=?, error=?, attempts=attempts+1 WHERE id=?",
+                            ("queued" if t["attempts"] < 2 else "error", repr(e)[:500], t["id"]))
+                done["error"] += 1
+                con.commit()
+                if stop:
+                    stop.wait(30)
+                n += 1
+                continue
+            con.commit()
+            n += 1
+            if limit and n >= limit:
+                break
+            continue
         if tasks[0]["kind"] == "clip":
             if not clip_note:
                 progress("  CLIP: схожість за виглядом (перший раз модель вантажиться ~хвилину)…")
@@ -362,8 +412,11 @@ def finish(con, progress=print) -> dict:
     e = events.regroup(con)
     progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
              f"«Невпевнено» {e['uncertain']}")
-    from . import checks
+    from . import checks, vision
     c = checks.user_marks(con)
+    v = vision.enqueue(con)
+    if v:
+        progress(f"Модель зору: у черзі {v} (назви подій і описи; розбирає сторінка у фоні)")
     if c.get("labels"):
         progress(f"Перевірка твоїх міток за виглядом: не схожих на решту {c['outliers']}, "
                  f"схожих, але не позначених {c['suggested']}")

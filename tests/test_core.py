@@ -96,6 +96,15 @@ class Core(unittest.TestCase):
         self.assertTrue(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                                   WHERE fl.file_id=? AND l.name=?""", unsure["id"], db.UNCERTAIN))
 
+    def test_secrets(self):
+        f = self.file_by("доступи.txt")
+        self.assertEqual(f["sensitive"], 1)
+        weak = self.file_by("нагадування.txt")
+        self.assertEqual(weak["sensitive"], 1)                    # «схоже» — теж чутливе, але з «?»
+        self.assertTrue(self.q("""SELECT 1 FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                  WHERE fl.file_id=? AND l.name=? AND fl.model='secrets'""", weak["id"], db.UNCERTAIN))
+        self.assertEqual(self.file_by("Договір оренди")["sensitive"], 0)
+
     def test_names(self):
         self.assertEqual(names.series("IMG_2034"), ("IMG_#", 2034))
         self.assertEqual(names.series("картинка 10"), ("картинка #", 10))

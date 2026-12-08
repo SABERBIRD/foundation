@@ -32,6 +32,30 @@ def is_mine(type_, extra) -> bool:
         return False
 
 
+def md_links(text: str) -> str:
+    """Markdown-посилання з опису ([Андрій](/label/12)) → HTML; решта тексту екранується."""
+    out, pos = [], 0
+    for m in re.finditer(r"\[([^\]]{1,120})\]\((/(?:label|file)/[0-9a-f]+)\)", text):
+        out.append(esc(text[pos:m.start()]))
+        out.append(f'<a href="{m.group(2)}">{esc(m.group(1))}</a>')
+        pos = m.end()
+    out.append(esc(text[pos:]))
+    return "".join(out)
+
+
+def find_label(con, name: str, typ: str = "tag"):
+    """Мітка за назвою або псевдонімом (після об'єднання «HML» → «Андрій»)."""
+    row = con.execute("""SELECT id FROM labels WHERE name=? AND type IN ('event','tag','collection','entity')
+                         ORDER BY CASE type WHEN ? THEN 0 ELSE 1 END, parent_id LIMIT 1""", (name, typ)).fetchone()
+    if row:
+        return row[0]
+    for r in con.execute("""SELECT id, extra FROM labels WHERE type IN ('tag','collection','entity') AND extra LIKE ?""",
+                         (f'%{name}%',)):
+        if name in json.loads(r["extra"] or "{}").get("aliases", []):
+            return r["id"]
+    return None
+
+
 def chip(mine: bool) -> str:
     return ('<span class="chip mine" title="твоя мітка">твоя</span>' if mine
             else '<span class="chip auto" title="автоматична мітка — поставила система">авто</span>')
@@ -99,7 +123,7 @@ def page(title, body):
 <style>{CSS}</style></head><body>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/dups">Копії й версії</a><a href="/journal">Журнал</a>{st}
+<a href="/dups">Копії й версії</a><a href="/journal">Журнал</a><a href="/trash">Кошик</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main><script>
 // Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
@@ -179,7 +203,9 @@ class App:
         return (f'<div class="tile{" unsure" if unsure else ""}">{cb}{q}<a href="/file/{fid}" title="{esc(name)}">{pic}</a>'
                 f'<div class="cap">{esc(name)}<br><span class="muted">{date}</span>{extra}</div></div>')
 
-    def grid(self, con, rows, *, check=False):
+    def grid(self, con, rows, *, check=False, trashed=False):
+        if not trashed:
+            rows = [r for r in rows if "trashed_at" not in r.keys() or not r["trashed_at"]]
         ids = [r["id"] for r in rows]
         names = self.names(con, ids)
         unsure = self.unsure_set(con, ids)
@@ -203,8 +229,8 @@ class App:
 
     def strip(self, con, label_id, n=10):
         rows = con.execute("""SELECT f.id, f.ext FROM file_labels fl JOIN files f ON f.id=fl.file_id
-                              WHERE fl.label_id=? AND fl.sign=1 GROUP BY f.id ORDER BY f.taken_at LIMIT ?""",
-                           (label_id, n)).fetchall()
+                              WHERE fl.label_id=? AND fl.sign=1 AND f.trashed_at IS NULL
+                              GROUP BY f.id ORDER BY f.taken_at LIMIT ?""", (label_id, n)).fetchall()
         parts = []
         for r in rows:
             parts.append(f'<img loading="lazy" src="/thumb/{r["id"]}">' if self.has_thumb(r["id"])
@@ -221,6 +247,7 @@ class App:
 Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" placeholder="напр. «Мої аватарки»">
 <button class="yes" name="sign" value="1">✓ точно так</button>
 <button class="no" name="sign" value="-1">✗ точно ні</button>
+<button formaction="/trash" title="прибрати з архіву (файл лишається в кошику, можна відновити)">🗑 У кошик</button>
 <span class="muted">— «залізобетон»: автоматика це не змінить</span></form></div>"""
 
     # ------------------------------------------------------------ сторінки
@@ -343,7 +370,18 @@ class App:
         preset = lab["name"] if lab["type"] in ("event", "tag", "collection", "entity") else ""
         bar = self.bulk_bar(f"/label/{lab['id']}", preset) + \
             f'<input type="hidden" name="label_id" value="{lab["id"]}" form="bulk">' if lab["type"] != "service" else self.bulk_bar(f"/label/{lab['id']}")
-        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p>
+        aliases = ex.get("aliases") or []
+        merge = ""
+        if lab["type"] not in ("service", "space", "copies", "similar"):
+            merge = (f'<form class="inline" method="post" action="/merge"><input type="hidden" name="id" value="{lab["id"]}">'
+                     f'Це одне й те саме, що <input name="into" placeholder="назва іншої мітки" style="width:200px" list="labnames"> '
+                     f'<button>Об\'єднати</button></form><datalist id="labnames">'
+                     + "".join(f'<option value="{esc(r[0])}">' for r in con.execute(
+                         "SELECT name FROM labels WHERE type IN ('tag','entity','collection') ORDER BY name LIMIT 500"))
+                     + "</datalist>")
+        if aliases:
+            merge += f' <span class="muted">Також відома як: {esc(", ".join(aliases))}</span>'
+        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p><p>{merge}</p>
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
     def service(self, con, q, name):
@@ -351,7 +389,7 @@ class App:
         if not lab:
             return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
         rows = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
-                              WHERE fl.label_id=? ORDER BY f.taken_at""", (lab["id"],)).fetchall()
+                              WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at""", (lab["id"],)).fetchall()
         if name == db.UNCERTAIN:
             return self.uncertain(con, rows)
         names = self.names(con, list({r["id"] for r in rows}))
@@ -401,7 +439,7 @@ class App:
             if not lab:
                 continue
             sure = con.execute(f"""SELECT f.id, f.ext FROM file_labels fl JOIN files f ON f.id=fl.file_id
-                                   WHERE fl.label_id=? AND fl.sign=1 AND f.id NOT IN ({",".join("?" * len(items))})
+                                   WHERE fl.label_id=? AND fl.sign=1 AND f.trashed_at IS NULL AND f.id NOT IN ({",".join("?" * len(items))})
                                    GROUP BY f.id ORDER BY f.taken_at LIMIT 10""", (lid, *items)).fetchall()
             strip = "".join(f'<a href="/file/{r["id"]}"><img loading="lazy" src="/thumb/{r["id"]}"></a>'
                             if self.has_thumb(r["id"])
@@ -503,7 +541,14 @@ class App:
         txt = db.get_result(con, fid, "text")
         text = ""
         if txt and txt.get("text"):
-            text = f'<h2>Текст</h2><pre class="text">{esc(txt["text"][:20000])}</pre>'
+            if f["sensitive"]:
+                from . import secrets
+                text = (f'<h2>Текст <span class="badge warn">чутливе</span></h2>'
+                        f'<pre class="text">{esc(secrets.mask(txt["text"][:20000]))}</pre>'
+                        f'<details><summary class="muted">Показати без маскування</summary>'
+                        f'<pre class="text">{esc(txt["text"][:20000])}</pre></details>')
+            else:
+                text = f'<h2>Текст</h2><pre class="text">{esc(txt["text"][:20000])}</pre>'
         ents = db.get_result(con, fid, "entities")
         if ents:
             text += "<h2>Знайдено в тексті</h2><table>" + "".join(
@@ -615,9 +660,21 @@ class App:
         add = f"""<form method="post" action="/mark" style="margin-top:10px"><input type="hidden" name="f" value="{fid}">
 <input type="hidden" name="back" value="/file/{fid}"><input name="label" placeholder="нова мітка, напр. «мій логотип»" style="width:260px">
 <button class="yes" name="sign" value="1">✓ так</button> <button class="no" name="sign" value="-1">✗ ні</button></form>"""
-        return page(name, f"""<h1>{esc(name)}</h1><div class="two"><div class="big">{big}
-<p><a href="/orig/{fid}">Відкрити оригінал</a></p>{similar_link}<table>{mtab}</table></div>
-<div>{evh}<h2>Мітки</h2><table>{''.join(lrows)}</table>{add}
+        desc = db.get_result(con, fid, "describe")
+        desch = ""
+        if desc and desc.get("description"):
+            desch = (f'<h2>Опис</h2><p>{md_links(desc["description"])}</p>'
+                     f'<p class="muted" style="font-size:12px">{esc(desc.get("model", ""))} — з урахуванням міток і події</p>')
+        hid = f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="back" value="/file/{fid}">'
+        if f["trashed_at"]:
+            trash = (f'<div class="event" style="background:#f6e3b8">У кошику з {esc(f["trashed_at"][:16].replace("T", " "))}. '
+                     f'<form class="inline" method="post" action="/restore">{hid}<button class="yes">↩ Відновити</button></form></div>')
+        else:
+            trash = (f'<form class="inline" method="post" action="/trash">{hid}'
+                     f'<button title="файл лишається на диску, можна відновити">🗑 У кошик</button></form>')
+        return page(name, f"""<h1>{esc(name)}</h1>{trash if f["trashed_at"] else ""}<div class="two"><div class="big">{big}
+<p><a href="/orig/{fid}">Відкрити оригінал</a> {"" if f["trashed_at"] else trash}</p>{similar_link}<table>{mtab}</table></div>
+<div>{desch}{evh}<h2>Мітки</h2><table>{''.join(lrows)}</table>{add}
 {text}</div></div><h2>Поруч</h2>{near or '<p class="muted">Нічого.</p>'}""")
 
     def search(self, con, q):
@@ -635,7 +692,7 @@ class App:
         names = self.names(con, [r["id"] for r in rows])
         tiles = "".join(self.tile(con, r, names.get(r["id"], "?"), check=True,
                                   extra=f'<br><span class="muted" style="white-space:normal;font-size:11px">{esc(r["snip"] or "")}</span>'
-                                  if r["snip"] else "") for r in rows)
+                                  if r["snip"] and not r["sensitive"] else "") for r in rows)
         seen = {r["id"] for r in rows}
         visual = ""
         if clip.can_search(con):
@@ -696,15 +753,24 @@ class App:
             return
         with con:
             if name:
-                row = con.execute("""SELECT id FROM labels WHERE name=? AND type IN ('event','tag','collection','entity')
-                                     ORDER BY CASE type WHEN ? THEN 0 ELSE 1 END, parent_id LIMIT 1""",
-                                  (name, typ)).fetchone()
-                lid = row[0] if row else db.label_id(con, typ, name)
+                lid = find_label(con, name, typ) or db.label_id(con, typ, name)
             elif lid and lid.isdigit():
                 lid = int(lid)
             else:
                 return
+            lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
+            lex = json.loads(lab["extra"] or "{}")
+            learn = lex.setdefault("learn", {})
             for fid in fids:
+                # рішення щодо пропозиції системи — урок для неї (див. checks.py → довіра)
+                if con.execute("SELECT 1 FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model='suggest'",
+                               (fid, lid)).fetchone():
+                    key = "так" if sign == 1 else "ні"
+                    learn[key] = learn.get(key, 0) + 1
+                if lab["type"] == "service" and lab["name"] == db.SENSITIVE:
+                    fx = json.loads(con.execute("SELECT extra FROM files WHERE id=?", (fid,)).fetchone()[0])
+                    fx["sensitive_user"] = sign == 1
+                    con.execute("UPDATE files SET sensitive=?, extra=? WHERE id=?", (1 if sign == 1 else 0, db.dumps(fx), fid))
                 # людина теж помиляється: найвища вага, але не 100% (перевірка за виглядом може засумніватись)
                 db.assign(con, fid, lid, "user", sign=sign, confidence=0.9)
                 con.execute("UPDATE file_labels SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
@@ -716,7 +782,11 @@ class App:
                 if sign == -1:
                     con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model IN ('suggest','clip-suggest')",
                                 (fid, lid))
+                con.execute("""DELETE FROM file_labels WHERE file_id=? AND source='model' AND model='secrets'
+                               AND label_id=?""", (fid, db.label_id(con, "service", db.UNCERTAIN))) \
+                    if lab["name"] == db.SENSITIVE else None
                 process.reindex_labels(con, fid)
+            con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(lex), lid))
             # перевірка інших файлів з цією міткою — лише у фонову чергу, не зараз
             db.enqueue(con, "recheck", "", lid, priority=90)
 
@@ -731,6 +801,67 @@ class App:
                 con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
                 db.log(con, "unmark", "file", fid, {"label": int(lid)}, user_id=1)
                 process.reindex_labels(con, fid)
+
+    def merge(self, con, form):
+        """Об'єднати мітку з іншою («HML» і «Андрій» — одне й те саме). Файли переходять до цільової,
+        стара назва стає псевдонімом: впишеш «HML» — потрапить у «Андрій»."""
+        lid = (form.get("id") or [""])[0]
+        into = (form.get("into") or [""])[0].strip()
+        if not (lid.isdigit() and into):
+            return None
+        with con:
+            src = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
+            if not src:
+                return None
+            tgt = find_label(con, into) or db.label_id(con, "tag", into)
+            if tgt == src["id"]:
+                return None
+            fids = [r[0] for r in con.execute("SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1",
+                                              (src["id"],))]
+            for fid in fids:
+                db.assign(con, fid, tgt, "user", confidence=0.9)
+                con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
+                            (fid, tgt))
+            for (fid,) in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1",
+                                      (src["id"],)).fetchall():
+                db.assign(con, fid, tgt, "user", sign=-1, confidence=0.9)
+                con.execute("UPDATE file_labels SET solid=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, tgt))
+            tex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (tgt,)).fetchone()[0])
+            sex = json.loads(src["extra"] or "{}")
+            tex["aliases"] = sorted(set(tex.get("aliases", []) + [src["name"]] + sex.get("aliases", [])) - {into})
+            con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(tex), tgt))
+            if is_mine(src["type"], src["extra"]):     # свою мітку — прибрати; автоматичну (папку) лишити
+                con.execute("DELETE FROM file_labels WHERE label_id=?", (src["id"],))
+                con.execute("DELETE FROM labels WHERE id=?", (src["id"],))
+            for fid in fids:
+                process.reindex_labels(con, fid)
+            db.log(con, "merge", "label", tgt, {"from": src["name"], "files": len(fids)}, user_id=1)
+            db.enqueue(con, "recheck", "", tgt, priority=90)
+        return f"/label/{tgt}"
+
+    def trash(self, con, form, restore=False):
+        """У кошик: файл зникає з подій, міток і пошуку, але лишається на диску (поки є місце).
+        Нічого не видаляється назавжди без окремої дії."""
+        fids = [x for x in form.get("f", []) if re.fullmatch(r"[0-9a-f]{64}", x)]
+        if not fids:
+            return
+        with con:
+            for fid in fids:
+                con.execute("UPDATE files SET trashed_at=? WHERE id=?", (None if restore else db.now(), fid))
+                db.log(con, "restore" if restore else "trash", "file", fid, {}, user_id=1)
+            db.enqueue(con, "regroup", "", 0, priority=40)
+
+    def trash_page(self, con, q):
+        rows = con.execute("SELECT * FROM files WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC").fetchall()
+        size = sum(r["size"] for r in rows)
+        return page("Кошик", f'<h1>Кошик <span class="badge">{len(rows)}</span></h1>'
+                             f'<p class="muted">Файли тут не видалені: вони лежать на диску ({size / 1e9:.2f} ГБ), але зникли з '
+                             f'подій, міток і пошуку. Видалятись назавжди будуть лише тоді, коли забракне місця — '
+                             f'найстаріші першими. Виділи й натисни «Відновити».</p>'
+                             f'{self.grid(con, rows, check=True, trashed=True)}'
+                             f'<div class="bar"><form id="bulk" method="post" action="/restore">'
+                             f'<input type="hidden" name="back" value="/trash"><button class="yes">↩ Відновити виділені</button>'
+                             f'</form></div>')
 
     def adopt(self, con, form):
         """Автоматичну мітку (папку, подію) зробити своєю: усі її файли — твоя мітка з тією самою назвою."""
@@ -838,7 +969,7 @@ def make_handler(app: App):
                     self.end_headers()
                     self.wfile.write(data)
                     return
-                routes = {"events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
+                routes = {"trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
                           "journal": app.journal}
                 if head in routes:
                     return self.send_html(routes[head](con, q))
@@ -869,6 +1000,14 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/merge":
+                    nxt = app.merge(con, form)
+                    if nxt:
+                        form["back"] = [nxt]
+                elif path == "/trash":
+                    app.trash(con, form)
+                elif path == "/restore":
+                    app.trash(con, form, restore=True)
                 elif path == "/adopt":
                     nxt = app.adopt(con, form)
                     if nxt:
@@ -914,11 +1053,22 @@ class Worker(threading.Thread):
             pass
         while not self.stop.is_set():
             try:
-                left = process.queued(con)
+                left = process.queued(con, process.ALL_KINDS)
                 if left:
-                    STATUS["text"] = f"розбір: у черзі {left}"
-                    r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop)
+                    by = dict(con.execute("""SELECT kind, COUNT(*) FROM tasks WHERE state IN ('queued','running')
+                                             GROUP BY kind""").fetchall())
+                    parts = [f"розбір {by['parse']}" if by.get("parse") else "",
+                             f"CLIP {by['clip']}" if by.get("clip") else "",
+                             f"назви подій {by['vision_event']}" if by.get("vision_event") else "",
+                             f"описи {by['vision_file']}" if by.get("vision_file") else ""]
+                    STATUS["text"] = "у черзі: " + ", ".join(p for p in parts if p)
+                    r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,
+                                          kinds=process.ALL_KINDS)
                     if any(r.values()):
+                        if any(v for k, v in r.items() if k != "vision"):
+                            dirty = True          # нові дані — після черги перерахувати події
+                        else:
+                            continue
                         if not run["t0"]:
                             run["t0"] = time.time()
                         for k, v in r.items():
@@ -929,6 +1079,10 @@ class Worker(threading.Thread):
                     STATUS["text"] = f"розбір в іншому вікні: у черзі {left}"
                     self.stop.wait(3)
                     continue
+                if con.execute("SELECT 1 FROM tasks WHERE kind='regroup' AND state='queued' LIMIT 1").fetchone():
+                    con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='regroup' AND state='queued'", (db.now(),))
+                    con.commit()
+                    dirty = True                  # кошик змінив склад — перерахувати події
                 # «точно так/ні», «зробити своєю», період → перевірити й поширити твої мітки (швидко)
                 if con.execute("SELECT 1 FROM tasks WHERE kind='recheck' AND state='queued' LIMIT 1").fetchone():
                     STATUS["text"] = "перевірка твоїх міток"

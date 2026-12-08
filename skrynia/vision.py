@@ -1,0 +1,251 @@
+"""Модель зору (Ollama, qwen2.5vl): назви подій і описи фото — з КОНТЕКСТОМ архіву.
+
+Модель бачить не лише один кадр, а й те, що архів уже знає: подію (назву, розмір, папки),
+твої мітки на файлі й ті, що часто трапляються в цій зйомці (з кількістю файлів), камеру, дату,
+описи сусідніх кадрів. Назви міток вона вставляє дослівно в [квадратних дужках] — потім вони
+стають посиланнями: клік по [Андрій] відкриває всі фото з міткою «Андрій».
+
+- Назва події: 3 кадри (початок, середина, кінець) + контекст → «Фотосесія чорного рюкзака».
+  Твоє перейменування — головне: перейменовану подію модель не чіпає.
+- Опис фото: кадр + контекст → 2–3 речення з посиланнями на мітки.
+- Чутливі файли моделі не передаються.
+
+Повільно (на GTX 1070 — 15–40 с на запит), тому лише у фоні сторінки, з найнижчим пріоритетом:
+спершу назви подій, потім описи. Без Ollama модуль просто вимкнений.
+    SKRYNIA_OLLAMA_HOST   (типово http://127.0.0.1:11434)
+    SKRYNIA_VISION_MODEL  (типово qwen2.5vl:7b)
+"""
+
+import base64
+import io
+import json
+import os
+import re
+import time
+import urllib.request
+
+from . import db, names
+
+HOST = os.environ.get("SKRYNIA_OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+MODEL = os.environ.get("SKRYNIA_VISION_MODEL", "qwen2.5vl:7b")
+VERSION = 1
+_avail = {"t": 0.0, "ok": False}
+
+SCHEMA = {"type": "object",
+          "properties": {"title": {"type": "string"}, "description": {"type": "string"}},
+          "required": ["title", "description"]}
+
+
+def available() -> bool:
+    """Ollama відповідає й модель є (перевірка раз на хвилину)."""
+    if time.time() - _avail["t"] < 60:
+        return _avail["ok"]
+    ok = False
+    try:
+        with urllib.request.urlopen(HOST + "/api/tags", timeout=2) as r:
+            tags = json.load(r)
+        ok = any(m.get("name", "").split(":")[0] == MODEL.split(":")[0] for m in tags.get("models", []))
+    except Exception:
+        ok = False
+    _avail.update(t=time.time(), ok=ok)
+    return ok
+
+
+def _img_b64(path, side=1024) -> str:
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((side, side))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _chat(prompt: str, images: list[str], timeout=900) -> dict:
+    body = {"model": MODEL, "stream": False, "format": SCHEMA,
+            "options": {"temperature": 0.2, "num_predict": 500, "repeat_penalty": 1.15},
+            "messages": [{"role": "user", "content": prompt, "images": images}]}
+    req = urllib.request.Request(HOST + "/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.load(r)
+    return json.loads(data["message"]["content"])
+
+
+# ---------------------------------------------------------------- контекст
+
+def _known_labels(con) -> dict:
+    """Назва (і псевдоніми) → id для твоїх міток і подій: для посилань в описі."""
+    out = {}
+    for r in con.execute("SELECT id, name, type, extra FROM labels WHERE type IN ('tag','entity','collection','event')"):
+        out.setdefault(r["name"], r["id"])
+        for a in json.loads(r["extra"] or "{}").get("aliases", []):
+            out.setdefault(a, r["id"])
+    return out
+
+
+def link(text: str, known: dict) -> str:
+    """[Назва] → [Назва](/label/id), якщо така мітка є; інакше дужки прибираються."""
+    def sub(m):
+        name = m.group(1).strip()
+        lid = known.get(name) or next((v for k, v in known.items() if k.lower() == name.lower()), None)
+        return f"[{name}](/label/{lid})" if lid else name
+    return re.sub(r"\[([^\[\]\(\)]{1,80})\](?!\()", sub, text)
+
+
+def _user_labels(con, fids) -> list[tuple[str, int]]:
+    """Твої мітки на цих файлах: [(назва, скільки з цих файлів)] — найчастіші першими."""
+    if not fids:
+        return []
+    q = ",".join("?" * len(fids))
+    rows = con.execute(f"""SELECT l.name, COUNT(DISTINCT fl.file_id) n FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                           WHERE fl.file_id IN ({q}) AND fl.sign=1 AND l.type IN ('tag','entity','collection')
+                           GROUP BY l.id ORDER BY n DESC LIMIT 12""", fids).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def _folders(con, fids) -> list[str]:
+    q = ",".join("?" * len(fids))
+    cnt = {}
+    for (rel,) in con.execute(f"SELECT rel FROM origins WHERE file_id IN ({q})", fids):
+        for part in rel.split("/")[:-1]:
+            if not names.is_generic_folder(part):
+                cnt[part] = cnt.get(part, 0) + 1
+    return [k for k, _ in sorted(cnt.items(), key=lambda x: -x[1])[:5]]
+
+
+def _total(con, name) -> int:
+    r = con.execute("""SELECT COUNT(DISTINCT fl.file_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                       WHERE l.name=? AND fl.sign=1""", (name,)).fetchone()
+    return r[0] if r else 0
+
+
+RULES = """Правила:
+- Пиши українською, просто й конкретно: хто/що на фото, що відбувається, предмети (особливо вироби, сумки), місце.
+- Якщо щось з контексту видно на фото або явно стосується його — назви це ДОСЛІВНО так, як у контексті, у квадратних дужках, напр. [Андрій] чи [WAR]. Нічого іншого в квадратні дужки не бери.
+- Не вигадуй імен, брендів, місць і подій, яких нема ні на фото, ні в контексті.
+- Не переписуй довгий текст з фото."""
+
+
+def describe_file(con, cfg, fid: str) -> dict | None:
+    from .importer import file_path
+    f = con.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
+    if not f or f["sensitive"] or f["trashed_at"] or f["kind"] != "image":
+        return None
+    path = file_path(con, fid)
+    ctx = []
+    if f["taken_at"]:
+        ctx.append(f"Дата: {f['taken_at'][:16].replace('T', ' ')}")
+    folders = _folders(con, [fid])
+    if folders:
+        ctx.append("Папки, де лежав: " + ", ".join(f"«{x}»" for x in folders))
+    mine = _user_labels(con, [fid])
+    if mine:
+        ctx.append("Мітки власника на цьому фото: " + ", ".join(f"[{n}] (усього {_total(con, n)} файлів в архіві)" for n, _ in mine))
+    ev = con.execute("""SELECT l.id, l.name, l.extra FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                        WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1 LIMIT 1""", (fid,)).fetchone()
+    if ev:
+        members = [r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (ev["id"],))]
+        ex = json.loads(ev["extra"] or "{}")
+        ctx.append(f"Це кадр із зйомки [{ev['name']}] ({len(members)} файлів)"
+                   + (f": {ex['ai_summary']}" if ex.get("ai_summary") else ""))
+        common = [(n, c) for n, c in _user_labels(con, members) if (n, c) not in mine]
+        if common:
+            ctx.append("У цій зйомці часто трапляються мітки: " + ", ".join(f"[{n}] ({c} кадрів)" for n, c in common[:6]))
+        near = con.execute(f"""SELECT data FROM results WHERE step='describe' AND file_id IN
+                               ({",".join("?" * min(len(members), 300))}) AND file_id<>? LIMIT 2""",
+                           (*members[:300], fid)).fetchall()
+        for (d,) in near:
+            ctx.append("Опис сусіднього кадру: " + json.loads(d).get("description", "")[:300])
+    prompt = ("Опиши фото для сімейного архіву (2–3 речення) і дай коротку назву (3–6 слів).\n\n"
+              "Що архів уже знає про це фото:\n- " + "\n- ".join(ctx or ["нічого"]) + "\n\n" + RULES)
+    res = _chat(prompt, [_img_b64(path)])
+    known = _known_labels(con)
+    out = {"title": res.get("title", "")[:120], "description": link(res.get("description", "")[:1500], known),
+           "model": MODEL, "version": VERSION}
+    db.save_result(con, fid, "describe", MODEL, out, version=VERSION)
+    r = con.execute("SELECT body FROM search WHERE file_id=?", (fid,)).fetchone()
+    if r is not None:
+        body = re.sub(r"\n\[опис\].*", "", r[0] or "", flags=re.S)
+        plain = re.sub(r"\]\(/label/\d+\)", "", out["description"]).replace("[", "")
+        con.execute("UPDATE search SET body=? WHERE file_id=?", (body + "\n[опис] " + plain, fid))
+    return out
+
+
+def name_event(con, cfg, lid: int) -> dict | None:
+    from .events import human_date
+    from .importer import file_path
+    lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
+    if not lab or lab["type"] != "event":
+        return None
+    ex = json.loads(lab["extra"] or "{}")
+    rows = con.execute("""SELECT f.id FROM file_labels fl JOIN files f ON f.id=fl.file_id
+                          WHERE fl.label_id=? AND fl.sign=1 AND f.kind='image' AND f.sensitive=0 AND f.trashed_at IS NULL
+                          AND f.parse_state='ok' ORDER BY f.taken_at""", (lid,)).fetchall()
+    members = [r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (lid,))]
+    if not rows:                       # нема що показати моделі — не пробувати знову, доки подія не зміниться
+        ex["ai_size"] = len(members)
+        con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+        return None
+    pick = [rows[0][0], rows[len(rows) // 2][0], rows[-1][0]]
+    pick = list(dict.fromkeys(pick))
+    ctx = [f"Зйомка: {len(members)} файлів" + (f", {human_date(*_span(ex))}" if ex.get("start") else "")]
+    folders = _folders(con, members[:500])
+    if folders:
+        ctx.append("Папки, де лежали файли: " + ", ".join(f"«{x}»" for x in folders))
+    mine = _user_labels(con, members[:500])
+    if mine:
+        ctx.append("Мітки власника в цій зйомці: " + ", ".join(f"[{n}] ({c} кадрів)" for n, c in mine))
+    cams = [r[0] for r in con.execute(f"""SELECT DISTINCT l.name FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+                                         JOIN labels p ON p.id=l.parent_id WHERE p.name='Камера'
+                                         AND fl.file_id IN ({",".join("?" * min(len(members), 300))})""", members[:300])]
+    if cams:
+        ctx.append("Камери: " + ", ".join(cams[:3]))
+    prompt = ("Перед тобою 3 кадри з однієї зйомки (початок, середина, кінець). Дай їй коротку назву (2–6 слів), "
+              "як людина підписала б папку: напр. «Фотосесія чорного рюкзака», «Ювілей 50 років», «Прогулянка в Карпатах». "
+              "І 1–2 речення опису всієї зйомки.\n\nЩо архів уже знає:\n- " + "\n- ".join(ctx) + "\n\n" + RULES)
+    res = _chat(prompt, [_img_b64(file_path(con, f)) for f in pick])
+    title = re.sub(r"[\[\]«»\"]", "", res.get("title", "")).strip()[:80]
+    if not title:
+        return None
+    ex.update({"ai_title": title, "ai_summary": link(res.get("description", "")[:800], _known_labels(con)),
+               "ai_model": MODEL, "ai_size": len(members)})
+    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+    if not ex.get("renamed") and ex.get("start"):
+        rename_event(con, lid, f"{title} · {human_date(*_span(ex))}")
+    return {"title": title}
+
+
+def _span(ex):
+    from datetime import datetime
+    return datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
+
+
+def rename_event(con, lid, name):
+    base, k = name, 2
+    while con.execute("SELECT 1 FROM labels WHERE type='event' AND parent_id=0 AND name=? AND id<>?",
+                      (name, lid)).fetchone():
+        name, k = f"{base} ({k})", k + 1
+    con.execute("UPDATE labels SET name=? WHERE id=?", (name, lid))
+
+
+def enqueue(con) -> int:
+    """Поставити в чергу назви подій (нові або помітно змінені) і описи фото без опису."""
+    if not available():
+        return 0
+    n = 0
+    for r in con.execute("SELECT id, extra FROM labels WHERE type='event' AND parent_id=0").fetchall():
+        ex = json.loads(r["extra"] or "{}")
+        size = ex.get("size", 0)
+        if ex.get("renamed"):
+            continue
+        if ex.get("ai_size") is None or abs(size - ex["ai_size"]) > 0.3 * max(size, 1):
+            db.enqueue(con, "vision_event", "", r["id"], priority=60)
+            n += 1
+    for (fid,) in con.execute("""SELECT f.id FROM files f WHERE f.kind='image' AND f.parse_state='ok' AND f.sensitive=0
+                                 AND f.trashed_at IS NULL AND NOT EXISTS
+                                 (SELECT 1 FROM results r WHERE r.file_id=f.id AND r.step='describe')""").fetchall():
+        db.enqueue(con, "vision_file", fid, priority=85)
+        n += 1
+    con.commit()
+    return n

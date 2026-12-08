@@ -8,6 +8,11 @@
       підтягнеться до мітки «WAR»: його фото потраплять у ті самі події);
     * за виглядом (CLIP): дуже схожий на позначені (та сама сумка, сфотографована завтра).
 - Мітка може мати **період** (з … по …): поза ним вона сама не поширюється — «WAR» закінчився.
+
+Довіра росте з твоїми рішеннями. Кожне «належить / ні» на пропозиції рахується (labels.extra.learn).
+Коли мітку вже позначено на ≥ TRUST_MARKED файлах, ти розглянув ≥ TRUST_DECISIONS пропозицій і
+відхилив ≤ 10% — система ставить мітку сама, без «?» (звичайна авто-мітка). Варто відхилити кілька —
+довіра падає, і нові знову йдуть з «?». Файли, дуже схожі на ті, що ти відхилив, не пропонуються зовсім.
 """
 
 import json
@@ -20,6 +25,10 @@ OUTLIER_MAX = 0.70      # нижче цього (і нижче середньо�
 SUGGEST_MIN = 0.85      # вище цього (і не нижче найменш схожого позначеного) — «можливо, теж»
 SUGGEST_LIMIT = 60
 EVENT_SHARE = 0.5       # частка позначених файлів у події, з якої пропонуємо решту
+TRUST_MARKED = 8        # довіра: стільки твоїх позначок …
+TRUST_DECISIONS = 5     # … стільки розглянутих пропозицій …
+TRUST_NO_SHARE = 0.10   # … і відхилено не більше цієї частки
+NEGATIVE_SIM = 0.92     # дуже схожий на відхилений тобою — не пропонувати
 
 
 def _in_period(taken, period) -> bool:
@@ -51,13 +60,19 @@ def user_marks(con) -> dict:
     active = set()
     for lab in labels:
         lid, name = lab["label_id"], lab["name"]
-        period = json.loads(lab["extra"] or "{}").get("period")
+        lex = json.loads(lab["extra"] or "{}")
+        period = lex.get("period")
+        learn = lex.get("learn", {})
+        decided = learn.get("так", 0) + learn.get("ні", 0)
         yes = {r[0] for r in con.execute(
             "SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=1", (lid,))}
         no = {r[0] for r in con.execute(
             "SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1", (lid,))}
         stats["labels"] += 1
         active.add(lid)
+        trusted = (len(yes) >= TRUST_MARKED and decided >= TRUST_DECISIONS
+                   and learn.get("ні", 0) <= TRUST_NO_SHARE * decided)
+        negatives = [vecs[f] for f in no if f in vecs]
         fresh = {}                                    # файл → (впевненість, чому)
 
         # 1) за подією: більшість зйомки вже з цією міткою → решта зйомки, мабуть, теж
@@ -93,13 +108,19 @@ def user_marks(con) -> dict:
                 f = ids[i]
                 if f in yes or f in no or not _in_period(taken.get(f), period):
                     continue
+                if negatives and max(float(vecs[f] @ v) for v in negatives) >= NEGATIVE_SIM:
+                    continue                  # схожий на те, що ти вже відхилив
                 n += 1
                 if f not in fresh or fresh[f][0] < float(s_all[i]):
                     fresh[f] = (round(float(s_all[i]), 3), f"можливо, теж «{name}» — дуже схожий на позначені")
 
         for f, (conf, why) in list(fresh.items())[:500]:
             db.assign(con, f, lid, "model", model=MODEL, confidence=conf)
-            db.mark_uncertain(con, f, f"suggest:{lid}", why, conf, about=lid)
+            if trusted:
+                db.clear_uncertain(con, f, f"suggest:{lid}")      # довіра є — ставить сама
+                stats["auto"] = stats.get("auto", 0) + 1
+            else:
+                db.mark_uncertain(con, f, f"suggest:{lid}", why, conf, about=lid)
         stats["suggested"] += len(fresh)
         for (f,) in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND source='model' AND model=?",
                                 (lid, MODEL)).fetchall():

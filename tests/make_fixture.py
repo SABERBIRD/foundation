@@ -138,6 +138,9 @@ def main(root):
     c = canvas.Canvas(str(docs / "скан.pdf")); c.drawImage(
         __import__("reportlab.lib.utils", fromlist=["ImageReader"]).ImageReader(imgs[0]), 50, 400, 300, 225); c.save()
     (docs / "нотатка.txt").write_bytes("Записка: зателефонувати 067 765 43 21 щодо ремонту.".encode("cp1251"))
+    (docs / "доступи.txt").write_text("GitHub: ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8" + "\nпошта ок",
+                                      encoding="utf-8")
+    (docs / "нагадування.txt").write_text("Не забути змінити пароль від роутера", encoding="utf-8")
     (docs / "план.md").write_text("# План\n\n- купити шкіру\n- лекала для сумки byLEUS\n", encoding="utf-8")
     (docs / "сторінка.html").write_text("<html><head><meta charset='utf-8'><title>Рецепт</title><style>x{}</style></head>"
                                        "<body><h1>Борщ</h1><p>Буряк, капуста.</p><script>var a=1</script></body></html>",
