@@ -37,6 +37,11 @@ CLIP_DIFF = 0.55         # «зовсім інше»
 CLIP_DROP = 0.10         # під-подія: схожість сусідніх кадрів упала на стільки нижче медіани
 DAY_GAP_H = 3            # зйомка з кількох груп: між групами до 3 год (або той самий день, якщо лише дата) …
 DAY_CLIP = 0.80          # … і той самий вигляд (студія, фон) — середні ембединги груп схожі
+# Weak dates (file mtime / file name, e.g. product sets exported for a website on one day): the same
+# calendar day is enough, and the look / folder test is looser — the real shoot time is unknown anyway.
+DAY_CLIP_WEAK = 0.72
+DAY_CLIP_ROOT = 0.65     # weak dates, only the import root is shared: still need some visual likeness
+STRONG_REL = 0.9         # EXIF / video dates
 
 
 def _km(a, b):
@@ -109,6 +114,8 @@ def _pair_score(a, b, tight) -> float:
         shared = a["folders"] & b["folders"]
         if any(tight.get(f) for f in shared):
             score += 0.2
+        elif shared and a["has_time"] and b["has_time"] and gap_h <= 0.25:
+            score += 0.15          # same folder, minutes apart — even with weak dates (file mtime) it is one set
         if a["gps"] and b["gps"]:
             d = _km(a["gps"], b["gps"])
             if d <= 1:
@@ -271,46 +278,94 @@ def _centroid(members, items):
     return c / np.linalg.norm(c)
 
 
-def _parent_folders(members, items) -> set:
+def _parent_folders(members, items, root_ok=False) -> set:
     """Спільні батьківські папки групи (не корінь імпорту): «byLEUS/Фотосесія 2022/Окуляри» → «byLEUS/Фотосесія 2022»."""
     out = None
     for m in members:
         from .names import is_generic_folder
-        ps = {f.rsplit("/", 1)[0] for f in items[m]["folders"] if f.count("/") >= 2}
+        ps = {f.rsplit("/", 1)[0] for f in items[m]["folders"] if f.count("/") >= (1 if root_ok else 2)}
         ps = {p for p in ps if not is_generic_folder(p.rsplit("/", 1)[-1])}
         out = ps if out is None else out & ps
     return out or set()
 
 
+def _group_info(g, items) -> dict:
+    ts = [items[m]["t"] for m in g]
+    return {"g": g, "lo": min(ts), "hi": max(ts), "c": _centroid(g, items),
+            "timed": all(items[m]["has_time"] for m in g),
+            "rel": max(items[m]["rel"] for m in g), "parents": _parent_folders(g, items),
+            "roots": _parent_folders(g, items, root_ok=True)}
+
+
+def join_check(cur, x) -> dict:
+    """Whether group x continues the shoot `cur` (same day, same look or folder) — with the numbers,
+    so the event page can explain why two groups stayed separate."""
+    weak = cur["rel"] < STRONG_REL and x["rel"] < STRONG_REL
+    gap_h = (x["lo"] - cur["hi"]).total_seconds() / 3600
+    same_day = x["lo"].date() == cur["hi"].date()
+    if weak or not (x["timed"] and cur["timed"]):
+        gap_ok = same_day
+    else:
+        gap_ok = gap_h <= DAY_GAP_H
+    look = float(x["c"] @ cur["c"]) if x["c"] is not None and cur["c"] is not None else None
+    folder = bool(x["parents"] & cur["parents"])
+    root = bool(x["roots"] & cur["roots"])
+    if weak:
+        ok_look = look is not None and (look >= DAY_CLIP_WEAK or (root and look >= DAY_CLIP_ROOT))
+    else:
+        ok_look = look is not None and look >= DAY_CLIP
+    dated = x["rel"] >= 0.3 and cur["rel"] >= 0.3
+    return {"ok": dated and gap_ok and (ok_look or folder), "gap_h": round(gap_h, 1), "same_day": same_day,
+            "look": None if look is None else round(look, 2), "folder": folder, "root": root, "weak": weak,
+            "dated": dated}
+
+
 def _merge_days(comps, items):
-    """Зйомка з кількох дрібних груп (кожен виріб — 2–3 кадри, між виробами пауза) — одна подія,
-    а групи стають її під-подіями. Зливаються сусідні за часом групи одного дня (між ними ≤ 3 год,
-    або той самий день, якщо відома лише дата), якщо вони виглядають однаково (та сама студія/фон,
-    CLIP) або лежать у спільній батьківській папці. Повертає [(усі файли, частини або None)]."""
-    info = []
-    for g in comps:
-        ts = [items[m]["t"] for m in g]
-        info.append({"g": g, "lo": min(ts), "hi": max(ts), "c": _centroid(g, items),
-                     "timed": all(items[m]["has_time"] for m in g),
-                     "rel": max(items[m]["rel"] for m in g), "parents": _parent_folders(g, items)})
-    info.sort(key=lambda x: x["lo"])
+    """One shoot made of many small groups (each product — 2–3 frames, a pause between products) is one
+    event, and the groups become its sub-events. Neighbouring groups of one day merge when they look alike
+    (same studio/background, CLIP) or share a parent folder (see join_check). Returns [(files, parts|None)]."""
+    info = sorted((_group_info(g, items) for g in comps), key=lambda x: x["lo"])
     clusters = []
     for x in info:
-        cur = clusters[-1] if clusters else None
-        if cur and x["rel"] >= 0.3 and cur["rel"] >= 0.3:
-            gap_ok = ((x["lo"] - cur["hi"]).total_seconds() <= DAY_GAP_H * 3600 if x["timed"] and cur["timed"]
-                      else x["lo"].date() == cur["hi"].date())
-            look = (x["c"] is not None and cur["c"] is not None and float(x["c"] @ cur["c"]) >= DAY_CLIP)
-            folder = bool(x["parents"] & cur["parents"])
-            if gap_ok and (look or folder):
-                cur["parts"].append(x["g"])
-                cur["hi"] = max(cur["hi"], x["hi"])
-                cur["parents"] &= x["parents"]
-                if x["c"] is not None:
-                    cur["c"] = _centroid([m for p in cur["parts"] for m in p], items)
-                continue
+        # any earlier shoot of the same day may continue (products are not always shot in one run)
+        cur = next((c for c in reversed(clusters[-12:]) if join_check(c, x)["ok"]), None)
+        if cur:
+            cur["parts"].append(x["g"])
+            cur["hi"] = max(cur["hi"], x["hi"])
+            cur["rel"] = max(cur["rel"], x["rel"])
+            cur["parents"] |= x["parents"]
+            cur["roots"] |= x["roots"]
+            if x["c"] is not None:
+                cur["c"] = _centroid([m for p in cur["parts"] for m in p], items)
+            continue
         clusters.append({**x, "parts": [x["g"]]})
     return [([m for p in c["parts"] for m in p], c["parts"] if len(c["parts"]) >= 2 else None) for c in clusters]
+
+
+def explain_neighbours(con, lid) -> list[dict]:
+    """For the event page: other top-level events of the same day and why they were not merged with this one."""
+    me = {r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (lid,))}
+    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0] or "{}")
+    if not ex.get("start") or not me:
+        return []
+    items = _load(con)
+    mine = [m for m in me if m in items]
+    if not mine:
+        return []
+    a = _group_info(mine, items)
+    out = []
+    for r in con.execute("""SELECT id, name, extra FROM labels WHERE type='event' AND parent_id=0 AND id<>?
+                            AND substr(json_extract(extra,'$.start'),1,10)=?""", (lid, ex["start"][:10])).fetchall():
+        fs = [x[0] for x in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (r["id"],))
+              if x[0] in items]
+        if not fs:
+            continue
+        b = _group_info(fs, items)
+        first, second = (a, b) if a["lo"] <= b["lo"] else (b, a)
+        chk = join_check(first, second)
+        srcs = sorted({items[m]["src"] for m in fs + mine})
+        out.append({"id": r["id"], "name": r["name"], **chk, "src": srcs})
+    return out
 
 
 def _sub_name(parent_lo, parent_hi, part, items):

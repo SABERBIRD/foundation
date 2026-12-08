@@ -213,7 +213,7 @@ def auto_tidy(con) -> int:
                            OR (l.type='event' AND l.parent_id=0)""", USER_TYPES).fetchall()
     groups = {}
     for r in rows:
-        if base(r["name"]):
+        if base(r["name"]) and "project_root" not in (r["extra"] or ""):
             groups.setdefault(base(r["name"]), []).append(r)
     for same in groups.values():
         mine = [r for r in same if _is_mine(r)]
@@ -235,8 +235,9 @@ def auto_tidy(con) -> int:
     # або збіг з назвою папки цих файлів.
     for r in con.execute(f"SELECT * FROM labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES).fetchall():
         fs = _files(con, r["id"])
-        if not fs or json.loads(r["extra"] or "{}").get("made_by") == "user" or not looks_like_event(con, fs):
-            continue
+        rx = json.loads(r["extra"] or "{}")
+        if not fs or rx.get("made_by") == "user" or rx.get("project_root") or not looks_like_event(con, fs):
+            continue                                   # a project label never turns into an event
         if not (EVENT_WORDS.search(r["name"].lower()) or _folder_named(con, fs, r["name"])):
             continue
         best, inter = None, 0

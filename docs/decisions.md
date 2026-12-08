@@ -110,6 +110,7 @@
 - **Папка-проєкт — цілком, окремо від фото** (2026-12-08): проєкт Visual Studio, Bagling тощо розпізнається за файлами-маркерами; окремо «папку як папку» не зберігаємо — шляхи всіх файлів і так записані, відтворити можна дослівно. Але файли проєкту не мішаються з фото: без подій, дублікатів (щоб автоприбирання не зламало проєкт) і моделі зору; згенероване (node_modules, bin, obj…) не імпортується.
 - **Особистий проєкт — папка як одне ціле** (2026-12-08): не лише код. Після імпорту система (краще — текстова модель) дивиться на структуру папок і вирішує, яка папка була одним проєктом; **сумнів → лишити одним проєктом** і спитати; «ні, просто папка» — розбити (прибрати мітку проєкту). Мітки за кожною папкою шляху лишаються завжди.
 - **Documentation in English** (2026-12-08): all new documentation lines, code comments and commit messages are written in English; existing Ukrainian text is not translated in bulk. The UI stays Ukrainian.
+- **Same-day sets with weak dates are one shoot** (2026-12-08, user's screenshots: sets for the website saved on 2 Aug 2022 stayed separate events after the first merge rule). Weak dates need only the same day plus a looser look/folder test; the event page explains why neighbouring events stayed apart, so thresholds are tuned from the user's screenshot rather than guessed.
 
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 

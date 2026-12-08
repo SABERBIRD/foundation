@@ -425,5 +425,52 @@ class PersonalProject(unittest.TestCase):
                                         AND json_extract(extra,'$.personal')""").fetchone())
 
 
+
+class WebsiteSetsOneDay(unittest.TestCase):
+    """The user's real case: product sets for the website saved on one day (dates only from file mtime,
+    hours apart), each set in its own folder right under the import root, same background.
+    Expected: one event with a sub-event per set; the event page explains neighbours."""
+
+    def test_sets(self):
+        import os
+        from datetime import datetime as dt
+        from PIL import Image, ImageDraw
+        os.environ["SKRYNIA_FAKE_CLIP"] = "1"
+        try:
+            tmp = Path(tempfile.mkdtemp())
+            root = tmp / "byLEUS"
+            t0 = dt(2022, 8, 2, 8, 0).timestamp()
+            for k, name in enumerate(("Сумка чорна", "Кишеня", "Окуляри", "Гаманець")):
+                d = root / name
+                d.mkdir(parents=True)
+                for j in range(2):
+                    img = Image.new("RGB", (300, 200), (90, 95, 100))           # the same grey wooden background
+                    dr = ImageDraw.Draw(img)                                     # front / back of the product
+                    for q in range(6):                                           # wood texture, differs per frame
+                        dr.line((0, 20 + q * 30 + j * 7, 300, 25 + q * 30 + k * 3), fill=(70 + q * 5, 75, 80), width=3)
+                    if j == 0:
+                        dr.rectangle((60, 40, 200, 160), fill=(20 + k * 30, 20, 20))
+                    else:
+                        dr.ellipse((140, 30, 260, 170), fill=(20 + k * 30, 25, 25))
+                        dr.line((0, 190, 300, 120), fill=(200, 200, 200), width=6)
+                    p = d / f"Slide_{j + 1}.jpg"
+                    img.save(p)
+                    ts = t0 + k * 5 * 3600 + j * 30                               # sets 5 hours apart (8:00 … 23:00)
+                    os.utime(p, (ts, ts))
+            cfg = config.load(str(tmp / "дані"))
+            con = db.open_db(cfg)
+            importer.import_folder(con, cfg, str(root), lambda *_: None)
+            process.run_queue(con, cfg, lambda *_: None)
+            events.regroup(con)          # (no dups.refresh: the fake colour CLIP calls every grey frame a version)
+            tops = con.execute("SELECT id, name FROM labels WHERE type='event' AND parent_id=0").fetchall()
+            self.assertEqual(len(tops), 1, [t[1] for t in tops])
+            self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM file_labels WHERE label_id=?",
+                                         (tops[0][0],)).fetchone()[0], 8)
+            self.assertGreaterEqual(con.execute("SELECT COUNT(*) FROM labels WHERE type='event' AND parent_id=?",
+                                                (tops[0][0],)).fetchone()[0], 2)
+        finally:
+            os.environ.pop("SKRYNIA_FAKE_CLIP", None)
+
+
 if __name__ == "__main__":
     unittest.main()

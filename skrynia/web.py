@@ -468,7 +468,26 @@ class App:
             merge += (f' <form class="inline" method="post" action="/label_delete" '
                       f'onsubmit="return confirm(\'{what}? {hint}.\')"><input type="hidden" name="id" value="{lab["id"]}">'
                       f'<button class="no" title="{hint}">🗑 {what}</button></form>')
-        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p><p>{merge}</p>
+        why_apart = ""
+        if lab["type"] == "event" and lab["parent_id"] == 0:
+            from .events import explain_neighbours
+            nb = explain_neighbours(con, lab["id"])
+            if nb:
+                SRC = {"exif": "EXIF", "video": "відео", "filename": "назва файлу", "mtime": "дата зміни файлу",
+                       "import": "дата імпорту", "document": "документ", "email": "лист", "user": "твоя"}
+                rows_ = "".join(
+                    f'<tr><td><a href="/label/{n["id"]}">{esc(n["name"])}</a></td>'
+                    f'<td>{"так" if n["ok"] else "ні"}</td><td>{n["gap_h"]} год</td>'
+                    f'<td>{"—" if n["look"] is None else n["look"]}</td>'
+                    f'<td>{"так" if n["folder"] else ("лише корінь" if n["root"] else "ні")}</td>'
+                    f'<td>{esc(", ".join(SRC.get(x, x) for x in n["src"]))}</td></tr>' for n in nb)
+                why_apart = ('<details class="near"><summary class="muted">Інші події цього дня — чому окремо '
+                             f'({len(nb)})</summary><table><tr><th>Подія</th><th>Мала б злитись</th><th>Проміжок</th>'
+                             '<th>Схожість фону</th><th>Спільна папка</th><th>Звідки дати</th></tr>' + rows_ + '</table>'
+                             '<p class="muted" style="font-size:12px">Зливаються, якщо той самий день (для точних дат — '
+                             'до 3 год) і схожий фон (≥ 0,80; для неточних дат ≥ 0,72, або ≥ 0,65 зі спільним коренем) '
+                             'чи спільна папка. Пришли скрін цієї таблиці — підкручу пороги.</p></details>')
+        return page(title, f"""<h1>{esc(title)} {info}</h1><p>{rename} {own}</p><p>{merge}</p>{why_apart}
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
     def service(self, con, q, name):
