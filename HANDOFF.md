@@ -23,7 +23,7 @@
   Якщо змінювався розбір (сигнали) — перед `serve` додати `python -m skrynia --data "W:\Скриня" process --all --queue-only;`.
 - Дані архіву: `W:\Скриня`. Тестові папки: `W:\Files_W\qweer – копія – копія` (у назві **коротке тире «–»**; у командах використовувати `(Get-Item "W:\Files_W\qweer ? копія ? копія").FullName`), `W:\Files_W\byLEUS`.
 - **Прямого доступу до його ПК нема.** Усе запускає він. У пісочниці агента: Python 3.13 (+3.11 для перевірки синтаксису `py_compile`), Pillow, pypdf, docx/openpyxl/odfpy/reportlab, numpy, playwright. **Нема torch/open_clip і Ollama** — CLIP і модель зору тестуються підставними (`SKRYNIA_FAKE_CLIP=1`, фейковий сервер у `tests/test_vision.py`).
-- Перед відповіддю — `python -m unittest tests.test_core tests.test_clip tests.test_vision tests.test_labels` (36 тестів), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
+- Перед відповіддю — `python -m unittest tests.test_core tests.test_clip tests.test_vision tests.test_labels tests.test_patches` (37 тестів: + `tests.test_patches`), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
 
 ## Залізо
 
@@ -45,7 +45,7 @@
 
 ## Наступні завдання
 
-0a. **Cornerstone (user, 2026-12-08): self-organizing labels** — see `docs/self-organizing.md` (section «Revised plan»). **Current step: the experiment** (DINOv2 patch maps → places / things / sets on page `/experiment`, nothing else changes). Next: wait for the user's verdict on the experiment page. Stop tuning per-signal thresholds; hidden multi-view clusters (whole / background / subject), automatic granularity by stability and sibling distinctness, interpretation (place / product / shoot), cluster-level naming that contrasts siblings, preview page before switching.
+0a. **Cornerstone (user, 2026-12-08): self-organizing labels** — see `docs/self-organizing.md` (section «Revised plan»). **Current step: the experiment** (DINOv2 patch maps → places / things / sets on page `/experiment`, nothing else changes). Implemented (`patches.py`, `/experiment`). Next: the user installs `timm scikit-learn`, runs it on real photos and gives a verdict; then tune segmentation/merging on his data before any redesign. Stop tuning per-signal thresholds; hidden multi-view clusters (whole / background / subject), automatic granularity by stability and sibling distinctness, interpretation (place / product / shoot), cluster-level naming that contrasts siblings, preview page before switching.
 0. ~~Дублікати одним списком, під-подія з назвою мітки й відкриття в контексті, своя дата, плитки без назв, закріплена шапка~~ — зроблено 2026-12-08 (коміт після `c0d4354`). **Чекає перевірки на даних користувача**: пороги серії (`dups.BURST_*`), ваги балу якості (`dups.score`), `CLEAR_MARGIN`.
    2026-12-08 (далі): мітки без «твоя/авто», × на кожній, «+ мітка» з підказками; мітка сама доставляється на решту зйомки з «Повернути» в журналі; модель зору — ключові кадри спершу й перевірка мови.
    Дрібні події одного дня (скрін: 2 серпня 2022, вироби по 2–3 кадри) → одна подія з під-подіями (`events._merge_days`, `DAY_GAP_H`, `DAY_CLIP` — калібрувати). Модель зору називає під-події (що саме знято).

@@ -170,7 +170,7 @@ def page(title, body):
 <style>{CSS}</style></head><body>
 <header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/journal">Журнал</a><a href="/trash">Кошик</a>{st}
+<a href="/journal">Журнал</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main><script>
 // Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
@@ -1275,6 +1275,66 @@ class App:
             db.log(con, "set-date", "file", fid, {"date": ex.get("date_user")}, user_id=1)
             db.enqueue(con, "parse", fid, priority=5)
 
+    def experiment(self, con, q):
+        """Experiment page (docs/self-organizing.md, step 1): places, things and sets from DINOv2 patch maps."""
+        from . import patches
+        have = con.execute("SELECT COUNT(*) FROM results WHERE step='patches' AND model=?",
+                           (patches.model_name(),)).fetchone()[0]
+        total = con.execute("SELECT COUNT(*) FROM files WHERE kind='image' AND parse_state='ok' AND trashed_at IS NULL").fetchone()[0]
+        left = con.execute("SELECT COUNT(*) FROM tasks WHERE kind='patches' AND state IN ('queued','running')").fetchone()[0]
+        res = patches.cached(con)
+        head = ['<h1>Експеримент: що знайшлось</h1><p class="muted">Нічого в архіві не змінює. Для кожного фото — '
+                '«карта кадру» (DINOv2): вектор на кожен маленький квадратик. Фон від предмета відрізняється без '
+                'жодних припущень, де предмет: фон — те, що повторюється на багатьох фото в різні дні, предмет — '
+                'рідше. Групи — HDBSCAN: без порогів, хто нікуди не підходить — поки без групи.</p>']
+        if not patches.available():
+            head.append('<div class="event">Модель ще не встановлена. У PowerShell: <code>pip install timm scikit-learn</code>, '
+                        'потім <code>python -m skrynia --data "W:\\Скриня" patches</code>.</div>')
+        head.append(f'<p>Карти кадру: <b>{have}</b> з {total} фото' + (f', у черзі {left}' if left else "") +
+                    (f'. Аналіз: {esc(res["computed"][:16].replace("T", " "))}, {res.get("n", 0)} фото, {res.get("seconds", "?")} с'
+                     if res else ". Аналізу ще нема") +
+                    ' <form class="inline" method="post" action="/experiment"><input type="hidden" name="back" value="/experiment">'
+                    f'<button{"" if patches.can_analyze() and have >= 8 else " disabled"}>Перерахувати</button></form></p>')
+        if not res or not res.get("places") and not res.get("things"):
+            if res and res.get("note"):
+                head.append(f'<p class="muted">{esc(res["note"])}</p>')
+            return page("Експеримент", "".join(head))
+        def strip(ids_, more=None):
+            imgs = "".join(f'<a href="/file/{i}"><img loading="lazy" src="/thumb/{i}"></a>' for i in ids_)
+            extra = ""
+            if more and len(more) > len(ids_):
+                extra = (f'<details class="near"><summary class="muted">усі {len(more)}</summary>'
+                         + self.grid(con, [r for r in con.execute(
+                             f"SELECT * FROM files WHERE id IN ({','.join('?' * len(more[:300]))}) ORDER BY taken_at",
+                             more[:300])]) + '</details>')
+            return f'<div class="strip">{imgs}</div>{extra}'
+        out = head
+        out.append(f'<h2>Підсумок</h2><p>Фото: {res["n"]}. Місць/фонів, що повторюються: <b>{len(res["places"])}</b> '
+                   f'(без місця: {res["no_place"]}). Речей: <b>{len(res["things"])}</b> (кадри з окремим предметом без '
+                   f'групи: {res["no_thing"]}; кадри без окремого предмета: {res["uniform"]}). Наборів «той самий день × '
+                   f'те саме місце»: <b>{len(res["sets"])}</b>. Зараз подій на цих фото: {res["events_now"]}.</p>')
+        out.append('<h2>Місця й фони, що повторюються</h2><p class="muted">Те, що стоїть позаду. Багато днів — '
+                   'студія чи місце, куди повертались.</p>')
+        for p in res["places"][:40]:
+            out.append(f'<div class="event"><b>Місце {p["id"] + 1}</b> <span class="badge">{p["n"]} фото</span>'
+                       f'<span class="badge">днів: {p["days"]}</span> <span class="muted">{esc(p["from"])} — {esc(p["to"])}</span>'
+                       f'{strip(p["sample"], p["all"])}</div>')
+        out.append('<h2>Речі, що переходять з фону на фон</h2><p class="muted">Те, що на передньому плані. '
+                   'Багато різних місць — та сама річ у різних зйомках.</p>')
+        for t in res["things"][:60]:
+            out.append(f'<div class="event"><b>Річ {t["id"] + 1}</b> <span class="badge">{t["n"]} фото</span>'
+                       f'<span class="badge">місць: {t["places"]}</span><span class="badge">днів: {t["days"]}</span> '
+                       f'<span class="muted">{esc(t["from"])} — {esc(t["to"])}</span>{strip(t["sample"], t["all"])}</div>')
+        out.append('<h2>Набори: той самий день × те саме місце</h2><p class="muted">Так система бачила б зйомки; '
+                   'частини — за річчю.</p>')
+        for st in res["sets"][-80:][::-1]:
+            parts = "".join(
+                f'<div style="margin:6px 0"><span class="muted">{"річ " + str(pt["thing"] + 1) if pt["thing"] >= 0 else "без речі"}'
+                f' · {len(pt["files"])}</span>{strip(pt["files"][:10])}</div>' for pt in st["parts"])
+            out.append(f'<div class="event"><b>{esc(st["day"])}</b> · місце {st["place"] + 1} '
+                       f'<span class="badge">{st["n"]} фото</span>{parts}</div>')
+        return page("Експеримент", "".join(out))
+
     def trash_page(self, con, q):
         rows = con.execute("SELECT * FROM files WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC").fetchall()
         size = sum(r["size"] for r in rows)
@@ -1399,7 +1459,7 @@ def make_handler(app: App):
                     self.end_headers()
                     self.wfile.write(data)
                     return
-                routes = {"trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
+                routes = {"experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
                           "journal": app.journal}
                 if head in routes:
                     return self.send_html(routes[head](con, q))
@@ -1502,6 +1562,10 @@ def make_handler(app: App):
                                 db.enqueue(con, "regroup", "", 0, priority=40)
                             elif path == "/keep_all":
                                 dups.keep_all(con, int(g))
+                elif path == "/experiment":
+                    from . import patches
+                    if patches.can_analyze():
+                        patches.analyze(app.cfg, con)
                 elif path == "/set_date":
                     app.set_date(con, form)
                 elif path == "/trash":
@@ -1548,6 +1612,8 @@ class Worker(threading.Thread):
         try:
             process.requeue_unparsed(con)
             process.requeue_clip(con)
+            from . import patches
+            patches.requeue(con)                  # experiment: patch maps for photos that have none yet
             con.commit()
         except Exception:
             pass
@@ -1559,6 +1625,7 @@ class Worker(threading.Thread):
                                              GROUP BY kind""").fetchall())
                     parts = [f"розбір {by['parse']}" if by.get("parse") else "",
                              f"CLIP {by['clip']}" if by.get("clip") else "",
+                             f"карти кадру {by['patches']}" if by.get("patches") else "",
                              process.vision_eta(by)]
                     STATUS["text"] = "у черзі: " + ", ".join(p for p in parts if p)
                     r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,

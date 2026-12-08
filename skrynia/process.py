@@ -293,7 +293,8 @@ def requeue_unparsed(con) -> int:
 
 
 KINDS = ("parse", "clip")                          # командний рядок: розбір і CLIP
-ALL_KINDS = ("parse", "clip", "vision_event", "vision_file")   # сторінка у фоні — ще й модель зору
+ALL_KINDS = ("parse", "clip", "patches", "vision_event", "vision_file")   # сторінка у фоні — ще й модель зору
+PATCH_KINDS = ("patches",)                       # experiment: DINOv2 patch maps (docs/self-organizing.md)
 
 
 def _claim(con, kind=None, n=1, kinds=KINDS):
@@ -314,7 +315,7 @@ def _claim(con, kind=None, n=1, kinds=KINDS):
         if cur.rowcount:
             got.append(task)
             kind = task["kind"]          # пачка — лише одного виду
-            if kind != "clip":
+            if kind not in ("clip", "patches"):
                 break
     con.commit()
     return got
@@ -429,7 +430,32 @@ def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None, kin
             if limit and n >= limit:
                 break
             continue
-        if tasks[0]["kind"] == "clip":
+        if tasks[0]["kind"] == "patches":
+            from . import patches
+            try:
+                paths = []
+                for t in tasks:
+                    p = preview_path(cfg, t["file_id"])
+                    paths.append(p if p.exists() else file_path(con, t["file_id"]))
+                for t, enc in zip(tasks, patches.encode(paths)):
+                    if enc is not None:
+                        patches.save(cfg, con, t["file_id"], enc)
+                        con.execute("UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
+                                    (db.now(), t["id"]))
+                        done["patches"] = done.get("patches", 0) + 1
+                    else:
+                        con.execute("UPDATE tasks SET state='error', error='не вдалося прочитати', attempts=attempts+1 "
+                                    "WHERE id=?", (t["id"],))
+            except Exception as e:
+                con.rollback()
+                for t in tasks:
+                    con.execute("UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
+                                (repr(e)[:500], t["id"]))
+                done["error"] += len(tasks)
+                progress(f"  ! карти кадру: {e}")
+            con.commit()
+            n += len(tasks)
+        elif tasks[0]["kind"] == "clip":
             if not clip_note:
                 progress("  CLIP: схожість за виглядом (перший раз модель вантажиться ~хвилину)…")
                 clip_note = True
@@ -462,7 +488,7 @@ def run_queue(con, cfg, progress=print, limit: int | None = None, stop=None, kin
                 progress(f"  ! розбір {task['file_id'][:10]}: {e}")
             con.commit()             # кожен файл — окремо: сторінка бачить прогрес, Ctrl+C нічого не губить
             n += 1
-        if n % 25 < (16 if tasks[0]["kind"] == "clip" else 1):
+        if n % 25 < (16 if tasks[0]["kind"] in ("clip", "patches") else 1):
             progress(f"  оброблено {n}, у черзі {queued(con)}")
         if limit and n >= limit:
             break

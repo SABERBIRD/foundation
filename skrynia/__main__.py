@@ -76,6 +76,7 @@ def main(argv=None):
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--no-open", action="store_true")
     sub.add_parser("status")
+    sub.add_parser("patches", help="експеримент: карти кадру (DINOv2) і сторінка /experiment")
     p_chk = sub.add_parser("check", help="звірити базу з файлами на диску")
     p_chk.add_argument("--full", action="store_true", help="ще й перерахувати хеш кожного файлу (довго)")
     args = ap.parse_args(argv)
@@ -104,6 +105,23 @@ def main(argv=None):
             _out(f"    {p}")
     elif args.cmd == "status":
         cmd_status(con, cfg)
+    elif args.cmd == "patches":
+        from . import patches
+        if not patches.available():
+            _out("Потрібно встановити: pip install timm scikit-learn  (модель ~90 МБ завантажиться сама)")
+            return
+        n = patches.requeue(con)
+        _out(f"Карти кадру: у черзі {n} фото (перший раз модель завантажується ~хвилину)…")
+        import time
+        t0 = time.time()
+        r = process.run_queue(con, cfg, _out, kinds=process.PATCH_KINDS)
+        _out(f"  готово: {r.get('patches', 0)} фото, помилок {r.get('error', 0)}, {time.time() - t0:.0f} с")
+        if patches.can_analyze():
+            res = patches.analyze(cfg, con, _out)
+            _out(f"Місць (фонів, що повторюються): {len(res.get('places', []))}, речей: {len(res.get('things', []))}, "
+                 f"наборів: {len(res.get('sets', []))}. Сторінка: http://127.0.0.1:8765/experiment")
+        else:
+            _out("Для аналізу потрібно: pip install scikit-learn")
     elif args.cmd == "serve":
         from . import web
         web.serve(cfg, args.host, args.port, open_browser=not args.no_open)
