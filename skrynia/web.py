@@ -2211,32 +2211,8 @@ class Worker(threading.Thread):
                 unloaded = False
                 set_status("")
             try:
-                left = process.queued(con, process.ALL_KINDS)
-                if left:
-                    by = dict(con.execute("""SELECT kind, COUNT(*) FROM tasks WHERE state IN ('queued','running')
-                                             GROUP BY kind""").fetchall())
-                    parts = [f"розбір {by['parse']}" if by.get("parse") else "",
-                             f"CLIP {by['clip']}" if by.get("clip") else "",
-                             f"карти кадру {by['patches']}" if by.get("patches") else "",
-                             process.vision_eta(by)]
-                    set_status("у черзі: " + ", ".join(p for p in parts if p))
-                    r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,
-                                          kinds=process.ALL_KINDS)
-                    if any(r.values()):
-                        if any(v for k, v in r.items() if k != "vision"):
-                            dirty = True          # нові дані — після черги перерахувати події
-                        else:
-                            continue
-                        if not run["t0"]:
-                            run["t0"] = time.time()
-                        for k, v in r.items():
-                            run["n"][k] = run["n"].get(k, 0) + v
-                        dirty = True
-                        continue
-                    # усе забрав інший виконавець (команда в іншому вікні) — чекаємо
-                    set_status(f"розбір в іншому вікні: у черзі {left}")
-                    self.stop.wait(3)
-                    continue
+                # quick things first, every round — the vision queue (hours of descriptions) must not hold them
+                # back (user, 2026-12-08: «що це» stayed «не знає», events were not rebuilt for hours)
                 if con.execute("SELECT 1 FROM tasks WHERE kind='regroup' AND state='queued' LIMIT 1").fetchone():
                     con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='regroup' AND state='queued'", (db.now(),))
                     con.commit()
@@ -2251,17 +2227,42 @@ class Worker(threading.Thread):
                     con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='recheck' AND state='queued'",
                                 (db.now(),))
                     con.commit()
-                if dirty:
+                fast = [k for k in process.ALL_KINDS if k != "vision"]
+                if dirty and not process.queued(con, fast):
                     set_status("перерахунок подій і дублікатів")
                     try:
                         clip.kind_prompts(con, compute=True)    # «що це» graph: prompt vectors once per model
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        set_status(f"«що це»: CLIP не порахував підказки: {e}")
+                        self.stop.wait(5)
                     process.finish(con, lambda *_: None)
                     if run["t0"]:
                         process.log_run(con, run["n"], time.time() - run["t0"])
                         run.update(t0=None, n={})
                     dirty = False
+                left = process.queued(con, process.ALL_KINDS)
+                if left:
+                    by = dict(con.execute("""SELECT kind, COUNT(*) FROM tasks WHERE state IN ('queued','running')
+                                             GROUP BY kind""").fetchall())
+                    parts = [f"розбір {by['parse']}" if by.get("parse") else "",
+                             f"CLIP {by['clip']}" if by.get("clip") else "",
+                             f"карти кадру {by['patches']}" if by.get("patches") else "",
+                             process.vision_eta(by)]
+                    set_status("у черзі: " + ", ".join(p for p in parts if p))
+                    r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,
+                                          kinds=process.ALL_KINDS)
+                    if any(r.values()):
+                        if any(v for k, v in r.items() if k != "vision"):
+                            dirty = True          # нові дані — після черги перерахувати події
+                            if not run["t0"]:
+                                run["t0"] = time.time()
+                            for k, v in r.items():
+                                run["n"][k] = run["n"].get(k, 0) + v
+                        continue
+                    # усе забрав інший виконавець (команда в іншому вікні) — чекаємо
+                    set_status(f"розбір в іншому вікні: у черзі {left}")
+                    self.stop.wait(3)
+                    continue
                 set_status("")
             except Exception as e:                # сторінка має жити далі
                 set_status(f"помилка фонового розбору: {e}")
