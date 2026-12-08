@@ -112,3 +112,31 @@ class Labels(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tree(unittest.TestCase):
+    """One label tree with fixed wide branches (docs/decisions.md, 2026-12-08)."""
+
+    def test_every_old_type_has_a_branch(self):
+        from skrynia import tree
+        self.assertEqual(tree.branch_of("event"), ("Події", None))
+        self.assertEqual(tree.branch_of("tag", "людина"), ("Люди", None))
+        self.assertEqual(tree.branch_of("entity", "бренд"), ("Речі", "Бренди"))
+        self.assertEqual(tree.branch_of("tag", None), (tree.NEUTRAL, None))
+        self.assertEqual(tree.branch_of("tag", "щось нове"), (tree.NEUTRAL, None))
+        self.assertEqual(tree.branch_of("facet", facet="Формат"), (tree.SERVICE, "Формат"))
+        self.assertEqual(tree.branch_of("facet", facet="Дата")[0], tree.SERVICE)
+        self.assertEqual(tree.branch_of("facet", facet="Колір")[0], "Вигляд")
+        for t in ("tag", "entity", "event", "facet", "letter", "service"):
+            self.assertIn(tree.branch_of(t)[0], tree.BRANCHES)
+
+    def test_service_labels_cannot_be_removed(self):
+        from skrynia import tree
+        self.assertFalse(tree.removable("facet", tree.SERVICE))
+        self.assertFalse(tree.removable("facet", "Вміст"))
+        self.assertTrue(tree.removable("facet", "Вигляд"))
+        self.assertTrue(tree.removable("tag", tree.NEUTRAL))
+
+    def test_order_keeps_neutral_and_service_last(self):
+        from skrynia import tree
+        self.assertEqual(tree.order(["Метадані", "Інше", "Люди", "Події"]), ["Події", "Люди", "Інше", "Метадані"])

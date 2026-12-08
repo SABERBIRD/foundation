@@ -20,17 +20,6 @@ from .importer import file_path
 SOURCE_UA = db.SOURCES
 TYPE_UA = db.LABEL_TYPES
 USER_TYPES = ("tag", "entity", "collection", "smart")
-# групи міток на картці файлу (порядок = порядок показу); згорнуті — технічне й знайдене в тексті
-CATEGORIES = ["Подія", "Мітки", "Хто", "Коли", "Де", "Вигляд", "Звідки", "У тексті", "Технічне"]
-COLLAPSED = {"У тексті", "Технічне"}
-FACET_CATEGORY = {
-    "Дата": "Коли", "Місце (GPS)": "Де", "Папка": "Звідки", "Колір": "Вигляд",
-    "Автор": "Хто", "Від кого": "Хто",
-    "Телефон": "У тексті", "Email": "У тексті", "IBAN": "У тексті", "Номер авто": "У тексті", "Номер": "У тексті",
-    "ЄДРПОУ": "У тексті",
-}
-
-
 def is_mine(type_, extra) -> bool:
     """Назовні — лише два види міток: твоя (поставив/перейменував ти) і автоматична."""
     if type_ in USER_TYPES:
@@ -84,11 +73,6 @@ def find_label(con, name: str, typ: str = "tag"):
         if name in json.loads(r["extra"] or "{}").get("aliases", []):
             return r["id"]
     return None
-
-
-def removable(r, cat) -> bool:
-    """× на картці файлу: усе, крім зчитаного з самого файлу (дата, звідки, технічне, знайдене в тексті)."""
-    return r["type"] in ("event", "tag", "entity", "collection") or (r["type"] == "facet" and cat == "Вигляд")
 
 
 def chip(mine: bool) -> str:
@@ -654,23 +638,39 @@ class App:
                            for r in rows)
         count = """SELECT l.id, l.name, l.type, l.extra, COUNT(DISTINCT fl.file_id) AS n FROM labels l
                    LEFT JOIN file_labels fl ON fl.label_id=l.id AND fl.sign=1"""
-        out = ["<h1>Мітки</h1><p class='muted'>Групами. Технічне згорнуто. Пошук угорі шукає й за словами з назв міток.</p>"]
-        tags = con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart') GROUP BY l.id HAVING n > 0 "
-                                   "ORDER BY n DESC, l.name").fetchall()
-        from .labelops import group_of
-        by_kind = {}
-        for r in tags:
-            by_kind.setdefault(group_of(json.loads(r["extra"] or "{}").get("kind")), []).append(r)
-        if not by_kind:
+        out = ["<h1>Мітки</h1><p class='muted'>Гілками. «Вміст» і службові «Метадані» згорнуто. Пошук угорі шукає й за словами з назв міток.</p>"]
+        # one tree (skrynia/tree.py): branch › (sub-branch) › labels; Вміст and Метадані folded
+        from . import tree
+        br = {}
+
+        def put(branch, sub, rows_):
+            if rows_:
+                br.setdefault(branch, {}).setdefault(sub, []).extend(rows_)
+        for r in con.execute(count + " WHERE l.type IN ('tag','entity','collection','smart') GROUP BY l.id HAVING n > 0 "
+                                     "ORDER BY n DESC, l.name").fetchall():
+            put(*tree.branch_of(r["type"], json.loads(r["extra"] or "{}").get("kind")), [r])
+        put("Події", None, con.execute(count + " WHERE l.type='event' AND l.parent_id=0 GROUP BY l.id HAVING n > 0 "
+                                               "ORDER BY json_extract(l.extra,'$.start') DESC").fetchall())
+        for fct in con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall():
+            kids = con.execute(count + " WHERE l.parent_id=? GROUP BY l.id HAVING n > 0 ORDER BY n DESC, l.name LIMIT 200",
+                               (fct["id"],)).fetchall()
+            put(*tree.branch_of("facet", facet=fct["name"]), kids)
+        put(*tree.branch_of("letter"), con.execute(count + " WHERE l.type='letter' GROUP BY l.id ORDER BY l.name").fetchall())
+        if not br:
             out.append("<div class='lcat'><div class='lcat-h'>Мітки</div><span class='muted'>Ще нема. "
                        "Виділи файли й впиши назву мітки внизу сторінки.</span></div>")
-        for g in sorted(by_kind, key=lambda g: (g != "Мітки", g)):
-            out.append(f'<div class="lcat"><div class="lcat-h">{esc(g)}</div>{items(by_kind[g])}</div>')
-        evs = con.execute(count + " WHERE l.type='event' AND l.parent_id=0 GROUP BY l.id HAVING n > 0 "
-                                  "ORDER BY json_extract(l.extra,'$.start') DESC").fetchall()
-        if evs:
-            out.append(f'<div class="lcat"><div class="lcat-h">Події <span class="muted">({len(evs)})</span> — '
-                       f'<a href="/events">з прев\'ю</a></div>{items(evs)}</div>')
+        for name in tree.order(br):
+            subs = br[name]
+            n_ = sum(len(v) for v in subs.values())
+            body = "".join((f'<div style="margin:4px 0"><span class="muted">{esc(sub)}:</span> {items(v)}</div>'
+                            if sub else f'<div style="margin:4px 0">{items(v)}</div>')
+                           for sub, v in sorted(subs.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")))
+            if name == "Події":
+                body += '<div class="muted" style="font-size:12px"><a href="/events">події з прев\'ю</a></div>'
+            if name in tree.COLLAPSED:
+                out.append(f'<details class="lcat"><summary>{esc(name)} <span class="muted">({n_})</span></summary>{body}</details>')
+            else:
+                out.append(f'<div class="lcat"><div class="lcat-h">{esc(name)}</div>{body}</div>')
         from . import labelops
         pairs = labelops.similar_pairs(con)
         if pairs:
@@ -685,26 +685,6 @@ class App:
                            f'<form class="inline" method="post" action="/label_pair"><input type="hidden" name="a" value="{a["id"]}">'
                            f'<input type="hidden" name="b" value="{b["id"]}"><input type="hidden" name="act" value="distinct">'
                            f'<input type="hidden" name="back" value="/labels"><button>Це різні</button></form></div>')
-        # ознаки — за групами, як на картці файлу
-        facets = con.execute("SELECT id, name FROM labels WHERE type='facet' AND parent_id=0 ORDER BY name").fetchall()
-        by_cat = {}
-        for fct in facets:
-            kids = con.execute(count + " WHERE l.parent_id=? GROUP BY l.id HAVING n > 0 ORDER BY n DESC, l.name LIMIT 200",
-                               (fct["id"],)).fetchall()
-            if kids:
-                by_cat.setdefault(FACET_CATEGORY.get(fct["name"], "Технічне"), []).append((fct["name"], kids))
-        for cat in CATEGORIES:
-            if cat not in by_cat:
-                continue
-            body = "".join(f'<div style="margin:4px 0"><span class="muted">{esc(n)}:</span> {items(k)}</div>'
-                           for n, k in by_cat[cat])
-            if cat in COLLAPSED:
-                out.append(f'<details class="lcat"><summary>{cat}</summary>{body}</details>')
-            else:
-                out.append(f'<div class="lcat"><div class="lcat-h">{cat}</div>{body}</div>')
-        letters = con.execute(count + " WHERE l.type='letter' GROUP BY l.id ORDER BY l.name").fetchall()
-        if letters:
-            out.append(f'<details class="lcat"><summary>Листи</summary>{items(letters)}</details>')
         return page("Мітки", "".join(out))
 
     def dups(self, con, q):
@@ -793,7 +773,8 @@ class App:
             grouped.setdefault(r["label_id"], []).append(r)
 
         # мітки — групами; технічне згорнуто; службове не показується зовсім
-        groups_ = {k: [] for k in CATEGORIES}
+        from . import tree
+        groups_ = {k: [] for k in tree.BRANCHES}
         sub_parents = {r["parent_id"] for r in rows if r["type"] == "event" and r["parent_id"] and r["sign"] == 1}
         for lid_, rs in grouped.items():
             r0 = rs[0]
@@ -805,21 +786,21 @@ class App:
             if r0["type"] == "event" and r0["parent_id"] == 0 and lid_ in sub_parents:
                 continue                                      # подію видно через її частину: «Подія › частина»
             if r0["type"] == "event":
-                cat = "Подія"
+                cat = "Події"
                 mine_names = {x["name"] for x in rows if x["type"] in ("tag", "entity", "collection") and x["sign"] == 1}
                 sub_part = "" if r0["name"] in mine_names else " › " + r0["name"]
                 shown = (r0["pname"] + sub_part if r0["ptype"] == "event" and r0["pname"] else r0["name"])
             elif r0["type"] in ("tag", "entity", "collection"):
-                from .labelops import group_of
                 lx_ = json.loads(r0["lextra"] or "{}")
-                cat, shown = group_of(lx_.get("kind")), r0["name"]
+                cat, sub_ = tree.branch_of(r0["type"], lx_.get("kind"))
+                shown = (sub_ + ": " if sub_ else "") + r0["name"]
                 if lx_.get("part_of"):
                     pn_ = con.execute("SELECT name FROM labels WHERE id=?", (lx_["part_of"],)).fetchone()
                     shown = (pn_[0] + " › " if pn_ else "") + shown
                 groups_.setdefault(cat, [])
             else:
-                cat = FACET_CATEGORY.get(r0["pname"] or "", "Технічне")
-                shown = (r0["pname"] + ": " if cat in ("Технічне", "У тексті", "Хто") else "") + r0["name"]
+                cat, sub_ = tree.branch_of(r0["type"], facet=r0["pname"])
+                shown = (r0["pname"] + ": " if sub_ or cat in ("Люди", tree.SERVICE) else "") + r0["name"]
             # одна мітка — один вигляд; хто її поставив, система пам'ятає сама (твоя — найвища вага, не 100%)
             notes = list(doubts.get(lid_, [])) if not user else []
             if any(r["value"] and '"акцент"' in (r["value"] or "") for r in rs):
@@ -832,7 +813,7 @@ class App:
                 ctl = (f'<form class="inline" method="post" action="/mark">{hidden}'
                        f'<button class="x yes" name="sign" value="1" title="так, правильно">✓</button>'
                        f'<button class="x no" formaction="/drop" title="ні — прибрати з цього файлу">✗</button></form>')
-            elif removable(r0, cat):                          # прибрати з цього файлу (зчитане з файлу — ні)
+            elif tree.removable(r0["type"], cat):                          # прибрати з цього файлу (зчитане з файлу — ні)
                 ctl = (f'<form class="inline" method="post" action="/drop">{hidden}'
                        f'<button class="x" title="прибрати з цього файлу">×</button></form>')
             groups_[cat].append(
@@ -840,18 +821,18 @@ class App:
                 f'<a href="/label/{lid_}">{esc(shown)}</a>{ctl}</span>'
                 + (f'<div class="why" style="margin:2px 0 6px">{esc("; ".join(notes))}</div>' if notes else ""))
         for o in origins:                                     # історія файлу — для експорту назад у папки
-            groups_["Звідки"].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])}</div>')
+            groups_[tree.SERVICE].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])}</div>')
         for o in con.execute("""SELECT o.rel FROM files d JOIN origins o ON o.file_id=d.id
                                 WHERE d.trashed_at IS NOT NULL AND json_extract(d.extra,'$.dedupe.лишено')=?""", (fid,)):
-            groups_["Звідки"].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])} '
+            groups_[tree.SERVICE].append(f'<div class="muted" style="font-size:12px">{esc(o["rel"])} '
                                      f'<span class="badge">дубль, у кошику</span></div>')
         blocks = []
-        order = CATEGORIES[:2] + [k for k in groups_ if k not in CATEGORIES] + CATEGORIES[2:]
+        order = tree.order(groups_)
         for cat, items in ((k, groups_[k]) for k in order):
             if not items:
                 continue
             body = "".join(items)
-            if cat in COLLAPSED:
+            if cat in tree.COLLAPSED:
                 blocks.append(f'<details class="lcat"><summary>{cat} <span class="muted">({len(items)})</span></summary>'
                               f'{body}</details>')
             else:
