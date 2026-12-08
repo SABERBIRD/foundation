@@ -15,8 +15,9 @@
 - Не хоче складності назовні: **лише «мітка» (твоя / авто)**, жодних «фасетів», «тегів», «сутностей» в інтерфейсі; без відсотків; групи міток замість довгих списків.
 - **Одна команда для копіювання.** Оновлення завжди так (SHA повний, не гілка — інакше кеш GitHub):
   ```
-  cd $HOME; irm https://github.com/SABERBIRD/foundation/archive/<SHA>.zip -OutFile skrynia.zip; Expand-Archive skrynia.zip . -Force; cd foundation-<SHA>; python -m skrynia --data "W:\Скриня" serve
+  cd $HOME; Remove-Item skrynia-app -Recurse -Force -ErrorAction SilentlyContinue; irm https://github.com/SABERBIRD/foundation/archive/<SHA>.zip -OutFile skrynia.zip; Expand-Archive skrynia.zip skrynia-app; cd (Get-Item skrynia-app\foundation-*).FullName; python -m skrynia --data "W:\Скриня" serve
   ```
+  Код завжди в одній папці `$HOME\skrynia-app` (стара версія стирається; раніше кожне оновлення лишало нову `foundation-<SHA>` у домашній папці — користувач помітив купу). Перед оновленням `serve` треба зупинити. Імпорт: `cd (Get-Item $HOME\skrynia-app\foundation-*).FullName; python -m skrynia --data "W:\Скриня" import "<папка>" --no-process` (поки сторінка працює — розбирає вона).
   Якщо змінювався розбір (сигнали) — перед `serve` додати `python -m skrynia --data "W:\Скриня" process --all --queue-only;`.
 - Дані архіву: `W:\Скриня`. Тестові папки: `W:\Files_W\qweer – копія – копія` (у назві **коротке тире «–»**; у командах використовувати `(Get-Item "W:\Files_W\qweer ? копія ? копія").FullName`), `W:\Files_W\byLEUS`.
 - **Прямого доступу до його ПК нема.** Усе запускає він. У пісочниці агента: Python 3.13 (+3.11 для перевірки синтаксису `py_compile`), Pillow, pypdf, docx/openpyxl/odfpy/reportlab, numpy, playwright. **Нема torch/open_clip і Ollama** — CLIP і модель зору тестуються підставними (`SKRYNIA_FAKE_CLIP=1`, фейковий сервер у `tests/test_vision.py`).
