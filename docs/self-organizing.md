@@ -22,6 +22,26 @@ Problems seen on real data (2 Aug 2022, byLEUS):
 6. **Self-check loop with a natural stop**: after new files or a user action, only the affected branches of the trees are recomputed; if nothing visible changes, the system stops. User decisions (× on a label, "Ні, просто папка", renames, "це різні") are constraints for the next run (cannot-link / must-link), never overwritten.
 7. **Safe rollout**: the new engine runs side by side and fills a preview page "Як би згрупувала нова система" (old vs new, per day/shoot). The user switches when the preview looks right; the old events stay until then.
 
+## Revised plan after discussion (2026-12-08)
+
+User's corrections to the first draft:
+- **No assumptions about composition.** The product can be anywhere, any size, any light (own shots in many styles, shots by other photographers, city walks where the bag is a small red spot on a person, dark evening frames where bag and street merge). Crops "centre = subject, border = background" are rejected.
+- **Not N model passes per photo.** Coarse-to-fine: cheap pass on everything, expensive models only on representatives of sets, and only in the directions the coarse pass points to.
+- **Open set.** A file that fits no existing group must not get a random label: it waits as "not grouped yet" until similar files arrive, then a new group appears and only then is named.
+- **Sets ("коробочки").** Group files by what is already known (time, folder, look), run the heavy model on 1–3 representatives, spread their labels to the set if the members really match, split the set if they do not.
+
+### Levels
+
+- **Level 0 — every file, cheap, one pass.** Existing signals (date, folder, camera…) + one DINOv2 pass that gives a vector for the whole frame *and* a vector for every 14×14 px patch ("patch map"). Faces later (one detector pass finds all faces).
+- **Level 1 — sets, no model.** Background vs subject without geometry: inside each photo, patches split into segments by their own similarity; the segment whose patches recur on many photos across many days is the *background/place*, the rarer one is the *subject*. Places = clusters of background vectors (with how many days they span); things = clusters of subject vectors (with on how many different backgrounds they appear); sets = same day × same place, sub-sets by subject. Clustering: HDBSCAN (stability-based "excess of mass" selection = automatic granularity; points that fit nowhere stay unassigned until enough similar ones arrive).
+- **Level 2 — representatives only.** One heavy call per set on 1–3 diverse frames (qwen2.5vl JSON, later possibly Florence-2 / RAM++): objects with regions, people, place type, background, text/price. Labels with a region are carried to set members by comparing patch vectors — no model call; members that do not match leave the set and become representatives themselves.
+- **Level 3 — narrow models where level 2 points**: face embeddings where people were found, OCR where text/prices were found.
+- **Visible labels** — stable and sibling-distinct clusters only; names per cluster, contrasting siblings.
+
+### Step 1 — experiment (now)
+
+No change to existing labels. The user installs `timm` and `scikit-learn` (DINOv2-small, ~90 MB, downloads on first run; works on CPU) and runs one command that computes the patch maps in the background. A new page «Експеримент: що знайшлось» shows, on the user's real photos: recurring backgrounds/places (photos, days, date range), things that move between backgrounds, and sets (same day × same place, split by subject) next to the current event count. The user judges whether the grouping is right before any redesign. Code: `skrynia/patches.py` (model, storage, analysis), page `/experiment`, CLI `patches`.
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
