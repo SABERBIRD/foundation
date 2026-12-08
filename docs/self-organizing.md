@@ -91,6 +91,13 @@ The experiment recomputes everything on every «Перерахувати» — f
 - **Stopping (the user's "stop word").** The previous attempts looped. Rules: (1) a pass is kept only if it improves one global score (graph stability of the selected groups); (2) at most 3 passes per trigger; (3) hysteresis — a group changed by a pass is frozen for the rest of this trigger, and a merge is never undone by a split in the same trigger (no flip-flop); (4) groups the user named or edited are never changed automatically — only a suggestion on «Невпевнено»; (5) every automatic change is one journal entry with «Повернути». Then the system waits for the next large change.
 - **Small archives** (≈ 1000 photos) are simply recomputed whole — it takes seconds — but identity matching still keeps ids and names.
 
+## Merging labels is a check, not a blind union (user, 2026-12-08)
+
+Today «Об'єднати» (`labelops`) simply moves all files of label B to label A. Wanted: the user's request to merge is a strong must-link between the two groups, and the system then *looks* before and after:
+- **What is inside.** If the two groups really are one thing, the union is a plain merge. If the union has two dense parts that do not match the two originals (both were mixed), it is re-split — but as **sub-labels of the merged label**, not as new top-level labels, so the user still sees "one label" and gets the finer sorting for free ("Сумки Вуді" › "чорні", "з котами").
+- **The missed third group.** With A and B now one, every other group whose members are tied to A ∪ B as strongly as A and B are tied to each other (the overlap test of "Living groups") is proposed to join — e.g. three groups the system kept apart, and the user merged two of them. Its frames are checked one by one: the ones that fit move in, the rest stay. Proposed, not done silently: one question on «Невпевнено» ("Додати сюди ще ці 37?").
+- **The user's merge itself is never undone** by the check; it only adds sub-labels or proposals. Bounded like every reorganisation (≤ 3 passes, journal entry with «Повернути»).
+
 ## Phases
 
 1. Three-view embeddings (background / subject crops) + hidden cluster trees + stability/distinctness selection + preview page. No change to existing labels.
