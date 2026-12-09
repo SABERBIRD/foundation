@@ -112,7 +112,8 @@ def _non_increasing(v, w):
     return np.array(out)
 
 
-def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tuple[Model, np.ndarray]:
+def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None,
+          monotone=True) -> tuple[Model, np.ndarray]:
     """Learn m, u and the prior for one question on this archive, without anyone marking files.
 
     The procedure Splink recommends for Fellegi–Sunter, because plain EM on the candidate pairs failed
@@ -191,7 +192,7 @@ def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None) -> tu
     # level was seen — the learned weights stay the archive's own, only an impossible order is removed
     cnt = [np.bincount(L_all[:, c][L_all[:, c] >= 0], minlength=nl[c]).astype("float64") + 1.0
            for c in range(len(graphs))]
-    for c, g in enumerate(graphs):
+    for c, g in enumerate(graphs if monotone else []):   # off: the votes exactly as learned (user's switch)
         changed = False
         v = np.log(m[c] / u[c])
         for run in g.monotone:
@@ -355,7 +356,7 @@ def sessions(F, parts, trace=None):
     return out, gap
 
 
-def events(con, trace=None) -> dict:
+def events(con, trace=None, monotone=True) -> dict:
     """The whole question "taken in one go?" on the archive: facts → candidates → EM → groups."""
     from . import facts
     t0 = time.time()
@@ -367,7 +368,7 @@ def events(con, trace=None) -> dict:
     pairs = sorted(set().union(*by_rule.values()))
     trace.append({"step": "пари-кандидати", "pairs": len(pairs), "s": round(time.time() - t1, 1)})
     t1 = time.time()
-    model, L = learn(F, pairs, trace=trace, by_rule=by_rule)
+    model, L = learn(F, pairs, trace=trace, by_rule=by_rule, monotone=monotone)
     P = model.score(L)
     trace[-1]["s"] = round(time.time() - t1, 1)
     t1 = time.time()

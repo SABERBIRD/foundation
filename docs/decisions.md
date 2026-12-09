@@ -161,6 +161,8 @@
 
 - **Series: an automatic third question, separate calendar graphs** (2026-12-09, user): besides "one outing" (time) and "parts inside it" (content) the archive finds **series** — separate outings that belong together: a multi-day project on the same background at the same time of day with unrelated shoots in between, yearly family gatherings, the same product in May and in December. A series is a proposal; named by the user it becomes his label (kind «проєкт» or any other). "Project" stays two other things: a folder kept whole (code / personal project) and the user's label of kind «проєкт» (WAR). The calendar is split into separate graphs so each is weighed on its own: **time of day** (circular distance in hours), **day of week**, **day of month**, **day of year / same date** (yearly), **month / season**, **year**. They take part in the series question only: inside one outing they would re-count the clock (fusion-graph.md, point 3); only a clock that knows the moment counts for time of day (copy dates do not).
 
+- **A switch on «Графи»: order in time on / off** (2026-12-09, user: "I can't tell what it changed — let me see both"). «Порядок у часі: увімкнено · вимкнено» recomputes with the votes kept in order of closeness or exactly as learned (meta `fusion_events` / `fusion_events_free`); every link keeps the mode. «Події» are always built with the order on.
+
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
 - story-probe: розбір розповіді порціями (≈20 файлів) + окрема нотатка з віднесених файлів; потоковий вивід з прогресом; кеш кожного запиту до LLM. Причина: один великий запит довго мовчить і ризикує не влізти в контекст.

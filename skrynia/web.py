@@ -1506,6 +1506,7 @@ class App:
     def fusion_event(self, con, res, k, when):
         """One event of «Графи»: all its files, why they hold together, and, for the pieces lying near it
         in time, why they are apart — the average of each graph's votes over the pairs between them."""
+        mq_ = getattr(self._tl, "mq", "")
         from . import facts, fusion as fu
         groups = res["groups"]
         F = facts.load(con)
@@ -1554,7 +1555,7 @@ class App:
                + "".join(self.mini(f) for f in sorted(self.visible(con, me), key=lambda f: when.get(f) or ""))
                + "</div></div>",
                (lambda ps: f"<p class='muted'>Частина зйомки, де всього {len(ps)} частин(и) — "
-                           f"<a href='/fusion?all=1#p{k}'>подивитись усю зйомку</a>.</p>" if len(ps) > 1 else "")(
+                           f"<a href='/fusion?all=1{mq_}#p{k}'>подивитись усю зйомку</a>.</p>" if len(ps) > 1 else "")(
                    next((ps for ps in res.get("sessions", []) if k in ps), [k])),
                "<h2>Чому ці файли разом</h2>",
                votes_table(fu.explain(F, [idx[f] for f in me], None, model), apart=False)]
@@ -1589,20 +1590,24 @@ class App:
             gv = self.visible(con, g)
             sample = gv if len(gv) <= 12 else [gv[x * len(gv) // 12] for x in range(12)]
             ex = fu.explain(F, [idx[f] for f in me], [idx[f] for f in g], model)
-            out.append(f'<div class="event"><a href="/fusion?ev={j}"><b>{esc(span_txt(b0, b1))}</b></a> '
+            out.append(f'<div class="event"><a href="/fusion?ev={j}{mq_}"><b>{esc(span_txt(b0, b1))}</b></a> '
                        f'<span class="badge">{len(g)} файлів</span>'
                        + self.PICKALL + f'<div class="strip" style="flex-wrap:wrap">'
                        + "".join(self.mini(f) for f in sorted(gv, key=lambda f: when.get(f) or "")) + "</div>"
                        f"<details style='margin-top:8px'><summary>Чому окремо від цієї події</summary>"
                        f"{votes_table(ex, apart=True)}</details></div>")
-        out.append(self.bulk_bar(f"/fusion?ev={k}"))
+        out.append(self.bulk_bar(f"/fusion?ev={k}{mq_}"))
         return page("Подія з графів", "".join(out))
 
     def fusion(self, con, q):
         """Events from the fusion of graphs (docs/fusion-graph.md): a check page before they replace the
         old events. Computed on request (seconds), kept in meta 'fusion_events'."""
         from . import fusion as fu
-        row = con.execute("SELECT value FROM meta WHERE key='fusion_events'").fetchone()
+        # user's switch (2026-12-09): votes kept in order of closeness (as «Події» use) or exactly as learned
+        free = (q.get("mode") or [""])[0] == "free"
+        key = "fusion_events_free" if free else "fusion_events"
+        mq = "&mode=free" if free else ""
+        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         res = json.loads(row[0]) if row else None
         if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in fu.G.EVENT_GRAPHS} \
                 or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in fu.G.EVENT_GRAPHS):
@@ -1610,11 +1615,16 @@ class App:
         if res is not None and "sessions" not in res:
             res = None
         if (q.get("run") or [""])[0] or res is None:
-            res = fu.events(con)
+            res = fu.events(con, monotone=not free)
             res["compare"] = fu.compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
             res["computed"] = db.now()
-            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fusion_events', ?)", (db.dumps(res),))
+            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (key, db.dumps(res)))
             con.commit()
+        ev_q = (q.get("ev") or [""])[0]
+        when = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files WHERE trashed_at IS NULL")}
+        if ev_q.isdigit() and int(ev_q) < len(res.get("groups", [])):
+            self._tl.mq = mq
+            return self.fusion_event(con, res, int(ev_q), when)
         pause = res.get("pause")
         pause_txt = (f"{pause / 3600:.1f} год" if pause and pause >= 3600 else f"{pause / 60:.0f} хв" if pause else "—")
         out = ["<h1>Події з графів <span class='muted' style='font-size:14px'>перевірка</span></h1>",
@@ -1623,8 +1633,19 @@ class App:
                "<b>Частини</b> всередині зйомки — що саме знято: тут кожен граф голосує за пару файлів, а скільки важить "
                "кожен голос, система теж вивчила сама. Жоден голос не буває певним на всі сто. Сторінка «Події» тепер "
                "будується з цього: зйомка — подія, частини — під-події.</p>",
+               "<div class='event' style='padding:8px 12px'><b>Порядок у часі:</b> "
+               + ("<a href='/fusion'>увімкнено</a> · <b>вимкнено</b>" if free else
+                  "<b>увімкнено</b> · <a href='/fusion?mode=free'>вимкнено</a>")
+               + "<div class='muted' style='font-size:13px;margin-top:4px'>"
+               + ("<b>Увімкнено</b> (так будуються «Події»): більша пауза в часі не може голосувати «разом» сильніше "
+                  "за меншу — «через тиждень» не важить більше, ніж «через хвилину». Ваги вчаться самі, обмежено лише "
+                  "порядок." if not free else
+                  "<b>Вимкнено</b>: голоси рівно такі, як система вивчила, навіть якщо «через тиждень» вийшло "
+                  "сильніше за «через хвилину». Лише для порівняння — «Події» будуються з увімкненим.")
+               + " Порівняй таблицю «Чого навчилась система» і зйомки нижче в обох режимах.</div></div>",
                f"<form method='get' action='/fusion'><input type='hidden' name='run' value='1'>"
-               f"<button>Перерахувати</button> <span class='muted'>пораховано {esc(res.get('computed', '')[:16].replace('T', ' '))}, "
+               + (f"<input type='hidden' name='mode' value='free'>" if free else "")
+               + f"<button>Перерахувати</button> <span class='muted'>пораховано {esc(res.get('computed', '')[:16].replace('T', ' '))}, "
                f"{res.get('seconds', 0)} с</span></form>"]
         tr = {t["step"]: t for t in res.get("trace", [])}
         cmp_ = res.get("compare") or {}
@@ -1653,9 +1674,6 @@ class App:
                    + "".join(rows_) + "</table></details>")
         # events, newest first
         when = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files WHERE trashed_at IS NULL")}
-        ev_q = (q.get("ev") or [""])[0]
-        if ev_q.isdigit() and int(ev_q) < len(res.get("groups", [])):
-            return self.fusion_event(con, res, int(ev_q), when)
         groups = res.get("groups", [])
 
         def span_of(gids):
@@ -1692,21 +1710,21 @@ class App:
             head = (f'<b>{esc(span_txt(first, last_))}</b> <span class="badge">{n} файлів</span>')
             if len(parts_) == 1:
                 p, g = parts_[0]
-                out.append(f'<div class="event" id="p{p}"><a href="/fusion?ev={p}">{head}</a> '
-                           f'<a class="muted" href="/fusion?ev={p}">усі {len(g)} і чому так</a>{self.PICKALL}'
+                out.append(f'<div class="event" id="p{p}"><a href="/fusion?ev={p}{mq}">{head}</a> '
+                           f'<a class="muted" href="/fusion?ev={p}{mq}">усі {len(g)} і чому так</a>{self.PICKALL}'
                            f'<div class="strip">{thumbs(g)}</div></div>')
                 continue
             rows_ = []
             for p, g in parts_:
                 a, b = span_of(g)
-                rows_.append(f'<div class="sub" id="p{p}"><a href="/fusion?ev={p}">частина · {len(g)} файлів</a> '
+                rows_.append(f'<div class="sub" id="p{p}"><a href="/fusion?ev={p}{mq}">частина · {len(g)} файлів</a> '
                              f'<span class="muted" style="font-size:13px">{esc(span_txt(a, b))}</span>{self.PICKALL}'
                              f'<div class="strip">{thumbs(g, 10)}</div></div>')
             out.append(f'<div class="event">{head} <span class="badge">частин: {len(parts_)}</span>{self.PICKALL}'
                        + "".join(rows_) + '</div>')
         if len(evs) > lim:
-            out.append(f"<p><a href='/fusion?all=1'>показати всі {len(evs)}</a></p>")
-        out.append(self.bulk_bar("/fusion?all=1" if show_all else "/fusion"))
+            out.append(f"<p><a href='/fusion?all=1{mq}'>показати всі {len(evs)}</a></p>")
+        out.append(self.bulk_bar(("/fusion?all=1" if show_all else "/fusion?x=1") + mq))
         return page("Події з графів", "".join(out))
 
     def experiment(self, con, q):
