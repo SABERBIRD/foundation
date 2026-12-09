@@ -286,6 +286,20 @@ differ from older entries, these items hold; the older entries are marked "Super
   (CLIP vectors) an approximate nearest-neighbour index (HNSW) once brute force gets slow — not needed at
   ~5000 files; (4) the links between labels as one table (from, to, strength, direction, who set it) with
   indexes on both ends.
+  Fuzzy search (user asked, 2026-12-10) = (2) the trigram index finds candidates, then the few candidates are
+  ranked by edit distance (Levenshtein). A **trie** (prefix tree) is not built now — the SQLite index already
+  answers prefixes («Ni» → «Nick», «Nina»); **it is the next step if autocomplete ever feels slow to the user**.
+- **Spaces are a separate entity, not labels** (2026-12-10, user, after the research in `docs/research.md`,
+  "Spaces, sharing and hiding"). Labels say what is in a file; spaces say who sees it — mixing them lets a renamed
+  label open private files to everyone. A file may be in several spaces without copies (unlike Apple, where it
+  moves).
+- **Two levels of a label: shared and own** (2026-12-10, user). Shared — everyone in the space sees and edits it;
+  own — only its author sees and edits it. (Nextcloud's middle level "everyone sees, only I edit" is not taken.)
+  Open: which level a new label gets by default (proposed: shared when made in a shared space, own in the
+  personal one).
+- **Space switch** (2026-12-10, user): with exactly two spaces (mine and one shared) a switch in the header —
+  «моє / спільне / усе» (as Apple and Synology). With three or more spaces a separate, convenient setting is still
+  to be designed.
 
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
