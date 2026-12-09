@@ -278,6 +278,15 @@ differ from older entries, these items hold; the older entries are marked "Super
     no pauses) cannot be cut by time; events and series come from all graphs together, time is one vote
     among them (colours, GPS, faces, look …).
 
+- **Fast label search: SQLite indexes, no structures of our own** (2026-12-09, user agreed). SQLite indexes are
+  B-trees (prefix search: «D» → «Dan», «Dave» — the «+ мітка» hints), Python dicts are hash maps (exact
+  lookups: file by SHA-256); FTS5 already finds a label by any word of its name. To lay into the label-schema
+  rework: (1) an index on a **normalised name key** (lower case, transliterated by sound) so «Шрайк» finds
+  «Shrike»; (2) an FTS5 **trigram** index so a typo («Шрйак») still finds the label; (3) for "similar look"
+  (CLIP vectors) an approximate nearest-neighbour index (HNSW) once brute force gets slow — not needed at
+  ~5000 files; (4) the links between labels as one table (from, to, strength, direction, who set it) with
+  indexes on both ends.
+
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
 - story-probe: розбір розповіді порціями (≈20 файлів) + окрема нотатка з віднесених файлів; потоковий вивід з прогресом; кеш кожного запиту до LLM. Причина: один великий запит довго мовчить і ризикує не влізти в контекст.
