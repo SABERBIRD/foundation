@@ -92,6 +92,16 @@
    other files) + causes found + agreed reading of move / delete (decisions.md, last entries). Proposed fix
    (remove old `events.regroup` fallback, "no" tied to files and their versions, statements graph −1..+1)
    is NOT coded — he asked to wait.
+   **Also 2026-12-09 (read ALL entries dated 2026-12-09 at the end of decisions.md before any label work):**
+   proposed label-schema rework (awaiting his yes); merge / split / common-parent proposals (variants are
+   never merged); Шрайк = Shrike by sound; a label without a model placed by files; only the narrowest label
+   on a file, its chain on the card, "where you came from" highlighted; order by interest (fading traces
+   counted in sessions, order changes between sessions, when sure, small steps); each user has his own tree
+   of slices (byLEUS may move to his top only), Час is a slice; shared space = one entity, names per user,
+   heavy work once per file; same person across archives (merge by import first, federation later, global
+   ids now); one window over several archives (view joined, data not, admins decide); deletions are about a
+   name / a file / an entity; individuals vs concepts; what survives a deleted name; roles of a person
+   label (face model learns only from confirmed "depicted"). None of it is coded.
 4. **Descriptions again, without context**, for photos AND screenshots (what it is, important document,
    receipt). Later document reading: Docling (library) + an OCR engine that knows Ukrainian (Tesseract `ukr`
    / EasyOCR); Granite Docling V2 rejected (no Ukrainian / Cyrillic, too heavy for the GTX 1070).
