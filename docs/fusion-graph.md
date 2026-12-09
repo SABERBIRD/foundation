@@ -23,7 +23,7 @@ make it sharper"). This document says *how* to build it.
   something about a date, a place, a colour, anything. Such a statement is weighed, not obeyed (he can
   select one file too many or forget one); the system estimates how much to trust it (90 %? 20 %?), and
   different people of the family may get different trust. **Renaming is the exception: a name given by
-  the user is final.**
+  the user is final.** *(Later undecided — decisions.md, "Is a name given by the user final?")*
 - Groups do not jump. Import places new files (into an existing group, a new one, or as a link that joins
   two groups); it never rebuilds everything. A rebuild is rare (a big change of one part of the archive, or
   on request) and remembers the old groups.
@@ -209,6 +209,8 @@ classification and retrieval directly, text is decoded only when needed. For us:
 - Check before use: are there weights small enough for the GTX 1070 (8 GB), license, speed per file.
 
 ## Open questions for the user
+
+*(Answered: the first question was "same session"; events are built from the fused graphs; "event" is an ordinary label — decisions.md.)*
 
 - Start with the question "same session" (зйомка)? It needs only facts without AI.
 - ~~dHash and SHA~~ — answered: tier 2 (computed without AI).

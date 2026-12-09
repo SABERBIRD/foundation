@@ -1,4 +1,4 @@
-# Передача справ (стан на 2026-12-08, ранок)
+# Передача справ (стан на 2026-12-08, ранок — current state: START HERE below)
 
 Прочитай це першим, потім `docs/core.md` (що вміє ядро) і `docs/decisions.md` (журнал рішень — кінець файлу найсвіжіший).
 
@@ -46,6 +46,8 @@
 ## Наступні завдання
 
 **START HERE (state at 2026-12-09 15:30; last commit — `git log -1`). A new chat continues from here.**
+
+**Newest (2026-12-09 evening):** the user answered the documentation review — read `docs/decisions.md`, section "Answers to the documentation review", FIRST. In short: only labels (no types, kinds, roles, aliases, parents); links between labels have strength and an optional direction; no automatic merge / split, only questions (2–3 per session); one yes / no moves the same label on neighbouring files; trust starts as pseudo-counts. Older entries it replaces are marked "Superseded 2026-12-09 evening". Code still has the old behaviour (fallback to `events.regroup`, the user's "no" lost with an emptied event — `events.py` `_sync` / `drop_empty_events`, parent label written as the user's in `web.py`): fix first, after his yes.
 
 ### Where we are
 1. **The product is the fusion of many graphs** — read `docs/fusion-graph.md` first, then the END of

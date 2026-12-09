@@ -35,7 +35,7 @@
 
 ## Залізо (поточне)
 
-- ПК: Windows (згодом Linux), **GTX 1070 8 ГБ**, драйвер 566.36, CUDA 12.7.
+- ПК: Windows (згодом Linux), **GTX 1070 8 ГБ**, драйвер 582.78 (2026-12), CUDA 12.7.
 - Обмеження Pascal: немає тензорних ядер, повільний FP16 → лише GGUF-рушії (Ollama/llama.cpp), не vLLM.
 - CUDA 13 і нові збірки PyTorch Pascal не підтримують →
   - Ollama/llama.cpp — збірки під CUDA 12 (запасний варіант — Vulkan);

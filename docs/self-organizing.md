@@ -1,5 +1,7 @@
 # Self-organizing labels (design, 2026-12-08)
 
+> **Status (2026-12-09):** history of the experiment (frozen). The first draft (three crops) and "Phases" were rejected; user decisions are weighed votes, not ±∞; "Події → Зйомки" is replaced by "only labels". Current decisions: `docs/decisions.md` (end of file).
+
 User's request (cornerstone): "I dump everything in, come back later and see it beautifully split, so that I have no wish to split or join anything myself." Tuning thresholds per signal (dates now, colours next) is a dead end. The system must decide by itself where to split and where to join, from relations between files, not from one file at a time.
 
 Problems seen on real data (2 Aug 2022, byLEUS):

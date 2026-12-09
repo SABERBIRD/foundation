@@ -1,5 +1,7 @@
 # Ядро, етап 1 — перший шматок (`skrynia/`)
 
+> **Status (2026-12-09):** the section «Події» describes the OLD mechanism (`events.regroup`), now only a fallback; «Події» are built from the fused graphs (`docs/fusion-graph.md`). Label rules here (weight 0.9, automatic merges by name, parent label set on the file) are superseded — see the end of `docs/decisions.md`.
+
 Справжній код архіву, не експеримент: те саме, що буде в готовій Скрині, поки без родини. ШІ-модулі (CLIP, модель зору) необов'язкові — без них усе інше працює.
 
 ## Запуск (Windows, PowerShell)
