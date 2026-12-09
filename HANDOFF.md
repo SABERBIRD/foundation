@@ -45,43 +45,54 @@
 
 ## Наступні завдання
 
-**START HERE (state at 2026-12-08 19:45; last commit — `git log -1`). A new chat continues from here.**
+**START HERE (state at 2026-12-09 15:30; last commit — `git log -1`). A new chat continues from here.**
 
 ### Where we are
-1. **The v4 experiment (`/experiment`, `patches.py`) is frozen** after its real run (4617 photos): one "shoot" of 1205 saved pictures, one "thing" of exactly the 5 % cap, one bag split into 11+ things by place. The user does not want it tuned further. Kept from it: `patches.strict_groups` / `split_chains` (grouping without chains, tests) and benchmark traps. Numbers: docs/self-organizing.md → "v4 on real data".
-2. **The product direction is the fusion of many graphs** — read `docs/fusion-graph.md` first (the user's requirements in his words, research with sources, design, what is implemented, what failed and why).
-3. **Implemented this evening** (not yet seen on the user's archive): `skrynia/facts.py` (tier 1–2 facts per file), `skrynia/graphs.py` (time, where it lay, same picture, GPS, colours, format; candidate pairs per blocking rule), `skrynia/fusion.py` (Fellegi–Sunter votes capped at ±6.9, weights learned by Splink-style EM sessions, events without chains, comparison with old events), page **«Графи» (`/fusion`)** — a check page, the old «Події» are unchanged. Synthetic check: `python -m tests.bench_fusion [events]` (precision 0.996, recall 0.81, 27k files in 6 s); tests `tests.test_fusion`.
-4. **The label tree** (`skrynia/tree.py`): one mechanism (a group = a label with children), fixed wide branches Події, Люди, Тварини, Речі, Місця, Вигляд, Вміст, Проєкти, Інше, Метадані (service, not deletable); shown on «Мітки» and the file card. The database still keeps the old label types — merging them is a later step.
+1. **The product is the fusion of many graphs** — read `docs/fusion-graph.md` first, then the END of
+   `docs/decisions.md` (2026-12-08 evening and 2026-12-09: every decision of the last two days, in order).
+2. **Working now on the user's archive (~4900 files):**
+   - graphs (`skrynia/graphs.py`): time (same camera / other cameras / **camera unknown** / weak date),
+     where it lay, same picture, GPS, colours, format, **вигляд (CLIP)** (levels calibrated by rarity among
+     random pairs), **що це (CLIP)** (photo / screenshot / drawing / sketch / document by prompts in
+     `clip.KINDS`, vectors in meta `clip_kinds`); votes learned by Splink-style EM (`fusion.learn`), kept
+     **non-increasing with distance** (`Graph.monotone`, pool adjacent violators) — the user can switch that
+     off on «Графи» to compare (`?mode=free`, meta `fusion_events_free`);
+   - two levels: **parts** = fused groups without chains; **outings** = parts joined by the learned pause
+     rhythm (`fusion.sessions`, mixture on log pauses); **«Події» are built from them**
+     (`events.regroup_fused`: outing = event, parts = sub-events; user-named events kept as labels);
+   - «Графи» (`/fusion`): outings with parts, page per part with "why together / why apart" tables
+     (`fusion.explain`), ticks + bulk actions («☑ Вибрати», «☑ усі»);
+   - background worker in its own low-priority process (`python -m skrynia worker`, started by serve),
+     recounts no longer wait for the hours-long description queue; «⏸ Звільнити комп'ютер» in the header;
+     `skrynia/cpu.py` (threads ≈ 90 %, below-normal priority); loading bar on long clicks;
+   - «Папки» + «Забути цю папку» (`folders.py`), «🙈 Сховати файли звідусіль» on a label, «Що це: …» chip on
+     the file card.
+3. **Known weak spots (seen on his data):** the EM "together" class learns "belongs together" (same product
+   folder over months), not "one outing" — hence "same camera, > week" still +1.0 and parts spanning months;
+   the pause rhythm needs many outings (a 6-outing test archive does not join parts); vision descriptions
+   were written with context and hallucinate (a screenshot described as "mother and daughter at a
+   computer") — not used as a graph.
 
-### Update 2026-12-08 20:30
-The user ran «Графи» (5028 files; his verdict and the vote table: docs/fusion-graph.md → "First run",
-docs/decisions.md → "Open, not decided"). Added: event page with all files and "why together / why apart"
-(`fusion.explain`), orientation as shown (`images.analyze`). Next: his "why apart" screenshots of a split
-shoot (the jubilee) → research the inverted votes (sessions / which pairs teach which graph), then the
-checkboxes task below.
+### Next tasks, in order (agreed with the user; he asked to only record the 3-level change for now)
+1. **Reorder the levels** (proposed 2026-12-08/09, user: "поки тільки записуй"): outings FIRST by time only
+   (pause rhythm on clocks that know the moment) → parts INSIDE each outing by all graphs → **series**
+   between outings (third question). Weak-dated files join an outing by folder / look when the graphs are
+   sure, else stay alone. This removes month-long parts by construction.
+2. **Series** (decisions.md 2026-12-09): automatic proposals linking outings; separate calendar graphs —
+   time of day (circular, reliable clocks only), day of week, day of month, same date across years, month /
+   season, year — voting ONLY in the series question. A series named by the user becomes his label.
+3. **His labels as a layer that grows by itself** on the fused graphs; trust in him learned per kind of
+   statement (he knows bags, not colour theory); whether his names are final is undecided.
+4. **Descriptions again, without context**, for photos AND screenshots (what it is, important document,
+   receipt). Later document reading: Docling (library) + an OCR engine that knows Ukrainian (Tesseract `ukr`
+   / EasyOCR); Granite Docling V2 rejected (no Ukrainian / Cyrillic, too heavy for the GTX 1070).
+5. Camera = device, not model (EXIF body serial, file-number continuity, clock offsets).
+6. Later: «learn which folders to trust» (copy folders of mixed content weigh little), background / thing /
+   "person present" graphs, vector index when "k nearest by look" gets slow.
 
-Later (20:45): unknown camera ≠ different cameras (the real cause of split shoots); graph «вигляд» (CLIP).
-Descriptions as a graph postponed — they were written with context (decisions.md). Waiting for his run.
-21:10: two levels on «Графи» (outings by learned pause rhythm over the fused parts), «Забути цю папку»
-(`folders.py`, `/folder`), hide a label's files everywhere, user label «Таня» no longer swallowed by the
-folder's event. All in decisions.md (end). Waiting for his run: check the longest outings (chaining risk).
-
-22:20: user decisions recorded (trust learned per kind of statement, name finality undecided, old events
-retired, kind graph, screenshots described too, free-the-computer button). Implemented: ticks on «Графи»,
-pause button, monotone votes, «що це» graph, «Події» from fused graphs (`events.regroup_fused`). Next:
-his labels as a layer that grows by itself (decisions.md), context-free descriptions incl. screenshots,
-per-domain trust.
-
-### What the user was doing before
-He installs commit `aafe059…` (or later) and opens «Графи» on his ~5300 files; he will send screenshots: the top (summary + comparison), the votes table, a few events (especially wrong ones). **Read them against docs/fusion-graph.md → "Implemented".** Things to check: are weak-dated website sets split per folder; does the dump folder of saved pictures stay apart; do messenger copies join their originals; are two phones of one family event one event; which votes look absurd (that is a learning problem, not a reason to hand-set a weight).
-
-### Next tasks, in order
-1. **Checkboxes everywhere** (decisions.md, 2026-12-08 "Select many files anywhere"): every list of files (file card «Поруч», similar, duplicates, events, search, label pages, «Графи») — select several and act (add / remove label, trash). Hidden by default; one visible button «Вибрати» in the always-visible bottom panel turns them on.
-2. Fix what the user's «Графи» screenshots show.
-3. **Camera = device, not model** (decisions.md): EXIF body serial, else model + continuity of file numbers; clock offsets between devices from matching frames.
-4. Parts inside an event by the event's own pause rhythm (the old sub-events, which the user liked); stable group ids (overlap matching); incremental placement of new files; then «Події» switch to the fused graph (events = labels under the branch «Події»).
-5. Tier-3 graphs (CLIP look, background, thing, "person present" — one graph for presence, identity decided afterwards), more questions (same thing / place), the user layer (statements are weighed votes with learned per-user trust; renaming is final), a vector index (hnswlib / SQLite extension) when candidate pairs need "k nearest by look".
-6. Ideas recorded: VL-JEPA as a voter / judge with context (docs/fusion-graph.md); the archive moving labels between branches by usage (background → service).
+### What the user is doing
+He looks at «Графи» with the order switch on / off and at the new «Події». Expect screenshots / saved pages
+of parts with "why together / why apart" tables. Read them against the known weak spots above.
 
 ### How to work with this user (learned the hard way today)
 - **Research first, then discuss with him, then code** for anything architectural. Do not "just try" weights or thresholds — he noticed and stopped it ("не переробляй наобум"). If a weight would be hand-set, say so and why (like `Picture.unseen`).
