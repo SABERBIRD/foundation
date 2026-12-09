@@ -83,6 +83,11 @@
    season, year — voting ONLY in the series question. A series named by the user becomes his label.
 3. **His labels as a layer that grows by itself** on the fused graphs; trust in him learned per kind of
    statement (he knows bags, not colour theory); whether his names are final is undecided.
+   **Decided 2026-12-09 (decisions.md, last five entries):** labels vote through ONE graph «спільні мітки»
+   (level = narrowest shared label, rarity adjustment); only his own and explicitly confirmed labels vote;
+   his examples anchor a label's meaning; one network of typed links between labels (tree = its vertical
+   slice for display, any depth underneath, strength fades per step); label page = tree block +
+   selective «Може знадобитися». Not coded yet.
 4. **Descriptions again, without context**, for photos AND screenshots (what it is, important document,
    receipt). Later document reading: Docling (library) + an OCR engine that knows Ukrainian (Tesseract `ukr`
    / EasyOCR); Granite Docling V2 rejected (no Ukrainian / Cyrillic, too heavy for the GTX 1070).
