@@ -159,6 +159,8 @@
 
 - **Recounts do not wait for the vision queue** (2026-12-08, found by the user: «що це» stayed «не знає»): the worker recounted events, CLIP kind prompts and the user's labels only when the whole queue was empty, and the description queue (hours) never empties — so nothing was rebuilt. Now regroup / recheck run every round, and the recount runs as soon as no fast task (parse, CLIP, patches) is left, descriptions or not.
 
+- **Series: an automatic third question, separate calendar graphs** (2026-12-09, user): besides "one outing" (time) and "parts inside it" (content) the archive finds **series** — separate outings that belong together: a multi-day project on the same background at the same time of day with unrelated shoots in between, yearly family gatherings, the same product in May and in December. A series is a proposal; named by the user it becomes his label (kind «проєкт» or any other). "Project" stays two other things: a folder kept whole (code / personal project) and the user's label of kind «проєкт» (WAR). The calendar is split into separate graphs so each is weighed on its own: **time of day** (circular distance in hours), **day of week**, **day of month**, **day of year / same date** (yearly), **month / season**, **year**. They take part in the series question only: inside one outing they would re-count the clock (fusion-graph.md, point 3); only a clock that knows the moment counts for time of day (copy dates do not).
+
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
 - story-probe: розбір розповіді порціями (≈20 файлів) + окрема нотатка з віднесених файлів; потоковий вивід з прогресом; кеш кожного запиту до LLM. Причина: один великий запит довго мовчить і ризикує не влізти в контекст.
