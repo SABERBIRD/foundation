@@ -198,8 +198,10 @@ The user answered the review of contradictions between the documents, point by p
 differ from older entries, these items hold; the older entries are marked "Superseded 2026-12-09 evening".
 
 1. **Top slices.** We give a starting template; then the archive promotes labels that cover much of the
-   archive AND that the user actually opens (his clicks). Open, said by him: a slice that covers half the
-   archive filters little when clicked — what makes a slice worth the start page is not yet defined.
+   archive AND that the user actually opens (his clicks). Agreed later the same evening: size alone does
+   not earn the start page (a slice covering half the archive filters little) — a slice is worth it when
+   the archive divides under it into clearly different parts (under «Люди» — distinct people), and the
+   user's clicks are one more vote. Exact measure: to be researched, no hand-set threshold.
 2. **Display, not depth.** The data has no depth: links go any way. The start page shows a few wide slices;
    rarely used ones go under «Ще…»; under each only a few chosen narrower labels, never all of them (not a
    hundred people under «Люди»). It need not look like a tree.
@@ -271,9 +273,10 @@ differ from older entries, these items hold; the older entries are marked "Super
     idea, undecided.
 20. **Spaces and visibility** — research how other programs do it, when the user says so.
 21. **Order of work:** fix the old event mechanism (his "no" is lost with an emptied event) → label schema
-    rework → the "same thing" question and label votes → series. Open: HANDOFF next task 1 (outings first
-    by time only) — his bodycam example (a photo every 2 minutes, no pauses) cannot be cut by time; events
-    and series should come from all graphs together.
+    rework → the "same thing" question and label votes → series. **Cancelled (user, same evening): HANDOFF
+    task "reorder the levels" (outings first by time only)** — his bodycam example (a photo every 2 minutes,
+    no pauses) cannot be cut by time; events and series come from all graphs together, time is one vote
+    among them (colours, GPS, faces, look …).
 
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 

@@ -76,7 +76,7 @@
    computer") — not used as a graph.
 
 ### Next tasks, in order (agreed with the user; he asked to only record the 3-level change for now)
-1. **Reorder the levels** (proposed 2026-12-08/09, user: "поки тільки записуй"): outings FIRST by time only
+1. ~~**Reorder the levels**~~ **CANCELLED 2026-12-09 evening** (decisions.md, "Answers to the documentation review", item 21: events come from all graphs together, time is one vote). Old text: (proposed 2026-12-08/09, user: "поки тільки записуй"): outings FIRST by time only
    (pause rhythm on clocks that know the moment) → parts INSIDE each outing by all graphs → **series**
    between outings (third question). Weak-dated files join an outing by folder / look when the graphs are
    sure, else stay alone. This removes month-long parts by construction.
