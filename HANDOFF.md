@@ -88,6 +88,10 @@
    his examples anchor a label's meaning; one network of typed links between labels (tree = its vertical
    slice for display, any depth underneath, strength fades per step); label page = tree block +
    selective «Може знадобитися». Not coded yet.
+   **Also 2026-12-09:** his feedback on the old event mechanism (refills removed/emptied events with as many
+   other files) + causes found + agreed reading of move / delete (decisions.md, last entries). Proposed fix
+   (remove old `events.regroup` fallback, "no" tied to files and their versions, statements graph −1..+1)
+   is NOT coded — he asked to wait.
 4. **Descriptions again, without context**, for photos AND screenshots (what it is, important document,
    receipt). Later document reading: Docling (library) + an OCR engine that knows Ukrainian (Tesseract `ukr`
    / EasyOCR); Granite Docling V2 rejected (no Ukrainian / Cyrillic, too heavy for the GTX 1070).
