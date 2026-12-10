@@ -300,6 +300,16 @@ differ from older entries, these items hold; the older entries are marked "Super
 - **Space switch** (2026-12-10, user): with exactly two spaces (mine and one shared) a switch in the header —
   «моє / спільне / усе» (as Apple and Synology). With three or more spaces a separate, convenient setting is still
   to be designed.
+- **Every user decision is recorded with its context** (2026-12-10, user agreed). Reason: the combining math
+  (weighted votes, learned trust) may later be replaced by a trained model, and the data for it can only be
+  caught at the moment of the decision. The same records feed learned trust per area, "one yes / no moves the
+  neighbours" and learning from accepted / rejected proposals now. Each record: who, when, what (set, confirm,
+  reject, remove, merge, split, rename, link labels, set a direction); on what (files, label — by global id);
+  whether it answered an archive proposal and the archive's confidence then; a snapshot of the graphs' votes at
+  that moment and the model versions; proposals shown but left unanswered (2–3 per session, cheap).
+  Today the journal keeps only "mark: file, label, sign"; a proposal's row with its confidence is deleted after
+  the answer and only a per-label yes / no counter survives — so the archive's opinion is lost. Goes into the fix of
+  the old event mechanism (same code in `web.py`); global ids come with the label-schema rework.
 
 ## Прийнято раніше (перенесено з «Відкритих питань»)
 
