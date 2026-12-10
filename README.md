@@ -18,6 +18,7 @@ Self-hosted сімейний архів фото й документів з ло
 |---|---|
 | [docs/core.md](docs/core.md) | Ядро: як запустити, що вже робить, що далі |
 | [docs/architecture.md](docs/architecture.md) | Сховище, модель даних, мітки, простори, вузли, синхронізація, федерація |
+| [docs/archive-spaces-review.md](docs/archive-spaces-review.md) | Підсумок обговорення папок, просторів і копій, розбіжності з чинним проєктом та відкриті питання |
 | [docs/processing.md](docs/processing.md) | Розбирач: дублікати, метадані, OCR, LLM, обличчя, RANSAC, навчання на виправленнях |
 | [docs/family-and-access.md](docs/family-and-access.md) | Вхід, ролі, видимість, видалення, кошик, журнал змін, виселення |
 | [docs/storage-growth.md](docs/storage-growth.md) | Ріст обсягу, стиснення, бекапи, квоти |
