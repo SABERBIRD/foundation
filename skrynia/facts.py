@@ -42,7 +42,7 @@ class Facts:
     """One file. Plain attributes; None = unknown (a graph then says "don't know")."""
     __slots__ = ("id", "size", "ext", "kind", "w", "h", "t", "t_src", "dates", "camera", "subsec", "gps",
                  "paths", "folders", "names", "seqs", "pixel", "dhash", "colours", "sharp", "contrast",
-                 "look", "kind_pic")
+                 "look", "kind_pic", "arrivals", "brightness", "people")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -66,8 +66,8 @@ def load(con, ids=None) -> list[Facts]:
     rows = con.execute(f"""SELECT f.id, f.size, f.ext, f.kind, f.width, f.height, f.taken_at, f.date_source,
                                   f.pixel_hash, f.dhash, f.extra FROM files f {where} ORDER BY f.id""", args).fetchall()
     origins = {}
-    for r in con.execute("SELECT file_id, rel, mtime FROM origins ORDER BY id"):
-        origins.setdefault(r["file_id"], []).append((r["rel"], r["mtime"]))
+    for r in con.execute("SELECT file_id, rel, mtime, batch_id FROM origins ORDER BY id"):
+        origins.setdefault(r["file_id"], []).append((r["rel"], r["mtime"], r["batch_id"]))
     colours = {}
     for r in con.execute("""SELECT fl.file_id, l.name, fl.confidence FROM legacy_file_labels fl
                             JOIN legacy_labels l ON l.id=fl.label_id JOIN legacy_labels p ON p.id=l.parent_id
@@ -94,6 +94,11 @@ def load(con, ids=None) -> list[Facts]:
                     kinds[fid] = names_k[int(np.argmax(P @ v))]
     except Exception:
         kinds = {}
+    people = {r[0]: bool(r[1]) for r in con.execute("""
+        SELECT file_id,json_extract(data,'$.present') FROM results
+        WHERE step='people-present' AND model='opencv-hog-person' AND status='ok'
+        AND json_type(data,'$.present') IN ('true','false')
+        """)}
     out = []
     for r in rows:
         ex = json.loads(r["extra"] or "{}")
@@ -120,5 +125,7 @@ def load(con, ids=None) -> list[Facts]:
             paths=rels, folders=sorted({x.rsplit("/", 1)[0] if "/" in x else "" for x in rels}),
             names=names, seqs=[s for s in (name_sequence(n) for n in names) if s],
             pixel=r["pixel_hash"], dhash=r["dhash"], colours=colours.get(r["id"], {}),
-            sharp=q.get("sharp"), contrast=q.get("contrast"), look=looks.get(r["id"]), kind_pic=kinds.get(r["id"])))
+            sharp=q.get("sharp"), contrast=q.get("contrast"), brightness=q.get("brightness"),
+            arrivals={(batch, rel.rpartition("/")[0]) for rel, _, batch in ors if batch is not None},
+            people=people.get(r["id"]), look=looks.get(r["id"]), kind_pic=kinds.get(r["id"])))
     return out

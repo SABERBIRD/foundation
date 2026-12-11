@@ -15,7 +15,9 @@ inside each component the files are re-cut so that, on average, every piece's pa
 together than not (average linkage at 0.5) — A~B~C~…~Z does not make A and Z one event.
 """
 
+import hashlib
 import math
+from copy import deepcopy
 import time
 
 import numpy as np
@@ -234,7 +236,6 @@ def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
     `score(L)` scores pairs not among the candidates (default: the model's own score)."""
     score = score or model.score
     from scipy.cluster.hierarchy import fcluster, linkage
-    from scipy.spatial.distance import squareform
     n = len(F)
     parent = list(range(n))
 
@@ -251,26 +252,71 @@ def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
         comps.setdefault(find(i), []).append(i)
     out = []
     known = {pr: p for pr, p in zip(pairs, P)}
-    for mem in comps.values():
-        if len(mem) <= 2:
-            out.append(mem)
-            continue
-        if len(mem) > max_full:                       # too big to score every pair: keep the strong core only
-            out.append(mem)
-            continue
-        # every pair inside the component (missing ones scored now), then average linkage at P = 0.5
-        todo = [(mem[x], mem[y]) for x in range(len(mem)) for y in range(x + 1, len(mem))
-                if (mem[x], mem[y]) not in known]
-        extra = dict(zip(todo, score(_levels(F, todo, model.graphs)))) if todo else {}
+    def exact(mem):
+        # Condensed distance vector for scipy, filled in rows to bound transient pair data.
         k = len(mem)
-        D = np.zeros((k, k))
-        for x in range(k):
-            for y in range(x + 1, k):
-                pr = (mem[x], mem[y])
-                D[x, y] = D[y, x] = 1.0 - known.get(pr, extra.get(pr, 0.0))
-        lab = fcluster(linkage(squareform(D, checks=False), "average"), t=0.5, criterion="distance")
-        for c in np.unique(lab):
-            out.append([mem[x] for x in np.where(lab == c)[0]])
+        distances = np.empty(k * (k - 1) // 2)
+        start = 0
+        for i, left in enumerate(mem[:-1]):
+            row = [(min(left, right), max(left, right)) for right in mem[i + 1:]]
+            pending = [pair for pair in row if pair not in known]
+            new = iter(score(_levels(F, pending, model.graphs))) if pending else iter(())
+            distances[start:start + len(row)] = [
+                1.0 - (known[pair] if pair in known else next(new)) for pair in row
+            ]
+            start += len(row)
+        lab = fcluster(linkage(distances, "average"), t=0.5, criterion="distance")
+        partition = {}
+        for member, cluster in zip(mem, lab):
+            partition.setdefault(cluster, []).append(member)
+        return list(partition.values())
+
+    def divide(mem):
+        if len(mem) <= 1:
+            return [mem]
+        if len(mem) <= max_full:
+            return exact(mem)
+        # Square-root sampling keeps the cross-check linear in component size at a fixed memory cap.
+        # Sample deterministically across the component; every remaining file must agree on average
+        # with the anchors of the cluster it is placed in.
+        width = max(2, min(len(mem), math.isqrt(max_full)))
+        anchors = [mem[i * len(mem) // width] for i in range(width)]
+        anchor_groups = exact(anchors)
+        buckets = [group.copy() for group in anchor_groups]
+        anchor_set = set(anchors)
+        rejected = []
+        for i in mem:
+            if i in anchor_set:
+                continue
+            probs = score(_levels(F, [(i, j) for j in anchors], model.graphs))
+            by_anchor = dict(zip(anchors, probs))
+            averages = [sum(by_anchor[j] for j in group) / len(group) for group in anchor_groups]
+            best = max(range(len(averages)), key=averages.__getitem__)
+            if averages[best] >= 0.5:
+                buckets[best].append(i)
+            else:
+                rejected.append(i)
+        result = []
+        for bucket in buckets:
+            # Each accepted member was checked against the sampled cluster's average. Recurse on
+            # oversized mixed clusters to check more of their pairs.
+            if len(buckets) == 1 and not rejected:
+                result.append(bucket)
+            else:
+                result.extend(divide(bucket))
+        if rejected:
+            # If the sample explains almost none of the component, bound the next checks by halves.
+            # Otherwise resample the outliers together so a rare scene can form a group of its own.
+            if len(rejected) > len(mem) // 2:
+                middle = len(rejected) // 2
+                result.extend(divide(rejected[:middle]))
+                result.extend(divide(rejected[middle:]))
+            else:
+                result.extend(divide(rejected))
+        return result
+
+    for mem in comps.values():
+        out.extend(divide(mem))
     return out
 
 
@@ -303,6 +349,11 @@ def rhythm(ts) -> float | None:
     number chosen by BIC); the outing boundary is where a pause becomes as likely to belong to the LONGEST
     hump as to the one below it (the adaptive gap idea of photo event clustering: Platt et al., PhotoTOC
     2003; Cooper et al., ACM TOMCCAP 2005)."""
+    fit = _pause_fit(ts)
+    return fit[0] if fit else None
+
+
+def _pause_fit(ts):
     t = np.unique(np.asarray([x for x in ts if x is not None], "float64"))
     if len(t) < 20:
         return None
@@ -322,7 +373,62 @@ def rhythm(ts) -> float | None:
     a = w[lo] / sd[lo] * np.exp(-0.5 * ((grid - mu[lo]) / sd[lo]) ** 2)
     b = w[hi] / sd[hi] * np.exp(-0.5 * ((grid - mu[hi]) / sd[hi]) ** 2)
     k = int(np.argmax(b >= a)) if (b >= a).any() else len(grid) - 1
-    return float(np.expm1(grid[k]))
+    gap = float(np.expm1(grid[k]))
+    # Fit a survival probability for a gap of at least this size among the shorter modes.
+    # It provides the tail likelihood for reliable clocks in the outing question.
+    short = order[:-1]
+    tails = [0.5 * math.erfc((grid[k] - mu[i]) / (math.sqrt(2) * sd[i])) for i in short]
+    inside = float(np.dot(w[short], tails) / w[short].sum())
+    return gap, inside
+
+
+class OutingTime(G.Time):
+    """One time vote. A learned long-gap level replaces the ordinary reliable-time level."""
+
+    levels = G.Time.levels + ["довша за вивчену паузу між зйомками"]
+
+    def __init__(self):
+        self.gap = None
+        self.inside = None
+
+    def prepare(self, F):
+        fit = _pause_fit(f.t for f in F if f.reliable)
+        if fit is not None:
+            self.gap, self.inside = fit
+
+    def params(self):
+        return {"gap": self.gap, "inside": self.inside}
+
+    def set_params(self, params):
+        self.gap = params.get("gap")
+        self.inside = params.get("inside")
+
+    def level(self, a, b):
+        level = super().level(a, b)
+        if self.gap is not None and level is not None and a.reliable and b.reliable:
+            if abs(a.t - b.t) > self.gap:
+                return len(self.levels) - 1
+        return level
+
+
+def event_graphs(outing=False):
+    graphs = deepcopy(G.EVENT_GRAPHS)
+    if outing:
+        graphs[0] = OutingTime()
+    return graphs
+
+
+def learn_outing(F, pairs, by_rule, trace=None):
+    graphs = event_graphs(outing=True)
+    model, levels = learn(F, pairs, graphs=graphs, by_rule=by_rule, trace=trace)
+    time_graph = graphs[0]
+    if time_graph.inside is not None:
+        # Keep other time levels in their learned proportions. Use the fitted shorter-mode
+        # tail as a ceiling on m for this level; u still comes from random archive pairs.
+        mass = min(model.m[0][-1], max(EPS, time_graph.inside))
+        model.m[0][:-1] *= (1 - mass) / model.m[0][:-1].sum()
+        model.m[0][-1] = mass
+    return model, levels
 
 
 def sessions(F, parts, trace=None):
@@ -356,29 +462,105 @@ def sessions(F, parts, trace=None):
     return out, gap
 
 
-def events(con, trace=None, monotone=True) -> dict:
-    """The whole question "taken in one go?" on the archive: facts → candidates → EM → groups."""
+def mark_outings_changed(con, *, refresh_probes=False):
+    row = con.execute("""
+        INSERT INTO meta(key,value) VALUES('fusion_outings_generation','1')
+        ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1 RETURNING value
+        """).fetchone()
+    if refresh_probes:
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fusion_outings_probe_generation',?)", (row[0],))
+
+
+def _fact_hash(f):
+    """Detect changes that can affect grouping, including restored files and new embeddings."""
+    raw = [f.ext, f.w, f.h, f.t, f.t_src, f.camera, f.gps, f.paths, f.names, f.seqs, f.pixel, f.dhash,
+           sorted((f.colours or {}).items()), f.kind_pic]
+    h = hashlib.blake2b(repr(raw).encode(), digest_size=16)
+    if f.look is not None:
+        h.update(f.look.tobytes())
+    return h.hexdigest()
+
+
+def revisit_outings(F, previous, model, hashes, trace):
+    """Regroup changed files and old groups they can reach under the saved weights."""
+    positions = {f.id: i for i, f in enumerate(F)}
+    old_hashes = previous["fact_hashes"]
+    old_groups = previous["groups"]
+    original_group = {fid: k for k, group in enumerate(old_groups) for fid in group}
+    changed = {fid for fid in old_hashes.keys() | hashes.keys() if old_hashes.get(fid) != hashes.get(fid)}
+    touched = {original_group[fid] for fid in changed if fid in original_group}
+    frontier = {positions[fid] for fid in changed if fid in positions}
+    for k in touched:
+        frontier.update(positions[fid] for fid in old_groups[k] if fid in positions)
+    active = set()
+    compared = {}
+    while frontier:
+        active.update(frontier)
+        pairs = sorted(G.candidates(F, focus=frontier) - compared.keys())
+        if pairs:
+            compared.update(zip(pairs, model.score(_levels(F, pairs, model.graphs))))
+        frontier = set()
+        for a, b in pairs:
+            if compared[a, b] < 0.5:
+                continue
+            for i in (a, b):
+                if i in active:
+                    continue
+                group = original_group.get(F[i].id)
+                if group is None:
+                    frontier.add(i)
+                elif group not in touched:
+                    touched.add(group)
+                    frontier.update(positions[fid] for fid in old_groups[group] if fid in positions)
+        frontier.difference_update(active)
+    out = [[positions[fid] for fid in group] for k, group in enumerate(old_groups) if k not in touched]
+    members = sorted(active)
+    if members:
+        ix = {i: k for k, i in enumerate(members)}
+        pairs = [pair for pair in compared if pair[0] in active and pair[1] in active]
+        local_pairs = [(ix[a], ix[b]) for a, b in pairs]
+        clusters = groups([F[i] for i in members], local_pairs, [compared[pair] for pair in pairs], model)
+        out.extend([members[i] for i in group] for group in clusters)
+    trace.append({"step": "оновлені зйомки", "files": len(active), "groups": len(touched), "pairs": len(compared)})
+    return out
+
+
+def events(con, trace=None, monotone=True, outing=False, previous=None) -> dict:
+    """Compute both current and review-only outings. A review may reuse unchanged groups."""
     from . import facts
     t0 = time.time()
     trace = [] if trace is None else trace
     F = facts.load(con)
     trace.append({"step": "факти", "files": len(F), "s": round(time.time() - t0, 1)})
-    t1 = time.time()
-    by_rule = G.candidates(F, by_rule=True)
-    pairs = sorted(set().union(*by_rule.values()))
-    trace.append({"step": "пари-кандидати", "pairs": len(pairs), "s": round(time.time() - t1, 1)})
-    t1 = time.time()
-    model, L = learn(F, pairs, trace=trace, by_rule=by_rule, monotone=monotone)
-    P = model.score(L)
-    trace[-1]["s"] = round(time.time() - t1, 1)
-    t1 = time.time()
-    gs = groups(F, pairs, P, model)
+    hashes = {f.id: _fact_hash(f) for f in F} if outing else {}
+    if outing and previous and "fact_hashes" in previous:
+        model = Model.from_table(previous["weights"], previous["prior"], graphs=event_graphs(outing=True),
+                                 params=previous["params"])
+        gs = revisit_outings(F, previous, model, hashes, trace)
+        trace.append({"step": "перевірка нових графів", "graphs": next(
+            (row["graphs"] for row in previous["trace"] if row["step"] == "перевірка нових графів"), [])})
+    else:
+        t1 = time.time()
+        by_rule = G.candidates(F, by_rule=True)
+        pairs = sorted(set().union(*by_rule.values()))
+        trace.append({"step": "пари-кандидати", "pairs": len(pairs), "s": round(time.time() - t1, 1)})
+        t1 = time.time()
+        if outing:
+            model, L = learn_outing(F, pairs, by_rule, trace=trace)
+        else:
+            model, L = learn(F, pairs, trace=trace, by_rule=by_rule, monotone=monotone)
+        P = model.score(L)
+        trace[-1]["s"] = round(time.time() - t1, 1)
+        gs = groups(F, pairs, P, model)
+        if outing:
+            trace.append({"step": "перевірка нових графів", "graphs": G.probe_graphs(F, pairs, model.graphs)})
     sizes = sorted((len(g) for g in gs), reverse=True)
-    trace.append({"step": "групи без ланцюжків", "events": sum(1 for s in sizes if s > 1),
-                  "single": sum(1 for s in sizes if s == 1), "largest": sizes[0] if sizes else 0,
-                  "s": round(time.time() - t1, 1)})
-    outs, gap = sessions(F, gs, trace)
-    # parts kept: every part of an outing of 2+ files (a lone picture inside a walk too); lone files apart
+    trace.append({"step": "групи без ланцюжків", "events": sum(1 for n in sizes if n > 1),
+                  "largest": sizes[0] if sizes else 0})
+    if outing:
+        outs, gap = [[i] for i in range(len(gs))], None
+    else:
+        outs, gap = sessions(F, gs, trace)
     parts, sess = [], []
     for ps in outs:
         if sum(len(gs[p]) for p in ps) < 2:
@@ -386,8 +568,9 @@ def events(con, trace=None, monotone=True) -> dict:
         sess.append(list(range(len(parts), len(parts) + len(ps))))
         parts.extend(sorted((gs[p] for p in ps), key=len, reverse=True))
     return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in parts], "sessions": sess,
-            "pause": gap,
-            "weights": model.table(), "params": {g.name: g.params() for g in model.graphs}, "prior": model.prior, "trace": trace, "seconds": round(time.time() - t0, 1)}
+            "pause": gap, "outing": outing, "fact_hashes": hashes,
+            "weights": model.table(), "params": {g.name: g.params() for g in model.graphs}, "prior": model.prior,
+            "trace": trace, "seconds": round(time.time() - t0, 1)}
 
 
 def explain(F, A, B, model, max_pairs=20000, seed=1) -> dict:

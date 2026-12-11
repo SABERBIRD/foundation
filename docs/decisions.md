@@ -390,6 +390,19 @@ assignments. Their source distinguishes a user's assignments from the archive's 
 zero-confidence legacy membership retains its sign using the smallest positive normal float and
 keeps its original confidence separately.
 
+
+## Stage 3 review authorized (2026-12-11)
+
+The user approved research and implementation of the graph-based outing review. Each stage
+ends with one commit containing its code and updated documentation. The archive update command
+is provided only when the user asks for it. Switching the Events page remains a separate
+decision after comparing results on the archive.
+
+The review exposes a single event level and a comparison of candidate signals. The time graph
+uses the fitted tail of the shorter pause modes for long gaps. That level has one bounded vote
+alongside the other graphs. The previous pause-based view is available during the comparison.
+[Bench results and implementation details](fusion-graph.md#stage-3-outing-review-2026-12-11)
+
 ## Відкриті питання
 
 - Ліцензія: MIT чи AGPL (схиляюсь до MIT). Поки код пишу сам — змінити легко.

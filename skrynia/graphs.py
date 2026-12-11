@@ -244,6 +244,103 @@ class Kind(Graph):
         return 0 if a.kind_pic == b.kind_pic else 1
 
 
+
+class Arrival(Graph):
+    """Import batch and folder together. Shares evidence with Location."""
+    name, family = "надійшли разом", "location"
+    levels = ["спільна папка в одному імпорті", "спільний імпорт", "окремі імпорти"]
+
+    def level(self, a, b):
+        if not a.arrivals or not b.arrivals:
+            return None
+        if a.arrivals & b.arrivals:
+            return 0
+        return 1 if {batch for batch, _ in a.arrivals} & {batch for batch, _ in b.arrivals} else 2
+
+
+class People(Graph):
+    """Presence from a person detector. Missing detector results remain unknown."""
+    name, family = "люди в кадрі", "people"
+    levels = ["люди в обох кадрах", "в одному з двох", "немає в обох"]
+
+    def level(self, a, b):
+        if a.people is None or b.people is None:
+            return None
+        return 2 - int(a.people) - int(b.people)
+
+
+class ImageQuality(Graph):
+    """Compare brightness and sharpness, scaled to the archive's observed variation."""
+    name, family = "світло й різкість", "quality"
+    levels = ["ближча чверть", "ближча половина", "дальша половина"]
+
+    def __init__(self):
+        self.edges = {}
+        self.scale = {}
+
+    def prepare(self, F):
+        pairs = random_pairs(len(F), min(20_000, len(F)))
+        for field in ("brightness", "sharp"):
+            differences = [self.difference(field, F[a], F[b]) for a, b in pairs]
+            differences = [value for value in differences if value is not None]
+            if differences and (median := float(np.median(differences))) > 0:
+                self.scale[field] = median
+        distances = [self.distance(F[a], F[b]) for a, b in pairs]
+        distances = [value for value in distances if value is not None]
+        self.edges = np.quantile(distances, (0.25, 0.5)) if distances else []
+
+    @staticmethod
+    def difference(field, a, b):
+        x, y = getattr(a, field), getattr(b, field)
+        if x is None or y is None:
+            return None
+        if field == "sharp":
+            x, y = math.log1p(x), math.log1p(y)
+        return abs(x - y)
+
+    def distance(self, a, b):
+        known = [d / scale for field, scale in self.scale.items()
+                 if (d := self.difference(field, a, b)) is not None]
+        return sum(known) / len(known) if known else None
+
+    def level(self, a, b):
+        distance = self.distance(a, b)
+        return _bin(distance, self.edges) if distance is not None else None
+
+
+def probe_graphs(F, pairs, current):
+    """Compare draft levels against existing graphs without giving draft graphs votes."""
+    probes = [Arrival(), People(), ImageQuality()]
+    sample = sorted(pairs)
+    if len(sample) > 20_000:
+        sample = [sample[k] for k in np.linspace(0, len(sample) - 1, 20_000, dtype=int)]
+
+    def levels(graph):
+        return [graph.level(F[i], F[j]) for i, j in sample]
+
+    drafts = []
+    base = [(graph, levels(graph)) for graph in current]
+    for graph in probes:
+        graph.prepare(F)
+        proposal = levels(graph)
+        compared = []
+        for existing, observed in base:
+            table = np.zeros((len(graph.levels), len(existing.levels)), dtype=int)
+            for a, b in zip(proposal, observed):
+                if a is not None and b is not None:
+                    table[a, b] += 1
+            table = table[table.sum(axis=1) > 0]
+            table = table[:, table.sum(axis=0) > 0]
+            n = int(table.sum())
+            dim = min(table.shape, default=0) - 1
+            if n and dim > 0:
+                exp = np.outer(table.sum(axis=1), table.sum(axis=0)) / n
+                v = float(np.sqrt((((table - exp) ** 2 / exp).sum()) / (n * dim)))
+                compared.append({"graph": existing.name, "pairs": n, "v": round(v, 3)})
+        drafts.append({"graph": graph.name, "known": sum(v is not None for v in proposal),
+                       "compared": sorted(compared, key=lambda item: -item["v"])})
+    return drafts
+
 # The camera is already inside Time (same camera / different cameras): a separate camera graph would count
 # the same evidence twice (docs/fusion-graph.md, point 3) — on the synthetic archive it made EM split
 # "photos from the Canon" from "the rest" instead of "together" from "not together".
@@ -252,14 +349,16 @@ EVENT_GRAPHS = [Time(), Location(), Picture(), Place(), Colour(), Format(), Look
 
 # ---------------------------------------------------------------- candidate pairs (blocking)
 
-def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=False, k_look=8):
+def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=False, k_look=8, focus=None):
     """Pairs worth scoring, as (i, j) with i < j into F. by_rule=True → {rule: set of pairs} (time, folder,
     picture, gps, look) — the learning step needs to know which graph chose a pair."""
+    if focus is not None and not focus:
+        return {} if by_rule else set()
     rules = {"time": set(), "folder": set(), "picture": set(), "gps": set(), "look": set()}
     rule = "time"
 
     def add(i, j):
-        if i != j:
+        if i != j and (focus is None or i in focus or j in focus):
             rules[rule].add((i, j) if i < j else (j, i))
     # neighbours in time: per camera (reliable clocks) and overall
     timed = sorted((f.t, i) for i, f in enumerate(F) if f.t is not None)
@@ -317,14 +416,14 @@ def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=Fal
         M = np.stack([F[i].look for i in idx]).astype("float32")
         T = np.array([F[i].t if F[i].t is not None else np.nan for i in idx])
         kk = min(k_look, len(idx) - 1)
-        for s0 in range(0, len(idx), 2048):
-            S = M[s0:s0 + 2048] @ M.T
-            for r in range(S.shape[0]):
-                S[r, s0 + r] = -9
+        rows = list(range(len(idx))) if focus is None else [k for k, i in enumerate(idx) if i in focus]
+        for s0 in range(0, len(rows), 2048):
+            block = rows[s0:s0 + 2048]
+            S = M[block] @ M.T
+            S[np.arange(len(block)), block] = -9
             top = np.argpartition(-S, kk, axis=1)[:, :kk]
-            for r in range(S.shape[0]):
-                x = s0 + r
-                for y in top[r]:
+            for x, neighbours in zip(block, top):
+                for y in neighbours:
                     tx, ty = T[x], T[y]
                     if np.isnan(tx) or np.isnan(ty) or abs(tx - ty) <= 7 * DAY:
                         add(idx[x], idx[y])

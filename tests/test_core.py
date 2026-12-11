@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from skrynia import config, db, dups, events, importer, names, process
+from skrynia import config, db, dups, importer, names, process
+from tests import legacy_event_fixture
 from tests.make_fixture import main as make_fixture
 
 
@@ -20,7 +21,7 @@ class Core(unittest.TestCase):
         cls.stats = importer.import_folder(cls.con, cls.cfg, str(cls.tmp / "звалка"), lambda *_: None)
         process.run_queue(cls.con, cls.cfg, lambda *_: None)
         dups.refresh(cls.con)
-        events.regroup(cls.con)
+        legacy_event_fixture.regroup(cls.con)
 
     def q(self, sql, *a):
         return self.con.execute(sql, a).fetchall()
@@ -71,7 +72,7 @@ class Core(unittest.TestCase):
         tag = db.label_id(self.con, "tag", "Сумка Вуді")
         for fid in part + [outside]:
             db.assign(self.con, fid, tag, "user", confidence=0.9)
-        events.regroup(self.con)
+        legacy_event_fixture.regroup(self.con)
         self.assertEqual(self.q("SELECT name FROM legacy_labels WHERE id=?", kid)[0][0], "Сумка Вуді")
         self.assertEqual(sorted(r[0] for r in self.q("SELECT file_id FROM legacy_file_labels WHERE label_id=?", kid)), sorted(part))
 
@@ -136,11 +137,11 @@ class Core(unittest.TestCase):
                        WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1""", f)[0][0]
         lid, was = app.drop(self.con, {"f": [f], "label_id": [str(ev)]})
         self.assertEqual((lid, was), (ev, 0))
-        events.regroup(self.con)
+        legacy_event_fixture.regroup(self.con)
         in_event = lambda: bool(self.q("SELECT 1 FROM legacy_file_labels WHERE file_id=? AND label_id=? AND sign=1", f, ev))  # noqa: E731
         self.assertFalse(in_event())
         app.undrop(self.con, {"f": [f], "label_id": [str(ev)], "was": ["0"]})
-        events.regroup(self.con)
+        legacy_event_fixture.regroup(self.con)
         self.assertTrue(in_event())
 
     def test_secrets(self):
@@ -339,7 +340,7 @@ class OneShootManyProducts(unittest.TestCase):
         importer.import_folder(con, cfg, str(tmp / "звалка"), lambda *_: None)
         process.run_queue(con, cfg, lambda *_: None)
         dups.refresh(con)
-        events.regroup(con)
+        legacy_event_fixture.regroup(con)
         tops = con.execute("SELECT id, name FROM legacy_labels WHERE type='event' AND parent_id=0").fetchall()
         self.assertEqual(len(tops), 1, [t[1] for t in tops])
         subs = con.execute("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=?", (tops[0][0],)).fetchall()
@@ -461,7 +462,7 @@ class WebsiteSetsOneDay(unittest.TestCase):
             con = db.open_db(cfg)
             importer.import_folder(con, cfg, str(root), lambda *_: None)
             process.run_queue(con, cfg, lambda *_: None)
-            events.regroup(con)          # (no dups.refresh: the fake colour CLIP calls every grey frame a version)
+            legacy_event_fixture.regroup(con)          # (no dups.refresh: the fake colour CLIP calls every grey frame a version)
             tops = con.execute("SELECT id, name FROM legacy_labels WHERE type='event' AND parent_id=0").fetchall()
             self.assertEqual(len(tops), 1, [t[1] for t in tops])
             self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM legacy_file_labels WHERE label_id=?",

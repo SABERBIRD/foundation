@@ -225,3 +225,58 @@ Wang et al., *Similarity Network Fusion*, Nature Methods 2014; Dawid & Skene 197
 2010, Li et al. 2019 (per-instance reliability); Gruenheid, Dong & Srivastava, *Incremental Record
 Linkage*, PVLDB 7(9) 2014; stable cluster identifiers by maximum matching (US patent 10503696);
 Malkov & Yashunin 2018 (HNSW).
+
+## Stage 3 outing review (2026-12-11)
+
+In «Графи», choose «Перевірити події за сукупністю графів» to compare the candidate with
+the current Events page. The candidate has one event level. The current view still shows its
+outings and parts for comparison.
+
+- **Time.** The archive-fitted Gaussian mixture of reliable consecutive gaps identifies the long
+  mode. Above the fitted boundary, the time graph uses one long-gap level. Its within-outing
+  likelihood is capped by the fitted survival probability among the shorter modes, with the
+  existing numerical floor. Its chance likelihood still comes from random pairs. The other time
+  levels keep their learned relative proportions. All graphs contribute for a pair across a long gap.
+- **Large groups.** The exact average-link pass computes missing scores in rows and stores
+  condensed distances. Above the existing 2,500-file cap, deterministic square-root sampling
+  bounds the anchor checks. Files are placed by average score against the anchor groups.
+  Mixed buckets and outliers are checked recursively. This estimates average linkage with bounded
+  memory.
+- **Identity and imports.** Matching maximizes shared pictures across eligible label and group
+  pairs. The existing 30% overlap eligibility rule includes picture versions and rejected
+  membership history. An unmatched named top-level event keeps its UUID as an ordinary label.
+  The review after import can reuse saved weights and unchanged groups. It checks changed facts
+  and groups reached by strong candidate links. Incremental CLIP lookup starts from affected
+  files. The **Перерахувати** control relearns and recomputes the full result.
+- **Candidate signals.** Import batch plus folder, people presence, and brightness plus sharpness
+  are measured without voting. The diagnostics report Cramér's V and known pair counts.
+  Brightness and sharpness use archive-scaled differences and quartile boundaries. Brightness
+  in older files is unknown until the new reader processes them. The optional local people probe
+  uses OpenCV 4's built-in HOG detector on cached previews and stores presence only. The
+  benchmark uses synthetic presence.
+- **Retired heuristics.** Runtime events no longer include the original tight-folder,
+  same-day, or visual-pause rules. A test fixture generator retains them to reproduce older
+  archive states.
+
+Synthetic comparison from `python -m tests.bench_fusion --outings`. Pair scores include
+contamination across scenarios. The run used 7,010 files and 91,441 candidate pairs.
+
+| Scenario | Current parts P / R / largest | Current outings P / R / largest | Fused outing P / R / largest |
+| --- | --- | --- | --- |
+| Continuous body camera, 5 scenes | 1.000 / 1.000 / 180 | 0.199 / 1.000 / 900 | 1.000 / 1.000 / 180 |
+| Same café, 5 visits | 0.191 / 1.000 / 90 | 0.191 / 1.000 / 90 | 1.000 / 1.000 / 18 |
+| Existing archive traps | 0.997 / 0.970 / 59 | 0.997 / 0.970 / 59 | 0.997 / 0.970 / 59 |
+
+In the expanded fixture, the arrival probe had V = 0.993 against time, the people probe had
+V = 0.410 against colours, and the quality probe had V = 0.458 against time. These values
+reflect the synthetic setup. The archive comparison will decide whether any of these signals
+should vote and whether sub-events help on real shoots. Full CLIP candidate discovery still
+uses exact matrix search with quadratic worst-case work. A 100,000-file run and a personal
+archive comparison are pending.
+
+The standalone 5,945-file benchmark retained 0.999 precision, 0.970 recall and a largest
+group of 59. Its current grouping pass, including candidate discovery and training, took
+3.6 seconds in the test environment. At 100,000 embeddings a full exact candidate pass can
+evaluate roughly 10 billion directed cosine scores. The incremental visual pass instead
+compares each affected file against the archive. The OpenCV probe and review cache were
+also checked on the migrated 80-file fixture, with presence measurements for 58 previews.

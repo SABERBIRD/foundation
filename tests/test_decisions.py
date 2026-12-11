@@ -49,6 +49,19 @@ class Decisions(unittest.TestCase):
             {(self.a, -1), (self.b, -1)})
         self.assertNotIn(f'/label/{lid}', self.app.events_list(self.con))
 
+    def test_recount_keeps_event_uuid_name_and_rejection_when_members_change(self):
+        self.recount(self.a, self.b)
+        lid = self.con.execute("SELECT id FROM legacy_labels WHERE type='event'").fetchone()[0]
+        ident = self.con.execute("SELECT id FROM label_identifiers WHERE legacy_id=?", (lid,)).fetchone()[0]
+        self.app.rename(self.con, {"id": [str(lid)], "name": ["Зйомка біля кафе"]})
+        self.app.drop(self.con, {"label_id": [str(lid)], "f": [self.a]})
+        self.recount(self.a, self.b, self.c)
+        self.assertEqual(self.con.execute("SELECT name FROM labels WHERE id=?", (ident,)).fetchone()[0],
+                         "Зйомка біля кафе")
+        self.assertEqual({tuple(row) for row in self.con.execute(
+            "SELECT file_id,sign FROM legacy_file_labels WHERE label_id=?", (lid,))},
+            {(self.a, -1), (self.b, 1), (self.c, 1)})
+
     def test_event_answer_keeps_the_votes_against_the_other_members(self):
         self.recount(self.a, self.b)
         lid = self.con.execute("SELECT id FROM legacy_labels WHERE type='event'").fetchone()[0]
@@ -70,7 +83,7 @@ class Decisions(unittest.TestCase):
             raise RuntimeError("recount failed")
 
         messages = []
-        with patch.object(events, "regroup_fused", side_effect=partial), patch.object(events, "regroup") as old:
+        with patch.object(events, "regroup_fused", side_effect=partial), patch.object(events, "regroup", create=True) as old:
             result = process.finish(self.con, messages.append)
         old.assert_not_called()
         self.assertIn("recount failed", result["events"]["error"])

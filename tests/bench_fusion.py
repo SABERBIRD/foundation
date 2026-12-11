@@ -113,6 +113,59 @@ def make(n_events=300, seed=3):
     return F, truth
 
 
+
+def outing_cases(F, truth, seed=13):
+    """Append a continuous camera stream and repeat visits to one café."""
+    rng = np.random.default_rng(seed)
+    clock = max(f.t for f in F if f.reliable) + 30 * G.DAY
+    cases = {}
+    cafe = rng.normal(size=64)
+
+    def add(name, count, t, step, camera, folder, colour, gps, centre, group):
+        indices = cases.setdefault(name, [])
+        for j in range(count):
+            k = len(F)
+            look = centre + rng.normal(0, 0.3, 64)
+            F.append(Facts(id=f"{k:064x}", ext="jpg", kind="image", w=1920, h=1080,
+                           t=t + j * step, t_src="exif", camera=camera,
+                           paths=[f"{folder}/{k}.jpg"], folders=[folder], names=[f"{k}.jpg"],
+                           seqs=[(folder, k)], gps=gps, colours={colour: 0.9},
+                           arrivals={(1 if name == "body camera" else group, folder)},
+                           people=colour in ("сірий", "жовтий"), brightness=25 if colour == "чорний" else 160,
+                           sharp=80 + j % 70,
+                           dhash=f"{int(rng.integers(0, 2**63)):016x}",
+                           look=(look / np.linalg.norm(look)).astype("float32")))
+            truth.append(group)
+            indices.append(k)
+
+    for i, colour in enumerate(("чорний", "зелений", "сірий", "жовтий", "чорний")):
+        # Each scene lasts six hours. The frame interval stays at two minutes
+        # across all boundaries, including between scenes with the same colour.
+        add("body camera", 180, clock + i * 180 * 120, 120, "Bodycam", "Камера", colour,
+            (50.01 + i * 0.08, 30.02), rng.normal(size=64), 20_000 + i)
+    clock += 4 * G.DAY
+    for i in range(5):
+        add("café", 18, clock + i * 3 * G.DAY, 60, "Phone", "Телефон", "бірюзовий",
+            (50.62, 30.51), cafe, 21_000 + i)
+        add("other places", 15, clock + (i * 3 + 1) * G.DAY, 60, "Phone", "Телефон", "білий",
+            (50.8 + i * 0.01, 30.61), rng.normal(size=64), 22_000 + i)
+    return cases
+
+
+def scenario_scores(groups, truth, indices):
+    """Count cross-scenario contamination as false positives, too."""
+    from collections import Counter
+    selected = set(indices)
+    tp = predicted = 0
+    for group in groups:
+        inside = [truth[i] for i in group if i in selected]
+        n = len(inside)
+        predicted += n * (len(group) - n) + n * (n - 1) // 2
+        tp += sum(k * (k - 1) // 2 for k in Counter(inside).values())
+    expected = sum(k * (k - 1) // 2 for k in Counter(truth[i] for i in selected).values())
+    largest = max((len(g) for g in groups if selected.intersection(g)), default=0)
+    return tp / predicted if predicted else 1.0, tp / expected if expected else 1.0, largest
+
 def pair_scores(groups, truth):
     lab = {}
     for k, g in enumerate(groups):
@@ -134,8 +187,9 @@ def pair_scores(groups, truth):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    n = next((int(arg) for arg in sys.argv[1:] if arg.isdigit()), 300)
     F, truth = make(n)
+    cases = outing_cases(F, truth) if "--outings" in sys.argv else {}
     t0 = time.time()
     by_rule = G.candidates(F, by_rule=True)
     pairs = sorted(set().union(*by_rule.values()))
@@ -161,8 +215,18 @@ def main():
     sess = [[i for p in ps for i in gs[p]] for ps in outs]
     sp, sr = pair_scores(sess, truth)
     multi = [g for g in sess if len(g) > 1]
-    print(f"outings {len(multi)}, largest {max(len(g) for g in sess)}, learned pause {gap / 60:.0f} min; "
+    pause = f"{gap / 60:.0f} min" if gap is not None else "unknown"
+    print(f"outings {len(multi)}, largest {max(len(g) for g in sess)}, learned pause {pause}; "
           f"pairs: precision {sp:.3f}, recall {sr:.3f}")
+    outing_model, levels = fusion.learn_outing(F, pairs, by_rule)
+    outings = fusion.groups(F, pairs, outing_model.score(levels), outing_model)
+    if cases:
+        for draft in G.probe_graphs(F, pairs, outing_model.graphs):
+            print(draft)
+    for name, ix in {"archive traps": range(len(F) - sum(map(len, cases.values()))), **cases}.items():
+        for label, predicted in (("parts", gs), ("rhythm", sess), ("fused outing", outings)):
+            p, r, largest = scenario_scores(predicted, truth, ix)
+            print(f"{name}, {label}: precision {p:.3f}, recall {r:.3f}, largest {largest}")
 
 
 if __name__ == "__main__":

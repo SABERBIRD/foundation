@@ -81,6 +81,7 @@ def main(argv=None):
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--no-open", action="store_true")
     sub.add_parser("status")
+    sub.add_parser("probe-people", help="перевірка графа присутності людей на локальних прев’ю")
     p_labels = sub.add_parser("migrate-labels", help="перевірити міграцію міток на тимчасовій копії")
     p_labels.add_argument("--apply", action="store_true",
                           help="застосувати до робочої бази після збереження датованої копії")
@@ -132,6 +133,13 @@ def main(argv=None):
             _out(f"    {p}")
     elif args.cmd == "status":
         cmd_status(con, cfg)
+    elif args.cmd == "probe-people":
+        from . import people_probe
+        try:
+            count = people_probe.run(con, cfg)
+        except ImportError:
+            ap.exit(1, "Для перевірки присутності людей потрібен OpenCV 4 із підтримкою HOG.\n")
+        _out(f"Перевірено прев’ю: {count}")
     elif args.cmd == "worker":
         con.close()
         from . import web

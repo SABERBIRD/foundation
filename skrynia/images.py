@@ -213,9 +213,11 @@ def quality(rgb) -> dict:
     lap = g.filter(ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], scale=1, offset=128))
     hist = g.histogram()
     n = sum(hist) or 1
+    stats = ImageStat.Stat(g)
     return {"sharp": round(ImageStat.Stat(lap).var[0], 2),
             "clipped": round((sum(hist[:3]) + sum(hist[253:])) / n, 4),
-            "contrast": round(ImageStat.Stat(g).stddev[0], 2)}
+            "brightness": round(stats.mean[0], 2),
+            "contrast": round(stats.stddev[0], 2)}
 
 
 def make_preview(path, out_path, side: int = 480) -> bool:

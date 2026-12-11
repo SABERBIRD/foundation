@@ -104,6 +104,9 @@ Stop: his yes to run on the real archive.
 
 ### Stage 3 — events from all graphs together (the body camera)
 
+The review mode and synthetic measurements are in [Stage 3 outing review](fusion-graph.md#stage-3-outing-review-2026-12-11).
+Real archive comparison and approval of the switch are still pending.
+
 Goal: an event is found by all graphs; time is one vote. Retire the old `events.regroup` and its constants.
 1. Bench first: extend `tests/bench_fusion.py` with (a) a body camera — a photo every 2 minutes for several days,
    scenes that differ by colour (night dark / forest green / city grey / balloons / mourning black), by GPS and by

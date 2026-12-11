@@ -600,25 +600,8 @@ class App:
             merge += (f' <form class="inline" method="post" action="/label_delete" '
                       f'onsubmit="return confirm(\'{what}? {hint}.\')"><input type="hidden" name="id" value="{lab["id"]}">'
                       f'<button class="no" title="{hint}">🗑 {what}</button></form>')
-        why_apart = ""
-        if lab["type"] == "event" and lab["parent_id"] == 0:
-            from .events import explain_neighbours
-            nb = explain_neighbours(con, lab["id"])
-            if nb:
-                SRC = {"exif": "EXIF", "video": "відео", "filename": "назва файлу", "mtime": "дата зміни файлу",
-                       "import": "дата імпорту", "document": "документ", "email": "лист", "user": "твоя"}
-                rows_ = "".join(
-                    f'<tr><td><a href="/label/{n["id"]}">{esc(n["name"])}</a></td>'
-                    f'<td>{"так" if n["ok"] else "ні"}</td><td>{n["gap_h"]} год</td>'
-                    f'<td>{"—" if n["look"] is None else n["look"]}</td>'
-                    f'<td>{"так" if n["folder"] else ("лише корінь" if n["root"] else "ні")}</td>'
-                    f'<td>{esc(", ".join(SRC.get(x, x) for x in n["src"]))}</td></tr>' for n in nb)
-                why_apart = ('<details class="near"><summary class="muted">Інші події цього дня — чому окремо '
-                             f'({len(nb)})</summary><table><tr><th>Подія</th><th>Мала б злитись</th><th>Проміжок</th>'
-                             '<th>Схожість фону</th><th>Спільна папка</th><th>Звідки дати</th></tr>' + rows_ + '</table>'
-                             '<p class="muted" style="font-size:12px">Зливаються, якщо той самий день (для точних дат — '
-                             'до 3 год) і схожий фон (≥ 0,80; для неточних дат ≥ 0,72, або ≥ 0,65 зі спільним коренем) '
-                             'чи спільна папка. Пришли скрін цієї таблиці — підкручу пороги.</p></details>')
+        why_apart = ('<p><a href="/fusion">Порівняти події та голоси графів</a></p>'
+                     if lab["type"] == "event" and lab["parent_id"] == 0 else "")
         return page(title, f"""<h1>{esc(title)} {info}</h1>{banner}<p>{rename} {own} {hide_btn}</p><p>{merge}</p>{why_apart}
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
 
@@ -1541,7 +1524,8 @@ class App:
         groups = res["groups"]
         F = facts.load(con)
         idx = {f.id: i for i, f in enumerate(F)}
-        model = fu.Model.from_table(res["weights"], res["prior"], params=res.get("params"))
+        model = fu.Model.from_table(res["weights"], res["prior"], graphs=fu.event_graphs(res.get("outing")),
+                                    params=res.get("params"))
 
         def span_of(gids):
             ds = sorted((when.get(f) or "") for f in gids if when.get(f))
@@ -1579,7 +1563,8 @@ class App:
 
         me = [f for f in groups[k] if f in idx]
         a0, a1 = span_of(me)
-        out = [f"<p><a href='/fusion'>← Події з графів</a></p>",
+        back = f"/fusion?{mq_.lstrip('&')}" if mq_ else "/fusion"
+        out = [f"<p><a href='{back}'>← Події з графів</a></p>",
                f"<h1>{esc(span_txt(a0, a1))} <span class='badge'>{len(me)} файлів</span></h1>",
                '<div class="pickgroup">' + self.PICKALL + '<div class="strip" style="flex-wrap:wrap">'
                + "".join(self.mini(f) for f in sorted(self.visible(con, me), key=lambda f: when.get(f) or ""))
@@ -1634,18 +1619,30 @@ class App:
         old events. Computed on request (seconds), kept in meta 'fusion_events'."""
         from . import fusion as fu
         # user's switch (2026-12-09): votes kept in order of closeness (as «Події» use) or exactly as learned
-        free = (q.get("mode") or [""])[0] == "free"
-        key = "fusion_events_free" if free else "fusion_events"
-        mq = "&mode=free" if free else ""
+        mode = (q.get("mode") or [""])[0]
+        free, outing = mode == "free", mode == "outing"
+        key = {"free": "fusion_events_free", "outing": "fusion_outings"}.get(mode, "fusion_events")
+        mq = f"&mode={mode}" if free or outing else ""
+        graphs = fu.event_graphs(outing)
         row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         res = json.loads(row[0]) if row else None
-        if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in fu.G.EVENT_GRAPHS} \
-                or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in fu.G.EVENT_GRAPHS):
+        if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in graphs} \
+                or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in graphs):
             res = None                       # computed by an older version (other graphs / levels): recompute
         if res is not None and "sessions" not in res:
             res = None
-        if (q.get("run") or [""])[0] or res is None:
-            res = fu.events(con, monotone=not free)
+        rebuild = bool((q.get("run") or [""])[0])
+        revisions = dict(con.execute("SELECT key,value FROM meta WHERE key IN "
+                                     "('fusion_outings_generation','fusion_outings_probe_generation')")) if outing else {}
+        generation = int(revisions.get("fusion_outings_generation", 0))
+        previous_generation = (res or {}).get("generation", 0)
+        dirty = outing and generation != previous_generation
+        refresh_probes = int(revisions.get("fusion_outings_probe_generation", 0)) > previous_generation
+        if rebuild or res is None or dirty:
+            previous = None if rebuild or refresh_probes else res
+            res = fu.events(con, monotone=not free, outing=outing, previous=previous)
+            if outing:
+                res["generation"] = generation
             res["compare"] = fu.compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
             res["computed"] = db.now()
             con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (key, db.dumps(res)))
@@ -1674,15 +1671,37 @@ class App:
                   "сильніше за «через хвилину». Лише для порівняння — «Події» будуються з увімкненим.")
                + " Порівняй таблицю «Чого навчилась система» і зйомки нижче в обох режимах.</div></div>",
                f"<form method='get' action='/fusion'><input type='hidden' name='run' value='1'>"
-               + (f"<input type='hidden' name='mode' value='free'>" if free else "")
+               + (f"<input type='hidden' name='mode' value='{mode}'>" if free or outing else "")
                + f"<button>Перерахувати</button> <span class='muted'>пораховано {esc(res.get('computed', '')[:16].replace('T', ' '))}, "
                f"{res.get('seconds', 0)} с</span></form>"]
+        if outing:
+            out[1:3] = [
+                "<p>Один рівень. Кожен граф голосує за пару файлів. Час має один голос; "
+                "межі подій визначає їхня спільна оцінка.</p>",
+                "<p><a href='/fusion'>Порівняти з поточними «Подіями»</a></p>",
+            ]
+        else:
+            out.insert(1, "<p><a href='/fusion?mode=outing'>Перевірити події за сукупністю графів</a></p>")
         tr = {t["step"]: t for t in res.get("trace", [])}
         cmp_ = res.get("compare") or {}
-        g = tr.get("групи без ланцюжків", {})
-        out.append(f"<p>Файлів: {tr.get('факти', {}).get('files', 0)}. Пар для порівняння: {tr.get('пари-кандидати', {}).get('pairs', 0)}. "
-                   f"Зйомок: <b>{len(res.get('sessions', []))}</b>, частин у них: {len(res.get('groups', []))}. "
+        changed = tr.get("оновлені зйомки")
+        stats = (f"Перевірено {changed['files']} файлів після змін, пар для порівняння: {changed['pairs']}."
+                 if changed else f"Пар для порівняння: {tr.get('пари-кандидати', {}).get('pairs', 0)}.")
+        parts = f", частин у них: {len(res.get('groups', []))}" if not outing else ""
+        out.append(f"<p>Файлів: {tr.get('факти', {}).get('files', 0)}. {stats} "
+                   f"Зйомок: <b>{len(res.get('sessions', []))}</b>{parts}. "
                    f"Теперішніх подій: {cmp_.get('old_events', 0)}.</p>")
+        if outing and (probes := tr.get("перевірка нових графів", {}).get("graphs")):
+            probe_rows = []
+            for probe in probes:
+                associations = ", ".join(f"{item['graph']} ({item['v']:.2f}, {item['pairs']} пар)"
+                                         for item in probe["compared"])
+                probe_rows.append(f"<tr><td>{esc(probe['graph'])}</td><td>{probe['known']}</td>"
+                                  f"<td>{esc(associations or 'бракує різних рівнів для порівняння')}</td></tr>")
+            out.append("<details class='lcat'><summary>Перевірка нових сигналів</summary>"
+                       "<p>Ці сигнали ще не голосують. V Крамера показує зв’язок з іншими сигналами.</p>"
+                       "<table><tr><th>Граф</th><th>Відомих пар</th><th>Зв’язок з іншими графами</th></tr>"
+                       + "".join(probe_rows) + "</table></details>")
         if cmp_.get("pairs_new"):
             out.append(f"<p class='muted'>Порівняння зйомок з теперішніми подіями (пари файлів): з пар у зйомках "
                        f"{cmp_['pairs_both']} з {cmp_['pairs_new']} разом і в теперішніх; з теперішніх пар нові події "

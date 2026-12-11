@@ -135,3 +135,51 @@ class Fusion(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Outings(unittest.TestCase):
+    def test_large_components_get_average_link_checks(self):
+        class Scene:
+            def level(self, a, b):
+                return int(a // 12 != b // 12)
+
+        class Model:
+            graphs = (Scene(),)
+
+            def score(self, levels):
+                return np.where(levels[:, 0] == 0, .98, .02)
+
+        files = list(range(96))
+        chain = [(a, a + 1) for a in files[:-1]]
+        groups = fusion.groups(files, chain, [.9] * len(chain), Model(), max_full=20)
+        self.assertEqual(sorted(i for g in groups for i in g), files)
+        self.assertTrue(all(len({i // 12 for i in group}) == 1 for group in groups), groups)
+
+    def test_import_preserves_an_untouched_group(self):
+        from skrynia.facts import Facts
+
+        def file(name, seconds):
+            return Facts(id=name, t=seconds, t_src="exif", camera="phone", paths=[], names=[])
+
+        F = [file("a", 0), file("b", 30), file("c", 45),
+             file("x", 30 * G.DAY), file("y", 30 * G.DAY + 30)]
+        hashes = {f.id: fusion._fact_hash(f) for f in F}
+        old = {"groups": [["a", "b"], ["x", "y"]],
+               "fact_hashes": {k: v for k, v in hashes.items() if k != "c"}}
+        graph = G.Time()
+        u = np.ones(len(graph.levels))
+        m = u.copy()
+        m[0] = 10
+        model = fusion.Model([graph], [m], [u], .4, 0, 0)
+        trace = []
+        groups = fusion.revisit_outings(F, old, model, hashes, trace)
+        self.assertEqual({frozenset(F[i].id for i in g) for g in groups},
+                         {frozenset("abc"), frozenset("xy")})
+        self.assertEqual(trace[0]["files"], 3)
+        self.assertEqual(trace[0]["groups"], 1)
+
+    def test_matching_maximises_shared_files_across_competing_groups(self):
+        from skrynia.events import _match_groups
+
+        old = {10: set("abcdexyz"), 20: set("abcq")}
+        self.assertEqual(_match_groups([set("abcdef"), set("xyz")], old), {0: 20, 1: 10})
