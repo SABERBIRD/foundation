@@ -26,7 +26,7 @@
 - Стиснення документів — по кожному файлу, за згодою, 30 днів на роздуми.
 - Дельта-стиснення серій — відхилено; JPEG XL без втрат — так.
 - Ручна еталонна розмітка — ні; розбирач розмічає сам, навчання на виправленнях.
-- Синхронізація: скринька / дзеркало / двостороння; Syncthing як перший транспорт.
+- Синхронізація: скринька / дзеркало / двостороння; Syncthing як перший транспорт. *(Superseded 2026-12-11 for transport: device-to-device transfer is built into Скриня; Syncthing stays optional for the user — see "Spaces and devices (2026-12-11)". The folder types are an open question in docs/spaces-and-devices.md, section 4.)*
 - Obsidian: нотатки не редагуються автоматично; картки файлів окремою папкою; видалене → `_прибрано/`.
 - Модульний комбайн: ядро + модулі, внутрішній API = зовнішній.
 - Усі 4 застосування RANSAC — до плану.
@@ -498,3 +498,32 @@ The archive performs routine updates itself. Keep forced recalculation available
 ## Duplicate suggestions only (2026-12-11)
 
 A smaller product shot with an infographic was trashed as a duplicate of another shot without the overlay. Similarity, dimensions and even pixel equality may group files for comparison. Only the user chooses which individual file goes to trash. Preserve all memberships during review. Earlier trash decisions remain recoverable.
+
+## Spaces and devices (2026-12-11)
+
+Agreed in the voice conversation of 2026-12-11. Details, the assistant's unconfirmed proposals and the places
+where this meets older entries: [spaces-and-devices.md](spaces-and-devices.md). Older entries stay as they are
+until those open questions are answered; only the Syncthing line above is marked.
+
+- **A space is an ordinary folder** that Скриня opens in place, like an Obsidian vault. The folder is the source
+  of truth: the user adds, deletes, moves and renames files by hand with any program. Скриня is a wrapper for
+  labels and search, no lock-in.
+- **User folders hold only real originals.** Previews live only in Скриня's cache.
+- **Keepers are set per space.** Without keepers every device holds a full ordinary copy, synced by any tool.
+  With keepers, keepers hold full copies and the other devices are travellers that fetch what they need. A
+  shared space always has one or two keepers. A traveller never drops a file until a keeper confirms having it.
+- **Offline-first, no central server.** Every device works alone; actions never wait for the network; transfer
+  runs in the background with a "send now" button; a newly added file is not removed from the device at once;
+  what is on the device shows first.
+- **"Free space on this device" and "delete from the collection" are separate explicit actions.**
+- **Space settings in a hidden folder inside the space**, like `.obsidian`. Some files are excluded from sync.
+- **Transfer between devices is built into Скриня**, not tied to Syncthing or any other tool. Each device
+  decides which spaces it shares; a new device downloads only what the user picks: structure and previews first,
+  file content on open. Relays must not tie users to the author's server. Proven libraries, no homemade crypto.
+- **Adding a device**: from a device already in (a few words and a QR code, approval at once) or by logging in
+  on the new device. A login must be approved on a device already in; before that the new device gets only the
+  names of the spaces. A "your devices" list marks the current one. The account is optional, as in Obsidian.
+  In a shared space you invite a person, who then adds their own devices.
+- **Versions on keepers**, synced append-only to the second keeper by default; each keeper prunes old versions
+  on its own timer.
+- **Encryption** is discussed last, as its own point.
