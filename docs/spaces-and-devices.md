@@ -65,10 +65,14 @@ the rest through Скриня. In code the traveller may be called a thin client
 - **Deleted files go to the trash** («кошик») of the space. The trash is never emptied by itself. A timer that
   empties it is only a setting the user turns on. With no timer, deleted files stay in the trash while there is
   enough space; when space runs out, the oldest go first. (Evening call, 2026-12-11.)
+- **The trash timer has no minimum**: the user may set any number of days. To keep a device that was offline
+  from bringing back a file the timer already removed, Скриня keeps the record of the deletion (a few bytes)
+  longer than the file itself. (Evening call, 2026-12-11.)
 - **Скриня watches the size of the trash** compared with the main data of the space. When the trash has grown too
   large, Скриня shows the user a message suggesting to turn on the trash timer or to empty it by hand, so that
-  after years of use the device does not fill up with files nobody sees. (Evening call, 2026-12-11.) How large is
-  "too large" is open.
+  after years of use the device does not fill up with files nobody sees. (Evening call, 2026-12-11.)
+  A soft reminder comes when the trash reaches a large part of the archive (proposed: half of it), and a stronger
+  one when the trash becomes bigger than the archive itself.
 
 ### 1.5 Settings inside the space, files excluded from sync
 
@@ -165,7 +169,9 @@ principle («теоретично, да»):
 - **Labels merge**: the union of both sides, nothing is lost.
 - **Two different edits** of a description or of the file itself: both versions are kept, the conflict is
   marked, and the person chooses.
-- **Delete against edit**: the edit wins and the file comes back.
+- **Delete against edit**: the edit wins and the file comes back. This holds for files deleted by hand too: if
+  someone deleted a file and another person changed it, the file comes back, and the user sees it as a new
+  version of the file. (Evening call, 2026-12-11.)
 - **Core rule: never overwrite silently.**
 
 ## 2. Proposals and open questions
@@ -210,8 +216,8 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    on the evening call, 2026-12-11, together with merging labels and "an edit beats a delete": 1.14.)*
 4. A file that vanished from the folder by hand counts as a local removal, and Скриня asks what was meant. Скриня
    never brings a vanished file back by itself (unlike OneDrive). A real delete first goes to the trash on the
-   other devices. *(Open after 1.14: when another device edited the same file, the edit wins and the file comes
-   back. Does that also hold for a file removed by hand, or only for a delete made in Скриня?)*
+   other devices. *(Evening call, 2026-12-11: when another device edited a file removed by hand, the edit wins
+   and the file comes back as a new version, 1.14. Without such an edit Скриня still does not bring it back.)*
 5. Deleting a file that has not been sent yet just cancels the transfer.
 6. Sync tools and other programs can make false conflicts (a gallery rotating a photo or rewriting EXIF,
    Syncthing's `.sync-conflict` copies, OneDrive leaving an empty placeholder). Скриня has to recognise them.
@@ -300,7 +306,8 @@ Settled on the evening call of 2026-12-11: different versions of Скриня on
 
 ## 4. Places that meet older decisions
 
-Older entries are not changed by this document, except the Syncthing line, marked in decisions.md.
+Older entries are not changed by this document, except the Syncthing line and the trash line («мінімум 30
+днів»), marked in decisions.md.
 
 1. **Import by date vs. folder in place.** 2026-12-07 and 2026-12-08: originals stored by date in
    `Оригінали/РРРР/ММ/`, never moved, import copies. Now a space is the user's own folder with his own layout,
@@ -328,7 +335,8 @@ Older entries are not changed by this document, except the Syncthing line, marke
    rebuildable cache; a migration path from today's single database is open.
 9. **Trash and versions** (2026-12-07: «Кошик, поки є місце; мінімум 30 днів»; 2026-12-08: final deletion only
    when space runs out). 1.4 and 1.8 agree with "while there is space" and add a timer the user may turn on.
-   Open: may that timer be shorter than 30 days.
+   *(Resolved on the evening call, 2026-12-11: the timer has no minimum; the 30-day line in decisions.md is
+   marked. family-and-access.md still says «Гарантовано мінімум 30 днів» and needs the same change.)*
 10. **Links for outsiders** (open question in decisions.md: «Посилання для сторонніх: формат, терміни, захист»).
     1.10 settles only that someone who opens a shared document by link is a viewer.
 

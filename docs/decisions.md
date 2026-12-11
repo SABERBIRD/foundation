@@ -17,7 +17,7 @@
 - Вхід через Google OAuth у застосунку; відкрита сторінка + список запитів з полем «Хто ти?».
 - Видалення зі спільного: автор — протягом року; потім лише адмін. «Зберегти собі» тримає файл.
 - Без «мені не треба» й дизлайків; ранжування за неявними сигналами.
-- Кошик, поки є місце; мінімум 30 днів; пошук у кошику.
+- Кошик, поки є місце; мінімум 30 днів; пошук у кошику. *(Superseded 2026-12-11 evening: no minimum, the trash timer is the user's own setting with any number of days — see "Trash, roles and Скриня versions (2026-12-11, evening)".)*
 - Журнал змін, відкат дій користувача, запобіжник масового видалення.
 - Виселення: особисте 90 днів + експорт; внески у спільне лишаються; копії спільного можна забрати.
 - Механізм автоматичного прибирання — відкладено.
@@ -499,7 +499,8 @@ The archive performs routine updates itself. Keep forced recalculation available
 
 Agreed in the voice conversation of 2026-12-11. Details, the assistant's unconfirmed proposals and the places
 where this meets older entries: [spaces-and-devices.md](spaces-and-devices.md). Older entries stay as they are
-until those open questions are answered; only the Syncthing line above is marked.
+until those open questions are answered; only the Syncthing line above is marked (and, after the evening call,
+the trash line).
 
 - **A space is an ordinary folder** that Скриня opens in place, like an Obsidian vault. The folder is the source
   of truth: the user adds, deletes, moves and renames files by hand with any program. Скриня is a wrapper for
@@ -534,7 +535,10 @@ places where this meets older entries: section 4, items 7, 9, 10.
   runs out, the oldest go first. Old versions on keepers follow the same rule.
 - **Trash size watch**: Скриня compares the trash with the main data of the space and, when the trash has grown
   too large, suggests turning on the timer or emptying it by hand, so the device does not fill up over the years
-  with files nobody sees.
+  with files nobody sees. A soft reminder when the trash reaches a large part of the archive (proposed: half), a
+  stronger one when the trash is bigger than the archive.
+- **Trash timer has no minimum**: any number of days. The record of a deletion (a few bytes) is kept longer than
+  the file, so a device that was offline cannot bring a removed file back.
 - **Roles in a shared space**: all members equal for now. Later roles with settings: admin (anything), member
   (limited access), viewer. Someone who opens a document shared by link is a viewer.
 - **Different Скриня versions on devices**: a format version number in the MD files and in the sync protocol;
@@ -548,4 +552,4 @@ places where this meets older entries: section 4, items 7, 9, 10.
   and drops nothing. On a keeper it means nothing.
 - **Conflicts between offline changes** (agreed in principle): labels merge; two different edits of a
   description or a file keep both versions and the person chooses; an edit beats a delete and the file comes
-  back. Never overwrite silently.
+  back. Never overwrite silently. This holds for files deleted by hand too: the file comes back as a new version.
