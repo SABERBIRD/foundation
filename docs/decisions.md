@@ -481,3 +481,9 @@ memberships, 150,000 journal entries and 10,000 decisions (349 MB), the whole pr
 measured on the user's archive. The preview still copies the whole database, including embeddings: a 349 MB
 copy takes under a second, so skipping blob tables is not worth the extra code for now.
 Regression tests: `tests/test_label_migration.py` (one change touches one membership; schema 7 repairs old views).
+
+`migrate-labels` now also reports the user's statements from before schema 6 ("Твоїх позначок до оновлення"):
+they are kept in `file_labels` with `user_id`, source `set`/`confirmed` and attribution `historical` or
+`archive`, but not counted as verified. The user read "Твоїх позначок: 0" on his archive as a loss. The
+`decisions` table was added on 2026-12-11, sixteen minutes before the label migration blocked older
+archives, so an upgraded archive has no recorded decisions; earlier actions are in `journal`.

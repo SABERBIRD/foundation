@@ -89,6 +89,12 @@ def _summary(count):
         "file_labels": count("SELECT COUNT(*) FROM file_labels"),
         "user_statements": count("SELECT COUNT(*) FROM file_labels WHERE attribution='user' AND source IN ('set','confirmed')"),
         "user_rejections": count("SELECT COUNT(*) FROM file_labels WHERE attribution='user' AND source IN ('set','confirmed') AND value<0"),
+        # The user's statements from before schema 6 are kept, but not trusted for learning (decisions.md,
+        # "Stage 5 approved"); report them separately so the zero above is not read as a loss.
+        "earlier_statements": count("""SELECT COUNT(*) FROM file_labels WHERE user_id IS NOT NULL
+                                       AND source IN ('set','confirmed') AND attribution<>'user'"""),
+        "earlier_rejections": count("""SELECT COUNT(*) FROM file_labels WHERE user_id IS NOT NULL
+                                       AND source IN ('set','confirmed') AND attribution<>'user' AND value<0"""),
         "links": count("SELECT COUNT(*) FROM label_links"),
         "journal_entries": count("SELECT COUNT(*) FROM journal"),
         "decisions": count("SELECT COUNT(*) FROM decisions"),

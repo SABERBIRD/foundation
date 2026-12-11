@@ -105,8 +105,11 @@ def main(argv=None):
         if backup:
             _out(f"Резервна копія: {backup}")
         for key, title in (("files", "Файлів"), ("migrated_labels", "Міток"),
-                           ("file_labels", "Призначень"), ("user_statements", "Твоїх позначок"),
-                           ("user_rejections", "З них відмов"), ("links", "Зв’язків"),
+                           ("file_labels", "Призначень"),
+                           ("earlier_statements", "Твоїх позначок до оновлення (збережені, перевіряються заново)"),
+                           ("earlier_rejections", "  з них відмов"),
+                           ("user_statements", "Твоїх нових позначок"), ("user_rejections", "  з них відмов"),
+                           ("links", "Зв’язків"),
                            ("journal_entries", "Записів журналу"), ("decisions", "Рішень")):
             _out(f"{title}: {report[key]}")
         return
