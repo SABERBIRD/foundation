@@ -4,7 +4,8 @@ Summary of the voice conversation of the afternoon of 2026-12-11 between the use
 It answers part of the questions in [archive-spaces-review.md](archive-spaces-review.md) (1, 3, 5, 8) and
 changes how Скриня keeps a space on several devices.
 
-Sections 1.10–1.14 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of 2026-12-11.
+Sections 1.10–1.16, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
+2026-12-11.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -154,7 +155,7 @@ the rest through Скриня. In code the traveller may be called a thin client
 - **Only what the user needs.** Free space on the device is no reason to download everything. What the user
   opens is fetched; files the user never opens are not fetched in advance, even when there is room.
 - **Previews up front: not now** (the user said to skip them for the time being).
-- Limits on battery were not discussed.
+- Limits on battery during transfer were not discussed. For heavy recognition on phones see 1.15.
 
 ### 1.13 "Keep offline" for a folder
 
@@ -177,6 +178,40 @@ principle («теоретично, да»):
   someone deleted a file and another person changed it, the file comes back, and the user sees it as a new
   version of the file. (Evening call, 2026-12-11.)
 - **Core rule: never overwrite silently.**
+
+### 1.15 Recognition, AI models and the paid service (evening call, 2026-12-11)
+
+What the user said. Items marked *tentative* got only «ну окей, припустимо» or «мгм».
+
+- **Quality depends on the model, not on time.** A phone that counts slowly does not count better. Someone with
+  only a phone gets simpler labels. An ordinary computer without a graphics card does not improve them at all,
+  and an old one may be worse. Better recognition comes only with a good graphics card, and better still with a
+  paid service. So Скриня cannot assume "computer = better", and it has to **tell the user honestly** what
+  recognition his devices give.
+- **Скриня reads the device's hardware** and downloads a model that fits it (the user's question; the assistant
+  added a short speed test on first start, 2.11).
+- **On a phone, heavy work runs by default only at night on the charger** (the user: «швидше за все сразу
+  налаштування дати, що тільки вночі… на зарядному пристрої»), so the phone does not die on the road. Phones and
+  computers get different defaults.
+- **Paid processing on our servers is a subscription**, not a payment per volume (the user turned down packs of
+  N photos: people keep adding photos). When someone unsubscribes, processing on our servers stops and everything
+  already processed stays with him.
+- *Tentative:* buying one month every few months to get the archive processed is an accepted way round («буде
+  такий обхід для користувачів… ну і пофіг»).
+- GPU servers are expensive; the price for the user must be worked out before promising anything (the user's
+  worry: «користувачу ціну скажеш, він такий, ох, ніфіга собі»).
+
+### 1.16 Voice input and settings (evening call, 2026-12-11)
+
+- **Voice notes turn into text on the phone at once**, as Telegram now does, without a server.
+- **Later the text is improved** by a stronger device of the user (a computer with a good graphics card, when it
+  is online) or by our server for those with a subscription and consent (less private, but better).
+- *Tentative:* an improved text carries a small mark «покращено», and the person can return his own edit (the
+  assistant's proposal; the user: «мгм»).
+- **A separate point of the plan: do not show every setting at once.** Show only the settings that work on the
+  user's current devices and subscriptions. Someone with one device and no subscription could not use half of
+  them anyway (the user: «не завалювати користувача зразу всіма налаштуваннями, іначе він… офігіє»). Settings
+  for a computer or a subscription appear when he adds them.
 
 ## 2. Proposals and open questions
 
@@ -294,6 +329,43 @@ synced only between the owner's devices. *(Evening call, 2026-12-11: the start i
 equal, roles admin / member / viewer later. What a member may and may not do, and personal labels, are still
 open.)*
 
+### 2.10 Losing or replacing a keeper (research after the evening call, 2026-12-11)
+
+How others do it:
+
+- **Nobody guesses "lost for good" by themselves.** Syncthing shows a device only as disconnected; to drop it,
+  the user removes it on every device it was linked to, and a file that only the removed device had is forgotten
+  as unavailable ([Syncthing forum](https://forum.syncthing.net/t/what-is-the-correct-way-of-removing-a-machine-from-a-syncthing-net/14760)).
+  git-annex has an explicit command, `git annex dead`, that says a repository "has been irretrievably lost"; it
+  can be undone ([man page](https://man.archlinux.org/man/git-annex-dead.1.en.txt)). git-annex also keeps a
+  minimum number of copies (numcopies) and refuses to drop a file below it.
+- **A stolen device** (Resilio): the user removes shares, makes a new identity and relinks the remaining devices
+  ([Resilio help](https://help.resilio.com/hc/en-us/articles/204644049-If-your-device-is-stolen)). Keybase and
+  Signal revoke a device from another trusted device or by a paper key; Signal warns on linked devices when the
+  main phone has been silent and deletes the account after 120 days
+  ([Signal support](https://support.signal.org/hc/en-us/articles/9021007554074-Open-Signal-on-your-phone-to-keep-your-account-active)).
+- **Single-server apps** (Immich, PhotoPrism, Nextcloud) have no handover: a lost server is restored from a backup.
+
+Proposal for Скриня:
+
+1. **Offline is not lost.** Other devices show "keeper X not seen for N days"; after a long silence (for example
+   30 days) Скриня warns the owner, but never decides by itself.
+2. **"Lost for good" is a person's decision** made on any other device of the space (the owner; later an admin):
+   the keeper is revoked (2.6.2), and Скриня lists files whose only copy was on it.
+3. **Planned replacement** (selling an old laptop): add the new keeper first; the old one hands over its role only
+   after the new one confirms the full copy, by the same rule as for travellers (1.2). Then the old one is removed.
+4. **After a loss**, the remaining keeper, or the travellers' unsent files (a traveller never drops a file until
+   a keeper confirms it), fill the new keeper. Files that only the lost keeper held are gone unless a second
+   keeper or a backup had them; this is why a shared space has two keepers and versions go to the second one.
+
+### 2.11 Where search and models run (proposals, evening call, 2026-12-11)
+
+- Heavy work (faces, labels) runs on the strongest keeper available, and its results sync as ordinary data; each
+  device searches its own copy of the index. If the strong computer is off, weaker devices count slower or wait.
+  (The user: «Да. От про це я забув», then turned to phone-only users, 1.15. Not confirmed.)
+- Settings show the recognition level each device gives (basic, good, best) and what would improve it.
+- A short speed test on first start, because the hardware list does not tell everything.
+
 ### 2.9 Money
 
 A paid "cloud keeper" for people with no always-on device, a possible way for Скриня to earn. Conflicts with
@@ -305,8 +377,8 @@ A paid "cloud keeper" for people with no always-on device, a possible way for С
 - Limits on battery during transfer.
 
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
-(1.10), the first download and mobile data (1.12), "keep offline" (1.13) and conflicts between offline changes
-(1.14).
+(1.10), the first download and mobile data (1.12), "keep offline" (1.13), conflicts between offline changes
+(1.14), recognition and the paid service (1.15), voice input and settings (1.16).
 
 ## 4. Places that meet older decisions
 
@@ -325,14 +397,16 @@ family-and-access.md.
    Now there is no central server, the account is optional and every device works alone. *(Evening call,
    2026-12-11: Google sign-in is superseded, it comes only with the paid services, 1.7.)* Open: what is left of
    the family instance, and which device runs search and ML models that today belong to the main node (a keeper?
-   each device for itself?).
+   each device for itself?). *(Evening call: 1.15 agreed that quality depends on the hardware; 2.11 proposes the
+   strongest keeper for heavy work and local search on every device.)*
 4. **One physical copy per file** (architecture.md: a file in several spaces is stored once). A file from a
    private folder shared to a shared space is copied by its keeper, so the same bytes exist twice. Open: accepted
    as the price of "the folder is the source of truth", or does a keeper that is also the owner's device link
    instead of copying.
 5. **Monetization.** "Monetization is not planned" (2026-12-07) vs. 2.9. The user's decision. *(Evening call,
    2026-12-11: the user spoke of paid services, cloud keeper and relay, as the place for Google sign-in, 1.7;
-   the 2026-12-07 line is not marked yet.)*
+   the 2026-12-07 line is not marked yet.)* *(Later on the same call he described a paid subscription for
+   processing on our servers, 1.15. The old line is still his to strike.)*
 6. **Read-only originals** (architecture.md, principle 1). Still true for Скриня itself, but in a space the user
    edits and deletes originals by hand. Trash, journal and undo (family-and-access.md) cover what Скриня did;
    open how far they cover changes made by hand (2.2).

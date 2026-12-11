@@ -555,3 +555,18 @@ places where this meets older entries: section 4, items 7, 9, 10.
   back. Never overwrite silently. This holds for files deleted by hand too: the file comes back as a new version.
 - **Google sign-in is not part of Скриня itself.** It needs our own server, so it comes only together with the
   paid services (cloud keeper, relay), not before. Скриня itself pairs devices by QR code or words.
+
+## Recognition, subscription, voice and settings (2026-12-11, evening)
+
+From the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.15, 1.16; proposals on
+where search and models run and on losing a keeper: 2.10, 2.11.
+
+- **Recognition quality depends on the model and the hardware, not on time.** Phone-only users get simpler
+  labels; a computer without a good graphics card does not improve them. Скриня picks a model by the device's
+  hardware and tells the user honestly what his devices give.
+- **Phones run heavy work by default only at night on the charger.**
+- **Paid processing on our servers is a subscription.** After unsubscribing, processing stops and what was
+  processed stays. Buying a month now and then is accepted as a way round (tentative).
+- **Voice notes**: text on the phone at once; later improved by a stronger own device or by our server with a
+  subscription and consent; a «покращено» mark with a way back (tentative).
+- **Plan point: show only the settings that work on the user's current devices and subscriptions.**
