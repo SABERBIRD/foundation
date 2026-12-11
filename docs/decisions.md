@@ -14,10 +14,10 @@
 - Простори замість «особисте/спільне»; файл у кількох просторах без копій; без вкладених просторів.
 - «Чутливе» замість «приховане».
 - Ролі: адмін (≥2), учасник, тільки перегляд.
-- Вхід через Google OAuth у застосунку; відкрита сторінка + список запитів з полем «Хто ти?».
+- Вхід через Google OAuth у застосунку; відкрита сторінка + список запитів з полем «Хто ти?». *(Superseded 2026-12-11 evening: Google sign-in is not part of Скриня itself; it needs our own server and comes only with the paid services (cloud keeper, relay). Скриня pairs devices by QR code or words — see "Trash, roles and Скриня versions (2026-12-11, evening)".)*
 - Видалення зі спільного: автор — протягом року; потім лише адмін. «Зберегти собі» тримає файл.
 - Без «мені не треба» й дизлайків; ранжування за неявними сигналами.
-- Кошик, поки є місце; мінімум 30 днів; пошук у кошику.
+- Кошик, поки є місце; мінімум 30 днів; пошук у кошику. *(Superseded 2026-12-11 evening: no minimum, the trash timer is the user's own setting with any number of days — see "Trash, roles and Скриня versions (2026-12-11, evening)".)*
 - Журнал змін, відкат дій користувача, запобіжник масового видалення.
 - Виселення: особисте 90 днів + експорт; внески у спільне лишаються; копії спільного можна забрати.
 - Механізм автоматичного прибирання — відкладено.
@@ -503,7 +503,8 @@ A smaller product shot with an infographic was trashed as a duplicate of another
 
 Agreed in the voice conversation of 2026-12-11. Details, the assistant's unconfirmed proposals and the places
 where this meets older entries: [spaces-and-devices.md](spaces-and-devices.md). Older entries stay as they are
-until those open questions are answered; only the Syncthing line above is marked.
+until those open questions are answered; only the Syncthing line above is marked (and, after the evening call,
+the trash and Google sign-in lines).
 
 - **A space is an ordinary folder** that Скриня opens in place, like an Obsidian vault. The folder is the source
   of truth: the user adds, deletes, moves and renames files by hand with any program. Скриня is a wrapper for
@@ -524,6 +525,78 @@ until those open questions are answered; only the Syncthing line above is marked
   on the new device. A login must be approved on a device already in; before that the new device gets only the
   names of the spaces. A "your devices" list marks the current one. The account is optional, as in Obsidian.
   In a shared space you invite a person, who then adds their own devices.
-- **Versions on keepers**, synced append-only to the second keeper by default; each keeper prunes old versions
-  on its own timer.
+- **Versions on keepers**, synced append-only to the second keeper by default. ~~Each keeper prunes old versions
+  on its own timer.~~ *(Corrected on the evening call, 2026-12-11: old versions follow the trash rule below.)*
 - **Encryption** is discussed last, as its own point.
+
+## Trash, roles and Скриня versions (2026-12-11, evening)
+
+Agreed on the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.4, 1.8, 1.10–1.14;
+places where this meets older entries: section 4, items 7, 9, 10.
+
+- **Trash**: deleted files go to the trash of the space, which is never emptied by itself. A timer that empties
+  it is only a setting the user turns on. Without a timer, files stay while there is enough space; when space
+  runs out, the oldest go first. Old versions on keepers follow the same rule.
+- **Trash size watch**: Скриня compares the trash with the main data of the space and, when the trash has grown
+  too large, suggests turning on the timer or emptying it by hand, so the device does not fill up over the years
+  with files nobody sees. A soft reminder when the trash reaches a large part of the archive (proposed: half), a
+  stronger one when the trash is bigger than the archive.
+- **Trash timer has no minimum**: any number of days. The record of a deletion (a few bytes) is kept longer than
+  the file, so a device that was offline cannot bring a removed file back.
+- **Roles in a shared space**: all members equal for now. Later roles with settings: admin (anything), member
+  (limited access), viewer. Someone who opens a document shared by link is a viewer.
+- **Different Скриня versions on devices**: a format version number in the MD files and in the sync protocol;
+  an older version keeps fields it does not know instead of dropping them.
+- **First download of a large archive**: the network is the user's setting (Wi-Fi only, or Wi-Fi plus mobile
+  data; on a computer wired first, then Wi-Fi, then other connections). Structure first, then light files, then
+  larger and larger. Only what the user opens is fetched; free space is no reason to download the rest. No
+  previews up front for now.
+- **"Keep offline"** is a setting of the device. On a traveller a pinned folder is downloaded in full and never
+  evicted; offline changes queue for the keepers; if pinned folders need more than the free space, Скриня warns
+  and drops nothing. On a keeper it means nothing.
+- **Conflicts between offline changes** (agreed in principle): labels merge; two different edits of a
+  description or a file keep both versions and the person chooses; an edit beats a delete and the file comes
+  back. Never overwrite silently. This holds for files deleted by hand too: the file comes back as a new version.
+- **Google sign-in is not part of Скриня itself.** It needs our own server, so it comes only together with the
+  paid services (cloud keeper, relay), not before. Скриня itself pairs devices by QR code or words.
+
+## Recognition, subscription, voice and settings (2026-12-11, evening)
+
+From the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.15, 1.16; proposals on
+where search and models run and on losing a keeper: 2.10, 2.11.
+
+- **Recognition quality depends on the model and the hardware, not on time.** Phone-only users get simpler
+  labels; a computer without a good graphics card does not improve them. Скриня picks a model by the device's
+  hardware and tells the user honestly what his devices give.
+- **Phones run heavy work by default only at night on the charger.**
+- **Paid processing on our servers is a subscription.** After unsubscribing, processing stops and what was
+  processed stays. Buying a month now and then is accepted as a way round (tentative).
+- **Voice notes**: text on the phone at once; later improved by a stronger own device or by our server with a
+  subscription and consent; a «покращено» mark with a way back (tentative).
+- **Plan point: show only the settings that work on the user's current devices and subscriptions.**
+
+## New files, device roles and a lost keeper (2026-12-11, evening)
+
+Details: [spaces-and-devices.md](spaces-and-devices.md), 1.17, 1.18, 2.10.
+
+- **A new file is visible to everyone once it reaches the first keeper**; the second copy is for reliability only.
+  A quiet «поки одна копія» mark until then (tentative).
+- **Lost keeper**: "not seen for N days" on other devices; the owner presses "gone for good"; a replacement takes
+  the role only after it has a full copy.
+- **Device roles are switched in settings, also remotely**: from any own device in a private space, by admins in a
+  shared space. A device becomes a keeper only after it has downloaded everything. Space check and "the last
+  keeper stays" are tentative.
+- **Playful labels while a traveller becomes a keeper**: a draft list of variants, to be reworked.
+
+## Shared and private labels, "save to mine", links and guests (2026-12-11, evening)
+
+Details: [spaces-and-devices.md](spaces-and-devices.md), 1.19, 1.20.
+
+- **Shared and private labels and captions are separate MD records**, each in its own space's service folder;
+  private ones never leave the private space.
+- **Interface sketch (draft)**: own and shared labels in different colours, a label that is both split diagonally;
+  identical captions shown once with «і мій теж», different ones on separate lines; no two-coloured text.
+- **Any member of a shared space may save any file to their own space**, with shared labels and captions plus
+  their own private ones, never other people's private ones.
+- **A link shows plain files** with download and copy-link buttons, no labels or captions. **An invited guest** is
+  a reader with the full interface and may save files with shared labels and captions.
