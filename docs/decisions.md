@@ -403,6 +403,16 @@ uses the fitted tail of the shorter pause modes for long gaps. That level has on
 alongside the other graphs. The previous pause-based view is available during the comparison.
 [Bench results and implementation details](fusion-graph.md#stage-3-outing-review-2026-12-11)
 
+
+## Stage 4 approved (2026-12-11)
+
+The user wants many graphs to take part throughout the archive. Reuse a graph in each question
+where its evidence applies, learn its weight for that question, and let it abstain when facts
+are missing. Graphs carrying the same evidence share a vote. Stage 4 adds “the same thing”
+with date-independent candidate lookup. Time remains one learned vote. Shared labels are
+one graph, use explicit placements and confirmations, and select the narrowest shared label
+before applying rarity. See [Stage 4 same-thing review](fusion-graph.md#stage-4-same-thing-review-2026-12-11).
+
 ## Відкриті питання
 
 - Ліцензія: MIT чи AGPL (схиляюсь до MIT). Поки код пишу сам — змінити легко.

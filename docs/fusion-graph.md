@@ -280,3 +280,52 @@ group of 59. Its current grouping pass, including candidate discovery and traini
 evaluate roughly 10 billion directed cosine scores. The incremental visual pass instead
 compares each affected file against the archive. The OpenCV probe and review cache were
 also checked on the migrated 80-file fixture, with presence measurements for 58 previews.
+
+## Stage 4 same-thing review (2026-12-11)
+
+In «Графи», choose «Перевірити, де знята та сама річ». Results span dates and link to a
+group explanation with the average vote of each graph. The cache and weights belong to
+this question. Event grouping and file-label assignments have their own workflows.
+
+- **Candidates.** Exact CLIP neighbours can come from any date. Reuse the eight-neighbour
+  budget of the outing question, then add candidates from same-frame fingerprints and
+  narrow user labels. Spread each label's candidate edges through its members instead of
+  enumerating all pairs. Bound each visual score batch to about one million entries.
+- **Votes.** Reuse time, location, picture, GPS, colour, format, visual appearance and
+  picture kind. Train question-specific weights. Frame differences alone are neutral for
+  object identity. The proposed stage 3 graphs remain in diagnostics until they can be
+  checked for dependence on the actual archive. Faces can contribute in a later stage.
+- **Shared labels.** Only positive set and confirmed memberships belonging to the current
+  user count. A rejection removes that membership from the evidence. Prefer a child over
+  a shared ancestor, then prefer the rarest remaining label. Its chance level is the
+  probability that two distinct reviewed files both carry it. This uses two-bit rarity
+  steps. A shared level up to one chance in sixteen can generate candidates and positive
+  training examples. A large import of unreviewed files cannot make a broad label rare.
+  Missing agreement leaves this graph silent, and broad agreement cannot refute identity.
+- **Learning.** Reserve narrow-label and same-frame examples independently of visual
+  selection. An EM session omits its blocking graph's vote. It also excludes a graph's own
+  pairs from updates in other sessions even when candidate sources overlap. Known matches
+  are removed from the random control sample for appearance. Learn the appearance cut
+  from the largest difference between reference sensitivity and the random false-positive
+  rate. For the grouping score cut, evaluate reference and control pairs with the seed
+  votes set aside. Prefer marked objects over same-frame copies for that calibration.
+  Use the established 20-example floor for calibration, with the existing 0.5 grouping
+  cut as fallback.
+- **Scope and performance.** The view excludes sensitive files. The search is exact
+  and its work grows quadratically with the number of embedded files. The score batch
+  cap bounds memory for the cosine matrix. The archive's actual workload will determine
+  when an approximate index is needed.
+
+Synthetic results from `python -m tests.bench_things` and its `--mixed` run. The two shoots
+are seven months apart. The two similar variants share a prototype appearance and have no
+same-frame seeds. The mixed run adds 5,945 files from the outing fixture as background.
+Precision and recall for the mixed run are measured on pairs involving the test products.
+
+| Run | Files | Candidates | Pair precision | Pair recall | Recovered full products |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Products only | 360 | 1,573 | 1.000 | 0.985 | 35 of 36 |
+| With archive background | 6,305 | 30,866 | 1.000 | 1.000 | 36 of 36 |
+
+Both variants remained in separate ten-file groups across the two dates in both runs.
+On the isolated fixture the unmarked products had 1.000 precision and 0.954 recall.
+The actual collection and embedding model still need evaluation on the personal archive.

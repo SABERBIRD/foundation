@@ -18,6 +18,7 @@ together than not (average linkage at 0.5) — A~B~C~…~Z does not make A and Z
 import hashlib
 import math
 from copy import deepcopy
+from dataclasses import dataclass
 import time
 
 import numpy as np
@@ -61,7 +62,7 @@ class Model:
         self.graphs, self.m, self.u, self.prior, self.rounds, self.pairs = graphs, m, u, prior, rounds, pairs
 
     def weights(self):
-        return [np.log(self.m[c] / self.u[c]) for c in range(len(self.graphs))]
+        return [graph.votes(np.log(self.m[c] / self.u[c])) for c, graph in enumerate(self.graphs)]
 
     def score(self, L):
         """P(together) for rows of levels."""
@@ -90,10 +91,11 @@ class Model:
     def table(self):
         """For the page / journal: graph, level, m, u, vote."""
         rows = []
+        weights = self.weights()
         for c, g in enumerate(self.graphs):
             for k, name in enumerate(g.levels):
                 rows.append({"graph": g.name, "level": name, "m": round(float(self.m[c][k]), 7),
-                             "u": round(float(self.u[c][k]), 7), "vote": round(float(np.log(self.m[c][k] / self.u[c][k])), 2)})
+                             "u": round(float(self.u[c][k]), 7), "vote": round(float(weights[c][k]), 2)})
         return rows
 
 
@@ -115,7 +117,7 @@ def _non_increasing(v, w):
 
 
 def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None,
-          monotone=True) -> tuple[Model, np.ndarray]:
+          monotone=True, question=None) -> tuple[Model, np.ndarray]:
     """Learn m, u and the prior for one question on this archive, without anyone marking files.
 
     The procedure Splink recommends for Fellegi–Sunter, because plain EM on the candidate pairs failed
@@ -139,54 +141,102 @@ def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None,
     nl = [len(g.levels) for g in graphs]
     by_rule = by_rule if by_rule is not None else G.candidates(F, by_rule=True)
     rnd_pairs = rnd_pairs if rnd_pairs is not None else G.random_pairs(len(F), min(50000, 10 * len(F)))
-    u = _dist(_levels(F, rnd_pairs, graphs), np.ones(len(rnd_pairs)), nl)
+    random_levels = _levels(F, rnd_pairs, graphs)
+    u = _dist(random_levels, np.ones(len(rnd_pairs)), nl)
+    if question:
+        def index_of(rule):
+            return next(i for i, graph in enumerate(graphs) if graph.rule == rule)
+
+        visual = index_of("look")
+        if graphs[visual].examples:
+            controls = np.ones(len(random_levels), dtype=bool)
+            for rule, levels in question.seed_levels.items():
+                controls &= ~np.isin(random_levels[:, index_of(rule)], levels)
+            u[visual] = _dist(random_levels[controls, visual:visual + 1], np.ones(int(controls.sum())),
+                              [nl[visual]])[0]
     # Start of m: co-training seeds. Pairs that one graph is sure about at its closest level (same camera
     # within a minute; same folder with neighbouring numbers) teach the OTHER graphs what "together"
     # looks like. Plain EM from a guessed start collapsed (every pair "not together", flat weights).
     L_all = _levels(F, pairs, graphs)
-    seeds = {}
-    for c, g in enumerate(graphs):
-        if g.rule in ("time", "folder"):
-            seeds[g.rule] = L_all[:, c] == 0
-    m = []
+    seed_levels = question.seed_levels if question else {"time": (0,), "folder": (0,)}
+    own = {rule: np.array([pair in selected for pair in pairs], dtype=bool)
+           for rule, selected in by_rule.items()} if question else {}
+    seeds = {g.rule: np.isin(L_all[:, c], seed_levels[g.rule])
+             for c, g in enumerate(graphs) if g.rule in seed_levels}
+    m, anchors = [], []
     for c, g in enumerate(graphs):
         teach = np.zeros(len(pairs), bool)
-        for rule, sel in seeds.items():
+        for rule, subset in seeds.items():
             if rule != g.rule:
-                teach |= sel
-        if teach.sum() >= 20:
-            m.append(_dist(L_all[teach][:, [c]], np.ones(int(teach.sum())), [nl[c]])[0])
+                teach |= subset
+        if g.rule in own:
+            teach &= ~own[g.rule]
+        count = int(teach.sum())
+        if count >= 20 or (question and count):
+            estimate = _dist(L_all[teach][:, [c]], np.ones(count), [nl[c]])[0]
+            m.append(estimate)
+            anchors.append((estimate, count))
+        elif question:
+            m.append(u[c].copy())
+            anchors.append(None)
         else:
             p = np.array([0.5 ** x for x in range(nl[c])], "float64")
             m.append(p / p.sum())
+            anchors.append(None)
     sessions = []
+    positions = {pair: i for i, pair in enumerate(pairs)} if question else {}
     for rule, prs in by_rule.items():
-        if len(prs) >= 50:
-            sessions.append((rule, _levels(F, sorted(prs), graphs)))
+        if len(prs) >= 50 or (question and prs):
+            ordered = sorted(prs)
+            if question:
+                ix = [positions[pair] for pair in ordered]
+                levels = L_all[ix]
+                eligible = [~own[g.rule][ix] if g.rule in own else np.ones(len(ix), dtype=bool)
+                            for g in graphs]
+                scored = levels.copy()
+                for c, g in enumerate(graphs):
+                    if g.rule == rule:
+                        scored[:, c] = -1
+            else:
+                levels = scored = _levels(F, ordered, graphs)
+                eligible = [np.full(len(ordered), g.rule != rule) for g in graphs]
+            sessions.append((rule, levels, scored, eligible))
+    seen = [np.zeros(n, dtype=int) for n in nl]
+    for _, levels, _, eligible in sessions:
+        for c, mask in enumerate(eligible):
+            known = levels[mask, c]
+            seen[c] += np.bincount(known[known >= 0], minlength=nl[c])
     rounds = 0
-    for sweep in range(3):
-        got = [[] for _ in graphs]                          # (estimate, weight) per graph from each session
-        for rule, Ls in sessions:
-            mm = [x.copy() for x in m]                       # every session starts from the shared m
+    training = {}
+    for _ in range(3):
+        got = [[anchor] if question and anchor else [] for anchor in anchors]
+        for rule, levels, scored, eligible in sessions:
+            mm = [x.copy() for x in m]
             prior = 0.5
             for _r in range(ROUNDS):
                 rounds += 1
-                p = Model(graphs, mm, u, prior, 0, 0).score(Ls)
-                new = _dist(Ls, p, nl)
-                for c, g in enumerate(graphs):
-                    if g.rule != rule:                       # never taught on pairs it chose itself
-                        mm[c] = new[c]
+                p = Model(graphs, mm, u, prior, 0, 0).score(scored)
+                if question:
+                    for c, mask in enumerate(eligible):
+                        if mask.any():
+                            mm[c] = _dist(levels[mask, c:c + 1], p[mask], [nl[c]])[0]
+                else:
+                    new = _dist(levels, p, nl)
+                    for c, g in enumerate(graphs):
+                        if g.rule != rule:
+                            mm[c] = new[c]
                 prior_ = float(np.clip(p.mean(), EPS, 1 - EPS))
                 if abs(prior_ - prior) < TOL:
                     break
                 prior = prior_
             for c, g in enumerate(graphs):
-                if g.rule != rule:
-                    got[c].append((mm[c], len(Ls) * prior))  # weight: how many "together" pairs it saw
-        seen = [sum(np.bincount(Ls[:, c][Ls[:, c] >= 0], minlength=nl[c]) for _r, Ls in sessions if g.rule != _r)
-                if sessions else np.zeros(nl[c]) for c, g in enumerate(graphs)]
-        for c in range(len(graphs)):                         # Splink: a graph taught in several sessions
-            if got[c]:                                       # gets the average of their estimates
+                mask = eligible[c]
+                if mask.any():
+                    got[c].append((mm[c], float(p[mask].sum()) if question else len(levels) * prior))
+                    if trace is not None and question:
+                        training.setdefault(rule, {})[g.name] = int(mask.sum())
+        for c in range(len(graphs)):
+            if got[c]:
                 w = np.array([x[1] for x in got[c]]) + 1e-9
                 avg = sum(x[0] * wi for x, wi in zip(got[c], w)) / w.sum()
                 m[c] = avg / avg.sum()
@@ -227,11 +277,13 @@ def learn(F, pairs, graphs=None, rnd_pairs=None, trace=None, by_rule=None,
     model = Model(graphs, m, u, lam, rounds, len(pairs))
     if trace is not None:
         trace.append({"step": "навчання ваг (EM)", "pairs": len(pairs), "random": len(rnd_pairs), "rounds": rounds,
-                      "sessions": [r for r, _ in sessions], "prior": float(f"{lam:.3g}")})
+                      "sessions": [r for r, *_ in sessions], "prior": float(f"{lam:.3g}")})
+        if question:
+            trace[-1]["training"] = training
     return model, L
 
 
-def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
+def groups(F, pairs, P, model, max_full=2500, score=None, cutoff=0.5) -> list[list[int]]:
     """Events from pair probabilities, without chains. Returns lists of indices into F (singles included).
     `score(L)` scores pairs not among the candidates (default: the model's own score)."""
     score = score or model.score
@@ -245,7 +297,7 @@ def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
             x = parent[x]
         return x
     for (i, j), p in zip(pairs, P):
-        if p >= 0.5:
+        if p >= cutoff:
             parent[find(i)] = find(j)
     comps = {}
     for i in range(n):
@@ -265,7 +317,7 @@ def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
                 1.0 - (known[pair] if pair in known else next(new)) for pair in row
             ]
             start += len(row)
-        lab = fcluster(linkage(distances, "average"), t=0.5, criterion="distance")
+        lab = fcluster(linkage(distances, "average"), t=1.0 - cutoff, criterion="distance")
         partition = {}
         for member, cluster in zip(mem, lab):
             partition.setdefault(cluster, []).append(member)
@@ -292,7 +344,7 @@ def groups(F, pairs, P, model, max_full=2500, score=None) -> list[list[int]]:
             by_anchor = dict(zip(anchors, probs))
             averages = [sum(by_anchor[j] for j in group) / len(group) for group in anchor_groups]
             best = max(range(len(averages)), key=averages.__getitem__)
-            if averages[best] >= 0.5:
+            if averages[best] >= cutoff:
                 buckets[best].append(i)
             else:
                 rejected.append(i)
@@ -573,17 +625,128 @@ def events(con, trace=None, monotone=True, outing=False, previous=None) -> dict:
             "trace": trace, "seconds": round(time.time() - t0, 1)}
 
 
+@dataclass(frozen=True)
+class Question:
+    key: str
+    seed_levels: dict[str, tuple[int, ...]]
+
+    def graphs(self, parents=None):
+        # Reuse the archive's established graph families with fresh question-specific state.
+        variants = {G.Look: G.ThingLook, G.Picture: G.ThingPicture}
+        graphs = [variants[type(graph)]() if type(graph) in variants else graph for graph in event_graphs()]
+        return [*graphs, G.SharedLabels(parents)]
+
+    def candidates(self, F, graphs, neighbours=8):
+        labels = next(g for g in graphs if isinstance(g, G.SharedLabels))
+        labels.prepare(F)
+        picture = G.picture_candidates(F)
+        shared = labels.candidates(F, neighbours)
+        visual = next(g for g in graphs if isinstance(g, G.ThingLook))
+        same_picture = next(g for g in graphs if isinstance(g, G.Picture))
+        visual.examples = shared | {(a, b) for a, b in picture if same_picture.level(F[a], F[b]) == 0}
+        # Reserve independent examples before choosing visual candidates. The visual
+        # rule does not select or teach itself on those reserved pairs.
+        look = G.look_candidates(F, k=neighbours) - shared - picture
+        return {"look": look, "picture": picture, "labels": shared}
+
+    def analyse(self, F, trace=None, parents=None):
+        graphs = self.graphs(parents)
+        by_rule = self.candidates(F, graphs)
+        pairs = sorted(set().union(*by_rule.values()))
+        model, levels = learn(F, pairs, graphs=graphs, by_rule=by_rule, trace=trace, question=self)
+        cutoff = self.cutoff(F, model, by_rule["labels"])
+        if trace is not None:
+            trace[-1]["cutoff"] = cutoff
+        return groups(F, pairs, model.score(levels), model, cutoff=cutoff), model, pairs
+
+    def cutoff(self, F, model, marked_pairs):
+        visual = next(g for g in model.graphs if isinstance(g, G.ThingLook))
+        marks = next(g for g in model.graphs if isinstance(g, G.SharedLabels))
+        picture = next(g for g in model.graphs if isinstance(g, G.Picture))
+        # The same 20-example floor used for learned co-training seeds. Explicitly marked
+        # objects calibrate cross-view matches. Copies are a fallback since their sites,
+        # dates and formatting may all differ even though their pixels represent one frame.
+        examples = marked_pairs if len(marked_pairs) >= 20 else visual.examples
+        if len(examples) < 20:
+            return 0.5
+        controls = [(a, b) for a, b in G.random_pairs(len(F), min(50_000, 10 * len(F)))
+                    if marks.level(F[a], F[b]) not in self.seed_levels["labels"]
+                    and picture.level(F[a], F[b]) not in self.seed_levels["picture"]]
+
+        def without_seeds(pairs):
+            levels = _levels(F, pairs, model.graphs)
+            for c, graph in enumerate(model.graphs):
+                if graph.rule in self.seed_levels:
+                    levels[:, c] = -1
+            return model.score(levels)
+
+        cutoff = G.separation_cut(without_seeds(sorted(examples)), without_seeds(controls))
+        return cutoff if cutoff is not None else 0.5
+
+    def load(self, con, user_id=1):
+        from . import facts
+
+        F = facts.load(con, include_sensitive=False)
+        endorsed = {}
+        for fid, label in con.execute("""
+            SELECT DISTINCT fl.file_id, fl.label_id
+            FROM file_labels fl JOIN labels l ON l.id=fl.label_id JOIN files f ON f.id=fl.file_id
+            WHERE fl.user_id=? AND fl.source IN ('set','confirmed') AND fl.value>0 AND l.service=0
+              AND (l.level='shared' OR l.author IS NULL OR l.author=fl.user_id)
+              AND f.trashed_at IS NULL AND f.sensitive=0
+              AND NOT EXISTS (
+                SELECT 1 FROM file_labels no WHERE no.user_id=fl.user_id AND no.label_id=fl.label_id
+                AND no.file_id=fl.file_id AND no.source IN ('set','confirmed') AND no.value<0
+              )
+            """, (user_id,)):
+            endorsed.setdefault(fid, set()).add(label)
+        for f in F:
+            f.user_labels = frozenset(endorsed.get(f.id, ()))
+        return F
+
+    def review(self, con, user_id=1):
+        t0 = time.perf_counter()
+        F = self.load(con, user_id)
+        trace = []
+        parents = {}
+        for child, parent in con.execute("""
+            SELECT from_id,to_id FROM label_links
+            WHERE direction='from_to' AND confirmed=1 AND strength>0 AND source='user'
+            ORDER BY from_id,to_id
+        """):
+            parents.setdefault(child, []).append(parent)
+        results, model, pairs = self.analyse(F, trace, parents)
+        grouped = sorted((g for g in results if len(g) > 1), key=lambda group: (-len(group), group[0]))
+        return {"question": self.key, "files": len(F), "pairs": len(pairs),
+                "groups": [[F[i].id for i in g] for g in grouped],
+                "weights": model.table(), "prior": model.prior, "trace": trace,
+                "params": {g.name: g.params() for g in model.graphs},
+                "seconds": round(time.perf_counter() - t0, 1)}
+
+    def restore(self, result):
+        return Model.from_table(result["weights"], result["prior"], graphs=self.graphs(), params=result["params"])
+
+
+SAME_THING = Question("same-thing", {"labels": (0, 1, 2), "picture": (0,)})
+
+
 def explain(F, A, B, model, max_pairs=20000, seed=1) -> dict:
     """Why two pieces are apart (A, B = lists of indices into F) or, with B None, why one piece holds
     together: for the pairs between them, the average P (the very number the grouping compares with 0.5)
     and, per graph, its average vote and the level it sees most often. A page aid, nothing is changed."""
+    from bisect import bisect_right
+
+    count = len(A) * (len(A) - 1) // 2 if B is None else len(A) * len(B)
+    ranks = (np.random.default_rng(seed).choice(count, max_pairs, replace=False)
+             if count > max_pairs else range(count))
     if B is None:
-        prs = [(A[x], A[y]) for x in range(len(A)) for y in range(x + 1, len(A))]
+        offsets = [i * (2 * len(A) - i - 1) // 2 for i in range(len(A))]
+        prs = []
+        for k in ranks:
+            i = bisect_right(offsets, k) - 1
+            prs.append((A[i], A[i + 1 + int(k) - offsets[i]]))
     else:
-        prs = [(a, b) for a in A for b in B]
-    if len(prs) > max_pairs:
-        rng = np.random.default_rng(seed)
-        prs = [prs[k] for k in rng.choice(len(prs), max_pairs, replace=False)]
+        prs = [(A[k // len(B)], B[k % len(B)]) for k in ranks]
     if not prs:
         return {"pairs": 0}
     L = _levels(F, prs, model.graphs)

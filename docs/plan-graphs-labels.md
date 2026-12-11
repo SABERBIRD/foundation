@@ -131,6 +131,10 @@ Stop: his yes to switch «Події».
 
 ### Stage 4 — the question "the same thing"
 
+The review, candidate learning rules, and synthetic results are in
+[Stage 4 same-thing review](fusion-graph.md#stage-4-same-thing-review-2026-12-11).
+Comparison on the personal archive is pending.
+
 Goal: files of the same thing (the bag «Шрайк», the same café, the same person) are recognised across months.
 1. A second `Question` in `fusion` with its own weights: graphs look (CLIP, no time window), same picture, colours,
    what it is, place (GPS), later faces / person present, and **«спільні мітки»** — ONE graph whose level is the

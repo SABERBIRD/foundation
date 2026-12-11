@@ -1614,12 +1614,101 @@ class App:
         out.append(self.bulk_bar(f"/fusion?ev={k}{mq_}"))
         return page("Подія з графів", "".join(out))
 
+    def same_thing(self, con, q):
+        """Review groups proposed by the independent same-thing question."""
+        from . import fusion as fu
+
+        query = "/fusion?mode=thing"
+        key = "fusion_same_thing"
+        last_decision = con.execute("SELECT coalesce(max(id),0) FROM decisions").fetchone()[0]
+        revision = con.execute("SELECT value FROM meta WHERE key='fusion_outings_generation'").fetchone()
+        version = [last_decision, int(revision[0]) if revision else 0]
+        cached = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        result = json.loads(cached[0]) if cached else {}
+        if not result or result.get("inputs") != version or q.get("run"):
+            result = fu.SAME_THING.review(con)
+            result["inputs"] = version
+            with con:
+                con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, db.dumps(result)))
+
+        hidden = self.hidden(con)
+        visible = {fid: (taken_at or "")[:10] for fid, taken_at in con.execute(
+            "SELECT id,taken_at FROM files WHERE sensitive=0 AND trashed_at IS NULL") if fid not in hidden}
+
+        def members(group):
+            return sorted((f for f in group if f in visible), key=lambda f: (visible[f], f))
+
+        def date_span(ids):
+            dates = [visible[f] for f in ids if visible[f]]
+            if not dates:
+                return "Без дати"
+            return dates[0] if dates[0] == dates[-1] else f"{dates[0]} — {dates[-1]}"
+
+        def strip(ids):
+            return '<div class="strip" style="flex-wrap:wrap">' + "".join(self.mini(fid) for fid in ids) + "</div>"
+
+        groups = result["groups"]
+        index = (q.get("ev") or [""])[0]
+        if index.isascii() and index.isdigit() and len(index) <= len(str(len(groups))) and int(index) < len(groups):
+            ids = members(groups[int(index)])
+            if len(ids) >= 2:
+                F = fu.SAME_THING.load(con)
+                positions = {f.id: i for i, f in enumerate(F)}
+                group_positions = [positions[f] for f in ids if f in positions]
+                model = fu.SAME_THING.restore(result)
+                analysis = fu.explain(F, group_positions, None, model)
+                votes = "".join(
+                    f"<tr><td>{esc(r['graph'])}</td><td>{esc(r['level'])}</td><td>{r['vote']:+.2f}</td></tr>"
+                    for r in sorted(analysis.get("graphs", []), key=lambda r: -abs(r["vote"])))
+                marks = next(g for g in model.graphs if isinstance(g, fu.G.SharedLabels))
+                common = frozenset.intersection(*(F[i].user_labels for i in group_positions)) if group_positions else frozenset()
+                chosen = marks.select(common)
+                shared = ""
+                if chosen is not None:
+                    name = con.execute("SELECT name FROM labels WHERE id=?", (chosen,)).fetchone()
+                    if name:
+                        shared = f"<p>Спільна мітка: <a href='/label/{esc(chosen)}'>{esc(name[0])}</a></p>"
+                return page("Та сама річ",
+                            f"<p><a href='{query}'>← Усі збіги</a></p>"
+                            f"<h1>{esc(date_span(ids))} <span class='badge'>{len(ids)} файлів</span></h1>"
+                            + strip(ids) + shared + "<h2>Чому ці файли разом</h2>"
+                            "<table><tr><th>Граф</th><th>Що бачить</th><th>Середній голос</th></tr>"
+                            + votes + "</table>")
+        # A group may have become hidden or dropped from the archive since the review.
+        active = [(i, ids) for i, group in enumerate(groups) if len((ids := members(group))) >= 2]
+        # Show the longest cross-date examples first. The archive stores every group.
+        from datetime import date
+        def span_days(item):
+            dates = [visible[f] for f in item[1] if visible[f]]
+            try:
+                return (date.fromisoformat(dates[-1]) - date.fromisoformat(dates[0])).days if dates else 0
+            except ValueError:
+                return 0
+
+        active.sort(key=lambda item: (-span_days(item), -len(item[1]), item[0]))
+        if not q.get("all"):
+            display = active[:60]
+        else:
+            display = active
+        rows = "".join(
+            f"<div class='event'><a href='{query}&ev={i}'><b>{esc(date_span(ids))}</b> · {len(ids)} файлів</a>"
+            + strip(ids[:12]) + "</div>" for i, ids in display)
+        more = f"<p><a href='{query}&all=1'>Показати всі збіги</a></p>" if len(display) < len(active) else ""
+        return page("Та сама річ",
+                    "<h1>Та сама річ</h1><p><a href='/fusion'>← Графи</a></p>"
+                    "<form method='get' action='/fusion'><input type='hidden' name='mode' value='thing'>"
+                    "<button name='run' value='1'>Перерахувати</button></form>"
+                    f"<p>Збігів: {len(active)}. Перевірено пар: {result['pairs']}.</p>"
+                    + (rows or "<p>Поки нема груп зі схожими файлами.</p>") + more)
+
     def fusion(self, con, q):
         """Events from the fusion of graphs (docs/fusion-graph.md): a check page before they replace the
         old events. Computed on request (seconds), kept in meta 'fusion_events'."""
         from . import fusion as fu
         # user's switch (2026-12-09): votes kept in order of closeness (as «Події» use) or exactly as learned
         mode = (q.get("mode") or [""])[0]
+        if mode == "thing":
+            return self.same_thing(con, q)
         free, outing = mode == "free", mode == "outing"
         key = {"free": "fusion_events_free", "outing": "fusion_outings"}.get(mode, "fusion_events")
         mq = f"&mode={mode}" if free or outing else ""
@@ -1682,6 +1771,7 @@ class App:
             ]
         else:
             out.insert(1, "<p><a href='/fusion?mode=outing'>Перевірити події за сукупністю графів</a></p>")
+        out.insert(1, "<p><a href='/fusion?mode=thing'>Перевірити, де знята та сама річ</a></p>")
         tr = {t["step"]: t for t in res.get("trace", [])}
         cmp_ = res.get("compare") or {}
         changed = tr.get("оновлені зйомки")

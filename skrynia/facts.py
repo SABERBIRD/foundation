@@ -42,7 +42,7 @@ class Facts:
     """One file. Plain attributes; None = unknown (a graph then says "don't know")."""
     __slots__ = ("id", "size", "ext", "kind", "w", "h", "t", "t_src", "dates", "camera", "subsec", "gps",
                  "paths", "folders", "names", "seqs", "pixel", "dhash", "colours", "sharp", "contrast",
-                 "look", "kind_pic", "arrivals", "brightness", "people")
+                 "look", "kind_pic", "arrivals", "brightness", "people", "user_labels")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -53,10 +53,12 @@ class Facts:
         return self.t_src in RELIABLE
 
 
-def load(con, ids=None) -> list[Facts]:
+def load(con, ids=None, *, include_sensitive=True) -> list[Facts]:
     """Facts of all files not in the bin (or of the given ids), in a stable order (by id)."""
     where = "WHERE f.trashed_at IS NULL"
     args = []
+    if not include_sensitive:
+        where += " AND f.sensitive=0"
     if ids is not None:
         ids = list(ids)
         if not ids:

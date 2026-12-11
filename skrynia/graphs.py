@@ -35,6 +35,9 @@ class Graph:
         """Index into `levels`, or None = this graph does not know."""
         raise NotImplementedError
 
+    def votes(self, weights):
+        return weights
+
     def prepare(self, F) -> None:
         """Calibrate on this archive before scoring (most graphs need nothing)."""
 
@@ -141,6 +144,15 @@ class Picture(Graph):
         return 0 if h <= 6 else (1 if h <= 12 else 2)
 
 
+
+class ThingPicture(Picture):
+    """A copy corroborates identity. Different frames can still show the same object."""
+
+    def votes(self, weights):
+        weights[2] = 0.0
+        return weights
+
+
 def km(p, q):
     la1, lo1, la2, lo2 = map(math.radians, (p[0], p[1], q[0], q[1]))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
@@ -230,6 +242,46 @@ class Look(Graph):
             if c >= e:
                 return k
         return len(self.edges)
+
+
+
+def separation_cut(matches, controls):
+    """Choose the observed boundary with the largest sensitivity minus false-positive rate."""
+    matched, chance = np.sort(matches), np.sort(controls)
+    if not len(matched) or not len(chance):
+        return None
+    choices = np.unique(np.r_[matched, chance])
+    contrast = (np.searchsorted(chance, choices) / len(chance)
+                - np.searchsorted(matched, choices) / len(matched))
+    best = int(contrast.argmax())
+    return float(choices[best]) if contrast[best] > 0 else None
+
+
+class ThingLook(Look):
+    """Visual levels for the same-thing question, calibrated with independent positives."""
+
+    levels = ["найвища схожість", "дуже схожі", "схожі", "звичайно", "різні"]
+
+    def __init__(self):
+        super().__init__()
+        self.examples = set()
+
+    def prepare(self, F, k=20000, seed=7):
+        controls = [
+            float(F[a].look @ F[b].look)
+            for a, b in random_pairs(len(F), min(k, 10 * len(F)), seed)
+            if (a, b) not in self.examples and F[a].look is not None and F[b].look is not None
+        ]
+        examples = [float(F[a].look @ F[b].look) for a, b in sorted(self.examples)
+                    if F[a].look is not None and F[b].look is not None]
+        # Equal weight for independent references and random controls, regardless of their sizes.
+        boundary = separation_cut(examples, controls)
+        if boundary is None:
+            super().prepare(F, k=k, seed=seed)
+            return
+        self.edges = [max(boundary, float(np.quantile(examples, fraction))) for fraction in (.75, .5)]
+        self.edges += [boundary, min(boundary, float(np.median(controls)))]
+
 
 
 class Kind(Graph):
@@ -341,6 +393,98 @@ def probe_graphs(F, pairs, current):
                        "compared": sorted(compared, key=lambda item: -item["v"])})
     return drafts
 
+
+class SharedLabels(Graph):
+    """One vote from the rarest explicitly endorsed label shared by the pair."""
+
+    rule = "labels"
+    name, family = "спільні мітки", "labels"
+    # Equal steps of two bits of information about a random pair sharing the label.
+    rarity = (1 / 256, 1 / 64, 1 / 16, 1 / 4)
+    levels = ["до 1 з 256 пар", "до 1 з 64 пар", "до 1 з 16 пар", "до 1 з 4 пар",
+              "поширена мітка"]
+    monotone = [range(len(levels))]
+
+    def __init__(self, parents=None):
+        self.counts = {}
+        self.files = 0
+        self.parents = parents or {}
+        self._ancestors = {}
+
+    def votes(self, weights):
+        # A wide shared label can contribute weak support. Its lack of specificity
+        # does not refute identity established by other evidence.
+        return np.maximum(weights, 0.0)
+
+    def ancestors(self, label):
+        if label not in self._ancestors:
+            seen = set()
+            pending = list(self.parents.get(label, ()))
+            while pending:
+                parent = pending.pop()
+                if parent not in seen:
+                    seen.add(parent)
+                    pending.extend(self.parents.get(parent, ()))
+            self._ancestors[label] = seen
+        return self._ancestors[label]
+
+    def prepare(self, F):
+        from collections import Counter
+
+        # Unreviewed files do not establish a label's breadth. In particular, an
+        # unreviewed import cannot turn a generic label into a narrow training seed.
+        self.files = sum(bool(f.user_labels) for f in F)
+        self.counts = Counter(label for f in F for label in (f.user_labels or ()))
+
+    def params(self):
+        return {"counts": dict(self.counts), "files": self.files, "parents": self.parents}
+
+    def set_params(self, params):
+        self.counts = params.get("counts", {})
+        self.files = params.get("files", 0)
+        self.parents = params.get("parents", {})
+        self._ancestors.clear()
+
+    def level_for(self, count):
+        # Sample two distinct files. Rarity is encoded in the matching level itself.
+        chance = count * (count - 1) / max(1, self.files * (self.files - 1))
+        return _bin(chance, self.rarity)
+
+    def select(self, shared):
+        known = shared & self.counts.keys()
+        ancestors = {parent for child in known for parent in known & self.ancestors(child)
+                     if child not in self.ancestors(parent)}
+        return min(known - ancestors, key=lambda label: (self.counts[label], label), default=None)
+
+    def witness(self, a, b):
+        return self.select((a.user_labels or frozenset()) & (b.user_labels or frozenset()))
+
+    def level(self, a, b):
+        if not a.user_labels or not b.user_labels:
+            return None
+        label = self.witness(a, b)
+        return self.level_for(self.counts[label]) if label is not None else None
+
+    def candidates(self, F, neighbours):
+        buckets = {}
+        for i, f in enumerate(F):
+            for label in f.user_labels or ():
+                if label in self.counts and self.level_for(self.counts[label]) <= 2:
+                    buckets.setdefault(label, []).append(i)
+        pairs = set()
+        for members in buckets.values():
+            if len(members) <= 1:
+                continue
+            # A bounded, evenly spaced ring gives every file links into the entire label,
+            # without relying on the order of dates or enumerating every possible pair.
+            steps = min(neighbours, max(1, (len(members) - 1) // 4))
+            offsets = {1 + k * (len(members) - 1) // steps for k in range(steps)}
+            for i, a in enumerate(members):
+                for offset in offsets:
+                    b = members[(i + offset) % len(members)]
+                    pairs.add((min(a, b), max(a, b)))
+        return pairs
+
 # The camera is already inside Time (same camera / different cameras): a separate camera graph would count
 # the same evidence twice (docs/fusion-graph.md, point 3) — on the synthetic archive it made EM split
 # "photos from the Canon" from "the rest" instead of "together" from "not together".
@@ -382,21 +526,7 @@ def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=Fal
         for x in range(len(seq)):
             for y in range(x + 1, min(len(seq), x + 1 + k_name)):
                 add(seq[x][1], seq[y][1])
-    rule = "picture"
-    # the same picture: equal pixels, or dHash equal in one of four 16-bit quarters (≤ 3 bits apart is
-    # then guaranteed to be found; most near-copies are)
-    buckets = {}
-    for i, f in enumerate(F):
-        if f.pixel:
-            buckets.setdefault(("p", f.pixel), []).append(i)
-        if f.dhash and len(f.dhash) == 16:
-            for q in range(4):
-                buckets.setdefault((q, f.dhash[4 * q:4 * q + 4]), []).append(i)
-    for b in buckets.values():
-        if len(b) <= 50:                       # a quarter shared by hundreds is not evidence of anything
-            for x in range(len(b)):
-                for y in range(x + 1, len(b)):
-                    add(b[x], b[y])
+    rules["picture"] = picture_candidates(F, focus=focus)
     rule = "gps"
     # the same GPS cell (~1 km)
     cells = {}
@@ -408,28 +538,58 @@ def candidates(F: list[Facts], k_time=12, k_name=8, max_gap=3 * DAY, by_rule=Fal
             for x in range(len(b)):
                 for y in range(x + 1, len(b)):
                     add(b[x], b[y])
-    rule = "look"
-    # the k most alike pictures (CLIP) within a week — pieces of one shoot lying in other folders or
-    # with another camera; farther apart in time is a question for "same thing", not "same session"
-    idx = [i for i, f in enumerate(F) if f.look is not None]
-    if len(idx) > 1:
-        M = np.stack([F[i].look for i in idx]).astype("float32")
-        T = np.array([F[i].t if F[i].t is not None else np.nan for i in idx])
-        kk = min(k_look, len(idx) - 1)
-        rows = list(range(len(idx))) if focus is None else [k for k, i in enumerate(idx) if i in focus]
-        for s0 in range(0, len(rows), 2048):
-            block = rows[s0:s0 + 2048]
-            S = M[block] @ M.T
-            S[np.arange(len(block)), block] = -9
-            top = np.argpartition(-S, kk, axis=1)[:, :kk]
-            for x, neighbours in zip(block, top):
-                for y in neighbours:
-                    tx, ty = T[x], T[y]
-                    if np.isnan(tx) or np.isnan(ty) or abs(tx - ty) <= 7 * DAY:
-                        add(idx[x], idx[y])
+    rules["look"] = look_candidates(F, k=k_look, max_gap=7 * DAY, focus=focus)
     if by_rule:
         return rules
     return set().union(*rules.values())
+
+
+def picture_candidates(F, focus=None):
+    buckets = {}
+    for i, f in enumerate(F):
+        if f.pixel:
+            buckets.setdefault(("pixel", f.pixel), []).append(i)
+        if f.dhash and len(f.dhash) == 16:
+            for q in range(4):
+                buckets.setdefault((q, f.dhash[4 * q:4 * q + 4]), []).append(i)
+    pairs = set()
+    for (kind, _), members in buckets.items():
+        if len(members) > 50:
+            # An exact pixel bucket still needs edges if it is large. Popular perceptual
+            # hash quarters remain ambiguous and are ignored as in the outing question.
+            if kind == "pixel":
+                anchor = next((i for i in members if i in focus), members[0]) if focus is not None else members[0]
+                pairs.update((min(anchor, b), max(anchor, b)) for b in members if anchor != b
+                             and (focus is None or anchor in focus or b in focus))
+            continue
+        pairs.update((a, b) for x, a in enumerate(members) for b in members[x + 1:]
+                     if focus is None or a in focus or b in focus)
+    return pairs
+
+
+def look_candidates(F, k=8, max_gap=None, focus=None):
+    """Exact nearest neighbours in bounded batches; a None gap includes all dates."""
+    idx = [i for i, f in enumerate(F) if f.look is not None]
+    if len(idx) < 2 or k <= 0:
+        return set()
+    matrix = np.stack([F[i].look for i in idx]).astype("float32")
+    timed = np.array([F[i].t if F[i].t is not None else np.nan for i in idx])
+    k = min(k, len(idx) - 1)
+    rows = list(range(len(idx))) if focus is None else [i for i, fid in enumerate(idx) if fid in focus]
+    # Limit each score block to roughly one million float scores, independent of archive size.
+    batch = max(1, min(2048, (1 << 20) // len(idx))) if max_gap is None else 2048
+    pairs = set()
+    for start in range(0, len(rows), batch):
+        block = rows[start:start + batch]
+        values = -(matrix[block] @ matrix.T)
+        values[np.arange(len(block)), block] = np.inf
+        top = np.argpartition(values, k, axis=1)[:, :k]
+        for x, neighbours in zip(block, top):
+            for y in neighbours:
+                if max_gap is None or np.isnan(timed[x]) or np.isnan(timed[y]) or abs(timed[x] - timed[y]) <= max_gap:
+                    a, b = idx[x], idx[y]
+                    pairs.add((min(a, b), max(a, b)))
+    return pairs
 
 
 def random_pairs(n: int, k: int, seed=1) -> list[tuple[int, int]]:
