@@ -149,6 +149,11 @@ twice; a graph is not taught on its own pairs.
 Show him: examples on his archive — bags months apart now together under "same thing".
 Stop: his yes.
 
+### Interactive graph map — separate change before stage 5
+
+The map supports independent 2D layout and display choices, an archive-wide summary and
+per-file explanations. See [Interactive graph map](fusion-graph.md#interactive-graph-map-2026-12-11).
+
 ### Stage 5 — key labels: proposals, his answers, spreading to neighbours
 
 Goal: the archive places labels by itself as low-weight proposals; his yes / no is weighed and moves the same

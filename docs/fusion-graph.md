@@ -329,3 +329,41 @@ Precision and recall for the mixed run are measured on pairs involving the test 
 Both variants remained in separate ten-file groups across the two dates in both runs.
 On the isolated fixture the unmarked products had 1.000 precision and 0.954 recall.
 The actual collection and embedding model still need evaluation on the personal archive.
+
+## Interactive graph map (2026-12-11)
+
+Open **Графи → Карта графів**. The map can show an individual graph, «Одна зйомка»,
+«Та сама річ», or «Усі графи». The layout selector can use any of them or follow the
+graph used for display. Changing display only keeps the coordinates. Drag and zoom to
+explore, or use the zoom and reset controls. The canvas also supports arrow keys and Enter.
+
+- **Layout.** Strong positive edges from the layout graph attract files. The map keeps up
+  to the established eight strongest local candidates per file as a symmetric union, then
+  projects weighted shortest-path distances to landmarks in each connected component.
+  Unconnected components and individual files have their own space. Negative connections
+  are visible in the display and do not attract points. Coordinate distances are an
+  approximation of relationships. A selected pair displays its actual evidence.
+- **Colour and links.** The overview averages known scores from the sparse set of checked
+  connections at each file. The displayed lines sample the strongest links when the archive
+  is large. Selecting an anchor evaluates its pair with every other visible file, including
+  pairs outside the overview. A second file or a line opens the measurements and votes.
+  Map values run from −99 to +99. Scores from −11 to +11 share one neutral colour. The palette
+  steps at magnitudes 12 and 60 and shades continuously within the coloured bands. A separate
+  grey swatch indicates missing data. These visual breaks help scan a dense map and leave the
+  scores and layout calculation unchanged. For an individual graph this is the graph's ordered measurement scale. Appearance exposes
+  cosine similarity directly. For a question graph zero is its learned grouping cut, or the
+  existing 0.5 cut for «Одна зйомка».
+- **Joint view.** Average normalized measurements and each question's learned votes within
+  each evidence family. Then average the available families. For example, GPS has one family
+  contribution even though both questions use it. Question priors are shown through their
+  respective question scores. This is a map for review and has no production grouping rule.
+- **Previews.** Hover or tap for an image preview or a cached document excerpt. The panel
+  can open either the file card or the original. The map and its preview endpoint exclude
+  sensitive files, files hidden from browsing, and trashed files.
+- **Calculation.** The map learns the question models on the visible archive and caches
+  them with the sparse pair scores and requested layouts. It fits on the first view and
+  after a completed archive recount or a recorded label decision. It reuses one exact visual
+  neighbour search between both questions. The initial visual search retains its existing
+  quadratic work in the number of embedded files. Layout and anchor changes reuse the cache.
+
+The map reads existing facts and requires no schema change or file reprocessing.

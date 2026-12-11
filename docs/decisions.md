@@ -413,6 +413,20 @@ with date-independent candidate lookup. Time remains one learned vote. Shared la
 one graph, use explicit placements and confirmations, and select the narrowest shared label
 before applying rarity. See [Stage 4 same-thing review](fusion-graph.md#stage-4-same-thing-review-2026-12-11).
 
+
+## Interactive graph map approved (2026-12-11)
+
+Before stage 5, add a separate 2D review of the archive. The user can display one measurement
+graph, an existing question graph, or a joint view. Independently, the user can lay out files
+by any of those graphs or follow the selected display graph. The joint view includes
+measurements and the evidence used by the question graphs, with one contribution per evidence
+family. Hover or tap for a preview. Select an anchor and a second file to see the individual
+measurements, their learned votes for each question, and the combined result. This work gets
+its own commit. The user requested the update command for that commit. The user also requested
+a more saturated red and green, one neutral colour around zero, and clear breaks in the colour
+scale so strong and moderate votes remain distinguishable across the full map.
+[Map design and controls](fusion-graph.md#interactive-graph-map-2026-12-11)
+
 ## Відкриті питання
 
 - Ліцензія: MIT чи AGPL (схиляюсь до MIT). Поки код пишу сам — змінити легко.

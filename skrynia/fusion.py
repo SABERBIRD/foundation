@@ -636,7 +636,7 @@ class Question:
         graphs = [variants[type(graph)]() if type(graph) in variants else graph for graph in event_graphs()]
         return [*graphs, G.SharedLabels(parents)]
 
-    def candidates(self, F, graphs, neighbours=8):
+    def candidates(self, F, graphs, neighbours=8, look_pairs=None):
         labels = next(g for g in graphs if isinstance(g, G.SharedLabels))
         labels.prepare(F)
         picture = G.picture_candidates(F)
@@ -646,7 +646,9 @@ class Question:
         visual.examples = shared | {(a, b) for a, b in picture if same_picture.level(F[a], F[b]) == 0}
         # Reserve independent examples before choosing visual candidates. The visual
         # rule does not select or teach itself on those reserved pairs.
-        look = G.look_candidates(F, k=neighbours) - shared - picture
+        if look_pairs is None:
+            look_pairs = G.look_candidates(F, k=neighbours)
+        look = look_pairs - shared - picture
         return {"look": look, "picture": picture, "labels": shared}
 
     def analyse(self, F, trace=None, parents=None):
@@ -704,10 +706,8 @@ class Question:
             f.user_labels = frozenset(endorsed.get(f.id, ()))
         return F
 
-    def review(self, con, user_id=1):
-        t0 = time.perf_counter()
-        F = self.load(con, user_id)
-        trace = []
+    @staticmethod
+    def label_parents(con):
         parents = {}
         for child, parent in con.execute("""
             SELECT from_id,to_id FROM label_links
@@ -715,6 +715,13 @@ class Question:
             ORDER BY from_id,to_id
         """):
             parents.setdefault(child, []).append(parent)
+        return parents
+
+    def review(self, con, user_id=1):
+        t0 = time.perf_counter()
+        F = self.load(con, user_id)
+        trace = []
+        parents = self.label_parents(con)
         results, model, pairs = self.analyse(F, trace, parents)
         grouped = sorted((g for g in results if len(g) > 1), key=lambda group: (-len(group), group[0]))
         return {"question": self.key, "files": len(F), "pairs": len(pairs),

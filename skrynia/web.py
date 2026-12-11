@@ -14,6 +14,7 @@ import time
 import webbrowser
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import clip, db, decisions, dups, label_schema, process
@@ -296,6 +297,8 @@ def page(title, body):
 class App:
     def __init__(self, cfg):
         self.cfg = cfg
+        self._graph_map_lock = threading.Lock()
+        self._graph_map_cache = None
         self._tl = threading.local()           # per request: files the open label page may still show
 
     def offer(self, files, labels, kind, confidence=None):
@@ -1614,6 +1617,70 @@ class App:
         out.append(self.bulk_bar(f"/fusion?ev={k}{mq_}"))
         return page("Подія з графів", "".join(out))
 
+    def graph_map(self):
+        content = Path(__file__).with_name("static").joinpath("graph_map.html").read_text(encoding="utf-8")
+        return page("Карта графів", content)
+
+    def graph_map_data(self, con, q):
+        from . import fusion, graph_map
+
+        def option(name, default=""):
+            return (q.get(name) or [default])[0]
+
+        action = option("action", "view")
+        hidden = self.hidden(con)
+        dates = {fid: taken for fid, taken in con.execute("""
+            SELECT id,taken_at FROM files WHERE sensitive=0 AND trashed_at IS NULL ORDER BY id
+            """) if fid not in hidden}
+
+        if action == "preview":
+            fid = option("file")
+            if fid not in dates:
+                raise ValueError("Файл недоступний на карті.")
+            if self.has_thumb(fid):
+                return {"thumb": f"/thumb/{fid}"}
+            result = db.get_result(con, fid, "text") or {}
+            return {"excerpt": " ".join((result.get("text") or "").split(maxsplit=55)[:55])[:320]}
+
+        completed = con.execute("SELECT value FROM meta WHERE key='fusion_outings_generation'").fetchone()
+        last_decision = con.execute("SELECT coalesce(max(id),0) FROM decisions").fetchone()[0]
+        revision = (tuple(dates.items()), completed[0] if completed else None, last_decision)
+        with self._graph_map_lock:
+            if not self._graph_map_cache or revision != self._graph_map_cache[0]:
+                question = fusion.SAME_THING
+                records = [f for f in question.load(con) if f.id in dates]
+                label_names = dict(con.execute("SELECT id,name FROM labels WHERE service=0"))
+                atlas = graph_map.ArchiveMap(records, dates, question.label_parents(con), label_names)
+                self._graph_map_cache = revision, atlas
+            atlas = self._graph_map_cache[1]
+            view = option("view", graph_map.SUMMARY)
+            layout = option("layout", graph_map.SUMMARY)
+            if layout == "active":
+                layout = view
+            if view not in atlas.scores or layout not in atlas.scores:
+                raise ValueError("Цей граф недоступний.")
+            result = {"token": atlas.token}
+            if action == "view":
+                scores, counts = atlas.overview(view)
+                result.update(scores=scores, counts=counts, lines=atlas.lines(view), layout=layout)
+                if option("token") != atlas.token:
+                    result.update(nodes=atlas.nodes, options=atlas.options)
+                if option("token") != atlas.token or option("positions") != layout:
+                    result["points"] = atlas.positions(layout)
+            elif option("token") != atlas.token:
+                result["changed"] = True
+            else:
+                anchor, target = option("anchor"), option("target")
+                if anchor not in atlas.index:
+                    raise ValueError("Опорний файл недоступний.")
+                if action == "focus":
+                    result["scores"], result["lines"] = atlas.focus(view, anchor)
+                elif action == "pair" and target in atlas.index and target != anchor:
+                    result.update(atlas.detail(anchor, target))
+                else:
+                    raise ValueError("Пара файлів недоступна.")
+            return result
+
     def same_thing(self, con, q):
         """Review groups proposed by the independent same-thing question."""
         from . import fusion as fu
@@ -1771,7 +1838,8 @@ class App:
             ]
         else:
             out.insert(1, "<p><a href='/fusion?mode=outing'>Перевірити події за сукупністю графів</a></p>")
-        out.insert(1, "<p><a href='/fusion?mode=thing'>Перевірити, де знята та сама річ</a></p>")
+        out.insert(1, "<p><a href='/graph-map'>Карта графів</a> · "
+                      "<a href='/fusion?mode=thing'>Перевірити, де знята та сама річ</a></p>")
         tr = {t["step"]: t for t in res.get("trace", [])}
         cmp_ = res.get("compare") or {}
         changed = tr.get("оновлені зйомки")
@@ -2155,6 +2223,20 @@ def make_handler(app: App):
             except (ConnectionError, OSError):
                 pass
 
+        def send_map_data(self, con, q):
+            try:
+                payload = app.graph_map_data(con, q)
+                code = 200
+            except ValueError as exc:
+                payload, code = {"error": str(exc)}, 400
+            data = db.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self):
             self.start_session()
             app._tl.offers = []
@@ -2170,6 +2252,11 @@ def make_handler(app: App):
                 if not parts:
                     return self.send_html(app.home(con, q))
                 head, arg = parts[0], (parts[1] if len(parts) > 1 else None)
+                if head == "graph-map.js" and arg is None:
+                    asset = Path(__file__).with_name("static") / "graph_map.js"
+                    return self.send_file(asset, "text/javascript; charset=utf-8", cache=False)
+                if head == "graph-map":
+                    return self.send_map_data(con, q) if arg == "data" else self.send_html(app.graph_map())
                 if head == "thumb" and arg and re.fullmatch(r"[0-9a-f]{64}", arg):
                     return self.send_file(process.preview_path(app.cfg, arg), "image/jpeg")
                 if head == "orig" and arg and re.fullmatch(r"[0-9a-f]{64}", arg):
