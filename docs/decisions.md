@@ -487,3 +487,10 @@ they are kept in `file_labels` with `user_id`, source `set`/`confirmed` and attr
 `archive`, but not counted as verified. The user read "Твоїх позначок: 0" on his archive as a loss. The
 `decisions` table was added on 2026-12-11, sixteen minutes before the label migration blocked older
 archives, so an upgraded archive has no recorded decisions; earlier actions are in `journal`.
+
+## One page for discoveries before stage 6 (2026-12-11)
+
+The user wants to notice when only two of 22 expected files were found or when 50 unrelated files
+were collected together. Events, series, places, things and people should all appear as labels.
+Use one home page with recent assignments, counts, previews, all members and label actions.
+The archive performs routine updates itself. Keep forced recalculation available for diagnosis.

@@ -186,6 +186,14 @@ point for this development archive. Review on the user's archive and calibration
 Show him: the proposals on his archive for a few of his labels, with "why".
 Stop: his yes.
 
+### Before stage 6 — a single page for discoveries (2026-12-11)
+
+The home page shows recently found or applied labels across kinds. Compare the visible file counts,
+sample images from across a group, then open every member. Sort by size to spot both missing members
+and unrelated files grouped together. Saved experimental findings and same-thing proposals can be
+named as ordinary labels. The worker refreshes current findings; manual runs are diagnostic tools.
+Series will use the same page and label actions when stage 6 supplies them.
+
 ### Stage 6 — the question "a series" (the café)
 
 Goal: separate outings that belong together (the café every few days, yearly family gatherings, the same product

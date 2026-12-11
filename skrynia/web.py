@@ -209,6 +209,38 @@ def _ago(seconds):
     return (datetime.fromisoformat(db.now()[:19]) - timedelta(seconds=seconds)).isoformat()
 
 
+FINDINGS_REFRESH = """<script>
+setTimeout(async function refresh() {
+    const current = document.getElementById('finding-results');
+    if (!document.hidden && !current.contains(document.activeElement)) {
+        try {
+            const response = await fetch(location.href, {cache: 'no-store'});
+            if (response.ok) {
+                const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                const next = doc.getElementById('finding-results');
+                if (next && next.innerHTML !== current.innerHTML) current.replaceWith(next);
+            }
+        } catch {}
+    }
+    setTimeout(refresh, 60000);
+}, 60000);
+</script>"""
+
+
+CSS += """
+.finding time{float:right;color:var(--mute);font-size:12px}
+@media(max-width:600px){header{position:static;gap:8px 14px}header input{width:min(260px,80vw)}main{padding:16px}}
+.findings{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr));gap:16px;margin:16px 0 24px}
+.finding{display:block;background:white;border:1px solid #d9ded7;border-radius:12px;overflow:hidden;color:#243528;text-decoration:none;padding-bottom:14px}
+.finding:hover,.finding:focus-visible{border-color:#507657;background:#f6faf5}
+.samples{display:flex;height:88px;gap:2px;background:#eef1eb}.samples>*{flex:1;min-width:0;width:0;object-fit:cover}
+.samples span{display:grid;place-items:center;color:#526351;font-size:12px;background:#e2e9df}
+.finding small,.finding strong,.finding>div:last-child{display:block;margin:8px 14px 0;overflow-wrap:anywhere}
+.finding small{color:#576555}.finding strong{font-size:18px}.finding-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.finding-tabs a{padding:6px 12px;border-radius:20px;color:#364b37}.finding-tabs .active{background:#34553a;color:white}
+"""
+
+
 def page(title, body):
     st_ = status_text()
     st = (f'<span class="busy" id="busy"{"" if st_ else " style=display:none"}>'
@@ -222,9 +254,9 @@ def page(title, body):
     return f"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} — Скриня</title>
 <style>{CSS}</style></head><body><div id="loadbar"></div>
-<header><a class="brand" href="/">Скриня</a><a href="/events">Події</a><a href="/labels">Мітки</a>
+<header><a class="brand" href="/">Скриня</a><a href="/">Знахідки</a><a href="/labels">Усі мітки</a>
 <a href="/service/{quote(db.UNCERTAIN)}">Невпевнено</a><a href="/service/{quote(db.UNPARSED)}">Вміст не розібрано</a>
-<a href="/journal">Журнал</a><a href="/folder">Папки</a><a href="/trash">Кошик</a><a href="/experiment">Експеримент</a><a href="/fusion">Графи</a>{st}
+<a href="/journal">Журнал</a><a href="/folder">Папки</a><a href="/trash">Кошик</a>{st}
 <form action="/search"><input name="q" placeholder="Пошук: назва, папка, текст, мітка…"></form></header>
 <main>{body}</main><script>
 // Виділення: клік по лівій верхній чверті плитки; протягування — виділяє/знімає підряд;
@@ -428,17 +460,79 @@ class App:
                 con.close()
         return '<datalist id="labnames">' + "".join(f'<option value="{esc(n)}">' for n in dict.fromkeys(names_)) + "</datalist>"
 
-    def bulk_bar(self, back, preset=""):
+    def bulk_bar(self, back, preset="", current_label=None):
+        remove = (f'<button type="submit" formaction="/unlabel" name="current_label" value="{int(current_label)}">'
+                  'Зняти цю мітку</button>' if current_label else "")
         return f"""<div class="bar"><button type="button" class="pickbtn" onclick="skPick()" title="увімкнути галочки на плитках: потім виділи файли й зроби з ними щось одним махом">☑ Вибрати</button>
 <form id="bulk" class="when-pick" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
 Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" list="labnames" placeholder="напр. «Мої аватарки»" ondrop="return false" maxlength="80">
 <button class="yes" name="sign" value="1">+ мітка</button>
 <button class="no" formaction="/unlabel" title="прибрати цю мітку з виділених — система більше не ставитиме її на них">− мітка</button>
-<button formaction="/trash" title="прибрати з архіву (файл лишається в кошику, можна відновити)">🗑 У кошик</button></form></div>{self.label_names()}"""
+{remove}<button formaction="/trash" title="прибрати з архіву (файл лишається в кошику, можна відновити)">🗑 У кошик</button></form></div>{self.label_names()}"""
 
     # ------------------------------------------------------------ сторінки
     def home(self, con, q):
+        from . import discoveries
+
+        files, groups = discoveries.collect(con, self.hidden(con), self.exp_result(con))
+        selected = q.get("group", [""])[0]
+        if selected:
+            group = groups.get(selected)
+            if group is None:
+                return page("Знахідки", '<p>Склад цієї групи змінився.</p><a href="/">До останніх міток</a>')
+            label = con.execute("SELECT legacy_id FROM label_identifiers WHERE id=?", (selected,)).fetchone()
+            adopt = ""
+            if not label:
+                adopt = (f'<form action="/name-finding" method="post"><input name="group" type="hidden" value="{selected}">'
+                         '<label>Назва мітки <input required maxlength="80" name="label" list="labnames"></label> '
+                         f'<button>Поставити на всі {len(group.members)} файлів</button></form>')
+            rows = []
+            for start in range(0, len(group.members), 500):
+                ids = group.members[start:start + 500]
+                found = {r["id"]: r for r in con.execute(
+                    f"SELECT * FROM files WHERE id IN ({','.join('?' * len(ids))})", ids)}
+                rows.extend(found[f] for f in ids if f in found)
+            return page(group.name, f'<p><a href="/">← До знахідок</a></p><h1>{esc(group.name)}</h1>'
+                        f'<p>{esc(group.reason)} · Файлів: {len(rows)} · '
+                        f'<a href="{esc(group.detail)}">Докладніше</a></p>'
+                        + adopt + self.grid(con, rows, check=True)
+                        + self.bulk_bar("/?group=" + selected, current_label=label[0] if label else None))
+
+        order = q.get("sort", ["recent"])[0]
+        ranked = sorted(groups.values(), key=lambda g: (g.updated, g.key), reverse=True)
+        if order in ("large", "small"):
+            ranked.sort(key=lambda g: len(g.members), reverse=order == "large")
+        else:
+            order = "recent"
+        tabs = "".join(f'<a class="{"active" if order == key else ""}" href="/?sort={key}">{name}</a>'
+                       for key, name in (("recent", "Останні"), ("large", "Найбільші"), ("small", "Найменші")))
+        raw = q.get("p", ["1"])[0]
+        index = min(max(1, int(raw)) if raw.isascii() and raw.isdigit() and len(raw)<9 else 1,
+                    max(1, (len(ranked)+23)//24))
+        cards = []
+        for g in ranked[(index-1)*24:index*24]:
+            count = len(g.members)
+            sample = [g.members[i*(count-1)//max(1,min(4,count)-1)] for i in range(min(4,count))]
+            pics = "".join(f'<img alt="" loading="lazy" src="/thumb/{fid}">' if self.has_thumb(fid)
+                           else f'<span>{esc((files[fid]["ext"] or "файл").strip(".").upper())}</span>' for fid in sample)
+            stamp = esc(g.updated[:16].replace("T", " "))
+            cards.append(f'<a class="finding" href="/?group={g.key}"><div class="samples">{pics}</div>'
+                         f'<small>{esc(g.reason)}</small><strong>{esc(g.name)}</strong>'
+                         f'<div>Файлів: <b>{count}</b> <time>{stamp}</time></div></a>')
+        pager = " · ".join(f'<a href="/?sort={order}&p={n}">{label}</a>'
+                           for n,label in ((index-1,"← Попередні"),(index+1,"Наступні →"))
+                           if 1 <= n <= (len(ranked)+23)//24)
+        return page("Знахідки", '<h1>Знахідки</h1><p>Мітки та знайдені архівом групи файлів.</p>'
+                    f'<nav class="finding-tabs">{tabs}</nav><section id="finding-results"><div class="findings">{"".join(cards)}</div>'
+                    + ("" if cards else '<p>Поки немає видимих міток. Після розбору файлів вони з’являться тут.</p>')
+                    + f'<p>{pager}</p></section><details><summary>Інструменти архіву</summary>'
+                    '<p><a href="/graph-map">Карта зв’язків</a> · <a href="/fusion?mode=outing">Голоси графів</a> · '
+                    '<a href="/experiment?review=1">Діагностика експерименту</a> · '
+                    '<a href="/archive">Статистика та імпорти</a></p></details>'
+                    + FINDINGS_REFRESH)
+
+    def archive(self, con, q):
         n = lambda sql, *a: con.execute(sql, a).fetchone()[0]  # noqa: E731
         stats = [
             ("Файлів", n("SELECT COUNT(*) FROM files"), "/search?q="),
@@ -460,8 +554,6 @@ class App:
             f'<td>{self.batch_summary(r["stats"])}</td></tr>'
             for r in con.execute("SELECT * FROM batches ORDER BY id DESC LIMIT 10"))
         return page("Огляд", f"""<h1>Огляд</h1><div class="cards">{cards}</div><p class="muted">{kinds}</p>
-<h2>Останні події</h2>{self.events_list(con, limit=6)}
-<p><a href="/events">Усі події →</a></p>
 <h2>Імпорти</h2><table><tr><th>#</th><th>Папка</th><th>Коли</th><th>Результат</th></tr>{batches}</table>""")
 
     @staticmethod
@@ -603,7 +695,7 @@ class App:
             merge += (f' <form class="inline" method="post" action="/label_delete" '
                       f'onsubmit="return confirm(\'{what}? {hint}.\')"><input type="hidden" name="id" value="{lab["id"]}">'
                       f'<button class="no" title="{hint}">🗑 {what}</button></form>')
-        why_apart = ('<p><a href="/fusion">Порівняти події та голоси графів</a></p>'
+        why_apart = ('<p><a href="/fusion?mode=outing">Порівняти події та голоси графів</a></p>'
                      if lab["type"] == "event" and lab["parent_id"] == 0 else "")
         return page(title, f"""<h1>{esc(title)} {info}</h1>{banner}<p>{rename} {own} {hide_btn}</p><p>{merge}</p>{why_apart}
 {self.LEGEND}{body_grid}{near}{veto}{bar}""")
@@ -773,7 +865,7 @@ class App:
                             if sub else f'<div style="margin:4px 0">{items(v)}</div>')
                            for sub, v in sorted(subs.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")))
             if name == "Події":
-                body += '<div class="muted" style="font-size:12px"><a href="/events">події з прев\'ю</a></div>'
+                body += '<div class="muted" style="font-size:12px"><a href="/">мітки з прев\'ю</a></div>'
             if name in tree.COLLAPSED:
                 out.append(f'<details class="lcat"><summary>{esc(name)} <span class="muted">({n_})</span></summary>{body}</details>')
             else:
@@ -1453,7 +1545,7 @@ class App:
         row = con.execute("SELECT value FROM meta WHERE key='experiment'").fetchone()
         if not row:
             return None
-        key = (len(row[0]), row[0][:300])
+        key = row[0]
         if EXP_CACHE.get("key") != key:
             res = json.loads(row[0])
             if res.get("version", 1) >= 4:
@@ -1687,17 +1779,11 @@ class App:
         from . import fusion as fu
 
         query = "/fusion?mode=thing"
-        key = "fusion_same_thing"
-        last_decision = con.execute("SELECT coalesce(max(id),0) FROM decisions").fetchone()[0]
-        revision = con.execute("SELECT value FROM meta WHERE key='fusion_outings_generation'").fetchone()
-        version = [last_decision, int(revision[0]) if revision else 0]
-        cached = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-        result = json.loads(cached[0]) if cached else {}
-        if not result or result.get("inputs") != version or q.get("run"):
-            result = fu.SAME_THING.review(con)
-            result["inputs"] = version
-            with con:
-                con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, db.dumps(result)))
+        if q.get("snapshot"):
+            row = con.execute("SELECT value FROM meta WHERE key='fusion_same_thing'").fetchone()
+            result = json.loads(row[0]) if row else {"groups": []}
+        else:
+            result = fu.review_same_thing(con, force=bool(q.get("run")))
 
         hidden = self.hidden(con)
         visible = {fid: (taken_at or "")[:10] for fid, taken_at in con.execute(
@@ -2284,9 +2370,21 @@ def make_handler(app: App):
                     self.end_headers()
                     self.wfile.write(data)
                     return
-                routes = {"fusion": app.fusion, "experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
+                if head in {"events", "fusion", "experiment"} and not q:
+                    self.send_response(303)
+                    self.send_header("Location", "/")
+                    self.end_headers()
+                    return
+                routes = {"archive": app.archive, "fusion": app.fusion, "experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
                           "journal": app.journal, "folder": app.folder}
                 if head in routes:
+                    if head in {"fusion", "experiment"} and q.get("snapshot"):
+                        from . import discoveries
+                        _, current = discoveries.collect(con, app.hidden(con), app.exp_result(con))
+                        group = current.get(q["snapshot"][0])
+                        if not group or urlparse(group.detail).path != u.path:
+                            return self.send_html(page("Знахідки", '<p>Склад групи змінився.</p><a href="/">До знахідок</a>'), 409)
+                        q = parse_qs(urlparse(group.detail).query)
                     body = routes[head](con, q)
                     self.save_offers(con)
                     return self.send_html(body)
@@ -2345,6 +2443,20 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/name-finding":
+                    from . import discoveries
+                    key = (form.get("group") or [""])[0]
+                    with con:
+                        con.execute("BEGIN IMMEDIATE")
+                        _, groups = discoveries.collect(con, app.hidden(con), app.exp_result(con))
+                        group = groups.get(key)
+                        name = (form.get("label") or [""])[0].strip()
+                        if not name or not valid_name(name):
+                            return self.send_html(page("Назва мітки", "<p>Введи коротку назву мітки.</p>"), 400)
+                        if group and not group.detail.startswith("/label/"):
+                            app.mark(con, {"label": form["label"], "f": group.members})
+                        elif not group:
+                            return self.send_html(page("Знахідки", '<p>Склад групи змінився.</p><a href="/">До знахідок</a>'), 409)
                 elif path == "/kind":
                     from . import labelops
                     lid_ = (form.get("id") or [""])[0]
@@ -2366,6 +2478,9 @@ def make_handler(app: App):
                 elif path == "/label_delete":
                     form["back"] = [app.delete_label(con, form)]
                 elif path in ("/unlabel", "/drop"):
+                    if form.get("current_label"):
+                        form["label_id"] = form["current_label"]
+                        form.pop("label", None)
                     lid_, was = app.drop(con, form)
                     back_ = (form.get("back") or [""])[0]
                     if lid_ and back_.startswith("/file/") and "?" not in back_:
@@ -2526,6 +2641,7 @@ class Worker(threading.Thread):
         unloaded = False
         kinds_done = False
         events_error = ""
+        reviewed = None
         while not self.stop.is_set():
             if (self.cfg.data / "paused").exists():           # «Звільнити комп'ютер»
                 if not unloaded:
@@ -2577,6 +2693,16 @@ class Worker(threading.Thread):
                         process.log_run(con, run["n"], time.time() - run["t0"])
                         run.update(t0=None, n={})
                     dirty = False
+                from . import fusion
+                revision = fusion.thing_revision(con)
+                if reviewed != revision and not process.queued(con, fast):
+                    set_status("пошук тих самих речей у різних зйомках")
+                    try:
+                        fusion.review_same_thing(con)
+                    except Exception as error:
+                        with con:
+                            db.log(con, "same-thing-error", "worker", "", {"error": str(error)})
+                    reviewed = revision
                 left = process.queued(con, process.ALL_KINDS)
                 if left:
                     by = dict(con.execute("""SELECT kind, COUNT(*) FROM tasks WHERE state IN ('queued','running')

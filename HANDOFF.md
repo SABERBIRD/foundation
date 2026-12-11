@@ -45,6 +45,10 @@
 
 ## Наступні завдання
 
+**Before stage 6 (2026-12-11):** The home page now reviews labels and saved discoveries together.
+See docs/plan-graphs-labels.md, "Before stage 6". Next on the real archive: inspect a small group and
+a large group, check their membership and try naming a proposal. Stage 6 is still the café series.
+
 **Label migration (2026-12-11):** `migrate-labels` prints numbered steps with timings and a heartbeat; the slow step was a view alias bug, fixed in schema 7 (`docs/decisions.md`, "Label migration: view alias fix"). The user runs the code from a git clone in `C:\code\foundation`: `cd C:\code\foundation; git pull; python -m skrynia --data "W:\Скриня" migrate-labels` (preview), then the same with `--apply`.
 
 **START HERE (state at 2026-12-09 15:30; last commit — `git log -1`). A new chat continues from here.**

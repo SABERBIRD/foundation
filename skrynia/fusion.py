@@ -808,3 +808,32 @@ def compare(con, groups_ids) -> dict:
     return {"old_events": len(set(old.values())), "new_events": len(groups_ids),
             "pairs_old": po, "pairs_new": pn, "pairs_both": agree,
             "new_also_old": round(agree / pn, 3) if pn else None, "old_kept": round(agree / po, 3) if po else None}
+
+
+def thing_revision(con):
+    row = con.execute("SELECT value FROM meta WHERE key='fusion_outings_generation'").fetchone()
+    return [con.execute("SELECT coalesce(max(id),0) FROM decisions").fetchone()[0], int(row[0]) if row else 0]
+
+
+def review_same_thing(con, force=False):
+    """Refresh the review after archive changes; publish a complete snapshot atomically."""
+    import json
+    from . import db
+    revision = thing_revision(con)
+    row = con.execute("SELECT value FROM meta WHERE key='fusion_same_thing'").fetchone()
+    cached = json.loads(row[0]) if row else {}
+    if not force and cached.get("inputs") == revision and cached.get("computed"):
+        return cached
+    result = SAME_THING.review(con)
+    computed = db.now()
+    previous = {frozenset(ids): cached.get("found_at", {}).get(ids[0], cached.get("computed", computed))
+                for ids in cached.get("groups", []) if ids}
+    result.update(inputs=revision, computed=computed,
+                  found_at={ids[0]: previous.get(frozenset(ids), computed) for ids in result["groups"]})
+    with con:
+        con.execute("""INSERT OR REPLACE INTO meta(key,value)
+                       SELECT 'fusion_same_thing',? WHERE
+                       (SELECT coalesce(max(id),0) FROM decisions)=? AND
+                       coalesce((SELECT cast(value AS INTEGER) FROM meta WHERE key='fusion_outings_generation'),0)=?""",
+                    (db.dumps(result), *revision))
+    return result
