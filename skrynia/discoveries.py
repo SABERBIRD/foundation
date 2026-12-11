@@ -13,6 +13,7 @@ class Group:
     updated: str
     detail: str
     members: list = field(default_factory=list)
+    visits: list = field(default_factory=list)
 
 
 def collect(con, hidden, experiment):
@@ -57,6 +58,21 @@ def collect(con, hidden, experiment):
         for i, ids in enumerate(result["groups"]):
             candidate("Та сама річ", "Збіг між зйомками", result.get("found_at", {}).get(ids[0], result.get("computed", "")),
                       f"/fusion?mode=thing&ev={i}", ids)
+    row = con.execute("SELECT value FROM meta WHERE key='fusion_series'").fetchone()
+    if row:
+        named = {r[0] for r in con.execute("SELECT key FROM meta WHERE key GLOB 'named_series:*'")}
+        for proposal in json.loads(row[0])["groups"]:
+            visits = [sorted(f for f in visit if f in files and not files[f]["sensitive"])
+                      for visit in proposal["visits"]]
+            visits = sorted(v for v in visits if v)
+            if len(visits) < 2:
+                continue
+            key = sha256(("series|" + json.dumps(visits)).encode()).hexdigest()
+            members = [f for visit in visits for f in visit]
+            if "named_series:" + key in named:
+                continue
+            groups[key] = Group(key, "Можлива серія", f"Окремих відвідувань: {len(visits)}",
+                                proposal["found"], "", members, visits)
     if experiment and experiment.get("version", 1) >= 4:
         for kind, title, reason, param in (("places", "Спільний фон", "Схожий фон кадрів", "bg"),
                                             ("things", "Схожий предмет", "Схожі частини кадру", "thing"),

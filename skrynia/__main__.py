@@ -45,6 +45,8 @@ def cmd_process(con, cfg, everything=False, queue_only=False):
     _out(f"  готово: розібрано {r.get('ok', 0)}, без читача вмісту {r.get('no_reader', 0)}, "
          f"CLIP {r.get('clip', 0)}, помилок {r.get('error', 0)}")
     process.finish(con, _out)
+    from . import series
+    series.review(con)
     if any(r.values()):
         process.log_run(con, r, time.time() - t0)
         _out(f"  усього {time.time() - t0:.0f} с")

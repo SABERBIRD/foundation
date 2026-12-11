@@ -200,6 +200,12 @@ Series will use the same page and label actions when stage 6 supplies them.
 
 ### Stage 6 — the question "a series" (the café)
 
+Implemented on 2026-12-11. The worker and the processing command build proposals from the
+Stage 3 fused outings. The archive home shows each visit separately and names the visible
+files together. The 7,010-file benchmark found one series containing the five café visits
+and all 90 expected files. The unrelated-visit control produced zero proposals in its regression
+test. Real archive review is pending. See [aggregation and scoring](fusion-graph.md#stage-6-series-of-outings).
+
 Goal: separate outings that belong together (the café every few days, yearly family gatherings, the same product
 in May and December) are proposed as a series.
 

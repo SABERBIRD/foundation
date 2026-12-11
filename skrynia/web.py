@@ -493,10 +493,23 @@ class App:
                 found = {r["id"]: r for r in con.execute(
                     f"SELECT * FROM files WHERE id IN ({','.join('?' * len(ids))})", ids)}
                 rows.extend(found[f] for f in ids if f in found)
+            if group.visits:
+                by_id = {r["id"]: r for r in rows}
+                sections = []
+                ordered = sorted((sorted((by_id[f] for f in visit), key=lambda r: (r["taken_at"] or "", r["id"]))
+                                  for visit in group.visits), key=lambda visit: visit[0]["taken_at"] or "")
+                for i, visit in enumerate(ordered, 1):
+                    dates = sorted({r["taken_at"][:10] for r in visit if r["taken_at"]})
+                    date = " — ".join(dict.fromkeys((dates[0], dates[-1]))) if dates else "Дата невідома"
+                    sections.append(f'<h2>Відвідування {i} · {esc(date)}</h2><p>Файлів: {len(visit)}</p>'
+                                    + self.grid(con, visit, check=True))
+                gallery = "".join(sections)
+            else:
+                gallery = self.grid(con, rows, check=True)
+            link = f' · <a href="{esc(group.detail)}">Докладніше</a>' if group.detail else ""
             return page(group.name, f'<p><a href="/">← До знахідок</a></p><h1>{esc(group.name)}</h1>'
-                        f'<p>{esc(group.reason)} · Файлів: {len(rows)} · '
-                        f'<a href="{esc(group.detail)}">Докладніше</a></p>'
-                        + adopt + self.grid(con, rows, check=True)
+                        f'<p>{esc(group.reason)} · Файлів: {len(rows)}{link}</p>'
+                        + adopt + gallery
                         + self.bulk_bar("/?group=" + selected, current_label=label[0] if label else None))
 
         order = q.get("sort", ["recent"])[0]
@@ -1866,32 +1879,8 @@ class App:
         if mode == "thing":
             return self.same_thing(con, q)
         free, outing = mode == "free", mode == "outing"
-        key = {"free": "fusion_events_free", "outing": "fusion_outings"}.get(mode, "fusion_events")
         mq = f"&mode={mode}" if free or outing else ""
-        graphs = fu.event_graphs(outing)
-        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-        res = json.loads(row[0]) if row else None
-        if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in graphs} \
-                or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in graphs):
-            res = None                       # computed by an older version (other graphs / levels): recompute
-        if res is not None and "sessions" not in res:
-            res = None
-        rebuild = bool((q.get("run") or [""])[0])
-        revisions = dict(con.execute("SELECT key,value FROM meta WHERE key IN "
-                                     "('fusion_outings_generation','fusion_outings_probe_generation')")) if outing else {}
-        generation = int(revisions.get("fusion_outings_generation", 0))
-        previous_generation = (res or {}).get("generation", 0)
-        dirty = outing and generation != previous_generation
-        refresh_probes = int(revisions.get("fusion_outings_probe_generation", 0)) > previous_generation
-        if rebuild or res is None or dirty:
-            previous = None if rebuild or refresh_probes else res
-            res = fu.events(con, monotone=not free, outing=outing, previous=previous)
-            if outing:
-                res["generation"] = generation
-            res["compare"] = fu.compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
-            res["computed"] = db.now()
-            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (key, db.dumps(res)))
-            con.commit()
+        res = fu.review_events(con, mode, rebuild=bool((q.get("run") or [""])[0]))
         ev_q = (q.get("ev") or [""])[0]
         when = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files WHERE trashed_at IS NULL")}
         if ev_q.isdigit() and int(ev_q) < len(res.get("groups", [])):
@@ -2462,6 +2451,8 @@ def make_handler(app: App):
                         if not name or not valid_name(name):
                             return self.send_html(page("Назва мітки", "<p>Введи коротку назву мітки.</p>"), 400)
                         if group and not group.detail.startswith("/label/"):
+                            if group.visits:
+                                con.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", ("named_series:" + key, name))
                             app.mark(con, {"label": form["label"], "f": group.members})
                         elif not group:
                             return self.send_html(page("Знахідки", '<p>Склад групи змінився.</p><a href="/">До знахідок</a>'), 409)
@@ -2706,6 +2697,13 @@ class Worker(threading.Thread):
                     except Exception as error:
                         with con:
                             db.log(con, "same-thing-error", "worker", "", {"error": str(error)})
+                    from . import series
+                    set_status("пошук серій між відвідуваннями")
+                    try:
+                        series.review(con)
+                    except Exception as error:
+                        with con:
+                            db.log(con, "series-error", "worker", "", {"error": str(error)})
                     reviewed = revision
                 left = process.queued(con, process.ALL_KINDS)
                 if left:

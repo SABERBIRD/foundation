@@ -66,3 +66,31 @@ class Discoveries(unittest.TestCase):
             self.assertIn("Моя річ", r.read().decode())
         self.assertEqual(self.con.execute("SELECT count(*) FROM file_labels f JOIN labels l ON l.id=f.label_id "
                                           "WHERE l.name='Моя річ' AND f.attribution='user'").fetchone()[0], 3)
+
+    def test_series_review_and_naming_with_hidden_and_sensitive_files(self):
+        from urllib.parse import urlencode
+
+        with self.con as con:
+            visits = [self.ids[:2], self.ids[2:4], self.ids[4:]]
+            con.execute("INSERT INTO meta VALUES('fusion_series',?)",
+                        (db.dumps({"groups": [{"visits": visits, "found": db.now()}]}),))
+        _, groups = discoveries.collect(self.con, self.app.hidden(self.con), None)
+        proposal = next(g for g in groups.values() if g.visits)
+        self.assertEqual(proposal.visits, [self.ids[:2], self.ids[2:3]])
+        detail = self.app.home(self.con, {"group": [proposal.key]})
+        self.assertIn("Відвідування 2", detail)
+        self.assertIn("Файлів: 3", detail)
+        self.assertNotIn(self.ids[4], detail)
+
+        server = web.Server(("127.0.0.1", 0), web.make_handler(self.app))
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        data = urlencode({"group": proposal.key, "label": "Кав’ярня"}).encode()
+        with urlopen(f"http://127.0.0.1:{server.server_port}/name-finding", data=data) as response:
+            self.assertEqual(response.status, 200)
+        _, groups = discoveries.collect(self.con, self.app.hidden(self.con), None)
+        self.assertNotIn(proposal.key, groups)
+        named = next(g for g in groups.values() if g.name == "Кав’ярня")
+        self.assertEqual(named.members, self.ids[:3])
+        self.assertEqual(self.con.execute("SELECT id FROM labels WHERE id=?", (named.key,)).fetchone()[0], named.key)

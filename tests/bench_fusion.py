@@ -221,6 +221,13 @@ def main():
     outing_model, levels = fusion.learn_outing(F, pairs, by_rule)
     outings = fusion.groups(F, pairs, outing_model.score(levels), outing_model)
     if cases:
+        from skrynia import series
+        recurring = series.find([series.summarise([F[i] for i in visit]) for visit in outings if len(visit) > 1])
+        cafe = {F[i].id for i in cases["café"]}
+        matched = [group for group in recurring if any(cafe.intersection(visit) for visit in group)]
+        assert len(matched) == 1 and len(matched[0]) == 5
+        assert {fid for visit in matched[0] for fid in visit} == cafe
+        print(f"Café series: {len(matched[0])} visits, {len(cafe)} files, no unrelated files")
         for draft in G.probe_graphs(F, pairs, outing_model.graphs):
             print(draft)
     for name, ix in {"archive traps": range(len(F) - sum(map(len, cases.values()))), **cases}.items():

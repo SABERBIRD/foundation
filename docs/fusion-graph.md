@@ -401,3 +401,37 @@ recall 0.986 on 7,010 files. These runs measure fixtures. Acceptance, precision 
 existing labels on the user's archive require a review of that archive. The exact visual neighbour search
 has quadratic worst-case work in the number of embedded files. At 100,000 embedded files that part can require
 about 250 times the pair comparisons of 6,305 embedded files.
+
+### Stage 6 series of outings
+
+The comparison unit is one fused Stage 3 outing. Each visit contributes one vote per
+signal regardless of its file count. For visual evidence, use the cosine between
+normalised mean image embeddings (the centroid method described in the Stanford
+[Introduction to Information Retrieval](https://nlp.stanford.edu/IR-book/html/htmledition/rocchio-classification-1.html)).
+A median position and labels present on at least half of the visit's visible frames
+summarise place and explicit user evidence. Missing measurements abstain.
+
+Use the median local date for weekday, day of month, anniversary, month/season and year.
+Only reliable capture clocks contribute to hour of day. Compare hours across midnight.
+Each calendar comparison learns its own smoothed likelihood ratio from content-matched
+visits and sampled background pairs. Bound their combined contribution to limit correlated votes. Calendar agreement can corroborate a content match. A shared year
+or a routine capture time alone is insufficient. Require every pair in a proposed
+series to qualify (the complete-link criterion, [SciPy linkage](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.linkage.html)).
+This keeps an intermediate visit from joining two unrelated subjects by a chain.
+
+Initial operating points for real-archive review:
+
+- Half the visit's frames must carry a user label to describe the visit. Use only its
+  rarest shared label and discount it by the fraction of other visits that carry it.
+- The existing 300 m GPS level accommodates local capture error. Cosine 0.83 admits
+  visually similar centroids for corroboration. The standalone appearance cutoff of
+  0.95 reserves single-signal proposals for nearly coincident centroids.
+- Location contributes 0.75, below the 0.95 proposal cutoff, since different activities
+  can share a building. Combined calendar support is capped at 0.4 so a schedule alone
+  cannot propose a series. An explicit label with rarity at least 0.95 can qualify alone.
+- Adjacent hours count together to accommodate visits near an hour boundary. Up to 10,000
+  background pairs bound calibration cost. One pseudo-observation for each background
+  outcome and four background-weighted observations for content anchors temper sparse counts.
+- Spatial indexes restrict pair enumeration to nearby centroids. Dense archives where most
+  visits share a location can still produce quadratic candidate counts. Scale and accuracy
+  on the personal archive remain to be measured.

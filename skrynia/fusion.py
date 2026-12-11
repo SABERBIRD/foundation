@@ -824,6 +824,40 @@ def compare(con, groups_ids) -> dict:
             "new_also_old": round(agree / pn, 3) if pn else None, "old_kept": round(agree / po, 3) if po else None}
 
 
+def review_events(con, mode, rebuild=False):
+    """Share the same validated outing snapshot between diagnostics and series detection."""
+    import json
+    from . import db
+    free, outing = mode == "free", mode == "outing"
+    key = {"free": "fusion_events_free", "outing": "fusion_outings"}.get(mode, "fusion_events")
+    graphs = event_graphs(outing)
+    row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    res = json.loads(row[0]) if row else None
+    if res is not None and {w["graph"] for w in res.get("weights", [])} != {g.name for g in graphs} \
+            or res is not None and len(res.get("weights", [])) != sum(len(g.levels) for g in graphs):
+        res = None                       # computed by an older version (other graphs / levels): recompute
+    if res is not None and "sessions" not in res:
+        res = None
+    revisions = dict(con.execute("SELECT key,value FROM meta WHERE key IN "
+                                 "('fusion_outings_generation','fusion_outings_probe_generation')")) if outing else {}
+    generation = int(revisions.get("fusion_outings_generation", 0))
+    previous_generation = (res or {}).get("generation", 0)
+    dirty = outing and generation != previous_generation
+    refresh_probes = int(revisions.get("fusion_outings_probe_generation", 0)) > previous_generation
+    if rebuild or res is None or dirty:
+        previous = None if rebuild or refresh_probes else res
+        res = events(con, monotone=not free, outing=outing, previous=previous)
+        if outing:
+            res["generation"] = generation
+        res["compare"] = compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
+        res["computed"] = db.now()
+        with con:
+            con.execute("INSERT OR REPLACE INTO meta(key,value) SELECT ?,? WHERE ?=0 OR "
+                        "coalesce((SELECT cast(value AS INTEGER) FROM meta WHERE key='fusion_outings_generation'),0)=?",
+                        (key, db.dumps(res), outing, generation))
+    return res
+
+
 def thing_revision(con):
     row = con.execute("SELECT value FROM meta WHERE key='fusion_outings_generation'").fetchone()
     return [con.execute("SELECT coalesce(max(id),0) FROM decisions").fetchone()[0], int(row[0]) if row else 0]

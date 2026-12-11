@@ -45,18 +45,23 @@
 
 ## Наступні завдання
 
+**Stage 6 implemented (2026-12-11).** «Знахідки» shows proposed series with separate visits,
+dates, previews and counts. Giving one a name applies an ordinary UUID label. The worker refreshes
+series automatically. The 7,010-file synthetic benchmark recovered all five café visits (90 files)
+in a single proposal. The next check is on the personal archive. Stage 7 awaits a separate go-ahead.
+
 **Before stage 6, duplicate review (2026-12-11):** The duplicate worker proposes matches only. Review individual frames under «Невпевнено». Earlier automatic trash entries can be filtered and restored under «Кошик».
 
 **Before stage 6 (2026-12-11):** The home page now reviews labels and saved discoveries together.
 See docs/plan-graphs-labels.md, "Before stage 6". Next on the real archive: inspect a small group and
-a large group, check their membership and try naming a proposal. Stage 6 is still the café series.
+a large group, check their membership and try naming a proposal.
 
 **Label migration (2026-12-11):** `migrate-labels` prints numbered steps with timings and a heartbeat; the slow step was a view alias bug, fixed in schema 7 (`docs/decisions.md`, "Label migration: view alias fix"). The user runs the code from a git clone in `C:\code\foundation`: `cd C:\code\foundation; git pull; python -m skrynia --data "W:\Скриня" migrate-labels` (preview), then the same with `--apply`.
 
 ### Code review corrections before stage 6
 
 The 13 findings from the December 9 review are recorded below with their current implementation.
-The plan for stage 6 remains the café series in `docs/plan-graphs-labels.md`.
+The implementation of stage 6 is recorded in `docs/plan-graphs-labels.md`.
 
 1. A failed fused regroup rolls back its changes and records an error in the worker journal.
 2. Regrouping retains rejected memberships and preserves the identity of an emptied, reviewed event.

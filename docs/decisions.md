@@ -600,3 +600,10 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.19, 1.20.
   their own private ones, never other people's private ones.
 - **A link shows plain files** with download and copy-link buttons, no labels or captions. **An invited guest** is
   a reader with the full interface and may save files with shared labels and captions.
+
+## Stage 6 approved (2026-12-11)
+
+The user approved implementing recurring series on the existing findings page. The implementation
+uses the café benchmark and keeps the visits visible inside the proposal. Naming it applies an
+ordinary label. The scoring assumptions and benchmark are in the Stage 6 section of
+[the graph design](fusion-graph.md#stage-6-series-of-outings).
