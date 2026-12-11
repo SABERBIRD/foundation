@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from skrynia import checks, db, decisions, dups, fusion, process, web
+from skrynia import checks, db, decisions, fusion, process, web
 from skrynia.config import Config
 
 
@@ -118,7 +118,9 @@ class LabelLearning(unittest.TestCase):
         self.app.drop(self.con, form)
         self.app.undrop(self.con, {**form, "was": ["1"]})
         with self.con:
-            dups._move_labels(self.con, self.ids[0], self.ids[1])
+            # Older archives retain derived evidence from the former duplicate cleanup.
+            db.assign(self.con, self.ids[1], lid, "model", model="dedupe-label",
+                      value={"from": self.ids[0]}, attribution="historical")
         rows = self.con.execute("SELECT source,attribution FROM legacy_file_labels ORDER BY file_id").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("user", "historical"), ("model", "historical")])
         self.assertFalse(self.con.execute("SELECT 1 FROM trusted_label_statements").fetchone())

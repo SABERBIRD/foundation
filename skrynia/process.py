@@ -511,8 +511,7 @@ def finish(con, progress=print) -> dict:
     from . import dups, events, structure
     structure.check_batches(con, progress)         # яка папка була одним цілим (раз на імпорт)
     d = dups.refresh(con)
-    progress(f"Дублікати: груп {d['groups']}, у кошик (лишено найкращий) {d['trashed']}, "
-             f"чекають твого вибору {d['ask']}")
+    progress(f"Можливі дублікати: груп для перегляду {d['ask']}")
     try:
         with con:
             e = events.regroup_fused(con)

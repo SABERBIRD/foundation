@@ -754,8 +754,7 @@ class App:
                 other[r["id"]] = (r, v.get("чому", ""))
         names = self.names(con, list({r["id"] for r in rows}))
         out = [f'<h1>{esc(db.UNCERTAIN)} <span class="badge">{len({r["id"] for r in rows})}</span></h1>'
-               '<p class="muted">Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. '
-               'Порівняй з файлами, у яких вона впевнена, і натисни «належить» чи «ні».</p>']
+               '<p class="muted">Тут можна перевірити запропоновані мітки й порівняти схожі кадри.</p>']
         questions = checks.questions(con, getattr(self._tl, "session", None), self.hidden(con))
         if questions:
             out.append("<h2>Уточнити мітки</h2>")
@@ -778,15 +777,14 @@ class App:
             out.append(f'<div class="event"><b>{esc(title)}</b>{tile}'
                        f'<p class="muted">Опорні файли з подібними зв’язками: {why}</p>{controls}</div>')
         if by_dups:
-            out.append(f'<h2>Майже однакові кадри <span class="badge">{len(by_dups)}</span></h2>'
-                       '<p class="muted">Система лишає найбільший і найякісніший кадр сама, але тут вони майже рівні. '
-                       'Вибери, який лишити, — решта піде в кошик (відновлюється), а їхні мітки й папки перейдуть на '
-                       'обраний. Або лиши всі — система більше не питатиме.</p>')
+            out.append(f'<h2>Можливі дублікати <span class="badge">{len(by_dups)}</span></h2>'
+                       '<p class="muted">Можливо, якийсь кадр зайвий? Відкрий фото, щоб порівняти деталі. '
+                       'Можна лишити всі або перемістити окремий кадр у кошик.</p>')
             for lid, items in by_dups.items():
                 tiles = "".join(self.tile(con, r, names.get(fid, "?"), extra=(
-                    f'<div class="why">{r["width"]}×{r["height"]}<form method="post" action="/keep_one">'
+                    f'<div class="why">{r["width"]}×{r["height"]}<form method="post" action="/trash">'
                     f'<input type="hidden" name="g" value="{lid}"><input type="hidden" name="f" value="{fid}">'
-                    f'<input type="hidden" name="back" value="{back}"><button class="yes">✓ Лишити цей</button></form></div>'))
+                    f'<input type="hidden" name="back" value="{back}"><button>У кошик лише цей кадр</button></form></div>'))
                     for fid, r in items.items())
                 out.append(f'<div class="event"><div class="grid">{tiles}</div>'
                            f'<form method="post" action="/keep_all" style="margin-top:8px"><input type="hidden" name="g" value="{lid}">'
@@ -890,15 +888,14 @@ class App:
 
     def dups(self, con, q):
         """Службова сторінка: усі групи дублікатів разом з тим, що пішло в кошик, і чому."""
-        out = ["<h1>Дублікати <span class='muted' style='font-size:14px'>службове</span></h1>"
-               "<p class='muted'>Один список на знімок: ті самі пікселі, версії (стиснута, обрізана, повернута) і "
-               "кадри серії «удар в удар». Лишається найбільший і найякісніший, решта — у кошику (відновлюється), "
-               "а їхні мітки й папки — на збереженому. Де система не може обрати сама — питає на «Невпевнено».</p>"]
+        out = ["<h1>Можливі дублікати</h1>"
+               f"<p>Порівняй схожі знімки. Вибрати окремий кадр для кошика або лишити всі можна "
+               f"на сторінці <a href='/service/{quote(db.UNCERTAIN)}'>Невпевнено</a>.</p>"]
         exact = con.execute("""SELECT f.*, COUNT(o.id) AS n FROM files f JOIN origins o ON o.file_id=f.id
                                WHERE f.trashed_at IS NULL GROUP BY f.id HAVING n > 1 ORDER BY n DESC LIMIT 300""").fetchall()
         rows = con.execute("SELECT id, name FROM legacy_labels WHERE type IN ('copies','similar') ORDER BY name DESC").fetchall()
         out.append(f"<h2>Групи: {len(rows)}</h2>")
-        AS = {"копія": "та сама картинка", "версія": "версія", "серія": "кадр серії"}
+        AS = {"копія": "та сама картинка", "версія": "можлива версія", "серія": "схожий кадр серії"}
         for r in rows:
             fr = con.execute("""SELECT f.*, fl.value FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
                                 WHERE fl.label_id=? ORDER BY f.trashed_at IS NOT NULL, f.width*f.height DESC""",
@@ -912,7 +909,7 @@ class App:
                     why = (fx.get("dedupe") or {}).get("чому", "у кошику")
                     badge = f' <span class="badge no">у кошику: {esc(why)}</span>'
                 else:
-                    badge = ' <span class="badge solid">лишено</span>'
+                    badge = ' <span class="badge solid">в архіві</span>'
                 t_ = self.tile(con, x, nm.get(x["id"], "?"),
                                extra=f'<br><span class="muted">{AS.get(v.get("як"), "")} · {x["width"]}×{x["height"]}</span>'
                                      f'<br>{badge}')
@@ -1115,7 +1112,7 @@ class App:
         same_label = """SELECT DISTINCT f.* FROM legacy_file_labels a JOIN legacy_labels l ON l.id=a.label_id AND l.type IN ({t})
                         JOIN legacy_file_labels b ON b.label_id=a.label_id AND b.sign=1 JOIN files f ON f.id=b.file_id
                         WHERE a.file_id=? AND a.sign=1 AND b.file_id<>? ORDER BY f.taken_at LIMIT {n}"""
-        near = (section("Дублікати цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
+        near = (section("Можливі дублікати цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
                 + section("Та сама подія", same_label.format(t="'event'", n=120), (fid, fid))
                 + section("З того самого листа", same_label.format(t="'letter'", n=60), (fid, fid))
                 + section("З твоїми мітками", same_label.format(t="'tag','entity','collection'", n=120), (fid, fid),
@@ -1135,7 +1132,7 @@ class App:
         hid = f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="back" value="/file/{fid}">'
         if f["trashed_at"]:
             dd = ex.get("dedupe") or {}
-            dwhy = (f' Дубль ({esc(dd.get("чому", ""))}) — лишено <a href="/file/{esc(dd["лишено"])}">цей файл</a>.'
+            dwhy = (f' Попередня причина переміщення: {esc(dd.get("чому", ""))}. Для порівняння — <a href="/file/{esc(dd["лишено"])}">цей файл</a>.'
                     if dd.get("лишено") else "")
             trash = (f'<div class="event" style="background:#f6e3b8">У кошику з {esc(f["trashed_at"][:16].replace("T", " "))}.{dwhy} '
                      f'<form class="inline" method="post" action="/restore">{hid}<button class="yes">↩ Відновити</button></form></div>')
@@ -2190,16 +2187,23 @@ class App:
         return page("Експеримент", "".join(out))
 
     def trash_page(self, con, q):
-        rows = con.execute("SELECT * FROM files WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC").fetchall()
-        size = sum(r["size"] for r in rows)
+        previous = q.get("source") == ["auto"]
+        restriction = (" AND json_extract(extra,'$.dedupe') IS NOT NULL "
+                       "AND coalesce(json_extract(extra,'$.dedupe.чому'),'') <> 'ти обрав інший кадр'"
+                       if previous else "")
+        rows = con.execute("SELECT * FROM files WHERE trashed_at IS NOT NULL" + restriction
+                           + " ORDER BY trashed_at DESC").fetchall()
+        self._tl.allow = {r["id"] for r in rows}
+        back = "/trash?source=auto" if previous else "/trash"
         return page("Кошик", f'<h1>Кошик <span class="badge">{len(rows)}</span></h1>'
-                             f'<p class="muted">Файли тут не видалені: вони лежать на диску ({size / 1e9:.2f} ГБ), але зникли з '
-                             f'подій, міток і пошуку. Видалятись назавжди будуть лише тоді, коли забракне місця — '
-                             f'найстаріші першими. Виділи й натисни «Відновити».</p>'
-                             f'{self.grid(con, rows, check=True, trashed=True)}'
-                             f'<div class="bar"><form id="bulk" method="post" action="/restore">'
-                             f'<input type="hidden" name="back" value="/trash"><button class="yes">↩ Відновити виділені</button>'
-                             f'</form></div>')
+                    '<p><a href="/trash">Усі файли</a> · '
+                    '<a href="/trash?source=auto">Раніше прибрані автоматично</a></p>'
+                    '<p>Відкрий кадр, щоб переглянути його й відновити, або вибери кілька.</p>'
+                    + self.grid(con, rows, check=True, trashed=True)
+                    + '<div class="bar"><button class="pickbtn" type="button" onclick="skPick()">Вибрати</button>'
+                    '<form class="when-pick" id="bulk" method="post" action="/restore">'
+                    f'<input type="hidden" name="back" value="{back}"><button>Відновити виділені</button>'
+                    '</form></div>')
 
     def adopt(self, con, form):
         """Автоматичну мітку (папку, подію) зробити своєю: усі її файли — твоя мітка з тією самою назвою."""
@@ -2519,16 +2523,11 @@ def make_handler(app: App):
                     nxt = app.merge(con, form)
                     if not (form.get("back") and nxt):
                         form["back"] = [nxt or f"/label/{(form.get('id') or [''])[0]}"]
-                elif path in ("/keep_one", "/keep_all"):
+                elif path == "/keep_all":
                     g = (form.get("g") or [""])[0]
-                    f_ = (form.get("f") or [""])[0]
                     if g.isdigit():
                         with con:
-                            if path == "/keep_one" and re.fullmatch(r"[0-9a-f]{64}", f_):
-                                dups.keep_one(con, int(g), f_)
-                                db.enqueue(con, "regroup", "", 0, priority=40)
-                            elif path == "/keep_all":
-                                dups.keep_all(con, int(g))
+                            dups.keep_all(con, int(g))
                 elif path == "/experiment":
                     from . import patches
                     if patches.can_analyze() and not EXPERIMENT["running"]:

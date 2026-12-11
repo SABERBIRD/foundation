@@ -33,7 +33,7 @@
 
 - Імпорт (копія за датою + SHA-256, повторний імпорт не перечитує), розбір у фоні сторінки (`serve` має виконавця черги; `/status` живий у шапці), журнал з часом розбору.
 - Сигнали → мітки-ознаки; документи (TXT/HTML/RTF/DOCX/XLSX/PPTX/ODF/PDF/EML); «Вміст не розібрано» для решти.
-- Дублікати одним списком (копії, версії, серії «удар в удар»): лишається найбільший і найякісніший, решта одразу в кошик з переходом міток; майже рівні — вибір на «Невпевнено». Версії йдуть у подію оригіналу.
+- Possible duplicates are grouped for human review. Only an explicitly selected file can be moved to trash.
 - Події й під-події без LLM (час × надійність дати, серії назв, камера, «тісна» папка, GPS, CLIP); назви «папка · 14 лютого 2020»; «Це не подія» запам'ятовується.
 - CLIP: пошук за змістом (сильні / «менш схожі»), «схожі за виглядом», сигнал для подій.
 - Твої мітки: поширення за подією й за виглядом, період, довіра (після ~8 позначок і рідких відмов ставиться сама), перевірка «не схожий на решту».
@@ -44,6 +44,8 @@
 - Модель зору (`vision.py`, Ollama): назви подій і описи фото з контекстом (мітки з видом і кількістю, подія, сусідні описи), мітки в тексті — посилання. **На справжній Ollama ще не перевірено.**
 
 ## Наступні завдання
+
+**Before stage 6, duplicate review (2026-12-11):** The duplicate worker proposes matches only. Review individual frames under «Невпевнено». Earlier automatic trash entries can be filtered and restored under «Кошик».
 
 **Before stage 6 (2026-12-11):** The home page now reviews labels and saved discoveries together.
 See docs/plan-graphs-labels.md, "Before stage 6". Next on the real archive: inspect a small group and

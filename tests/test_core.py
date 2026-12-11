@@ -45,7 +45,7 @@ class Core(unittest.TestCase):
 
     def test_events(self):
         ev = {r["name"]: json.loads(r["extra"])["size"] for r in self.q("SELECT * FROM legacy_labels WHERE type='event'")}
-        self.assertEqual(ev.get("Весілля Тані 2019 · 10 серпня 2019"), 7)  # 6 + вкладення листа (стиснута з WhatsApp — у кошику)
+        self.assertEqual(ev.get("Весілля Тані 2019 · 10 серпня 2019"), 8)  # Includes the smaller WhatsApp version.
         self.assertEqual(ev.get("з флешки · 3 липня 2021"), 11)      # дві камери + відео
         self.assertIn("Slide_…", ev)                                  # серія без надійних дат
         self.assertFalse(any("Screenshot" in n for n in ev))
@@ -81,16 +81,16 @@ class Core(unittest.TestCase):
         self.assertIn("помаранчевий", self.labels_of(f["id"], "Колір"))
 
     def test_dups(self):
-        # копії й версії — одна група на знімок; найбільший лишається, решта в кошику
+        # Copies and versions remain available for review.
         groups = self.q("SELECT id FROM legacy_labels WHERE type='similar'")
         self.assertEqual(len(groups), 2)
         wa = self.file_by("WA0001")
-        self.assertTrue(wa["trashed_at"])
-        self.assertEqual(json.loads(wa["extra"])["dedupe"]["лишено"], self.file_by("IMG_2035")["id"])
+        self.assertIsNone(wa["trashed_at"])
+        self.assertNotIn("dedupe", json.loads(wa["extra"]))
         self.assertFalse(self.file_by("IMG_2035")["trashed_at"])
         self.assertFalse(self.file_by("фото_рахунку")["trashed_at"])       # вкладення листа не чіпається
-        # мітка папки з кошикового файлу перейшла на збережений
-        self.assertIn("WhatsApp Images", self.labels_of(self.file_by("IMG_2035")["id"], "Папка"))
+        # Similarity alone cannot transfer folder evidence.
+        self.assertNotIn("WhatsApp Images", self.labels_of(self.file_by("IMG_2035")["id"], "Папка"))
 
     def test_documents(self):
         pol = self.file_by("поліс.pdf")
@@ -192,7 +192,7 @@ class Rotated(unittest.TestCase):
         self.assertEqual(group_, {"IMG_09.jpg", "Copy_09.jpg", "Dragon_121.jpg"})    # один список
         trashed = {r[0].rsplit("/", 1)[-1] for r in con.execute(
             "SELECT o.rel FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NOT NULL")}
-        self.assertEqual(len(trashed & {"IMG_09.jpg", "Copy_09.jpg"}), 1)        # та сама картинка — лишилась одна
+        self.assertFalse(trashed)
         self.assertNotIn("Dragon_121.jpg", trashed)
 
 
@@ -235,17 +235,15 @@ class NeighbourFrames(unittest.TestCase):
             groups.setdefault(lid, set()).add(rel.split("/", 1)[1])
         self.assertEqual(sorted(map(sorted, groups.values())),
                          [["DSC_0277.JPG", "Originals/DSC_0277.JPG"], ["DSC_0278.JPG", "Originals/DSC_0278.JPG"]])
-        # обрізані — у кошику, лишились оригінали
+        # Cropped and full-size versions both stay active.
         left = {r[0].split("/", 1)[1] for r in con.execute(
             "SELECT o.rel FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NULL")}
-        self.assertEqual(left, {"Originals/DSC_0277.JPG", "Originals/DSC_0278.JPG"})
+        self.assertEqual(left, set.union(*groups.values()))
 
 
 
 class BurstOfFour(unittest.TestCase):
-    """Випадок користувача: DSC_0277 і DSC_0278 (секунда різниці) + обрізана копія кожного.
-    З CLIP — один список з 4; обрізані йдуть у кошик самі; два рівні оригінали — питання
-    на «Невпевнено»; «лишити цей» прибирає інший; повернутий з кошика дубль більше не прибирається."""
+    """Four related frames remain active until a specific file is chosen for trash."""
 
     def setUp(self):
         import os
@@ -291,21 +289,37 @@ class BurstOfFour(unittest.TestCase):
         g = groups[0][0]
         self.assertEqual(con.execute("SELECT COUNT(*) FROM legacy_file_labels WHERE label_id=?", (g,)).fetchone()[0], 4)
         left = sorted(rel(r[0]) for r in con.execute("SELECT id FROM files WHERE trashed_at IS NULL"))
-        self.assertEqual(left, ["Originals/DSC_0277.JPG", "Originals/DSC_0278.JPG"])
+        self.assertEqual(len(left), 4)
         asked = {r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE model='dups'")}
         self.assertEqual(sorted(rel(x) for x in asked), left)
-        # ти обрав 0278 — 0277 у кошик, його папка — на 0278
-        keep = next(x for x in asked if "0278" in rel(x))
-        dups.keep_one(con, g, keep)
-        self.assertEqual([rel(r[0]) for r in con.execute("SELECT id FROM files WHERE trashed_at IS NULL")],
-                         ["Originals/DSC_0278.JPG"])
-        self.assertFalse(con.execute("SELECT 1 FROM legacy_file_labels WHERE model='dups'").fetchone())
-        # повернув 0277 з кошика — більше не прибирається
-        back = next(x for x in asked if x != keep)
-        con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", (back,))
-        dups.keep_flag(con, back)
+        from skrynia.web import App
+        app = App(cfg)
+        review = app.service(con, {}, db.UNCERTAIN)
+        self.assertIn("У кошик лише цей кадр", review)
+        self.assertNotIn("/keep_one", review)
+        target = sorted(asked)[0]
+        app.trash(con, {"f": [target]})
         dups.refresh(con)
-        self.assertFalse(con.execute("SELECT trashed_at FROM files WHERE id=?", (back,)).fetchone()[0])
+        self.assertEqual([r[0] for r in con.execute("SELECT id FROM files WHERE trashed_at IS NOT NULL")], [target])
+        app.trash(con, {"f": [target]}, restore=True)
+        dups.refresh(con)
+        dups.keep_all(con, g)
+        dups.refresh(con)
+        self.assertFalse(con.execute("SELECT 1 FROM files WHERE trashed_at IS NOT NULL").fetchone())
+        self.assertFalse(con.execute("SELECT 1 FROM legacy_file_labels WHERE model='dups'").fetchone())
+
+        # Model pre-upgrade automatic and user-directed trash records in the same group.
+        explicit = sorted(asked)[1]
+        for fid, reason in ((target, "менший кадр (265×177)"), (explicit, "ти обрав інший кадр")):
+            con.execute("UPDATE files SET trashed_at=?,extra=json_set(extra,'$.dedupe',json(?)) WHERE id=?",
+                        (db.now(), db.dumps({"чому": reason}), fid))
+        con.commit()
+        historical = app.trash_page(con, {"source": ["auto"]})
+        self.assertIn(f'href="/file/{target}"', historical)
+        self.assertNotIn(f'href="/file/{explicit}"', historical)
+        app.trash(con, {"f": [target]}, restore=True)
+        dups.refresh(con)
+        self.assertEqual([r[0] for r in con.execute("SELECT id FROM files WHERE trashed_at IS NOT NULL")], [explicit])
 
 
 

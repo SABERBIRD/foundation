@@ -494,3 +494,7 @@ The user wants to notice when only two of 22 expected files were found or when 5
 were collected together. Events, series, places, things and people should all appear as labels.
 Use one home page with recent assignments, counts, previews, all members and label actions.
 The archive performs routine updates itself. Keep forced recalculation available for diagnosis.
+
+## Duplicate suggestions only (2026-12-11)
+
+A smaller product shot with an infographic was trashed as a duplicate of another shot without the overlay. Similarity, dimensions and even pixel equality may group files for comparison. Only the user chooses which individual file goes to trash. Preserve all memberships during review. Earlier trash decisions remain recoverable.
