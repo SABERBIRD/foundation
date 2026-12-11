@@ -1,16 +1,4 @@
-"""The label tree: one mechanism (user's decision, 2026-12-08, docs/decisions.md "One mechanism: labels in a
-tree" and "Branches of the label tree").
-
-There is only the label. A label may have child labels; a "group" is a label with children. A few wide top
-branches are fixed here; below them the archive creates labels itself. At most three levels: branch ›
-label › sub-label. «Метадані» is the service branch: the program needs it (type, format, dates, source)
-and the user cannot delete its labels; he can still state another date (a vote on the time graph).
-
-This module only decides WHERE a label is shown. Today the database still keeps the older label types
-(tag / entity / collection / event / facet …); `branch_of` maps every one of them to a branch, so the
-page and the file card show one tree. Moving labels between branches by usage (a background nobody
-searches by sinks into service; WAR as event or project) is the archive's job, later.
-"""
+"""Display labels by links to wide labels and rank them by size and use."""
 
 # order = order on the page; the last two are the neutral and the service branch
 BRANCHES = ["Події", "Люди", "Тварини", "Речі", "Місця", "Вигляд", "Вміст", "Проєкти", "Інше", "Метадані"]
@@ -38,8 +26,7 @@ FACET_BRANCH = {
 
 
 def branch_of(type_: str, kind: str | None = None, facet: str | None = None) -> tuple[str, str | None]:
-    """(branch, sub-branch or None) for a label of the old types.
-    type_: labels.type; kind: extra.kind of a user/auto label; facet: the parent's name of a facet value."""
+    """Choose the initial slice when projecting a legacy label."""
     if type_ == "event":
         return ("Події", None)
     if type_ in ("tag", "entity", "collection", "smart"):
@@ -64,3 +51,63 @@ def order(names) -> list[str]:
     known = [b for b in BRANCHES if b in names]
     extra = [n for n in names if n not in BRANCHES]
     return [b for b in known if b not in (NEUTRAL, SERVICE)] + extra + [b for b in (NEUTRAL, SERVICE) if b in names]
+
+
+def slices(con, user_id=1):
+    """Place visible labels using their links to a wide label, then rank by size and use."""
+    rows = con.execute("""
+        WITH coverage AS (
+            SELECT fl.label_id, COUNT(DISTINCT fl.file_id) AS n
+            FROM file_labels fl JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+            WHERE fl.value>0 AND NOT EXISTS (
+                SELECT 1 FROM file_labels no WHERE no.label_id=fl.label_id AND no.file_id=fl.file_id
+                AND no.user_id=? AND no.source IN ('set','confirmed') AND no.value<0)
+            GROUP BY fl.label_id
+        ),
+        placements AS (
+            SELECT id,branch,sub,row_number() OVER (
+                PARTITION BY id ORDER BY confirmed DESC,strength DESC,(sub IS NOT NULL) DESC,branch,sub
+            ) AS preference FROM label_placements
+        )
+        SELECT l.id,l.name,l.properties,l.author,l.service,c.n,
+               coalesce(p.branch,?) AS branch,p.sub
+        FROM labels l JOIN coverage c ON c.label_id=l.id
+        LEFT JOIN placements p ON p.id=l.id AND p.preference=1
+        LEFT JOIN label_use usage ON usage.label_id=l.id AND usage.user_id=?
+        WHERE (l.level='shared' OR l.author IS NULL OR l.author=?)
+        AND (l.service=0 OR p.id IS NOT NULL)
+        ORDER BY c.n DESC,coalesce(usage.opens,0) DESC,l.name,l.id
+        """, (user_id, NEUTRAL, user_id, user_id))
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["branch"], {}).setdefault(row["sub"], []).append(row)
+    return grouped
+
+
+
+def file_places(con, fid):
+    """Placements for the file card, keyed by the IDs used in its existing controls."""
+    places = {}
+    for row in con.execute("""
+        SELECT i.legacy_id,p.branch,p.sub FROM label_placements p
+        JOIN label_identifiers i ON i.id=p.id
+        WHERE p.id IN (SELECT label_id FROM file_labels WHERE file_id=? AND value>0)
+        ORDER BY p.confirmed DESC,p.strength DESC,(p.sub IS NOT NULL) DESC,p.branch,p.sub
+        """, (fid,)):
+        places.setdefault(row["legacy_id"], (row["branch"], row["sub"]))
+    return places
+
+
+def named_parents(con, fid):
+    """Names of directed user links on the card, excluding the broad slices."""
+    parents = {}
+    for row in con.execute("""
+        SELECT i.legacy_id,l.name FROM label_links link
+        JOIN label_identifiers i ON i.id=link.from_id JOIN labels l ON l.id=link.to_id
+        WHERE link.source='user' AND link.direction='from_to' AND link.strength>0
+        AND link.to_id NOT IN (SELECT label_id FROM label_slices)
+        AND link.from_id IN (SELECT label_id FROM file_labels WHERE file_id=? AND value>0)
+        ORDER BY link.confirmed DESC,link.strength DESC,l.name,l.id
+        """, (fid,)):
+        parents.setdefault(row["legacy_id"], row["name"])
+    return parents

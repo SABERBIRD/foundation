@@ -832,7 +832,7 @@ def analyze(cfg, con, progress=lambda *_: None) -> dict:
     res = compute(F, trace)
     res.update(n=n, computed=db.now(), seconds=round(time.time() - t0, 1), model=model_name(), trace=trace.rows)
     q = ",".join("?" * min(n, 900))
-    res["events_now"] = con.execute(f"""SELECT COUNT(DISTINCT fl.label_id) FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    res["events_now"] = con.execute(f"""SELECT COUNT(DISTINCT fl.label_id) FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                                         WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1
                                         AND fl.file_id IN ({q})""", F["ids"][:900]).fetchone()[0]
     trace.begin(8)

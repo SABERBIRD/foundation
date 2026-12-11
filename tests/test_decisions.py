@@ -33,7 +33,7 @@ class Decisions(unittest.TestCase):
 
     def test_emptied_event_matches_when_only_other_versions_return(self):
         self.recount(self.a, self.b)
-        lid = self.con.execute("SELECT id FROM labels WHERE type='event'").fetchone()[0]
+        lid = self.con.execute("SELECT id FROM legacy_labels WHERE type='event'").fetchone()[0]
         self.app.drop(self.con, {"label_id": [str(lid)], "f": [self.a, self.b]})
         for original, version in ((self.a, self.c), (self.b, self.d)):
             group = db.label_id(self.con, "similar", version)
@@ -43,15 +43,15 @@ class Decisions(unittest.TestCase):
                              (db.now(), db.dumps({"dedupe": {"лишено": version}}), original))
         self.recount(self.c, self.d)
         self.recount(self.c, self.d)
-        self.assertEqual([r[0] for r in self.con.execute("SELECT id FROM labels WHERE type='event'")], [lid])
+        self.assertEqual([r[0] for r in self.con.execute("SELECT id FROM legacy_labels WHERE type='event'")], [lid])
         self.assertEqual({tuple(r) for r in self.con.execute(
-            "SELECT file_id, sign FROM file_labels WHERE label_id=?", (lid,))},
+            "SELECT file_id, sign FROM legacy_file_labels WHERE label_id=?", (lid,))},
             {(self.a, -1), (self.b, -1)})
         self.assertNotIn(f'/label/{lid}', self.app.events_list(self.con))
 
     def test_event_answer_keeps_the_votes_against_the_other_members(self):
         self.recount(self.a, self.b)
-        lid = self.con.execute("SELECT id FROM labels WHERE type='event'").fetchone()[0]
+        lid = self.con.execute("SELECT id FROM legacy_labels WHERE type='event'").fetchone()[0]
         weights = [{"graph": graph.name, "level": level, "m": 0.5, "u": 0.5}
                    for graph in graphs.EVENT_GRAPHS for level in graph.levels]
         self.con.execute("UPDATE meta SET value=? WHERE key='fusion_events'",
@@ -75,7 +75,7 @@ class Decisions(unittest.TestCase):
         old.assert_not_called()
         self.assertIn("recount failed", result["events"]["error"])
         self.assertTrue(any("recount failed" in msg for msg in messages))
-        self.assertFalse(self.con.execute("SELECT 1 FROM labels WHERE type='event'").fetchone())
+        self.assertFalse(self.con.execute("SELECT 1 FROM legacy_labels WHERE type='event'").fetchone())
         self.assertEqual(json.loads(self.con.execute(
             "SELECT data FROM journal WHERE action='events-error'").fetchone()[0]), {"error": "recount failed"})
 
@@ -89,7 +89,7 @@ class Decisions(unittest.TestCase):
         form = {"label_id": [str(child)], "f": [self.a]}
         self.app.mark(self.con, form)
         self.assertEqual(tuple(self.con.execute(
-            "SELECT source, model FROM file_labels WHERE label_id=?", (parent,)).fetchone()),
+            "SELECT source, model FROM legacy_file_labels WHERE label_id=?", (parent,)).fetchone()),
             ("model", "derived"))
         self.app.unmark(self.con, form)
         self.app.rename(self.con, {"id": [str(child)], "name": ["Вуді червоний"]})

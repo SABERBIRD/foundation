@@ -1,0 +1,120 @@
+"""Exercise a pre-UUID archive, including the review gate and retained backup."""
+
+import json
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
+
+from skrynia import db, label_migration, label_schema, tree, web
+from skrynia.config import Config
+
+
+class LabelMigration(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cfg = Config(Path(tmp.name))
+        with closing(db.connect(self.cfg.db_path)) as con:
+            db.migrate(con, target=4)
+            with con:
+                con.execute("INSERT INTO users VALUES(1, NULL, 'я', 'admin', '2020-01-01')")
+                self.photo = "a" * 64
+                self.removed = "b" * 64
+                con.executemany("INSERT INTO files(id,size,added_at) VALUES(?,1,'2020-01-01')",
+                                [(self.photo,), (self.removed,)])
+                labels = [
+                    (1, "tag", "Сумки", 0, {}),
+                    (2, "tag", "Шрайк", 0, {"kind": "виріб", "part_of": 1, "sensitive": True}),
+                    (3, "event", "У кавʼярні", 0, {"start": "2020-01-01", "end": "2020-01-02"}),
+                    (4, "event", "Друга зала", 3, {"start": "2020-01-01"}),
+                    (5, "service", "Чутливе", 0, {}),
+                ]
+                con.executemany("INSERT INTO labels VALUES(?,?,?,?, '2020-01-01',?)",
+                                [(i, t, n, p, db.dumps(ex)) for i, t, n, p, ex in labels])
+                rows = [
+                    (self.photo, 2, "user", "", 1, .9, 1),
+                    (self.removed, 2, "user", "", -1, .9, 1),
+                    (self.photo, 2, "model", "suggest", 1, .82, 0),
+                    (self.photo, 3, "model", "events-v1", 1, 1, 0),
+                    (self.photo, 4, "model", "events-v1", 1, 1, 0),
+                    (self.removed, 3, "user", "", -1, 0, 1),
+                    (self.photo, 5, "signal", "", 1, 1, 0),
+                    (self.photo, 5, "model", "", 1, 1, 0),
+                ]
+                con.executemany("""INSERT INTO file_labels(file_id,label_id,source,model,sign,confidence,solid,created_at,updated_at)
+                                   VALUES(?,?,?,?,?,?,?,'2020-01-01','2020-01-02')""", rows)
+                con.execute("""INSERT INTO decisions(at,user_id,action,files,labels,answered_proposal,confidence,evidence,
+                               versions,unanswered,details) VALUES('2020-01-02',1,'confirm',?,'[2]',1,.82,'{}','{}','[]','{}')""",
+                            (db.dumps([self.photo]),))
+                con.executemany("INSERT INTO journal(at,user_id,action,entity,entity_id,data) VALUES('2020-01-01',1,?,?,?,?)",
+                                [("part-of", "label", "2", '{"ціле":1}'),
+                                 ("delete-label", "label", "42", '{"name":"Стара мітка"}')])
+                con.executemany("INSERT INTO meta VALUES(?,?)", [("labels_distinct", "[[1,2]]"),
+                                                                 ("dismissed_events", db.dumps([[self.removed]]))])
+
+    def test_preview_reports_counts_without_migrating_the_original(self):
+        with self.assertRaises(db.LabelMigrationRequired):
+            db.open_db(self.cfg)
+        report, backup = label_migration.run(self.cfg.db_path)
+        self.assertIsNone(backup)
+        self.assertEqual(report, {"files": 2, "migrated_labels": 5, "file_labels": 8,
+                                  "user_statements": 3, "user_rejections": 2, "links": 6,
+                                  "journal_entries": 2, "decisions": 1})
+        with closing(db.connect(self.cfg.db_path)) as con:
+            self.assertEqual(db.schema_version(con), 4)
+            self.assertEqual(con.execute("SELECT count(*) FROM file_labels").fetchone()[0], 8)
+
+    def test_failed_validation_rolls_back_the_working_copy(self):
+        with patch.object(label_migration, "_report", side_effect=ValueError("validation failed")):
+            with self.assertRaisesRegex(ValueError, "validation failed"):
+                label_migration.run(self.cfg.db_path, apply=True)
+        with closing(db.connect(self.cfg.db_path)) as con:
+            self.assertEqual(db.schema_version(con), 4)
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM labels").fetchone()[0], 5)
+        self.assertEqual(len(list(self.cfg.data.glob("*.before-labels-*.sqlite"))), 1)
+
+    def test_apply_preserves_links_provenance_and_history(self):
+        _, backup = label_migration.run(self.cfg.db_path, apply=True)
+        self.assertTrue(backup.is_file())
+        with closing(db.connect(backup)) as old:
+            self.assertEqual(db.schema_version(old), 4)
+        with closing(db.open_db(self.cfg)) as con:
+            ids = {r[0]: r[1] for r in con.execute("SELECT legacy_id,id FROM label_identifiers")}
+            self.assertTrue(all(UUID(v).version == 4 for v in ids.values()))
+            self.assertEqual([tuple(r) for r in con.execute(
+                "SELECT source,value,confidence FROM file_labels WHERE user_id=1 AND file_id=?",
+                (self.photo,))], [("confirmed", .9, .9)])
+            self.assertEqual(con.execute(
+                "SELECT COUNT(*) FROM file_labels WHERE user_id=1 AND value<0").fetchone()[0], 2)
+            self.assertEqual(tuple(con.execute(
+                "SELECT source,direction,confirmed FROM label_links WHERE from_id=? AND to_id=?",
+                (ids[2], ids[1])).fetchone()), ("user", "from_to", 1))
+            self.assertEqual(con.execute("SELECT properties FROM labels WHERE id=?", (ids[3],)).fetchone()[0],
+                             '{"start":"2020-01-01","end":"2020-01-02"}')
+            self.assertEqual(json.loads(con.execute("SELECT label_refs FROM journal WHERE id=1").fetchone()[0]),
+                             [ids[2], ids[1]])
+            self.assertEqual(json.loads(con.execute("SELECT label_refs FROM journal WHERE id=2").fetchone()[0]),
+                             [ids[42]])
+            self.assertEqual(json.loads(con.execute("SELECT label_uuids FROM decisions WHERE id=1").fetchone()[0]),
+                             [ids[2]])
+            self.assertEqual(json.loads(con.execute(
+                "SELECT value FROM meta WHERE key='labels_distinct_uuid'").fetchone()[0]), [[ids[1], ids[2]]])
+            self.assertEqual(json.loads(con.execute(
+                "SELECT value FROM meta WHERE key='dismissed_events_uuid'").fetchone()[0]), [[self.removed]])
+            self.assertEqual(tree.slices(con)["Речі"]["Вироби"][0]["id"], ids[2])
+            for query in ("Shrike", "Шрйак"):
+                self.assertEqual(label_schema.search(con, query)[0]["id"], ids[2])
+
+            app = web.App(self.cfg)
+            app.rename(con, {"id": ["2"], "name": ["Шрайк червоний"]})
+            self.assertEqual(label_schema.search(con, "Shrike")[0]["id"], ids[2])
+            app.drop(con, {"label_id": ["2"], "f": [self.photo]})
+            self.assertEqual(tuple(con.execute(
+                "SELECT source,value FROM file_labels WHERE label_id=? AND user_id=1 AND file_id=?",
+                (ids[2], self.photo)).fetchone()), ("set", -.9))
+            self.assertGreater(db.label_id(con, "tag", "Нова", author=1), 42)
+        _, second_backup = label_migration.run(self.cfg.db_path, apply=True)
+        self.assertIsNone(second_backup)

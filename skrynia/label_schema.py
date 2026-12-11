@@ -1,0 +1,416 @@
+"""UUID labels and links, with projections for processing that still uses integer IDs."""
+
+import json
+import re
+import sqlite3
+import unicodedata
+from uuid import uuid4
+
+from . import tree
+
+CYRILLIC = str.maketrans(dict(zip(
+    "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя",
+    "a b v h g d e ye zh z y i yi y k l m n o p r s t u f kh ts ch sh shch _ yu ya".split(),
+)))
+CYRILLIC[ord("ь")] = ""
+
+
+def name_key(name):
+    """Fold Ukrainian spelling and common English vowel spellings for label lookup."""
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", name).casefold())
+    folded = []
+    for word in words:
+        if word.isascii():
+            # The English long i in «Shrike» is written «ай» in Ukrainian («Шрайк»).
+            word = re.sub(r"i([bcdfghklmnprstvwz]+)e$", r"ay\1", word)
+            word = re.sub(r"igh(?=t|$)", "ay", word)
+        folded.append(word.translate(CYRILLIC))
+    return " ".join(folded)
+
+
+def slice_name(type_, kind, facet):
+    if kind and type_ in ("tag", "entity", "collection", "smart") and kind.casefold() not in tree.KIND_BRANCH:
+        return kind.strip().capitalize() or tree.NEUTRAL
+    branch, group = tree.branch_of(type_, kind, facet)
+    return group or branch
+
+
+def ensure_slice(con, name, parent=None):
+    row = con.execute("SELECT label_id FROM label_slices WHERE name=?", (name,)).fetchone()
+    if row:
+        return row[0]
+    ident = str(uuid4())
+    con.execute("""INSERT INTO labels(id,name,name_key,level,service,sensitive,nsfw,created_at,updated_at)
+                   VALUES(?,?,?, 'shared', ?, 0, 0, datetime('now'), datetime('now'))""",
+                (ident, name, name_key(name), name == tree.SERVICE))
+    con.execute("INSERT INTO label_slices VALUES(?,?,?)", (ident, parent, name))
+    return ident
+
+
+def register(con):
+    con.create_function("label_uuid", 0, lambda: str(uuid4()))
+    con.create_function("label_name_key", 1, name_key, deterministic=True)
+    con.create_function("legacy_slice", 3, slice_name, deterministic=True)
+
+
+SCHEMA = """
+ALTER TABLE labels RENAME TO legacy_labels;
+ALTER TABLE file_labels RENAME TO legacy_file_labels;
+ALTER TABLE legacy_labels ADD COLUMN author INTEGER REFERENCES users(id);
+ALTER TABLE legacy_labels ADD COLUMN level TEXT CHECK(level IN ('own','shared'));
+ALTER TABLE legacy_file_labels ADD COLUMN statement_source TEXT CHECK(statement_source IN ('set','confirmed'));
+
+CREATE TABLE label_identifiers(
+    legacy_id INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE
+);
+CREATE TABLE labels(
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    author INTEGER REFERENCES users(id),
+    level TEXT NOT NULL CHECK(level IN ('own','shared')),
+    service INTEGER NOT NULL CHECK(service IN (0,1)),
+    sensitive INTEGER NOT NULL CHECK(sensitive IN (0,1)),
+    nsfw INTEGER NOT NULL CHECK(nsfw IN (0,1)),
+    properties TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX labels_name_key ON labels(name_key COLLATE NOCASE);
+CREATE INDEX labels_scope ON labels(level, author);
+CREATE VIRTUAL TABLE label_names USING fts5(name_key, tokenize='trigram');
+
+CREATE TABLE label_links(
+    from_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    to_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    strength REAL NOT NULL CHECK(strength BETWEEN -0.99 AND 0.99),
+    direction TEXT NOT NULL CHECK(direction IN ('none','from_to')),
+    source TEXT NOT NULL CHECK(source IN ('archive','user')),
+    confirmed INTEGER NOT NULL CHECK(confirmed IN (0,1)),
+    updated_at TEXT NOT NULL,
+    legacy INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(from_id, to_id, direction),
+    CHECK(from_id <> to_id)
+);
+CREATE INDEX label_links_to ON label_links(to_id);
+CREATE TABLE label_slices(
+    label_id TEXT PRIMARY KEY REFERENCES labels(id),
+    parent_id TEXT REFERENCES label_slices(label_id),
+    name TEXT NOT NULL UNIQUE
+);
+CREATE VIEW label_placements AS
+    SELECT link.from_id AS id, root.name AS branch,
+           CASE WHEN part.parent_id IS NOT NULL THEN part.name END AS sub,
+           link.confirmed, link.strength
+    FROM label_links link JOIN label_slices part ON part.label_id=link.to_id
+    JOIN label_slices root ON root.label_id=coalesce(part.parent_id,part.label_id)
+    WHERE link.direction='from_to' AND link.strength>0;
+CREATE TABLE label_use(
+    label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    opens INTEGER NOT NULL,
+    PRIMARY KEY(label_id,user_id)
+);
+CREATE TABLE file_labels(
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id),
+    source TEXT NOT NULL CHECK(source IN ('set','confirmed','proposal','derived','service')),
+    model TEXT NOT NULL,
+    provenance TEXT NOT NULL DEFAULT '',
+    value REAL NOT NULL CHECK(value BETWEEN -0.99 AND 0.99),
+    confidence REAL NOT NULL,
+    properties TEXT,
+    confirmations INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX file_label_origin ON file_labels(file_id,label_id,coalesce(user_id,0),source,model,provenance);
+CREATE INDEX file_labels_by_label ON file_labels(label_id, file_id);
+
+ALTER TABLE journal ADD COLUMN label_refs TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE decisions ADD COLUMN label_uuids TEXT NOT NULL DEFAULT '[]';
+
+CREATE VIEW legacy_label_projection AS
+    SELECT old.id AS legacy_id, ident.id, old.name, label_name_key(old.name) AS name_key,
+           old.author, coalesce(old.level,'own') AS level,
+           old.type IN ('service','facet','space','copies','similar','letter') AS service,
+           old.name='Чутливе' AND old.type='service' OR coalesce(json_extract(old.extra,'$.sensitive'),0)<>0 AS sensitive,
+           coalesce(json_extract(old.extra,'$.nsfw'),0)<>0 AS nsfw,
+           json_remove(old.extra,'$.kind','$.part_of','$.aliases') AS properties, old.created_at
+    FROM legacy_labels old JOIN label_identifiers ident ON ident.legacy_id=old.id;
+
+CREATE VIEW legacy_membership_projection AS
+    -- The minimum positive normal float retains the direction of a legacy zero-confidence statement.
+    SELECT old.rowid AS legacy_rowid, old.label_id AS legacy_label_id, old.file_id, ident.id AS label_id,
+           CASE WHEN old.source='user' THEN 1 END AS user_id,
+           CASE WHEN old.model='owner' AND l.type='space' THEN 'service'
+                WHEN old.source='user' THEN coalesce(old.statement_source,'set')
+                WHEN l.type IN ('service','facet','space','copies','similar','letter') THEN 'service'
+                WHEN old.model IN ('suggest','clip-suggest') OR (old.source='model' AND l.type='event')
+                     OR (old.model='project' AND old.confidence<1) THEN 'proposal'
+                ELSE 'derived' END AS source,
+           old.model, old.source AS provenance, old.sign * min(0.99,max(2.2250738585072014e-308,old.confidence)) AS value,
+           old.confidence, old.value AS properties, old.confirmations, old.created_at, old.updated_at
+    FROM legacy_file_labels old
+    JOIN label_identifiers ident ON ident.legacy_id=old.label_id
+    JOIN legacy_labels l ON l.id=old.label_id;
+
+CREATE VIEW legacy_link_projection AS
+    SELECT old.id AS legacy_id, src.id AS from_id,
+           coalesce(dest.id, ls.label_id, service_slice.label_id) AS to_id,
+           CASE WHEN dest.id IS NOT NULL THEN 'user'
+                WHEN json_extract(old.extra,'$.kind') IS NOT NULL AND old.type<>'event'
+                     AND json_extract(old.extra,'$.project_root') IS NULL THEN 'user'
+                ELSE 'archive' END AS source
+    FROM legacy_labels old JOIN label_identifiers src ON src.legacy_id=old.id
+    LEFT JOIN legacy_labels parent ON parent.id=old.parent_id
+    LEFT JOIN legacy_labels part ON part.id=json_extract(old.extra,'$.part_of') AND part.id<>old.id
+    LEFT JOIN label_identifiers dest ON dest.legacy_id=part.id
+    LEFT JOIN label_slices ls ON ls.name=legacy_slice(old.type,json_extract(old.extra,'$.kind'),parent.name)
+    LEFT JOIN label_slices service_slice ON old.type='facet' AND service_slice.name='Метадані'
+    WHERE old.type NOT IN ('service','space','copies','similar')
+      AND (old.type<>'facet' OR old.parent_id<>0)
+    UNION ALL
+    SELECT old.id, src.id, parent.id, 'archive'
+    FROM legacy_labels old JOIN label_identifiers src ON src.legacy_id=old.id
+    JOIN legacy_labels p ON p.id=old.parent_id
+    JOIN label_identifiers parent ON parent.legacy_id=p.id
+    WHERE old.id<>p.id
+    UNION ALL
+    SELECT old.id, src.id, ls.label_id,
+           CASE WHEN json_extract(old.extra,'$.kind') IS NOT NULL AND old.type<>'event'
+                     AND json_extract(old.extra,'$.project_root') IS NULL THEN 'user' ELSE 'archive' END
+    FROM legacy_labels old JOIN label_identifiers src ON src.legacy_id=old.id
+    LEFT JOIN legacy_labels parent ON parent.id=old.parent_id
+    JOIN label_slices ls ON ls.name=legacy_slice(old.type,json_extract(old.extra,'$.kind'),parent.name)
+    WHERE json_extract(old.extra,'$.part_of') IS NOT NULL
+      AND old.type NOT IN ('service','space','copies','similar');
+"""
+
+# Old hierarchy and kind assignments were explicit links, not estimated similarities.
+# Use the highest bounded vote until link strengths are learned. Keep provenance per edge.
+PROJECT_LINKS = """
+    INSERT OR IGNORE INTO label_links(from_id,to_id,strength,direction,source,confirmed,updated_at,legacy)
+    SELECT from_id,to_id,0.99,'from_to',source,source='user',strftime('%Y-%m-%dT%H:%M:%fZ','now'),1
+    FROM legacy_link_projection
+    WHERE to_id IS NOT NULL AND from_id<>to_id {filter}
+    ORDER BY source DESC;
+"""
+
+PROJECT_LABEL = """
+    INSERT INTO labels(id,name,name_key,author,level,service,sensitive,nsfw,properties,created_at,updated_at)
+    SELECT id,name,name_key,author,level,service,sensitive,nsfw,properties,created_at,{updated}
+    FROM legacy_label_projection WHERE {filter}
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key,author=excluded.author,
+        level=excluded.level,service=excluded.service,sensitive=excluded.sensitive,nsfw=excluded.nsfw,
+        properties=excluded.properties,updated_at=excluded.updated_at;
+"""
+
+PROJECT_MEMBER = """
+    INSERT INTO file_labels(file_id,label_id,user_id,source,model,provenance,value,confidence,properties,confirmations,created_at,updated_at)
+    SELECT file_id,label_id,user_id,source,model,provenance,value,confidence,properties,confirmations,created_at,updated_at
+    FROM legacy_membership_projection WHERE {filter}
+    ON CONFLICT DO UPDATE SET
+        value=excluded.value,confidence=excluded.confidence,properties=excluded.properties,
+        confirmations=excluded.confirmations,updated_at=excluded.updated_at;
+"""
+
+# A compatibility row can change from set to confirmed. Delete the projection of its previous source first.
+DELETE_MEMBER = """
+    DELETE FROM file_labels WHERE (file_id,label_id,coalesce(user_id,0),source,model,provenance) IN (
+        SELECT file_id,label_id,coalesce(user_id,0),source,model,provenance FROM legacy_membership_projection WHERE legacy_rowid=OLD.rowid
+    );
+"""
+
+
+def statements(con, sql):
+    """Execute complete statements inside the caller's transaction (executescript commits first)."""
+    pending = ""
+    for line in sql.splitlines(keepends=True):
+        pending += line
+        if sqlite3.complete_statement(pending):
+            con.execute(pending)
+            pending = ""
+    if pending.strip():
+        raise ValueError("incomplete label migration SQL")
+
+
+def install(con):
+    statements(con, SCHEMA)
+    con.execute("""UPDATE legacy_labels SET level='shared'
+                   WHERE type IN ('service','facet','space','copies','similar','letter')""")
+    con.execute("""UPDATE legacy_labels SET author=(SELECT MIN(id) FROM users)
+                   WHERE type IN ('tag','entity','smart') OR json_extract(extra,'$.renamed')
+                   OR json_extract(extra,'$.made_by')='user'
+                   OR id IN (SELECT label_id FROM legacy_file_labels WHERE source='user')""")
+    answered = {}
+    for action, files, labels in con.execute(
+            "SELECT action,files,labels FROM decisions WHERE action IN ('confirm','set','reject','remove') ORDER BY id"):
+        for fid in json.loads(files):
+            for lid in json.loads(labels):
+                answered[fid, lid] = action
+    con.executemany("""UPDATE legacy_file_labels SET statement_source='confirmed'
+                       WHERE file_id=? AND label_id=? AND source='user' AND sign=1""",
+                    (pair for pair, action in answered.items() if action == "confirm"))
+    con.execute("INSERT INTO label_identifiers SELECT id,label_uuid() FROM legacy_labels")
+    con.execute(PROJECT_LABEL.format(updated="created_at", filter="1"))
+    con.execute(PROJECT_MEMBER.format(filter="1"))
+
+    anchors = {name: ensure_slice(con, name) for name in tree.BRANCHES}
+    for branch, group in sorted(set(tree.KIND_BRANCH.values()) | set(tree.FACET_BRANCH.values()),
+                                key=lambda pair: (pair[0], pair[1] or "")):
+        if group and group not in anchors:
+            anchors[group] = ensure_slice(con, group, anchors[branch])
+    for type_, kind in con.execute("""SELECT DISTINCT type,json_extract(extra,'$.kind') FROM legacy_labels
+                                    WHERE json_type(extra,'$.kind')='text'"""):
+        name = slice_name(type_, kind, None)
+        if name not in anchors:
+            anchors[name] = ensure_slice(con, name, anchors[tree.NEUTRAL])
+    con.execute(PROJECT_LINKS.format(filter=""))
+    con.execute("INSERT INTO label_names(rowid,name_key) SELECT rowid,name_key FROM labels")
+
+    statements(con, f"""
+    CREATE TRIGGER labels_names_insert AFTER INSERT ON labels BEGIN
+        INSERT INTO label_names(rowid,name_key) VALUES(NEW.rowid,NEW.name_key);
+    END;
+    CREATE TRIGGER labels_names_delete AFTER DELETE ON labels BEGIN
+        DELETE FROM label_names WHERE rowid=OLD.rowid;
+    END;
+    CREATE TRIGGER labels_names_update AFTER UPDATE OF name_key ON labels WHEN OLD.name_key<>NEW.name_key BEGIN
+        UPDATE label_names SET name_key=NEW.name_key WHERE rowid=NEW.rowid;
+    END;
+    CREATE TRIGGER legacy_labels_insert AFTER INSERT ON legacy_labels BEGIN
+        INSERT INTO label_identifiers VALUES(NEW.id,label_uuid());
+        {PROJECT_LABEL.format(updated='created_at', filter='legacy_id=NEW.id')}
+        {PROJECT_LINKS.format(filter='AND legacy_id=NEW.id')}
+    END;
+    CREATE TRIGGER legacy_labels_update AFTER UPDATE ON legacy_labels BEGIN
+        {PROJECT_LABEL.format(updated="strftime('%Y-%m-%dT%H:%M:%fZ','now')", filter='legacy_id=NEW.id')}
+        DELETE FROM label_links WHERE legacy=1 AND from_id=(SELECT id FROM label_identifiers WHERE legacy_id=NEW.id);
+        {PROJECT_LINKS.format(filter='AND legacy_id=NEW.id')}
+    END;
+    CREATE TRIGGER legacy_labels_memberships AFTER UPDATE OF type ON legacy_labels WHEN OLD.type<>NEW.type BEGIN
+        DELETE FROM file_labels WHERE label_id=(SELECT id FROM label_identifiers WHERE legacy_id=NEW.id)
+            AND provenance<>'';
+        {PROJECT_MEMBER.format(filter='legacy_label_id=NEW.id')}
+    END;
+    CREATE TRIGGER legacy_labels_delete AFTER DELETE ON legacy_labels BEGIN
+        DELETE FROM labels WHERE id=(SELECT id FROM label_identifiers WHERE legacy_id=OLD.id);
+    END;
+    CREATE TRIGGER legacy_membership_insert AFTER INSERT ON legacy_file_labels BEGIN
+        {PROJECT_MEMBER.format(filter='legacy_rowid=NEW.rowid')}
+    END;
+    CREATE TRIGGER legacy_membership_before_update BEFORE UPDATE ON legacy_file_labels
+    WHEN OLD.file_id<>NEW.file_id OR OLD.label_id<>NEW.label_id OR OLD.source<>NEW.source OR OLD.model<>NEW.model
+         OR OLD.statement_source IS NOT NEW.statement_source
+         OR (OLD.model='project' AND (OLD.confidence<1)<>(NEW.confidence<1)) BEGIN
+        {DELETE_MEMBER}
+    END;
+    CREATE TRIGGER legacy_membership_update AFTER UPDATE ON legacy_file_labels BEGIN
+        {PROJECT_MEMBER.format(filter='legacy_rowid=NEW.rowid')}
+    END;
+    CREATE TRIGGER legacy_membership_delete BEFORE DELETE ON legacy_file_labels BEGIN
+        {DELETE_MEMBER}
+    END;
+    """)
+    migrate_references(con)
+
+
+def resolve_legacy(con, ids):
+    """Keep legacy references resolvable even after a label is deleted."""
+    result = []
+    seen = set()
+    for legacy_id in ids:
+        if not isinstance(legacy_id, (str, int)) or not str(legacy_id).isascii() or not str(legacy_id).isdigit():
+            continue
+        key = int(legacy_id)
+        if not 0 < key <= 2**63 - 1 or key in seen:
+            continue
+        seen.add(key)
+        row = con.execute("SELECT id FROM label_identifiers WHERE legacy_id=?", (key,)).fetchone()
+        if row is None:
+            ident = str(uuid4())
+            con.execute("INSERT INTO label_identifiers VALUES(?,?)", (key, ident))
+        else:
+            ident = row[0]
+        result.append(ident)
+    return result
+
+
+def journal_refs(con, entity, entity_id, action, data):
+    ids = [entity_id] if entity == "label" else []
+    ids.extend(data.get(key) for key in ("label", "ціле", "з", "дублі"))
+    if action == "adopt":
+        ids.append(data.get("from"))
+    if action == "merge-auto":
+        ids.append((data.get("src") or {}).get("id"))
+    return resolve_legacy(con, ids)
+
+
+def dump(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def migrate_references(con):
+    for row in con.execute("SELECT id,entity,entity_id,action,data FROM journal").fetchall():
+        refs = journal_refs(con, row["entity"], row["entity_id"], row["action"], json.loads(row["data"]))
+        con.execute("UPDATE journal SET label_refs=? WHERE id=?", (dump(refs), row["id"]))
+    for row in con.execute("SELECT id,labels FROM decisions").fetchall():
+        refs = resolve_legacy(con, json.loads(row["labels"]))
+        con.execute("UPDATE decisions SET label_uuids=? WHERE id=?", (dump(refs), row["id"]))
+    sync_meta(con, "labels_distinct")
+    sync_meta(con, "dismissed_events")
+
+
+def sync_meta(con, key):
+    row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    if row is None:
+        return
+    data = json.loads(row[0])
+    if key == "labels_distinct":
+        data = [resolve_legacy(con, group) for group in data]
+    else:
+        # Dismissed groups in released archives contain SHA-256 file IDs. Older integer references,
+        # if present, are carried across without interpreting file hashes as IDs.
+        data = [[(resolve_legacy(con, [item]) or [item])[0] if isinstance(item, int) else item for item in group]
+                for group in data]
+    con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key + "_uuid", dump(data)))
+
+
+def _distance(left, right):
+    """Edit distance with an adjacent transposition counted as one mistyped pair."""
+    previous = list(range(len(right) + 1))
+    before_previous = previous
+    for i, a in enumerate(left, 1):
+        current = [i]
+        for j, b in enumerate(right, 1):
+            current.append(min(current[-1] + 1, previous[j] + 1, previous[j - 1] + (a != b)))
+            if i > 1 and j > 1 and a == right[j - 2] and left[i - 2] == b:
+                current[j] = min(current[j], before_previous[j - 2] + 1)
+        before_previous, previous = previous, current
+    return previous[-1]
+
+
+def search(con, name, *, user_id=1, limit=20):
+    """Return visible label names from indexed prefix and trigram candidates."""
+    key = name_key(name[:200])
+    if not key:
+        return []
+    fields = """SELECT l.id,l.name,l.name_key FROM labels l
+                WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=?)"""
+    rows = con.execute(fields + """ AND l.name_key LIKE ?
+                         ORDER BY l.name_key<>?, l.name_key COLLATE NOCASE LIMIT ?""",
+                       (user_id, key + "%", key, limit)).fetchall()
+    if len(rows) >= limit or len(key) < 3:
+        return rows
+    trigrams = {key[i:i + 3] for i in range(len(key) - 2)}
+    match = " OR ".join('"' + gram + '"' for gram in sorted(trigrams))
+    candidates = con.execute(fields + """ AND l.rowid IN
+        (SELECT rowid FROM label_names WHERE label_names MATCH ? ORDER BY rank LIMIT ?)""",
+                             (user_id, match, max(limit, 100))).fetchall()
+    found = {r["id"] for r in rows}
+    # Offer one spelling correction (one edit or adjacent swap) after exact and prefix matches.
+    matches = [r for r in candidates if r["id"] not in found and _distance(key, r["name_key"]) <= 1]
+    return (rows + sorted(matches, key=lambda r: (r["name_key"], r["name"], r["id"])))[:limit]

@@ -16,6 +16,8 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
+from . import label_schema
+
 # Джерела призначення мітки (architecture.md → «Мітка на файлі»)
 SOURCES = {
     "signal": "сигнал",
@@ -44,7 +46,7 @@ UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 SENSITIVE = "Чутливе"
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 MIGRATIONS = {
     1: """
@@ -242,35 +244,50 @@ def dumps(obj) -> str:
 def connect(path) -> sqlite3.Connection:
     con = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
     con.row_factory = sqlite3.Row
+    label_schema.register(con)
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA synchronous=NORMAL")
     return con
 
 
-def migrate(con: sqlite3.Connection) -> int:
-    has_meta = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
-    current = 0
-    if has_meta:
-        row = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        current = int(row[0]) if row else 0
-    for version in sorted(MIGRATIONS):
-        if version <= current:
-            continue
-        with con:
-            con.executescript(MIGRATIONS[version])
-            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
-                        (str(version),))
-        current = version
-    return current
+class LabelMigrationRequired(RuntimeError):
+    pass
+
+
+def schema_version(con):
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+        return 0
+    row = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    return int(row[0]) if row else 0
+
+
+def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSION, verify=None):
+    """All schema changes and the new version number commit together."""
+    with con:
+        if not con.in_transaction:
+            con.execute("BEGIN IMMEDIATE")
+        current = schema_version(con)
+        if 0 < current < 5 <= target and not allow_labels:
+            raise LabelMigrationRequired("Для цього архіву потрібне окреме підтвердження міграції міток.")
+        for version in range(current + 1, target + 1):
+            if version == 5:
+                label_schema.install(con)
+            else:
+                label_schema.statements(con, MIGRATIONS[version])
+            con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)", (str(version),))
+        return verify(con) if verify else max(current, target)
 
 
 def open_db(cfg):
     """Відкрити (і за потреби створити) базу: міграції, головний вузол, том за замовчуванням,
     користувач «я» з особистим простором."""
     con = connect(cfg.db_path)
-    migrate(con)
+    try:
+        migrate(con)
+    except Exception:
+        con.close()
+        raise
     with con:
         if not con.execute("SELECT 1 FROM nodes").fetchone():
             con.execute("INSERT INTO nodes(name, is_main) VALUES('головний', 1)")
@@ -286,14 +303,18 @@ def open_db(cfg):
 
 # ---------------------------------------------------------------- мітки
 
-def label_id(con, type_: str, name: str, parent: int = 0, extra: dict | None = None) -> int:
+def label_id(con, type_: str, name: str, parent: int = 0, extra: dict | None = None,
+             *, author=None, space_level="own") -> int:
     name = name.strip()[:200] or "?"
-    row = con.execute("SELECT id FROM labels WHERE type=? AND parent_id=? AND name=?",
+    row = con.execute("SELECT id FROM legacy_labels WHERE type=? AND parent_id=? AND name=?",
                       (type_, parent, name)).fetchone()
     if row:
         return row[0]
-    cur = con.execute("INSERT INTO labels(type, name, parent_id, created_at, extra) VALUES(?,?,?,?,?)",
-                      (type_, name, parent, now(), dumps(extra or {})))
+    if type_ in ("facet", "service", "space", "copies", "similar", "letter"):
+        space_level = "shared"
+    cur = con.execute("""INSERT INTO legacy_labels(id,type,name,parent_id,created_at,extra,author,level)
+                         SELECT coalesce(max(legacy_id),0)+1,?,?,?,?,?,?,? FROM label_identifiers""",
+                      (type_, name, parent, now(), dumps(extra or {}), author, space_level))
     return cur.lastrowid
 
 
@@ -309,30 +330,30 @@ def personal_space(con, user_id: int) -> int:
 
 
 def assign(con, file_id: str, lid: int, source: str, *, model: str = "", sign: int = 1,
-           confidence: float = 1.0, value=None, confirm: bool = False) -> None:
+           confidence: float = 1.0, value=None, confirm: bool = False, statement_source=None) -> None:
     """Поставити мітку файлу. Повторне призначення тим самим джерелом оновлює впевненість;
     confirm=True ще й рахує його як незалежне підтвердження."""
     t = now()
     val = None if value is None else dumps(value)
-    row = con.execute("SELECT solid FROM file_labels WHERE file_id=? AND label_id=? AND source=? AND model=?",
+    row = con.execute("SELECT solid FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source=? AND model=?",
                       (file_id, lid, source, model)).fetchone()
     if row is None:
-        con.execute("""INSERT INTO file_labels(file_id, label_id, source, model, sign, confidence,
-                       confirmations, solid, value, created_at, updated_at)
-                       VALUES(?,?,?,?,?,?,1,?,?,?,?)""",
+        con.execute("""INSERT INTO legacy_file_labels(file_id, label_id, source, model, sign, confidence,
+                       confirmations, solid, value, created_at, updated_at, statement_source)
+                       VALUES(?,?,?,?,?,?,1,?,?,?,?,?)""",
                     (file_id, lid, source, model, sign, confidence,
-                     1 if source == "user" else 0, val, t, t))
+                     1 if source == "user" else 0, val, t, t, statement_source))
     elif row["solid"] and source != "user":
         return  # залізобетон автоматика не чіпає
     else:
-        con.execute("""UPDATE file_labels SET sign=?, confidence=?, value=?, updated_at=?,
-                       confirmations = confirmations + ?
+        con.execute("""UPDATE legacy_file_labels SET sign=?, confidence=?, value=?, updated_at=?,
+                       confirmations = confirmations + ?, statement_source=coalesce(?,statement_source)
                        WHERE file_id=? AND label_id=? AND source=? AND model=?""",
-                    (sign, confidence, val, t, 1 if confirm else 0, file_id, lid, source, model))
+                    (sign, confidence, val, t, 1 if confirm else 0, statement_source, file_id, lid, source, model))
 
 
 def unassign(con, file_id: str, lid: int, source: str, model: str = "") -> None:
-    con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source=? AND model=? AND solid=0",
+    con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source=? AND model=? AND solid=0",
                 (file_id, lid, source, model))
 
 
@@ -355,8 +376,10 @@ def clear_uncertain(con, file_id: str, reason_key: str) -> None:
 # ---------------------------------------------------------------- журнал і черга
 
 def log(con, action: str, entity: str, entity_id, data=None, batch_id=None, user_id=None) -> None:
-    con.execute("INSERT INTO journal(at, user_id, batch_id, action, entity, entity_id, data) VALUES(?,?,?,?,?,?,?)",
-                (now(), user_id, batch_id, action, entity, str(entity_id), dumps(data or {})))
+    refs = label_schema.journal_refs(con, entity, entity_id, action, data or {})
+    con.execute("""INSERT INTO journal(at,user_id,batch_id,action,entity,entity_id,data,label_refs)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (now(), user_id, batch_id, action, entity, str(entity_id), dumps(data or {}), dumps(refs)))
 
 
 def enqueue(con, kind: str, file_id: str = "", label: int = 0, priority: int = 50) -> None:

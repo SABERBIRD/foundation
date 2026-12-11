@@ -13,7 +13,7 @@ import json
 import re
 from datetime import datetime
 
-from . import db
+from . import db, label_schema, tree
 
 SAME_FILES = 0.8
 USER_TYPES = ("tag", "entity", "collection")
@@ -53,7 +53,7 @@ def _is_mine(row) -> bool:
 
 
 def _files(con, lid) -> set:
-    return {r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (lid,))}
+    return {r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1", (lid,))}
 
 
 def _dismiss(con, fids):
@@ -61,6 +61,7 @@ def _dismiss(con, fids):
     dismissed = json.loads(row[0]) if row else []
     dismissed.append(sorted(fids))
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)", (db.dumps(dismissed[-500:]),))
+    label_schema.sync_meta(con, "dismissed_events")
 
 
 def _undismiss(con, fids: set):
@@ -68,52 +69,54 @@ def _undismiss(con, fids: set):
     if row:
         kept = [d for d in json.loads(row[0]) if len(set(d) & fids) < 0.5 * max(1, len(set(d)))]
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('dismissed_events', ?)", (db.dumps(kept),))
+        label_schema.sync_meta(con, "dismissed_events")
 
 
 def _move(con, src_id, tgt_id) -> list[str]:
     """Файли src → tgt як твої «так/ні»."""
     fids = sorted(_files(con, src_id))
-    for fid in fids:
-        db.assign(con, fid, tgt_id, "user", confidence=0.9)
-        con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, tgt_id))
-    for (fid,) in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1",
-                              (src_id,)).fetchall():
-        db.assign(con, fid, tgt_id, "user", sign=-1, confidence=0.9)
-        con.execute("UPDATE file_labels SET solid=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, tgt_id))
+    statements = {r["file_id"]: r for r in con.execute(
+        "SELECT file_id,sign,confidence,statement_source FROM legacy_file_labels WHERE label_id=? AND source='user'",
+        (src_id,))}
+    for fid in sorted(set(fids) | statements.keys()):
+        prior = statements.get(fid)
+        db.assign(con, fid, tgt_id, "user", sign=prior["sign"] if prior else 1,
+                  confidence=prior["confidence"] if prior else 0.9,
+                  statement_source=(prior["statement_source"] or "set") if prior else "set")
     return fids
 
 
 def _drop(con, lid):
     """Видалити мітку (і під-події, і сумніви щодо неї)."""
     unsure = db.label_id(con, "service", db.UNCERTAIN)
-    ids = [lid] + [r[0] for r in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (lid,))]
+    ids = [lid] + [r[0] for r in con.execute("SELECT id FROM legacy_labels WHERE parent_id=? AND type='event'", (lid,))]
     for i in ids:
-        con.execute("DELETE FROM file_labels WHERE label_id=?", (i,))
-        con.execute("DELETE FROM file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
-        con.execute("DELETE FROM labels WHERE id=?", (i,))
+        con.execute("DELETE FROM legacy_file_labels WHERE label_id=?", (i,))
+        con.execute("DELETE FROM legacy_file_labels WHERE label_id=? AND json_extract(value,'$.мітка')=?", (unsure, i))
+        con.execute("DELETE FROM legacy_labels WHERE id=?", (i,))
 
 
 def _free(con, type_, name, lid):
     base_, k = name, 2
-    while con.execute("SELECT 1 FROM labels WHERE type=? AND parent_id=0 AND name=? AND id<>?",
+    while con.execute("SELECT 1 FROM legacy_labels WHERE type=? AND parent_id=0 AND name=? AND id<>?",
                       (type_, name, lid)).fetchone():
         name, k = f"{base_} ({k})", k + 1
     return name
 
 
 def _set_name(con, lid, name, type_):
-    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+    ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0])
     ex["renamed"] = True
     ex.pop("aliases", None)
-    con.execute("UPDATE labels SET name=?, extra=? WHERE id=?", (_free(con, type_, name, lid), db.dumps(ex), lid))
+    con.execute("UPDATE legacy_labels SET name=?, extra=? WHERE id=?", (_free(con, type_, name, lid), db.dumps(ex), lid))
 
 
 def merge(con, src_id: int, tgt_id: int, name: str | None = None) -> tuple[int, list[str]]:
     """Злити дві мітки в одну зі спільною назвою. Повертає (id, файли).
     Якщо одна з них — подія, результат — подія (її зйомка, «Поруч», під-події лишаються).
     Ознака (папка) не видаляється — це зчитане з файлу; її файли отримують мітку."""
-    src = con.execute("SELECT * FROM labels WHERE id=?", (src_id,)).fetchone()
-    tgt = con.execute("SELECT * FROM labels WHERE id=?", (tgt_id,)).fetchone()
+    src = con.execute("SELECT * FROM legacy_labels WHERE id=?", (src_id,)).fetchone()
+    tgt = con.execute("SELECT * FROM legacy_labels WHERE id=?", (tgt_id,)).fetchone()
     if not src or not tgt or src_id == tgt_id:
         return tgt_id, []
     if src["type"] == "facet":                          # папка → лише файли
@@ -137,7 +140,7 @@ def merge(con, src_id: int, tgt_id: int, name: str | None = None) -> tuple[int, 
     learn = lex.setdefault("learn", {})
     for k, v in gex.get("learn", {}).items():
         learn[k] = learn.get(k, 0) + v
-    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(lex), keep["id"]))
+    con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(lex), keep["id"]))
     _drop(con, gone["id"])
     _set_name(con, keep["id"], new_name, keep["type"])
     db.log(con, "merge", "label", keep["id"], {"from": [src["name"], tgt["name"]], "name": new_name, "files": len(fids)})
@@ -147,33 +150,38 @@ def merge(con, src_id: int, tgt_id: int, name: str | None = None) -> tuple[int, 
 
 def to_event(con, tag_id: int) -> int | None:
     """Мітка → подія з цією назвою. Відхилені раніше набори для цих файлів забуваються."""
-    tag = con.execute("SELECT * FROM labels WHERE id=?", (tag_id,)).fetchone()
+    tag = con.execute("SELECT * FROM legacy_labels WHERE id=?", (tag_id,)).fetchone()
     if not tag or tag["type"] not in USER_TYPES:
         return None
     fs = _files(con, tag_id)
     _undismiss(con, fs)
-    ev = db.label_id(con, "event", _free(con, "event", tag["name"], -1), 0,
-                     extra={"renamed": True, "made_by": "user", "kind": "подія"})
-    _move(con, tag_id, ev)
-    _drop(con, tag_id)
-    db.log(con, "to-event", "label", ev, {"from": tag["name"], "files": len(fs)})
+    extra = json.loads(tag["extra"])
+    extra.update(renamed=True, made_by="user", kind="подія")
+    con.execute("UPDATE legacy_labels SET type='event',name=?,extra=? WHERE id=?",
+                (_free(con, "event", tag["name"], tag_id), db.dumps(extra), tag_id))
+    db.log(con, "to-event", "label", tag_id, {"from": tag["name"], "files": len(fs)})
     db.enqueue(con, "regroup", "", 0, priority=40)
-    return ev
+    return tag_id
 
 
 def to_tag(con, ev_id: int) -> int | None:
-    """Подія → звичайна мітка з тими самими файлами (подію система більше не збирає)."""
-    ev = con.execute("SELECT * FROM labels WHERE id=?", (ev_id,)).fetchone()
+    """Stop treating a label as an outing while preserving its identity and statements."""
+    ev = con.execute("SELECT * FROM legacy_labels WHERE id=?", (ev_id,)).fetchone()
     if not ev or ev["type"] != "event" or ev["parent_id"] != 0:
         return None
     name = ev["name"].split(" · ")[0] if not _is_mine(ev) else ev["name"]
-    tag = db.label_id(con, "tag", _free(con, "tag", name, -1), 0, extra={"made_by": "user"})
-    fids = _move(con, ev_id, tag)
+    fids = _files(con, ev_id)
     _dismiss(con, fids)
-    _drop(con, ev_id)
-    db.log(con, "to-tag", "label", tag, {"from": ev["name"], "files": len(fids)})
-    db.enqueue(con, "recheck", "", tag, priority=90)
-    return tag
+    extra = json.loads(ev["extra"])
+    if extra.get("kind") == "подія":
+        extra.pop("kind")
+    extra["made_by"] = "user"
+    con.execute("UPDATE legacy_labels SET type='tag',name=?,extra=? WHERE id=?",
+                (_free(con, "tag", name, ev_id), db.dumps(extra), ev_id))
+    # Keep child labels and their statements. They remain linked to the converted label.
+    db.log(con, "to-tag", "label", ev_id, {"from": ev["name"], "files": len(fids)})
+    db.enqueue(con, "recheck", "", ev_id, priority=90)
+    return ev_id
 
 
 EVENT_WORDS = re.compile(
@@ -209,9 +217,9 @@ def auto_tidy(con) -> int:
     2) твоя мітка, що за датами — одна зйомка, і збігається з подією → подія з твоєю назвою;
     3) папка з тією ж назвою («Ювілей+50+років») → її файли автоматично отримують мітку."""
     changed = 0
-    rows = con.execute(f"""SELECT l.* FROM labels l WHERE l.type IN ({",".join("?" * len(USER_TYPES))})
+    rows = con.execute(f"""SELECT l.* FROM legacy_labels l WHERE l.type IN ({",".join("?" * len(USER_TYPES))})
                            OR (l.type='event' AND l.parent_id=0 AND l.id IN
-                               (SELECT label_id FROM file_labels WHERE sign=1))""", USER_TYPES).fetchall()
+                               (SELECT label_id FROM legacy_file_labels WHERE sign=1))""", USER_TYPES).fetchall()
     groups = {}
     for r in rows:
         if r["type"] == "event" and not _is_mine(r):
@@ -232,24 +240,24 @@ def auto_tidy(con) -> int:
             if keep["type"] == "event" and not _is_mine(keep) and not (_files(con, r["id"]) & _files(con, keep["id"])):
                 continue
             keep_id, _ = merge(con, r["id"], keep["id"], name=(r if _is_mine(r) else keep)["name"].split(" · ")[0])
-            keep = con.execute("SELECT * FROM labels WHERE id=?", (keep_id,)).fetchone()
+            keep = con.execute("SELECT * FROM legacy_labels WHERE id=?", (keep_id,)).fetchone()
             changed += 1
     # твоя мітка «на одну зйомку» з назвою як у події («Ювілей 50 років») → подія з твоєю назвою.
     # Мітка-людина («Тетяна») на всіх фото весілля подією не стає: потрібне ще й «подієве» слово в назві
     # або збіг з назвою папки цих файлів.
-    for r in con.execute(f"SELECT * FROM labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES).fetchall():
+    for r in con.execute(f"SELECT * FROM legacy_labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES).fetchall():
         fs = _files(con, r["id"])
         rx = json.loads(r["extra"] or "{}")
         if not fs or rx.get("made_by") == "user" or rx.get("project_root") or not looks_like_event(con, fs):
             continue                                   # a project label never turns into an event
         if not EVENT_WORDS.search(r["name"].lower()) and con.execute(
-                "SELECT 1 FROM file_labels WHERE label_id=? AND source='user' AND sign=1 LIMIT 1", (r["id"],)).fetchone():
+                "SELECT 1 FROM legacy_file_labels WHERE label_id=? AND source='user' AND sign=1 LIMIT 1", (r["id"],)).fetchone():
             continue          # put on files by the user and named like the folder only («Таня»): a person or a
             #                   thing more likely than the shoot — his label stays (user, 2026-12-08)
         if not (EVENT_WORDS.search(r["name"].lower()) or _folder_named(con, fs, r["name"])):
             continue
         best, inter = None, 0
-        for e in con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=0"):
+        for e in con.execute("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=0"):
             k = len(_files(con, e[0]) & fs)
             if k > inter:
                 best, inter = e[0], k
@@ -258,15 +266,15 @@ def auto_tidy(con) -> int:
             changed += 1
     # папки з тією самою назвою
     keepers = {base(r["name"]): r["id"] for r in con.execute(
-        f"""SELECT * FROM labels WHERE type IN ({",".join("?" * len(USER_TYPES))})
+        f"""SELECT * FROM legacy_labels WHERE type IN ({",".join("?" * len(USER_TYPES))})
             OR (type='event' AND parent_id=0 AND json_extract(extra,'$.renamed')
-                AND id IN (SELECT label_id FROM file_labels WHERE sign=1))""", USER_TYPES)}
-    for f in con.execute("SELECT l.* FROM labels l JOIN labels p ON p.id=l.parent_id WHERE l.type='facet' AND p.name='Папка'"):
+                AND id IN (SELECT label_id FROM legacy_file_labels WHERE sign=1))""", USER_TYPES)}
+    for f in con.execute("SELECT l.* FROM legacy_labels l JOIN legacy_labels p ON p.id=l.parent_id WHERE l.type='facet' AND p.name='Папка'"):
         tgt = keepers.get(base(f["name"]))
         if not tgt:
             continue
         for fid in _files(con, f["id"]):
-            if not con.execute("SELECT 1 FROM file_labels WHERE file_id=? AND label_id=?", (fid, tgt)).fetchone():
+            if not con.execute("SELECT 1 FROM legacy_file_labels WHERE file_id=? AND label_id=?", (fid, tgt)).fetchone():
                 db.assign(con, fid, tgt, "model", model="same-name", confidence=0.95)
     con.commit()
     return changed
@@ -292,7 +300,7 @@ def group_of(kind: str | None) -> str:
 
 def period_from_files(con, lid) -> dict | None:
     """Приблизні часові рамки з дат файлів мітки (спершу надійні дати; немає — будь-які)."""
-    rows = con.execute("""SELECT f.taken_at, f.date_source FROM file_labels fl JOIN files f ON f.id=fl.file_id
+    rows = con.execute("""SELECT f.taken_at, f.date_source FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
                           WHERE fl.label_id=? AND fl.sign=1 AND f.taken_at IS NOT NULL""", (lid,)).fetchall()
     good = [r[0] for r in rows if r[1] in ("exif", "video", "filename", "email", "document")] or [r[0] for r in rows]
     if not good:
@@ -304,7 +312,7 @@ def set_kind(con, lid: int, kind: str) -> int | None:
     """Змінити вид мітки. → подія: мітка стає подією з рамками з дат своїх файлів.
     Подія → інший вид: стає звичайною міткою цього виду. Повертає id (може змінитись)."""
     kind = (kind or "мітка").strip().lower()[:30] or "мітка"
-    lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
+    lab = con.execute("SELECT * FROM legacy_labels WHERE id=?", (lid,)).fetchone()
     if not lab:
         return None
     is_event = lab["type"] == "event" and lab["parent_id"] == 0
@@ -314,15 +322,18 @@ def set_kind(con, lid: int, kind: str) -> int | None:
         lid = to_event(con, lid)
     elif kind != "подія" and is_event:
         lid = to_tag(con, lid)
-    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (lid,)).fetchone()[0])
+    ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0])
     ex["kind"] = kind
+    if kind not in tree.KIND_BRANCH:
+        label_schema.ensure_slice(con, label_schema.slice_name("tag", kind, None),
+                                  label_schema.ensure_slice(con, tree.NEUTRAL))
     if kind == "подія":
         per = period_from_files(con, lid)
         if per and not (ex.get("period") and not ex["period"].get("auto")):
             ex["period"] = per                       # приблизні рамки; твої власні не чіпаються
             ex.setdefault("start", per["from"] + "T00:00:00")
             ex.setdefault("end", per["to"] + "T23:59:59")
-    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+    con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
     db.log(con, "kind", "label", lid, {"kind": kind})
     return lid
 
@@ -330,11 +341,11 @@ def set_kind(con, lid: int, kind: str) -> int | None:
 def similar_pairs(con, limit: int = 30) -> list[tuple]:
     """Пари міток (твоїх і подій) майже на тих самих файлах: [(src_row, tgt_row, частка)]."""
     dist = _distinct(con)
-    rows = con.execute("""SELECT l.* FROM labels l WHERE l.type IN ('tag','entity','collection','event')
+    rows = con.execute("""SELECT l.* FROM legacy_labels l WHERE l.type IN ('tag','entity','collection','event')
                           AND l.parent_id=0""").fetchall()
     byid = {r["id"]: r for r in rows}
     files = {}
-    for lid, fid in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    for lid, fid in con.execute("""SELECT fl.label_id, fl.file_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                                    WHERE fl.sign=1 AND l.parent_id=0
                                    AND l.type IN ('tag','entity','collection','event')"""):
         files.setdefault(lid, set()).add(fid)
@@ -383,14 +394,15 @@ def mark_distinct(con, a: int, b: int) -> None:
     pairs = json.loads(row[0]) if row else []
     pairs.append(sorted((a, b)))
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('labels_distinct', ?)", (db.dumps(pairs[-2000:]),))
+    label_schema.sync_meta(con, "labels_distinct")
     db.log(con, "distinct", "label", a, {"з": b}, user_id=1)
 
 
 def _user_sets(con) -> dict:
     rows = {r["id"]: r for r in con.execute(
-        f"SELECT * FROM labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES)}
+        f"SELECT * FROM legacy_labels WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES)}
     sets = {}
-    for lid, fid in con.execute(f"""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    for lid, fid in con.execute(f"""SELECT fl.label_id, fl.file_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                                    JOIN files f ON f.id=fl.file_id WHERE fl.sign=1 AND f.trashed_at IS NULL
                                    AND (fl.source='user' OR fl.model='spread')
                                    AND l.type IN ({','.join('?' * len(USER_TYPES))})""", USER_TYPES):
@@ -441,9 +453,9 @@ def _could_be_part(child, parent) -> bool:
 
 
 def set_part(con, child: int, parent: int) -> None:
-    ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (child,)).fetchone()[0] or "{}")
+    ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (child,)).fetchone()[0] or "{}")
     ex["part_of"] = parent
-    con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(ex), child))
+    con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), child))
     db.log(con, "part-of", "label", child, {"ціле": parent}, user_id=1)
 
 
@@ -472,7 +484,7 @@ def review(con) -> int:
                       "tgt_name": rb["name"], "files": sorted(sa)}
             keep, _ = merge(con, a, b)
             db.log(con, "merge-auto", "label", keep, {**before, "name": con.execute(
-                "SELECT name FROM labels WHERE id=?", (keep,)).fetchone()[0],
+                "SELECT name FROM legacy_labels WHERE id=?", (keep,)).fetchone()[0],
                 "чому": "мітки стояли на точно тих самих файлах"})
             gone.add(a if keep == b else b)
             done += 1
@@ -486,7 +498,7 @@ def unmerge(con, keep: int, data: dict) -> None:
     new = db.label_id(con, src["type"], _free(con, src["type"], src["name"], 0), extra=json.loads(src["extra"] or "{}"))
     for fid in data["files"]:
         db.assign(con, fid, new, "user", confidence=0.9)
-        con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, new))
-    if con.execute("SELECT 1 FROM labels WHERE id=?", (keep,)).fetchone():
-        con.execute("UPDATE labels SET name=? WHERE id=?", (_free(con, "tag", data["tgt_name"], keep), keep))
+        con.execute("UPDATE legacy_file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, new))
+    if con.execute("SELECT 1 FROM legacy_labels WHERE id=?", (keep,)).fetchone():
+        con.execute("UPDATE legacy_labels SET name=? WHERE id=?", (_free(con, "tag", data["tgt_name"], keep), keep))
         mark_distinct(con, keep, new)

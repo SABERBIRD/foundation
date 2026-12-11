@@ -375,6 +375,21 @@ across recounts and picture versions, reporting failed recounts, attributing der
 the archive, and recording the context of label decisions. A browser session records offered
 proposals and the answers received. The existing event overlap rule and label weights are reused.
 
+
+## Stage 2 authorized (2026-12-11)
+
+The user approved the label schema stage on a copy first, with new labels shared in a shared space
+and owned in a personal space. The installed app still has one personal space. Migration preserves
+the original IDs for old journal entries and records their UUIDs alongside them. Compatibility
+tables let the current event worker and technical readers continue to operate while the label list,
+name search and links use UUIDs. An existing working archive requires explicit migration after the
+review of its copy. Applying the migration first saves a dated SQLite snapshot.
+
+The migrated hierarchy links use the bounded maximum of 0.99 because the links were explicit
+assignments. Their source distinguishes a user's assignments from the archive's hierarchy. A
+zero-confidence legacy membership retains its sign using the smallest positive normal float and
+keeps its original confidence separately.
+
 ## Відкриті питання
 
 - Ліцензія: MIT чи AGPL (схиляюсь до MIT). Поки код пишу сам — змінити легко.

@@ -50,14 +50,14 @@ def user_marks(con) -> dict:
     except Exception:
         np, vecs = None, {}
     # пропозиції попереднього формату
-    con.execute("DELETE FROM file_labels WHERE source='model' AND model='clip-suggest'")
+    con.execute("DELETE FROM legacy_file_labels WHERE source='model' AND model='clip-suggest'")
     taken = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files")}
     events = {}
-    for r in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    for r in con.execute("""SELECT fl.label_id, fl.file_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                             WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1 AND fl.source<>'user'"""):
         events.setdefault(r[0], set()).add(r[1])
     stats = {"labels": 0, "outliers": 0, "suggested": 0}
-    labels = con.execute("""SELECT fl.label_id, l.name, l.extra FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    labels = con.execute("""SELECT fl.label_id, l.name, l.extra FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                             WHERE fl.source='user' AND fl.sign=1 AND l.type NOT IN ('space','event')
                             GROUP BY fl.label_id""").fetchall()
     active = set()
@@ -68,9 +68,9 @@ def user_marks(con) -> dict:
         learn = lex.get("learn", {})
         decided = learn.get("так", 0) + learn.get("ні", 0)
         yes = {r[0] for r in con.execute(
-            "SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=1", (lid,))}
+            "SELECT file_id FROM legacy_file_labels WHERE label_id=? AND source='user' AND sign=1", (lid,))}
         no = {r[0] for r in con.execute(
-            "SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1", (lid,))}
+            "SELECT file_id FROM legacy_file_labels WHERE label_id=? AND source='user' AND sign=-1", (lid,))}
         stats["labels"] += 1
         active.add(lid)
         trusted = (len(yes) >= TRUST_MARKED and decided >= TRUST_DECISIONS
@@ -82,7 +82,7 @@ def user_marks(con) -> dict:
         # Майже вся зйомка (≥ 80%) і решта на вигляд така сама → мітка ставиться сама (з «Повернути» в журналі);
         # інакше — пропозиція з «?».
         spread = []
-        already = {r[0] for r in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND model=?", (lid, SPREAD))}
+        already = {r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND model=?", (lid, SPREAD))}
         for members in events.values():
             marked = members & yes
             if len(marked) >= 2 and len(marked) >= EVENT_SHARE * len(members):
@@ -149,13 +149,13 @@ def user_marks(con) -> dict:
             else:
                 db.mark_uncertain(con, f, f"suggest:{lid}", why, conf, about=lid)
         stats["suggested"] += len(fresh)
-        for (f,) in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND source='model' AND model=?",
+        for (f,) in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND source='model' AND model=?",
                                 (lid, MODEL)).fetchall():
             if f not in fresh:
                 db.unassign(con, f, lid, "model", MODEL)
                 db.clear_uncertain(con, f, f"suggest:{lid}")
     # пропозиції для міток, де вже нема твоїх позначок, — прибрати
-    for (f, lid) in con.execute("SELECT file_id, label_id FROM file_labels WHERE source='model' AND model=?",
+    for (f, lid) in con.execute("SELECT file_id, label_id FROM legacy_file_labels WHERE source='model' AND model=?",
                                 (MODEL,)).fetchall():
         if lid not in active:
             db.unassign(con, f, lid, "model", MODEL)

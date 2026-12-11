@@ -56,7 +56,7 @@ def cmd_status(con, cfg):
     _out(f"Файлів: {q('SELECT COUNT(*) FROM files')}  ({q('SELECT COALESCE(SUM(size),0) FROM files') / 1e9:.2f} ГБ)")
     for kind, n in con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind ORDER BY 2 DESC"):
         _out(f"  {process.KIND_UA.get(kind, kind)}: {n}")
-    n_events = q("SELECT COUNT(*) FROM labels WHERE type='event'")
+    n_events = q("SELECT COUNT(*) FROM legacy_labels WHERE type='event'")
     n_queue = q("SELECT COUNT(*) FROM tasks WHERE state='queued'")
     _out(f"Подій: {n_events}")
     _out(f"Черга: {n_queue}")
@@ -81,6 +81,9 @@ def main(argv=None):
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--no-open", action="store_true")
     sub.add_parser("status")
+    p_labels = sub.add_parser("migrate-labels", help="перевірити міграцію міток на тимчасовій копії")
+    p_labels.add_argument("--apply", action="store_true",
+                          help="застосувати до робочої бази після збереження датованої копії")
     p_wrk = sub.add_parser("worker", help=argparse.SUPPRESS)      # started by serve: background work
     p_wrk.add_argument("--parent", type=int, default=0)
     sub.add_parser("patches", help="експеримент: карти кадру (DINOv2) і сторінка /experiment")
@@ -89,7 +92,24 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     cfg = config.load(args.data)
-    con = db.open_db(cfg)
+    if args.cmd == "migrate-labels":
+        from . import label_migration
+        try:
+            report, backup = label_migration.run(cfg.db_path, apply=args.apply)
+        except (OSError, ValueError) as exc:
+            ap.exit(1, f"{exc}\n")
+        if backup:
+            _out(f"Резервна копія: {backup}")
+        for key, title in (("files", "Файлів"), ("migrated_labels", "Міток"),
+                           ("file_labels", "Призначень"), ("user_statements", "Твоїх позначок"),
+                           ("user_rejections", "З них відмов"), ("links", "Зв’язків"),
+                           ("journal_entries", "Записів журналу"), ("decisions", "Рішень")):
+            _out(f"{title}: {report[key]}")
+        return
+    try:
+        con = db.open_db(cfg)
+    except db.LabelMigrationRequired as exc:
+        ap.exit(1, f"{exc}\n")
     if args.cmd == "import":
         _out(f"Архів: {cfg.data}")
         s = importer.import_folder(con, cfg, args.folder, _out)

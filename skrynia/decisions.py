@@ -4,7 +4,7 @@ import hashlib
 import json
 from copy import deepcopy
 
-from . import clip, db
+from . import clip, db, label_schema
 
 
 def proposals(con, session):
@@ -41,7 +41,7 @@ class Capture:
 
     def _file_evidence(self, fid, lid, label_type):
         rows = [dict(r) for r in self.con.execute("""
-            SELECT source, model, sign, confidence, value FROM file_labels
+            SELECT source, model, sign, confidence, value FROM legacy_file_labels
             WHERE file_id=? AND (label_id=? OR
                 (source='model' AND json_extract(value,'$.мітка')=?))
             ORDER BY confidence DESC, source, model
@@ -72,9 +72,9 @@ class Capture:
             return {"pairs": 0, "reason": "stored fusion weights use an older graph layout"}
         if lid not in self.members:
             self.members[lid] = [r[0] for r in self.con.execute("""
-                SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1
-                AND NOT EXISTS (SELECT 1 FROM file_labels no WHERE no.label_id=?
-                    AND no.file_id=file_labels.file_id AND no.source='user' AND no.sign=-1)
+                SELECT DISTINCT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1
+                AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no WHERE no.label_id=?
+                    AND no.file_id=legacy_file_labels.file_id AND no.source='user' AND no.sign=-1)
                 ORDER BY file_id
                 """, (lid, lid))]
         if fid not in index:
@@ -87,12 +87,12 @@ class Capture:
         snapshots = []
         evidence = []
         for lid in labels:
-            label = self.con.execute("SELECT type, name, extra FROM labels WHERE id=?", (lid,)).fetchone()
+            label = self.con.execute("SELECT type, name, extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()
             if label:
                 snapshot = {"id": lid, **dict(label)}
                 if not files:
                     snapshot["members"] = [dict(r) for r in self.con.execute("""
-                        SELECT file_id, source, model, sign, confidence FROM file_labels
+                        SELECT file_id, source, model, sign, confidence FROM legacy_file_labels
                         WHERE label_id=? ORDER BY file_id, source, model
                         """, (lid,))]
                 snapshots.append(snapshot)
@@ -109,8 +109,9 @@ class Capture:
         if confidence is None and len(evidence) == 1:
             confidence = evidence[0]["confidence"]
         self.con.execute("""INSERT INTO decisions(at,user_id,action,files,labels,answered_proposal,confidence,
-                          evidence,versions,session,unanswered,details) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                          evidence,versions,session,unanswered,details,label_uuids) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (db.now(), 1, action, db.dumps(files), db.dumps(labels), bool(answers), confidence,
                           db.dumps({"labels": snapshots, "files": evidence, "proposals": answers}),
                           db.dumps(self.versions), self.session, db.dumps(list(self.pending.values())),
-                          db.dumps(details or {})))
+                          db.dumps(details or {}), db.dumps(label_schema.resolve_legacy(self.con, labels))))
+        return action

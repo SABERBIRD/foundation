@@ -75,6 +75,6 @@ class LabelNamedLikeFolder(unittest.TestCase):
         fids = [r[0] for r in con.execute("SELECT id FROM files")]
         web.App(cfg).mark(con, {"f": fids[:3], "label": ["Таня"]})
         labelops.auto_tidy(con)
-        tag = con.execute("SELECT id FROM labels WHERE type='tag' AND name='Таня'").fetchone()
+        tag = con.execute("SELECT id FROM legacy_labels WHERE type='tag' AND name='Таня'").fetchone()
         self.assertIsNotNone(tag)
-        self.assertFalse(con.execute("SELECT 1 FROM labels WHERE type='event' AND name='Таня'").fetchone())
+        self.assertFalse(con.execute("SELECT 1 FROM legacy_labels WHERE type='event' AND name='Таня'").fetchone())

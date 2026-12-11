@@ -433,7 +433,7 @@ def compare(con, groups_ids) -> dict:
     """Agreement with today's events (pairs of files): how many pairs of a new event are also together
     in an old one (precision against old), and how many old pairs the new events keep (recall)."""
     old = {}
-    for r in con.execute("""SELECT fl.file_id, l.id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+    for r in con.execute("""SELECT fl.file_id, l.id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                             WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1"""):
         old.setdefault(r[0], r[1])
     new = {}

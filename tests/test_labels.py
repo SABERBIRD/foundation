@@ -37,11 +37,11 @@ class Labels(unittest.TestCase):
         b = self.tag("котик сірий", f[:3])
         other = self.tag("Андрій", f[:3])                               # інша назва на тих самих файлах — не зливати
         self.assertEqual(labelops.review(self.con), 1)
-        left = [r[0] for r in self.con.execute("SELECT name FROM labels WHERE type='tag'")]
+        left = [r[0] for r in self.con.execute("SELECT name FROM legacy_labels WHERE type='tag'")]
         self.assertEqual(sorted(left), ["Андрій", "котик сірий"])
         jid = self.con.execute("SELECT id FROM journal WHERE action='merge-auto'").fetchone()[0]
         web.App(self.cfg).undo(self.con, {"id": [str(jid)]})
-        self.assertEqual(len([r for r in self.con.execute("SELECT 1 FROM labels WHERE type='tag'")]), 3)
+        self.assertEqual(len([r for r in self.con.execute("SELECT 1 FROM legacy_labels WHERE type='tag'")]), 3)
         asked = {frozenset((x[0]["name"], x[1]["name"])) for x in labelops.similar_pairs(self.con)}
         self.assertIn(frozenset(("Андрій", "Котик")), asked)            # спитає
         self.assertEqual(labelops.review(self.con), 0)                   # розділені тобою — не зливає знову
@@ -66,7 +66,7 @@ class Labels(unittest.TestCase):
         b = self.tag("Вася", self.files("Аватар 0003"))
         keep, _ = labelops.merge(self.con, b, a)
         self.con.commit()
-        names = [r[0] for r in self.con.execute("SELECT name FROM labels WHERE type='tag'")]
+        names = [r[0] for r in self.con.execute("SELECT name FROM legacy_labels WHERE type='tag'")]
         self.assertEqual(names, ["Мій кіт Вася"])
         self.assertEqual(len(labelops._files(self.con, keep)), 3)
         for fid in labelops._files(self.con, keep):
@@ -75,21 +75,23 @@ class Labels(unittest.TestCase):
         self.assertEqual(hits, 3)
 
     def test_event_tag_switch(self):
-        ev = self.con.execute("SELECT id FROM labels WHERE type='event' AND name LIKE 'фотосесія%'").fetchone()[0]
+        ev = self.con.execute("SELECT id FROM legacy_labels WHERE type='event' AND name LIKE 'фотосесія%'").fetchone()[0]
         n = len(labelops._files(self.con, ev))
         t = labelops.to_tag(self.con, ev)
         self.assertEqual(len(labelops._files(self.con, t)), n)
         e2 = labelops.to_event(self.con, t)
         self.assertEqual(len(labelops._files(self.con, e2)), n)
-        self.assertIsNone(self.con.execute("SELECT 1 FROM labels WHERE id=?", (t,)).fetchone())
+        self.assertEqual((t, e2), (ev, ev))
+        self.assertEqual(self.con.execute("SELECT type FROM legacy_labels WHERE id=?", (ev,)).fetchone()[0],
+                         "event")
 
     def test_user_event_name_wins_but_person_stays_tag(self):
         wed = self.files("Весілля Тані 2019")
         self.tag("Тетяна", wed)                       # людина — лишається міткою
         self.tag("Весілля Тетяни", wed)               # подієве слово — стає назвою події
         labelops.auto_tidy(self.con)
-        tags = [r[0] for r in self.con.execute("SELECT name FROM labels WHERE type='tag'")]
-        events = [r[0] for r in self.con.execute("SELECT name FROM labels WHERE type='event' AND parent_id=0")]
+        tags = [r[0] for r in self.con.execute("SELECT name FROM legacy_labels WHERE type='tag'")]
+        events = [r[0] for r in self.con.execute("SELECT name FROM legacy_labels WHERE type='event' AND parent_id=0")]
         self.assertIn("Тетяна", tags)
         self.assertIn("Весілля Тетяни", events)
         self.assertNotIn("Весілля Тетяни", tags)
@@ -101,10 +103,10 @@ class Labels(unittest.TestCase):
         self.assertEqual(labelops.group_of("бренд"), "Бренди")
         ev = labelops.set_kind(self.con, lid, "подія")
         import json
-        ex = json.loads(self.con.execute("SELECT extra FROM labels WHERE id=?", (ev,)).fetchone()[0])
+        ex = json.loads(self.con.execute("SELECT extra FROM legacy_labels WHERE id=?", (ev,)).fetchone()[0])
         self.assertEqual(ex["period"]["from"], "2019-08-10")          # рамки — з дат файлів
         back = labelops.set_kind(self.con, ev, "мем")
-        row = self.con.execute("SELECT type, extra FROM labels WHERE id=?", (back,)).fetchone()
+        row = self.con.execute("SELECT type, extra FROM legacy_labels WHERE id=?", (back,)).fetchone()
         self.assertEqual(row[0], "tag")
         self.assertEqual(json.loads(row[1])["kind"], "мем")
         self.assertEqual(labelops.group_of("мем"), "Мем")

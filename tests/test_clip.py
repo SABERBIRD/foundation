@@ -59,7 +59,7 @@ class Clip(unittest.TestCase):
         st = checks.user_marks(self.con)
         self.assertGreaterEqual(st["outliers"], 1)
         unsure = {r[0]: r[1] for r in self.con.execute(
-            """SELECT fl.file_id, fl.model FROM file_labels fl JOIN labels l ON l.id=fl.label_id
+            """SELECT fl.file_id, fl.model FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                WHERE l.name=? AND fl.model LIKE ?""", (db.UNCERTAIN, f"%:{lid}"))}
         self.assertEqual(unsure.get(files[8]), f"user:{lid}")       # чужий серед позначених
         self.assertEqual(unsure.get(files[9]), f"suggest:{lid}")    # забутий схожий
@@ -69,10 +69,10 @@ class Clip(unittest.TestCase):
         """Мітка на ≥ 80% зйомки, решта виглядає так само → ставиться сама; «Повернути» з журналу
         прибирає її й запам'ятовує «тут не треба»."""
         from skrynia import web
-        ev = self.con.execute("""SELECT id FROM labels WHERE type='event' AND parent_id=0
+        ev = self.con.execute("""SELECT id FROM legacy_labels WHERE type='event' AND parent_id=0
                                  AND name LIKE 'фотосесія%'""").fetchone()[0]
         members = [r[0] for r in self.con.execute(
-            "SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1 ORDER BY file_id", (ev,))]
+            "SELECT DISTINCT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1 ORDER BY file_id", (ev,))]
         rng = np.random.default_rng(7)
         base = rng.normal(size=192)
         lid = db.label_id(self.con, "tag", "Сумка Вуді")
@@ -83,13 +83,13 @@ class Clip(unittest.TestCase):
         self.con.commit()
         st = checks.user_marks(self.con)
         self.assertEqual(st.get("spread"), 2)
-        got = {r[0] for r in self.con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND model='spread'", (lid,))}
+        got = {r[0] for r in self.con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND model='spread'", (lid,))}
         self.assertEqual(got, set(members[:2]))
         jid = self.con.execute("SELECT id FROM journal WHERE action='spread' ORDER BY id DESC").fetchone()[0]
         web.App(self.cfg).undo(self.con, {"id": [str(jid)]})
-        self.assertFalse(self.con.execute("SELECT 1 FROM file_labels WHERE label_id=? AND model='spread'", (lid,)).fetchone())
+        self.assertFalse(self.con.execute("SELECT 1 FROM legacy_file_labels WHERE label_id=? AND model='spread'", (lid,)).fetchone())
         checks.user_marks(self.con)                          # і більше не повертається
-        self.assertFalse(self.con.execute("""SELECT 1 FROM file_labels WHERE label_id=? AND sign=1
+        self.assertFalse(self.con.execute("""SELECT 1 FROM legacy_file_labels WHERE label_id=? AND sign=1
                                              AND file_id IN (?, ?)""", (lid, *members[:2])).fetchone())
 
 
