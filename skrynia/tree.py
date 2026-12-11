@@ -1,11 +1,13 @@
-"""Display labels by links to wide labels and rank them by size and use."""
+"""Display linked labels and rank useful slices from the visible archive."""
+
+from collections import Counter, defaultdict
+from math import log1p
 
 # order = order on the page; the last two are the neutral and the service branch
-BRANCHES = ["Події", "Люди", "Тварини", "Речі", "Місця", "Вигляд", "Вміст", "Проєкти", "Інше", "Метадані"]
+BRANCHES = ["Події", "Люди", "Тварини", "Речі", "Місця", "Час", "Вигляд", "Вміст", "Проєкти", "Інше", "Метадані"]
 SERVICE = "Метадані"
 NEUTRAL = "Інше"
 COLLAPSED = {"Вміст", SERVICE}         # shown folded: found in text, and service information
-MAX_DEPTH = 3                          # branch › label › sub-label: a person cannot take in more
 
 # kind of a user / automatic label → branch, sub-branch (None = directly in the branch)
 KIND_BRANCH = {
@@ -16,7 +18,7 @@ KIND_BRANCH = {
 
 # facets read or computed from the file (parent label name) → branch, sub-branch
 FACET_BRANCH = {
-    "Дата": (SERVICE, "Дата"), "Папка": (SERVICE, "Джерело"), "Тип": (SERVICE, "Тип"),
+    "Дата": ("Час", None), "Папка": (SERVICE, "Джерело"), "Тип": (SERVICE, "Тип"),
     "Формат": (SERVICE, "Формат"),
     "Місце (GPS)": ("Місця", None), "Колір": ("Вигляд", "Колір"),
     "Автор": ("Люди", None), "Від кого": ("Люди", None),
@@ -59,7 +61,7 @@ def slices(con, user_id=1):
         WITH coverage AS (
             SELECT fl.label_id, COUNT(DISTINCT fl.file_id) AS n
             FROM file_labels fl JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
-            WHERE fl.value>0 AND NOT EXISTS (
+            WHERE fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=?) AND NOT EXISTS (
                 SELECT 1 FROM file_labels no WHERE no.label_id=fl.label_id AND no.file_id=fl.file_id
                 AND no.user_id=? AND no.source IN ('set','confirmed') AND no.value<0)
             GROUP BY fl.label_id
@@ -69,19 +71,56 @@ def slices(con, user_id=1):
                 PARTITION BY id ORDER BY confirmed DESC,strength DESC,(sub IS NOT NULL) DESC,branch,sub
             ) AS preference FROM label_placements
         )
-        SELECT l.id,l.name,l.properties,l.author,l.service,c.n,
+        SELECT l.id,coalesce(n.name,l.name) AS name,l.properties,l.author,l.service,c.n,
                coalesce(p.branch,?) AS branch,p.sub
         FROM labels l JOIN coverage c ON c.label_id=l.id
         LEFT JOIN placements p ON p.id=l.id AND p.preference=1
         LEFT JOIN label_use usage ON usage.label_id=l.id AND usage.user_id=?
+        LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=?
         WHERE (l.level='shared' OR l.author IS NULL OR l.author=?)
         AND (l.service=0 OR p.id IS NOT NULL)
         ORDER BY c.n DESC,coalesce(usage.opens,0) DESC,l.name,l.id
-        """, (user_id, NEUTRAL, user_id, user_id))
+        """, (user_id, user_id, NEUTRAL, user_id, user_id, user_id))
     grouped = {}
     for row in rows:
         grouped.setdefault(row["branch"], {}).setdefault(row["sub"], []).append(row)
+    # An ordinary label with child links can be a slice too.
+    labels = {r["id"]: r for parts in grouped.values() for rows in parts.values() for r in rows}
+    for child, parent_name in con.execute("""
+        SELECT k.from_id,coalesce(n.name,p.name) FROM label_links k JOIN labels p ON p.id=k.to_id
+        LEFT JOIN personal_label_names n ON n.label_id=p.id AND n.user_id=?
+        WHERE k.direction='from_to' AND k.strength>0 AND p.service=0 AND p.role IS NOT NULL
+          AND (p.level='shared' OR p.author IS NULL OR p.author=?)
+          AND k.source='user'""", (user_id,user_id)):
+        if child in labels:
+            bucket = grouped.setdefault(parent_name, {}).setdefault(None, [])
+            if all(r["id"] != child for r in bucket):
+                bucket.append(labels[child])
     return grouped
+
+
+def ranked_slices(con, grouped, user_id=1):
+    """Expected number of files distinguished by the children of a slice, weighted by opens."""
+    files = defaultdict(set)
+    for lid, fid in con.execute("""
+        SELECT f.label_id,f.file_id FROM file_labels f JOIN files x ON x.id=f.file_id
+        WHERE f.value>0 AND (f.user_id IS NULL OR f.user_id=?) AND x.trashed_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM file_labels no WHERE no.label_id=f.label_id AND no.file_id=f.file_id
+            AND no.user_id=? AND no.source IN ('set','confirmed') AND no.value<0)""", (user_id, user_id)):
+        files[lid].add(fid)
+    opens = dict(con.execute("SELECT label_id,opens FROM label_use WHERE user_id=?", (user_id,)))
+    def score(name):
+        members = defaultdict(set)
+        children = {r["id"] for rows in grouped[name].values() for r in rows}
+        for child in children:
+            for fid in files[child]:
+                members[fid].add(child)
+        signatures = Counter(frozenset(v) for v in members.values())
+        size = len(members)
+        distinguishable = size - sum(n*n for n in signatures.values())/size if size else 0
+        uses = sum(opens.get(child,0) for child in children)
+        return -distinguishable * (1+log1p(uses)), -uses, name
+    return sorted(grouped, key=score)
 
 
 
@@ -89,12 +128,11 @@ def file_places(con, fid):
     """Placements for the file card, keyed by the IDs used in its existing controls."""
     places = {}
     for row in con.execute("""
-        SELECT i.legacy_id,p.branch,p.sub FROM label_placements p
-        JOIN label_identifiers i ON i.id=p.id
+        SELECT p.id,p.branch,p.sub FROM label_placements p
         WHERE p.id IN (SELECT label_id FROM file_labels WHERE file_id=? AND value>0)
         ORDER BY p.confirmed DESC,p.strength DESC,(p.sub IS NOT NULL) DESC,p.branch,p.sub
         """, (fid,)):
-        places.setdefault(row["legacy_id"], (row["branch"], row["sub"]))
+        places.setdefault(row["id"], (row["branch"], row["sub"]))
     return places
 
 
@@ -102,12 +140,12 @@ def named_parents(con, fid):
     """Names of directed user links on the card, excluding the broad slices."""
     parents = {}
     for row in con.execute("""
-        SELECT i.legacy_id,l.name FROM label_links link
-        JOIN label_identifiers i ON i.id=link.from_id JOIN labels l ON l.id=link.to_id
+        SELECT link.from_id AS id,l.name FROM label_links link
+        JOIN labels l ON l.id=link.to_id
         WHERE link.source='user' AND link.direction='from_to' AND link.strength>0
         AND link.to_id NOT IN (SELECT label_id FROM label_slices)
         AND link.from_id IN (SELECT label_id FROM file_labels WHERE file_id=? AND value>0)
         ORDER BY link.confirmed DESC,link.strength DESC,l.name,l.id
         """, (fid,)):
-        parents.setdefault(row["legacy_id"], row["name"])
+        parents.setdefault(row["id"], row["name"])
     return parents

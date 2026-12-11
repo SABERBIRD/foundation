@@ -188,7 +188,7 @@ def keep_flag(con, fid):
 
 def keep_all(con, lid):
     """«Лишити всі» — група запам'ятовується й більше не пропонується."""
-    members = sorted(r[0] for r in con.execute("""SELECT fl.file_id FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
+    members = sorted(r[0] for r in con.execute("""SELECT fl.file_id FROM label_statements fl JOIN files f ON f.id=fl.file_id
                                                   WHERE fl.label_id=? AND f.trashed_at IS NULL""", (lid,)))
     row = con.execute("SELECT value FROM meta WHERE key='dups_keep_all'").fetchone()
     sets = json.loads(row[0]) if row else []
@@ -200,7 +200,7 @@ def keep_all(con, lid):
 
 def _clear_unsure(con, lid):
     unsure = db.label_id(con, "service", db.UNCERTAIN)
-    con.execute("""DELETE FROM legacy_file_labels WHERE label_id=? AND source='model' AND model='dups'
+    con.execute("""DELETE FROM label_statements WHERE label_id=? AND source='model' AND model='dups'
                    AND json_extract(value,'$.дублі')=?""", (unsure, lid))
 
 
@@ -230,8 +230,8 @@ def refresh(con) -> dict:
 
     # старі групи (копії/версії окремо) — прибрати
     for t in ("copies", "similar"):
-        con.execute("DELETE FROM legacy_file_labels WHERE source='model' AND label_id IN (SELECT id FROM legacy_labels WHERE type=?)", (t,))
-    con.execute("DELETE FROM legacy_file_labels WHERE source='model' AND model='dups'")
+        con.execute("DELETE FROM label_statements WHERE source='model' AND label_id IN (SELECT id FROM label_details WHERE type=?)", (t,))
+    con.execute("DELETE FROM label_statements WHERE source='model' AND model='dups'")
     used = set()
     saved = con.execute("SELECT value FROM meta WHERE key='dups_keep_all'").fetchone()
     dismissed = [set(group) for group in json.loads(saved[0])] if saved else []
@@ -250,9 +250,9 @@ def refresh(con) -> dict:
         for m in members:
             db.assign(con, m, lid, "model", model=MODEL, confidence=1.0,
                       value={"як": how.get(m, "копія"), **({"головна": True} if m == main else {})})
-    for (lid,) in con.execute("SELECT id FROM legacy_labels WHERE type IN ('copies','similar')").fetchall():
-        if lid not in used and not con.execute("SELECT 1 FROM legacy_file_labels WHERE label_id=?", (lid,)).fetchone():
-            con.execute("DELETE FROM legacy_labels WHERE id=?", (lid,))
-    asks = con.execute("SELECT COUNT(DISTINCT json_extract(value,'$.дублі')) FROM legacy_file_labels WHERE model='dups'").fetchone()[0]
+    for (lid,) in con.execute("SELECT id FROM label_details WHERE type IN ('copies','similar')").fetchall():
+        if lid not in used and not con.execute("SELECT 1 FROM label_statements WHERE label_id=?", (lid,)).fetchone():
+            con.execute("DELETE FROM label_details WHERE id=?", (lid,))
+    asks = con.execute("SELECT COUNT(DISTINCT json_extract(value,'$.дублі')) FROM label_statements WHERE model='dups'").fetchone()[0]
     con.commit()
     return {"groups": len(groups), "trashed": 0, "ask": asks}

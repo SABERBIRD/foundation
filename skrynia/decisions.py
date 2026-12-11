@@ -42,7 +42,7 @@ class Capture:
 
     def _file_evidence(self, fid, lid, label_type):
         rows = [dict(r) for r in self.con.execute("""
-            SELECT source, model, sign, confidence, value, attribution, statement_source FROM legacy_file_labels
+            SELECT source, model, sign, confidence, value, attribution, statement_source FROM label_statements
             WHERE file_id=? AND (label_id=? OR
                 (source='model' AND json_extract(value,'$.мітка')=?))
             ORDER BY confidence DESC, source, model
@@ -73,9 +73,9 @@ class Capture:
             return {"pairs": 0, "reason": "stored fusion weights use an older graph layout"}
         if lid not in self.members:
             self.members[lid] = [r[0] for r in self.con.execute("""
-                SELECT DISTINCT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1
-                AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no WHERE no.label_id=?
-                    AND no.file_id=legacy_file_labels.file_id AND no.source='user' AND no.sign=-1)
+                SELECT DISTINCT file_id FROM label_statements WHERE label_id=? AND sign=1
+                AND NOT EXISTS (SELECT 1 FROM label_statements no WHERE no.label_id=?
+                    AND no.file_id=label_statements.file_id AND no.source='user' AND no.sign=-1)
                 ORDER BY file_id
                 """, (lid, lid))]
         if fid not in index:
@@ -88,12 +88,12 @@ class Capture:
         snapshots = []
         evidence = []
         for lid in labels:
-            label = self.con.execute("SELECT type, name, extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()
+            label = self.con.execute("SELECT type, name, extra FROM label_details WHERE id=?", (lid,)).fetchone()
             if label:
                 snapshot = {"id": lid, **dict(label)}
                 if not files:
                     snapshot["members"] = [dict(r) for r in self.con.execute("""
-                        SELECT file_id, source, model, sign, confidence FROM legacy_file_labels
+                        SELECT file_id, source, model, sign, confidence FROM label_statements
                         WHERE label_id=? ORDER BY file_id, source, model
                         """, (lid,))]
                 snapshots.append(snapshot)

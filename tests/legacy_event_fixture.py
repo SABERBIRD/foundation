@@ -42,8 +42,8 @@ def _load(con):
             "gps": tuple(ex["gps"]) if ex.get("gps") else None, "kind": r["kind"],
             "camera": None, "series": [], "folders": set(),
         }
-    for r in con.execute("""SELECT fl.file_id, p.name AS facet, l.name, fl.value FROM legacy_file_labels fl
-                            JOIN legacy_labels l ON l.id=fl.label_id JOIN legacy_labels p ON p.id=l.parent_id
+    for r in con.execute("""SELECT fl.file_id, p.name AS facet, l.name, fl.value FROM label_statements fl
+                            JOIN label_details l ON l.id=fl.label_id JOIN label_details p ON p.id=l.parent_id
                             WHERE fl.source='signal' AND p.name IN ('Камера','Серія назви')"""):
         it = items.get(r["file_id"])
         if not it:
@@ -287,12 +287,12 @@ def regroup(con) -> dict:
         comps = [g for g in comps if not any(len(set(g) & d) >= 0.7 * len(set(g) | d) for d in dismissed)]
     last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
     vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
-        "SELECT file_id, label_id FROM legacy_file_labels WHERE source='user' AND sign=-1")}
+        "SELECT file_id, label_id FROM label_statements WHERE source='user' AND sign=-1")}
     solid = {(r["file_id"], r["label_id"]) for r in con.execute(
-        "SELECT file_id, label_id FROM legacy_file_labels WHERE source='user' AND sign=1")}
+        "SELECT file_id, label_id FROM label_statements WHERE source='user' AND sign=1")}
     # старий формат причин сумніву (до під-подій)
-    con.execute("""DELETE FROM legacy_file_labels WHERE source='model' AND model='events'
-                   AND label_id IN (SELECT id FROM legacy_labels WHERE type='service')""")
+    con.execute("""DELETE FROM label_statements WHERE source='model' AND model='events'
+                   AND label_id IN (SELECT id FROM label_details WHERE type='service')""")
     stats = {"events": 0, "sub": 0, "new": 0, "files": 0, "uncertain": 0, "_solid": solid}
 
     groups, origs = [], []
@@ -301,11 +301,11 @@ def regroup(con) -> dict:
         by_group.setdefault(g, []).append(f)
     # назви старих подій — щоб група, яка стала під-подією, не втратила свою назву (твою чи від моделі)
     old_names = {}
-    for r in con.execute("SELECT id, name, extra FROM legacy_labels WHERE type='event' AND parent_id=0").fetchall():
+    for r in con.execute("SELECT id, name, extra FROM label_details WHERE type='event' AND parent_id=0").fetchall():
         ex = json.loads(r["extra"] or "{}")
         from skrynia.vision import language_problem
         if ex.get("renamed") or (ex.get("ai_title") and not language_problem(ex["ai_title"])):
-            fs = frozenset(x[0] for x in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1", (r["id"],)))
+            fs = frozenset(x[0] for x in con.execute("SELECT file_id FROM label_statements WHERE label_id=? AND sign=1", (r["id"],)))
             old_names[fs] = r["name"] if ex.get("renamed") else ex["ai_title"]
     merged = _merge_days(comps, items)
     parts_of = []
@@ -328,7 +328,7 @@ def regroup(con) -> dict:
     stats["files"] = sum(len(m) for _, m in tops)
 
     for (lid, _expanded), members, given in zip(tops, origs, parts_of):
-        ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0])
+        ex = json.loads(con.execute("SELECT extra FROM label_details WHERE id=?", (lid,)).fetchone()[0])
         plo, phi = datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
         parts = given or _split(members, items)
         sub = []

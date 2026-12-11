@@ -71,8 +71,8 @@ def load(con, ids=None, *, include_sensitive=True) -> list[Facts]:
     for r in con.execute("SELECT file_id, rel, mtime, batch_id FROM origins ORDER BY id"):
         origins.setdefault(r["file_id"], []).append((r["rel"], r["mtime"], r["batch_id"]))
     colours = {}
-    for r in con.execute("""SELECT fl.file_id, l.name, fl.confidence FROM legacy_file_labels fl
-                            JOIN legacy_labels l ON l.id=fl.label_id JOIN legacy_labels p ON p.id=l.parent_id
+    for r in con.execute("""SELECT fl.file_id, l.name, fl.confidence FROM label_statements fl
+                            JOIN label_details l ON l.id=fl.label_id JOIN label_details p ON p.id=l.parent_id
                             WHERE p.type='facet' AND p.name='Колір' AND fl.sign=1"""):
         colours.setdefault(r["file_id"], {})[r["name"]] = r["confidence"]
     looks = {}

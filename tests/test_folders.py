@@ -58,7 +58,7 @@ class LabelNamedLikeFolder(unittest.TestCase):
 
     def test_label_survives(self):
         from PIL import Image
-        from skrynia import labelops, web
+        from skrynia import web
         tmp = Path(tempfile.mkdtemp())
         src = tmp / "звалка" / "Таня"
         src.mkdir(parents=True)
@@ -74,7 +74,7 @@ class LabelNamedLikeFolder(unittest.TestCase):
         process.run_queue(con, cfg, lambda *_: None)
         fids = [r[0] for r in con.execute("SELECT id FROM files")]
         web.App(cfg).mark(con, {"f": fids[:3], "label": ["Таня"]})
-        labelops.auto_tidy(con)
-        tag = con.execute("SELECT id FROM legacy_labels WHERE type='tag' AND name='Таня'").fetchone()
+        process.finish(con, lambda *_: None)
+        tag = con.execute("SELECT id FROM label_details WHERE type='tag' AND name='Таня'").fetchone()
         self.assertIsNotNone(tag)
-        self.assertFalse(con.execute("SELECT 1 FROM legacy_labels WHERE type='event' AND name='Таня'").fetchone())
+        self.assertFalse(con.execute("SELECT 1 FROM label_details WHERE type='event' AND name='Таня'").fetchone())

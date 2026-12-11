@@ -14,9 +14,10 @@
 
 import json
 import sqlite3
+from uuid import uuid4
 from datetime import datetime, timezone
 
-from . import label_schema
+from . import label_schema, uuid_labels
 from .progress import SILENT
 
 # Джерела призначення мітки (architecture.md → «Мітка на файлі»)
@@ -47,7 +48,7 @@ UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 SENSITIVE = "Чутливе"
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # The alias of legacy_file_labels must not be "old" inside a trigger (see label_schema.PROJECTION_VIEWS).
 ATTRIBUTION_TRIGGERS = """
@@ -296,6 +297,7 @@ def connect(path) -> sqlite3.Connection:
     con = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
     con.row_factory = sqlite3.Row
     label_schema.register(con)
+    uuid_labels.register(con)
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA synchronous=NORMAL")
@@ -332,11 +334,14 @@ def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSIO
         if not con.in_transaction:
             con.execute("BEGIN IMMEDIATE")
         current = schema_version(con)
-        if 0 < current < 5 <= target and not allow_labels:
+        if current and (current < 5 <= target or current < 8 <= target) and not allow_labels:
             raise LabelMigrationRequired("Для цього архіву потрібне окреме підтвердження міграції міток.")
         for version in range(current + 1, target + 1):
             if version == 5:
                 label_schema.install(con, progress)
+            elif version == 8:
+                with progress.step("глобальні ID міток та призначень", con):
+                    uuid_labels.install(con)
             elif not current:
                 label_schema.statements(con, MIGRATIONS[version])
             else:
@@ -389,63 +394,77 @@ def open_db(cfg):
 
 # ---------------------------------------------------------------- мітки
 
-def label_id(con, type_: str, name: str, parent: int = 0, extra: dict | None = None,
-             *, author=None, space_level="own") -> int:
+def label_id(con, type_: str, name: str, parent: str | int = 0, extra: dict | None = None,
+             *, author=None, space_level="own") -> str:
     name = name.strip()[:200] or "?"
-    row = con.execute("SELECT id FROM legacy_labels WHERE type=? AND parent_id=? AND name=?",
-                      (type_, parent, name)).fetchone()
+    service = type_ in ("facet", "service", "space", "copies", "similar", "letter")
+    scope = "shared" if service else space_level
+    props = extra or {}
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
+    row = con.execute("""SELECT id FROM labels WHERE role=? AND context_parent=? AND name=? AND level=?
+                         AND (level='shared' OR author IS ?)""", (type_, parent, name, scope, author)).fetchone()
     if row:
         return row[0]
-    if type_ in ("facet", "service", "space", "copies", "similar", "letter"):
-        space_level = "shared"
-    cur = con.execute("""INSERT INTO legacy_labels(id,type,name,parent_id,created_at,extra,author,level)
-                         SELECT coalesce(max(legacy_id),0)+1,?,?,?,?,?,?,? FROM label_identifiers""",
-                      (type_, name, parent, now(), dumps(extra or {}), author, space_level))
-    return cur.lastrowid
+    ident = str(uuid4())
+    t = now()
+    con.execute("""INSERT INTO labels(id,name,name_key,author,level,service,sensitive,nsfw,properties,
+                   created_at,updated_at,role,context_parent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (ident, name, label_schema.name_key(name), author, scope,
+                 service, bool(props.get("sensitive") or (type_ == "service" and name == SENSITIVE)),
+                 bool(props.get("nsfw")), dumps({k:v for k,v in props.items() if k != "part_of"}), t, t, type_, parent))
+    if props.get("part_of"):
+        con.execute("UPDATE label_details SET extra=json_set(extra,'$.part_of',?) WHERE id=?", (props["part_of"], ident))
+    return ident
 
 
-def facet(con, facet_name: str, value: str) -> int:
+def facet(con, facet_name: str, value: str) -> str:
     """Мітка-значення фасету: facet('Рік', '2024') → «Рік › 2024»."""
     parent = label_id(con, "facet", facet_name)
     return label_id(con, "facet", str(value), parent)
 
 
-def personal_space(con, user_id: int) -> int:
+def personal_space(con, user_id: int) -> str:
     with con:
         return label_id(con, "space", f"особисте:{user_id}")
 
 
-def assign(con, file_id: str, lid: int, source: str, *, model: str = "", sign: int = 1,
-           confidence: float = 1.0, value=None, confirm: bool = False, statement_source=None, attribution=None) -> None:
+def assign(con, file_id: str, lid: str, source: str, *, model: str = "", sign: int = 1,
+           confidence: float = 1.0, value=None, confirm: bool = False, statement_source=None, attribution=None,
+           user_id=1) -> None:
     """Поставити мітку файлу. Повторне призначення тим самим джерелом оновлює впевненість;
     confirm=True ще й рахує його як незалежне підтвердження."""
     t = now()
     val = None if value is None else dumps(value)
-    row = con.execute("SELECT solid FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source=? AND model=?",
-                      (file_id, lid, source, model)).fetchone()
-    if row is None:
-        con.execute("""INSERT INTO legacy_file_labels(file_id, label_id, source, model, sign, confidence,
-                       confirmations, solid, value, created_at, updated_at, statement_source, attribution)
-                       VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?)""",
-                    (file_id, lid, source, model, sign, confidence,
-                     1 if source == "user" else 0, val, t, t, statement_source, attribution or "archive"))
-    elif row["solid"] and source != "user":
-        return  # залізобетон автоматика не чіпає
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
+    row = con.execute("""SELECT rowid,solid,source FROM file_labels WHERE file_id=? AND label_id=?
+                         AND provenance=? AND model=? AND user_id IS ?""",
+                      (file_id, lid, source, model, user_id if source == "user" else None)).fetchone()
+    if row and row["solid"] and source != "user":
+        return
+    role = con.execute("SELECT role FROM labels WHERE id=?", (lid,)).fetchone()[0]
+    kind = uuid_labels.source(role, source, model, statement_source or (row["source"] if row else None), confidence)
+    vote = sign * min(.99, max(float.fromhex("0x1p-1022"), confidence))
+    if row:
+        con.execute("""UPDATE file_labels SET source=?,value=?,confidence=?,properties=?,updated_at=?,
+                       confirmations=confirmations+?,attribution=coalesce(?,attribution) WHERE rowid=?""",
+                    (kind, vote, confidence, val, t, int(confirm), attribution, row["rowid"]))
     else:
-        con.execute("""UPDATE legacy_file_labels SET sign=?, confidence=?, value=?, updated_at=?,
-                       confirmations = confirmations + ?, statement_source=coalesce(?,statement_source),
-                       attribution=coalesce(?,attribution)
-                       WHERE file_id=? AND label_id=? AND source=? AND model=?""",
-                    (sign, confidence, val, t, 1 if confirm else 0, statement_source, attribution, file_id, lid, source, model))
+        con.execute("""INSERT INTO file_labels(file_id,label_id,user_id,source,model,provenance,value,
+                       confidence,properties,confirmations,created_at,updated_at,attribution,solid)
+                       VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?)""",
+                    (file_id, lid, user_id if source == "user" else None, kind, model, source, vote, confidence,
+                     val, t, t, attribution or "archive", int(source == "user")))
 
 
-def unassign(con, file_id: str, lid: int, source: str, model: str = "") -> None:
-    con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source=? AND model=? AND solid=0",
+def unassign(con, file_id: str, lid: str, source: str, model: str = "") -> None:
+    con.execute("DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source=? AND model=? AND solid=0",
                 (file_id, lid, source, model))
 
 
 def mark_uncertain(con, file_id: str, reason_key: str, reason: str, confidence: float = 0.4,
-                   about: int | None = None) -> None:
+                   about: str | None = None) -> None:
     """Службова мітка «Невпевнено». reason_key — хто сумнівається (events, dates…), щоб
     потім зняти саме цей сумнів; about — мітка, щодо якої сумнів (тоді на сторінці є кнопки
     «так, належить / ні»)."""
@@ -469,7 +488,7 @@ def log(con, action: str, entity: str, entity_id, data=None, batch_id=None, user
                 (now(), user_id, batch_id, action, entity, str(entity_id), dumps(data or {}), dumps(refs)))
 
 
-def enqueue(con, kind: str, file_id: str = "", label: int = 0, priority: int = 50) -> None:
+def enqueue(con, kind: str, file_id: str = "", label: str | int = 0, priority: int = 50) -> None:
     con.execute("""INSERT INTO tasks(kind, file_id, label_id, priority, created_at) VALUES(?,?,?,?,?)
                    ON CONFLICT(kind, file_id, label_id) DO UPDATE SET state='queued', priority=MIN(priority, excluded.priority)""",
                 (kind, file_id, label, priority, now()))

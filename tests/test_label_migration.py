@@ -89,7 +89,8 @@ class LabelMigration(unittest.TestCase):
         self.assertTrue(any("ще триває «довгий запит»" in line for line in lines))
 
     def test_one_legacy_change_touches_one_membership(self):
-        label_migration.run(self.cfg.db_path, apply=True)
+        with closing(db.connect(self.cfg.db_path)) as source:
+            db.migrate(source, allow_labels=True, target=7)
         with closing(db.connect(self.cfg.db_path)) as con:
             with con:
                 con.executemany("INSERT INTO files(id,size,added_at) VALUES(?,1,'2020-01-01')",
@@ -123,8 +124,9 @@ class LabelMigration(unittest.TestCase):
                     con.execute(sql.replace("lg.", "old.").replace("legacy_file_labels lg", "legacy_file_labels old"))
                 con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=3", (self.photo,))
             self.assertEqual(con.execute("SELECT COUNT(*) FROM file_labels").fetchone()[0], 0)
-        with closing(db.open_db(self.cfg)) as con:
-            self.assertEqual(db.schema_version(con), db.SCHEMA_VERSION)
+        with closing(db.connect(self.cfg.db_path)) as con:
+            db.migrate(con, allow_labels=True, target=7)
+            self.assertEqual(db.schema_version(con), 7)
             self.assertNotIn("old.", con.execute(
                 "SELECT sql FROM sqlite_master WHERE name='legacy_membership_projection'").fetchone()[0])
             self.assertEqual(con.execute("SELECT COUNT(*) FROM file_labels").fetchone()[0], 7)
@@ -177,6 +179,44 @@ class LabelMigration(unittest.TestCase):
             self.assertEqual(tuple(con.execute(
                 "SELECT source,value FROM file_labels WHERE label_id=? AND user_id=1 AND file_id=?",
                 (ids[2], self.photo)).fetchone()), ("set", -.9))
-            self.assertGreater(db.label_id(con, "tag", "Нова", author=1), 42)
+            new = db.label_id(con, "tag", "Нова", author=1)
+            self.assertEqual(UUID(new).version, 4)
+            self.assertIsNone(con.execute("SELECT legacy_id FROM label_identifiers WHERE id=?", (new,)).fetchone())
+            db.assign(con, self.photo, new, "user", attribution="user")
+            self.assertEqual(con.execute("SELECT label_id FROM file_labels WHERE label_id=?", (new,)).fetchone()[0], new)
+            self.assertFalse(con.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('legacy_labels','legacy_file_labels')").fetchone())
+            con.commit()
         _, second_backup = label_migration.run(self.cfg.db_path, apply=True)
         self.assertIsNone(second_backup)
+
+    def test_schema_seven_queue_and_open_question_keep_the_same_label(self):
+        with closing(db.connect(self.cfg.db_path)) as con:
+            db.migrate(con, target=7, allow_labels=True)
+            with con:
+                ident = con.execute("SELECT id FROM label_identifiers WHERE legacy_id=2").fetchone()[0]
+                db.enqueue(con, "recheck", label=2)
+                evidence = {"files": [self.photo], "labels": [2], "kind": "membership", "confidence": .82}
+                con.execute("INSERT INTO decision_proposals VALUES('session','old',?,0)", (db.dumps(evidence),))
+                con.execute("INSERT INTO label_suggestions VALUES(?,2,1,.82,.5,1,'[]')", (self.photo,))
+        label_migration.run(self.cfg.db_path, apply=True)
+        with closing(db.connect(self.cfg.db_path)) as con:
+            self.assertEqual(con.execute("SELECT label_id FROM tasks WHERE kind='recheck'").fetchone()[0], ident)
+            self.assertEqual(con.execute("SELECT label_id FROM label_suggestions").fetchone()[0], ident)
+            target, stored = con.execute("SELECT target,evidence FROM decision_proposals").fetchone()
+            self.assertEqual(json.loads(target), [[self.photo], [ident], "membership"])
+            self.assertEqual(json.loads(stored), {**evidence, "labels": [ident]})
+
+    def test_shared_uuid_has_independent_names_and_private_labels_have_independent_ids(self):
+        label_migration.run(self.cfg.db_path, apply=True)
+        with closing(db.open_db(self.cfg)) as con, con:
+            con.execute("INSERT INTO users VALUES(2,NULL,'друг','admin','2020-01-01')")
+            shared = db.label_id(con, "tag", "Album", author=1, space_level="shared")
+            self.assertEqual(shared, db.label_id(con, "tag", "Album", author=2, space_level="shared"))
+            label_schema.set_personal_name(con, shared, 1, "Колекція")
+            self.assertEqual(label_schema.search(con, "Колекція")[0]["id"], shared)
+            self.assertFalse(label_schema.search(con, "Колекція", user_id=2))
+            self.assertEqual(label_schema.search(con, "Album", user_id=2)[0]["id"], shared)
+            private = [db.label_id(con, "tag", "Особисте фото", author=u) for u in (1, 2)]
+            self.assertNotEqual(*private)
+            for user, ident in enumerate(private, 1):
+                self.assertEqual([r["id"] for r in label_schema.search(con, "Особисте фото", user_id=user)], [ident])

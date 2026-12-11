@@ -90,7 +90,7 @@ class Vision(unittest.TestCase):
         self.assertLess(len(keys), n_img)
 
     def test_event_named_with_context(self):
-        names = [r[0] for r in self.con.execute("SELECT name FROM legacy_labels WHERE type='event' AND parent_id=0")]
+        names = [r[0] for r in self.con.execute("SELECT name FROM label_details WHERE type='event' AND parent_id=0")]
         self.assertTrue(any(n.startswith("Весілля Тані · 10 серпня 2019") for n in names), names)
         ev_prompts = [p for p, n in PROMPTS if "3 кадри" in p]
         self.assertTrue(any("[Тетяна]" in p for p in ev_prompts))

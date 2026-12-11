@@ -17,8 +17,8 @@ def _load(con):
         """):
         items[fid] = {"t": datetime.fromisoformat(date), "rel": json.loads(extra).get("date_reliability", 0.1),
                       "series": [], "folders": set()}
-    for fid, name in con.execute("""SELECT fl.file_id,l.name FROM legacy_file_labels fl
-        JOIN legacy_labels l ON l.id=fl.label_id JOIN legacy_labels p ON p.id=l.parent_id
+    for fid, name in con.execute("""SELECT fl.file_id,l.name FROM label_statements fl
+        JOIN label_details l ON l.id=fl.label_id JOIN label_details p ON p.id=l.parent_id
         WHERE fl.source='signal' AND p.name='Серія назви'"""):
         if fid in items:
             items[fid]["series"].append((name, "", None))
@@ -92,7 +92,7 @@ def _label_name(con, part, members):
     pset, rest = set(part), set(members) - set(part)
     q = ",".join("?" * len(members))
     counts = {}
-    for lid, name, fid in con.execute(f"""SELECT l.id, l.name, fl.file_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    for lid, name, fid in con.execute(f"""SELECT l.id, l.name, fl.file_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                          WHERE l.type IN ('tag','entity','collection') AND fl.sign=1
                                          AND (fl.source='user' OR fl.model='suggest') AND fl.file_id IN ({q})""", members):
         c = counts.setdefault(lid, [name, set(), set()])
@@ -153,11 +153,11 @@ def _sync(con, groups, parent_id, best, vetoed, last_batch, stats, versions=None
         rejected.setdefault(lid, set()).add(picture(fid))
     existing = {}
     # склад події — і що зібрала система, і що позначив ти (твоя подія «Ювілей 50 років» підхоплює свою зйомку)
-    for r in con.execute("""SELECT fl.label_id, fl.file_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    for r in con.execute("""SELECT fl.label_id, fl.file_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                             WHERE l.type='event' AND l.parent_id=? AND ((fl.source='model' AND fl.model=? AND fl.sign=1) OR fl.source='user')""",
                          (parent_id, MODEL)):
         existing.setdefault(r["label_id"], set()).add(r["file_id"])
-    for r in con.execute("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=?", (parent_id,)):
+    for r in con.execute("SELECT id FROM label_details WHERE type='event' AND parent_id=?", (parent_id,)):
         existing.setdefault(r["id"], set())
     history = {lid: {picture(f) for f in fs} for lid, fs in existing.items()}
     group_pictures = [{picture(f) for f in members} for members, _, _, _ in groups]
@@ -168,7 +168,7 @@ def _sync(con, groups, parent_id, best, vetoed, last_batch, stats, versions=None
         pictures = group_pictures[index]
         lid = matches.get(index)
         if lid is not None:
-            ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0])
+            ex = json.loads(con.execute("SELECT extra FROM label_details WHERE id=?", (lid,)).fetchone()[0])
             # незалежна перевірка = з минулого групування додались файли поруч у часі (±1 день),
             # і подія знову зібралась так само
             grew = bool(con.execute("""SELECT 1 FROM files WHERE batch_id > ? AND taken_at
@@ -179,9 +179,9 @@ def _sync(con, groups, parent_id, best, vetoed, last_batch, stats, versions=None
             elif ex.get("ai_title") and parent_id and re.match(r"^(\d{4}-\d\d-\d\d )?\d\d:\d\d", name):
                 name = ex["ai_title"]          # частина зйомки: що знято (від моделі зору) замість часу
             if not ex.get("renamed") and not con.execute(
-                    "SELECT 1 FROM legacy_labels WHERE type='event' AND parent_id=? AND name=? AND id<>?",
+                    "SELECT 1 FROM label_details WHERE type='event' AND parent_id=? AND name=? AND id<>?",
                     (parent_id, name, lid)).fetchone():
-                con.execute("UPDATE legacy_labels SET name=? WHERE id=?", (name, lid))
+                con.execute("UPDATE label_details SET name=? WHERE id=?", (name, lid))
             for gone in existing[lid] - mset:
                 db.unassign(con, gone, lid, "model", MODEL)
                 db.clear_uncertain(con, gone, f"events:{lid}")
@@ -189,7 +189,7 @@ def _sync(con, groups, parent_id, best, vetoed, last_batch, stats, versions=None
             if parent_id and pictures <= rejected.get(parent_id, set()):
                 continue
             base, k = name, 2
-            while con.execute("SELECT 1 FROM legacy_labels WHERE type='event' AND parent_id=? AND name=?",
+            while con.execute("SELECT 1 FROM label_details WHERE type='event' AND parent_id=? AND name=?",
                               (parent_id, name)).fetchone():
                 name, k = f"{base} ({k})", k + 1
             lid = db.label_id(con, "event", name, parent_id)
@@ -200,26 +200,26 @@ def _sync(con, groups, parent_id, best, vetoed, last_batch, stats, versions=None
         blocked = rejected.get(lid, set()) | rejected.get(parent_id, set())
         for m in members:
             if picture(m) in blocked:
-                con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source='model'", (m, lid))
+                con.execute("DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='model'", (m, lid))
                 db.clear_uncertain(con, m, f"events:{lid}")
                 continue
             c = min(0.99, round(best.get(m, 0.5), 2))
-            prev = con.execute("SELECT 1 FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source='model' AND model=?",
+            prev = con.execute("SELECT 1 FROM label_statements WHERE file_id=? AND label_id=? AND source='model' AND model=?",
                                (m, lid, MODEL)).fetchone()
             db.assign(con, m, lid, "model", model=MODEL, confidence=c, confirm=bool(prev) and grew)
             db.clear_uncertain(con, m, f"events:{lid}")
             confs.append(c)
         ex.update({"start": lo.isoformat(), "end": hi.isoformat(), "size": len(confs),
                    "confidence": round(sum(confs) / max(1, len(confs)), 2), "last_batch": last_batch})
-        con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+        con.execute("UPDATE label_details SET extra=? WHERE id=?", (db.dumps(ex), lid))
         out.append((lid, members))
     for lid, old in existing.items():
         if lid in used:
             continue
         if not parent_id and "named_kept" in stats and con.execute("""
-            SELECT 1 FROM legacy_labels l WHERE l.id=? AND json_extract(l.extra,'$.renamed')
-            AND EXISTS (SELECT 1 FROM legacy_file_labels fl WHERE fl.label_id=l.id AND fl.sign=1
-                        AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no WHERE no.label_id=l.id
+            SELECT 1 FROM label_details l WHERE l.id=? AND json_extract(l.extra,'$.renamed')
+            AND EXISTS (SELECT 1 FROM label_statements fl WHERE fl.label_id=l.id AND fl.sign=1
+                        AND NOT EXISTS (SELECT 1 FROM label_statements no WHERE no.label_id=l.id
                            AND no.file_id=fl.file_id AND no.source='user' AND no.sign=-1))
             """, (lid,)).fetchone():
             from . import labelops
@@ -235,23 +235,23 @@ def _sync(con, groups, parent_id, best, vetoed, last_batch, stats, versions=None
 
 def _drop_if_empty(con, lid):
     """Remove obsolete events while preserving the history of rejected files."""
-    for (kid,) in con.execute("SELECT id FROM legacy_labels WHERE parent_id=? AND type='event'", (lid,)).fetchall():
-        con.execute("DELETE FROM legacy_file_labels WHERE label_id=? AND source='model' AND model=?", (kid, MODEL))
+    for (kid,) in con.execute("SELECT id FROM label_details WHERE parent_id=? AND type='event'", (lid,)).fetchall():
+        con.execute("DELETE FROM label_statements WHERE label_id=? AND source='model' AND model=?", (kid, MODEL))
         _drop_if_empty(con, kid)
-    if not con.execute("SELECT 1 FROM legacy_file_labels WHERE label_id=? AND (sign=1 OR source='user')", (lid,)).fetchone() and \
-            not con.execute("SELECT 1 FROM legacy_labels WHERE parent_id=?", (lid,)).fetchone():
-        con.execute("DELETE FROM legacy_file_labels WHERE label_id=?", (lid,))
-        con.execute("DELETE FROM legacy_labels WHERE id=?", (lid,))
+    if not con.execute("SELECT 1 FROM label_statements WHERE label_id=? AND (sign=1 OR source='user')", (lid,)).fetchone() and \
+            not con.execute("SELECT 1 FROM label_details WHERE parent_id=?", (lid,)).fetchone():
+        con.execute("DELETE FROM label_statements WHERE label_id=?", (lid,))
+        con.execute("DELETE FROM label_details WHERE id=?", (lid,))
 
 
 def drop_empty_events(con) -> int:
     """Remove empty leaf events that have no user statements."""
     n = 0
-    for (lid,) in con.execute("""SELECT id FROM legacy_labels l WHERE type='event' AND NOT EXISTS
-                                 (SELECT 1 FROM legacy_file_labels fl WHERE fl.label_id=l.id AND (fl.sign=1 OR fl.source='user'))
-                                 AND NOT EXISTS (SELECT 1 FROM legacy_labels k WHERE k.parent_id=l.id)""").fetchall():
-        con.execute("DELETE FROM legacy_file_labels WHERE label_id=?", (lid,))
-        con.execute("DELETE FROM legacy_labels WHERE id=?", (lid,))
+    for (lid,) in con.execute("""SELECT id FROM label_details l WHERE type='event' AND NOT EXISTS
+                                 (SELECT 1 FROM label_statements fl WHERE fl.label_id=l.id AND (fl.sign=1 OR fl.source='user'))
+                                 AND NOT EXISTS (SELECT 1 FROM label_details k WHERE k.parent_id=l.id)""").fetchall():
+        con.execute("DELETE FROM label_statements WHERE label_id=?", (lid,))
+        con.execute("DELETE FROM label_details WHERE id=?", (lid,))
         n += 1
     return n
 
@@ -259,7 +259,7 @@ def drop_empty_events(con) -> int:
 def _versions(con, include_trashed=False):
     """Групи копій/версій: файл → (група, оригінал групи)."""
     out, mains = {}, {}
-    for r in con.execute("""SELECT fl.file_id, fl.label_id, fl.value FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    for r in con.execute("""SELECT fl.file_id, fl.label_id, fl.value FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                             JOIN files f ON f.id=fl.file_id
                             WHERE l.type IN ('copies','similar') AND fl.source='model'
                             AND (f.trashed_at IS NULL OR ?)""", (include_trashed,)):
@@ -280,6 +280,22 @@ def _versions(con, include_trashed=False):
     return {f: (g, mains.get(g)) for f, g in out.items()}
 
 
+def dismissal_outweighs(members, dismissed, support, trust):
+    """Combine the graph odds with the strongest applicable negative statement.
+
+    Jaccard overlap discounts a decision as the proposed outing changes. Identical
+    dismissals describe one observation even if recorded several times.
+    """
+    group = set(members)
+    overlap = max((len(group & past) / len(group | past) for past in dismissed if past), default=0)
+    if not overlap:
+        return False
+    p = min(.99, max(.01, sum(support.get(fid, .5) for fid in group) / len(group)))
+    # The overlapping part has already been reviewed. Only the changed part adds
+    # independent evidence in favour of repeating the proposal.
+    return (p / (1-p)) ** (1-overlap) <= (trust / (1-trust)) ** overlap
+
+
 def regroup_fused(con) -> dict:
     """«Події» from the fused graphs (user, 2026-12-08: retire the old events): an outing is an event,
     its parts are sub-events (only when there are two or more). Existing events are matched by overlap,
@@ -297,9 +313,18 @@ def regroup_fused(con) -> dict:
     dismissed = [set(x) for x in json.loads(row[0])] if row else []
     last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
     vetoed = {(r["file_id"], r["label_id"]) for r in con.execute(
-        "SELECT file_id, label_id FROM legacy_file_labels WHERE source='user' AND sign=-1")}
+        "SELECT file_id, label_id FROM label_statements WHERE source='user' AND sign=-1")}
     stats = {"events": 0, "sub": 0, "new": 0, "files": 0, "uncertain": 0, "named_kept": 0}
-    best = {}
+    from . import checks
+    history = checks.feedback(con)
+    event_ids = {r[0] for r in con.execute("SELECT id FROM label_details WHERE type='event'")}
+    # Deleted events still have their classification in the recorded decision.
+    event_ids.update(r[0] for r in con.execute("""
+        SELECT DISTINCT j.value FROM decisions d,json_each(d.label_uuids) j
+        WHERE json_extract(d.evidence,'$.labels[0].type')='event'"""))
+    trust = checks.learn_trust([(p, answer, 1) for lid in event_ids
+                                for p, answer, _ in history.get(lid, ())])
+    best = res.get("member_support", {})
     groups, parts_of = [], []
     for ps in res["sessions"]:
         parts = [[f for f in res["groups"][p] if f in items] for p in ps]
@@ -307,10 +332,8 @@ def regroup_fused(con) -> dict:
         members = [f for p in parts for f in p]
         if len({vg[m][0] if m in vg else m for m in members}) < 2:
             continue                                   # one picture (or its versions) is not an event
-        if any(len(set(members) & d) >= 0.7 * len(set(members) | d) for d in dismissed):
+        if dismissal_outweighs(members, dismissed, best, trust):
             continue                                   # «Це не подія»
-        for m in members:
-            best[m] = 1.0
         name, lo, hi = _name(con, members, items)
         groups.append((members, name, lo, hi))
         parts_of.append(parts)
@@ -320,7 +343,7 @@ def regroup_fused(con) -> dict:
     for (lid, members), parts in zip(tops, parts_of):
         sub = []
         if len(parts) > 1:
-            ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0])
+            ex = json.loads(con.execute("SELECT extra FROM label_details WHERE id=?", (lid,)).fetchone()[0])
             plo, phi = datetime.fromisoformat(ex["start"]), datetime.fromisoformat(ex["end"])
             for part in parts:
                 ts = [items[m]["t"] for m in part]

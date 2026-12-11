@@ -81,6 +81,10 @@ Stop: his yes before stage 2.
 
 ### Stage 2 — one kind of label, links, sources (schema migration)
 
+The pre-stage-6 correction moves all live writes to the UUID tables in schema 8. Migration verifies
+the previous projections before removing their backing tables. Integer identifiers remain readable for
+historical links. The previous review and its thirteen corrections are documented in [HANDOFF](../HANDOFF.md#code-review-corrections-before-stage-6).
+
 Goal: the data model of the decisions. **Irreversible step: make a dated copy of `archive.db` first and keep it;
 ask him before migrating his archive.**
 1. `labels`: global id (UUID), name, author, level **shared / own** (default for a new label is open — ask him;

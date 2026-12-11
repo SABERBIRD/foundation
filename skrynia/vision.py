@@ -117,7 +117,7 @@ def _chat(prompt: str, images: list[str], timeout=900, keep=()) -> dict:
 def _known_labels(con) -> dict:
     """Назва (і псевдоніми) → id для твоїх міток і подій: для посилань в описі."""
     out = {}
-    for r in con.execute("SELECT id, name, type, extra FROM legacy_labels WHERE type IN ('tag','entity','collection','event')"):
+    for r in con.execute("SELECT id, name, type, extra FROM label_details WHERE type IN ('tag','entity','collection','event')"):
         out.setdefault(r["name"], r["id"])
         for a in json.loads(r["extra"] or "{}").get("aliases", []):
             out.setdefault(a, r["id"])
@@ -139,7 +139,7 @@ def _user_labels(con, fids) -> list[tuple[str, int]]:
         return []
     q = ",".join("?" * len(fids))
     rows = con.execute(f"""SELECT l.name, COUNT(DISTINCT fl.file_id) n, json_extract(l.extra,'$.kind') k
-                           FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+                           FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                            WHERE fl.file_id IN ({q}) AND fl.sign=1 AND l.type IN ('tag','entity','collection')
                            GROUP BY l.id ORDER BY n DESC LIMIT 12""", fids).fetchall()
     return [(r[0], r[1], r[2] if r[2] and r[2] != "мітка" else "") for r in rows]
@@ -161,7 +161,7 @@ def _folders(con, fids) -> list[str]:
 
 
 def _total(con, name) -> int:
-    r = con.execute("""SELECT COUNT(DISTINCT fl.file_id) FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    r = con.execute("""SELECT COUNT(DISTINCT fl.file_id) FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                        WHERE l.name=? AND fl.sign=1""", (name,)).fetchone()
     return r[0] if r else 0
 
@@ -189,10 +189,10 @@ def describe_file(con, cfg, fid: str) -> dict | None:
     if mine:
         ctx.append("Мітки власника на цьому фото: " + ", ".join(
             f"{_fmt(n, k)} — усього {_total(con, n)} файлів в архіві" for n, _c, k in mine))
-    ev = con.execute("""SELECT l.id, l.name, l.extra FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    ev = con.execute("""SELECT l.id, l.name, l.extra FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                         WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1 LIMIT 1""", (fid,)).fetchone()
     if ev:
-        members = [r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1", (ev["id"],))]
+        members = [r[0] for r in con.execute("SELECT file_id FROM label_statements WHERE label_id=? AND sign=1", (ev["id"],))]
         ex = json.loads(ev["extra"] or "{}")
         ctx.append(f"Це кадр із зйомки [{ev['name']}] ({len(members)} файлів)"
                    + (f": {ex['ai_summary']}" if ex.get("ai_summary") else ""))
@@ -226,18 +226,18 @@ def describe_file(con, cfg, fid: str) -> dict | None:
 def name_event(con, cfg, lid: int) -> dict | None:
     from .events import human_date
     from .importer import file_path
-    lab = con.execute("SELECT * FROM legacy_labels WHERE id=?", (lid,)).fetchone()
+    lab = con.execute("SELECT * FROM label_details WHERE id=?", (lid,)).fetchone()
     if not lab or lab["type"] != "event":
         return None
     part = lab["parent_id"] != 0           # частина зйомки (під-подія): назва — що саме знімали, без дати
     ex = json.loads(lab["extra"] or "{}")
-    rows = con.execute("""SELECT f.id FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
+    rows = con.execute("""SELECT f.id FROM label_statements fl JOIN files f ON f.id=fl.file_id
                           WHERE fl.label_id=? AND fl.sign=1 AND f.kind='image' AND f.sensitive=0 AND f.trashed_at IS NULL
                           AND f.parse_state='ok' ORDER BY f.taken_at""", (lid,)).fetchall()
-    members = [r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND sign=1", (lid,))]
+    members = [r[0] for r in con.execute("SELECT file_id FROM label_statements WHERE label_id=? AND sign=1", (lid,))]
     if not rows:                       # нема що показати моделі — не пробувати знову, доки подія не зміниться
         ex["ai_size"] = len(members)
-        con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+        con.execute("UPDATE label_details SET extra=? WHERE id=?", (db.dumps(ex), lid))
         return None
     pick = [rows[0][0], rows[len(rows) // 2][0], rows[-1][0]]
     pick = list(dict.fromkeys(pick))
@@ -248,13 +248,13 @@ def name_event(con, cfg, lid: int) -> dict | None:
     mine = _user_labels(con, members[:500])
     if mine:
         ctx.append("Мітки власника в цій зйомці: " + ", ".join(f"{_fmt(n, k)} — {c} кадрів" for n, c, k in mine))
-    cams = [r[0] for r in con.execute(f"""SELECT DISTINCT l.name FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
-                                         JOIN legacy_labels p ON p.id=l.parent_id WHERE p.name='Камера'
+    cams = [r[0] for r in con.execute(f"""SELECT DISTINCT l.name FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+                                         JOIN label_details p ON p.id=l.parent_id WHERE p.name='Камера'
                                          AND fl.file_id IN ({",".join("?" * min(len(members), 300))})""", members[:300])]
     if cams:
         ctx.append("Камери: " + ", ".join(cams[:3]))
     if part:
-        parent = con.execute("SELECT name FROM legacy_labels WHERE id=?", (lab["parent_id"],)).fetchone()
+        parent = con.execute("SELECT name FROM label_details WHERE id=?", (lab["parent_id"],)).fetchone()
         ctx.insert(0, f"Це частина більшої зйомки [{parent[0]}]" if parent else "Це частина більшої зйомки")
         prompt = ("Перед тобою кадри однієї частини зйомки (зазвичай один виріб чи одна модель). Назви, що саме тут "
                   "знято (2–5 слів), напр. «Чорний чохол для окулярів», «Бордова сумка через плече». "
@@ -269,12 +269,12 @@ def name_event(con, cfg, lid: int) -> dict | None:
         return None
     ex.update({"ai_title": title, "ai_summary": link(res.get("description", "")[:800], _known_labels(con)),
                "ai_model": MODEL, "ai_size": len(members)})
-    con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
+    con.execute("UPDATE label_details SET extra=? WHERE id=?", (db.dumps(ex), lid))
     if part:
         if not ex.get("renamed") and not con.execute(
-                "SELECT 1 FROM legacy_labels WHERE type='event' AND parent_id=? AND name=? AND id<>?",
+                "SELECT 1 FROM label_details WHERE type='event' AND parent_id=? AND name=? AND id<>?",
                 (lab["parent_id"], title, lid)).fetchone():
-            con.execute("UPDATE legacy_labels SET name=?, extra=? WHERE id=?",
+            con.execute("UPDATE label_details SET name=?, extra=? WHERE id=?",
                         (title, db.dumps({**ex, "renamed": False}), lid))
     elif not ex.get("renamed") and ex.get("start"):
         rename_event(con, lid, f"{title} · {human_date(*_span(ex))}")
@@ -288,10 +288,10 @@ def _span(ex):
 
 def rename_event(con, lid, name):
     base, k = name, 2
-    while con.execute("SELECT 1 FROM legacy_labels WHERE type='event' AND parent_id=0 AND name=? AND id<>?",
+    while con.execute("SELECT 1 FROM label_details WHERE type='event' AND parent_id=0 AND name=? AND id<>?",
                       (name, lid)).fetchone():
         name, k = f"{base} ({k})", k + 1
-    con.execute("UPDATE legacy_labels SET name=? WHERE id=?", (name, lid))
+    con.execute("UPDATE label_details SET name=? WHERE id=?", (name, lid))
 
 
 def enqueue(con) -> int:
@@ -299,7 +299,7 @@ def enqueue(con) -> int:
     if not available():
         return 0
     n = 0
-    for r in con.execute("SELECT id, name, parent_id, extra FROM legacy_labels WHERE type='event'").fetchall():
+    for r in con.execute("SELECT id, name, parent_id, extra FROM label_details WHERE type='event'").fetchall():
         ex = json.loads(r["extra"] or "{}")
         size = ex.get("size", 0)
         if ex.get("renamed"):
@@ -330,11 +330,11 @@ def key_frames(con, pending: set) -> set:
     """Ключові кадри: на кожну частину зйомки (під-подію, а якщо її нема — подію) 1–3 кадри,
     рівномірно за часом; файли поза подіями — кожен сам по собі. Частина, де вже є опис, — без нових ключових."""
     parts = {}
-    for lid, fid, t in con.execute("""SELECT fl.label_id, f.id, f.taken_at FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    for lid, fid, t in con.execute("""SELECT fl.label_id, f.id, f.taken_at FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                       JOIN files f ON f.id=fl.file_id WHERE l.type='event' AND fl.sign=1
                                       AND f.kind='image' AND f.trashed_at IS NULL AND f.sensitive=0
-                                      AND NOT EXISTS (SELECT 1 FROM legacy_labels k WHERE k.parent_id=l.id AND k.type='event'
-                                                      AND EXISTS (SELECT 1 FROM legacy_file_labels x WHERE x.label_id=k.id
+                                      AND NOT EXISTS (SELECT 1 FROM label_details k WHERE k.parent_id=l.id AND k.type='event'
+                                                      AND EXISTS (SELECT 1 FROM label_statements x WHERE x.label_id=k.id
                                                                   AND x.file_id=f.id))"""):
         parts.setdefault(lid, []).append((t or "", fid))
     in_parts = {f for frames in parts.values() for _, f in frames}

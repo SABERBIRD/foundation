@@ -23,7 +23,7 @@
   Якщо змінювався розбір (сигнали) — перед `serve` додати `python -m skrynia --data "W:\Скриня" process --all --queue-only;`.
 - Дані архіву: `W:\Скриня`. Тестові папки: `W:\Files_W\qweer – копія – копія` (у назві **коротке тире «–»**; у командах використовувати `(Get-Item "W:\Files_W\qweer ? копія ? копія").FullName`), `W:\Files_W\byLEUS`.
 - **Прямого доступу до його ПК нема.** Усе запускає він. У пісочниці агента: Python 3.13 (+3.11 для перевірки синтаксису `py_compile`), Pillow, pypdf, docx/openpyxl/odfpy/reportlab, numpy, playwright. **Нема torch/open_clip і Ollama** — CLIP і модель зору тестуються підставними (`SKRYNIA_FAKE_CLIP=1`, фейковий сервер у `tests/test_vision.py`).
-- Перед відповіддю — `python -m unittest tests.test_label_migration tests.test_core tests.test_clip tests.test_vision tests.test_labels tests.test_patches tests.test_fusion tests.test_folders tests.test_decisions tests.test_label_learning tests.test_things tests.test_graph_map` (84 tests on 2026-12-11; needs scipy and scikit-learn), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
+- Перед відповіддю — `python -m unittest discover -s tests` (needs scipy and scikit-learn), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
 
 ## Залізо
 
@@ -53,37 +53,32 @@ a large group, check their membership and try naming a proposal. Stage 6 is stil
 
 **Label migration (2026-12-11):** `migrate-labels` prints numbered steps with timings and a heartbeat; the slow step was a view alias bug, fixed in schema 7 (`docs/decisions.md`, "Label migration: view alias fix"). The user runs the code from a git clone in `C:\code\foundation`: `cd C:\code\foundation; git pull; python -m skrynia --data "W:\Скриня" migrate-labels` (preview), then the same with `--apply`.
 
-**START HERE (state at 2026-12-09 15:30; last commit — `git log -1`). A new chat continues from here.**
+### Code review corrections before stage 6
 
-**Newest (2026-12-09 evening):** the user answered the documentation review — read `docs/decisions.md`, section "Answers to the documentation review", FIRST. In short: only labels (no types, kinds, roles, aliases, parents); links between labels have strength and an optional direction; no automatic merge / split, only questions (2–3 per session); one yes / no moves the same label on neighbouring files; trust starts as pseudo-counts. Older entries it replaces are marked "Superseded 2026-12-09 evening". Code still has the old behaviour (fallback to `events.regroup`, the user's "no" lost with an emptied event — `events.py` `_sync` / `drop_empty_events`, parent label written as the user's in `web.py`): fix first, after his yes. The fix also starts recording every user decision with its context (decisions.md, "Every user decision is recorded with its context").
+The 13 findings from the December 9 review are recorded below with their current implementation.
+The plan for stage 6 remains the café series in `docs/plan-graphs-labels.md`.
 
-**Plan for the next agent: `docs/plan-graphs-labels.md`** (2026-12-11, draft — every stage starts only after the user's yes).
+1. A failed fused regroup rolls back its changes and records an error in the worker journal.
+2. Regrouping retains rejected memberships and preserves the identity of an emptied, reviewed event.
+3. Wider labels inferred from a user mark carry archive attribution.
+4. Label suggestions use learned evidence from the graphs. The worker has one event regrouping path.
+5. Directed links represent broader labels. The file card and the label browser read these links.
+6. Similar names and matching files can prompt a merge question. Merging requires a user action.
+7. Browsable slices include «Час» and broader labels connected by user links. Ranking uses file membership and opens.
+8. Rejected memberships remain recorded. Event dismissal contributes a vote weighted by group overlap, graph evidence and learned trust.
+9. A new user vote starts with the prior of nine out of ten and uses available feedback for the label.
+10. An answer records whether the user set or confirmed a mark, alongside the proposal and its confidence.
+11. Schema 8 writes labels and memberships directly under their global UUIDs. New labels receive no integer ID.
+    Shared labels can have a separate searchable name for each viewer. Personal labels have an owner-specific identity.
+    Existing UUIDs, decisions and old numeric links survive the upgrade.
+12. Large graph components undergo the chain check before becoming groups.
+13. Use `python -m unittest discover -s tests` to run the complete suite, including fusion and folder regressions.
 
-**Code ≠ decisions — to change in code (found in the review 2026-12-09; the decisions are in `docs/decisions.md`):**
-1. `process.finish` falls back to the old `events.regroup` when `regroup_fused` fails; in the worker the message is
-   swallowed (`web.py`, `finish(con, lambda *_: None)`) — the old mechanism may run unseen.
-2. The user's "no" is lost: `events._sync` skips a label with no "yes" file left (`if lid in used or not old`) and
-   creates a new label for the same group; `drop_empty_events` deletes the label with ALL its rows, his sign −1 too.
-3. `web.py` (mark): sets the `part_of` parent label («Сумки») as `source='user'` — in his name; decided: never in
-   his name; wider labels are the archive's derived knowledge.
-4. `checks.py`: hand-set thresholds (SUGGEST_MIN 0.85, SPREAD 80 %, trust 8 / 5 / 10 %, NEGATIVE_SIM 0.92) the
-   fused graphs never see; `events.py` keeps the old hand-set constants (used only by the fallback).
-5. Two hierarchies: `labels.parent_id` (facets, sub-events) and `extra.part_of` (his sub-labels); `tree.py` sees
-   neither `part_of` nor links; decided: one network of links (strength, optional direction).
-6. Automatic merges by name: `labelops.auto_merge_same_names`, `auto_tidy`, `review` (same files + names alike by a
-   4-letter stem) — decided: merge / split only as questions.
-7. `tree.py`: fixed `BRANCHES` (no «Час»), `MAX_DEPTH` unused, branch by technical type / kind — decided: no
-   types or kinds, slices from data and his use.
-8. × on a file writes `sign=-1, solid=1` (absolute); «Це не подія» is a hard 70 % rule — decided: weighed votes.
-9. 0.9 hard-coded for his statements (`web.py` mark, merge, unmerge) — decided: starting trust as pseudo-counts
-   (~10 statements, 9 held), then learned per area.
-10. Confirmed ≠ set is not stored (✓ writes the same row as his own mark); the proposal's row with its confidence
-    is deleted after his answer; the journal keeps only file, label, sign.
-11. Integer label ids, `UNIQUE(type, parent_id, name)`, no user on `file_labels` — decided: global ids, two
-    levels (shared / own), names per user.
-12. `fusion.groups`: a component over `max_full` = 2500 files is kept whole with no chain check (the comment says
-    "strong core only").
-13. The HANDOFF test command omits `tests.test_fusion` and `tests.test_folders`.
+For an existing archive, stop the server and worker, pull this branch, then run
+`python -m skrynia --data "W:\Скриня" migrate-labels` to preview on a disposable copy.
+Repeat with `--apply` to keep a dated backup and upgrade the database in a transaction.
+The schema 7 rehearsal used a synthetic archive of 80 files, 130 processing labels and 884 assignments.
+All existing UUIDs and assignments survived. The user's archive still needs its own preview.
 
 ### Where we are
 1. **The product is the fusion of many graphs** — read `docs/fusion-graph.md` first, then the END of

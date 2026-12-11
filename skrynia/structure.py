@@ -196,7 +196,7 @@ def check_batches(con, progress=print) -> int:
 
 def not_project(con, lid: int) -> None:
     """«Ні, просто папка»: прибрати мітку й запам'ятати."""
-    row = con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()
+    row = con.execute("SELECT extra FROM label_details WHERE id=?", (lid,)).fetchone()
     if not row:
         return
     root = json.loads(row[0] or "{}").get("project_root")
@@ -204,14 +204,14 @@ def not_project(con, lid: int) -> None:
         cur = _not_projects(con)
         cur.add(root)
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('not_projects', ?)", (db.dumps(sorted(cur)),))
-    con.execute("DELETE FROM legacy_file_labels WHERE label_id=?", (lid,))
-    con.execute("DELETE FROM legacy_labels WHERE id=?", (lid,))
+    con.execute("DELETE FROM label_statements WHERE label_id=?", (lid,))
+    con.execute("DELETE FROM label_details WHERE id=?", (lid,))
     db.log(con, "not-project", "label", lid, {"папка": root}, user_id=1)
 
 
 def confirm(con, lid: int) -> None:
-    ex = json.loads(con.execute("SELECT extra FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0] or "{}")
+    ex = json.loads(con.execute("SELECT extra FROM label_details WHERE id=?", (lid,)).fetchone()[0] or "{}")
     ex["sure"] = True
-    con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), lid))
-    con.execute("UPDATE legacy_file_labels SET confidence=1.0 WHERE label_id=? AND model='project'", (lid,))
+    con.execute("UPDATE label_details SET extra=? WHERE id=?", (db.dumps(ex), lid))
+    con.execute("UPDATE label_statements SET confidence=1.0 WHERE label_id=? AND model='project'", (lid,))
     db.log(con, "project", "label", lid, {"так": True}, user_id=1)

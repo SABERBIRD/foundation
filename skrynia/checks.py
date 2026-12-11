@@ -54,8 +54,8 @@ def feedback(con):
     """Read the review evidence saved before each new explicit answer."""
     history = defaultdict(list)
     for row in con.execute("""
-        SELECT action,labels,evidence FROM decisions
-        WHERE id>coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='label_learning_after'),0)
+        SELECT action,label_uuids AS labels,evidence FROM decisions
+        WHERE user_id=1 AND id>coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='label_learning_after'),0)
           AND answered_proposal=1 AND action IN ('confirm','reject')
         ORDER BY id
         """):
@@ -72,8 +72,7 @@ def feedback(con):
 def linked_history(con, history):
     peers = defaultdict(dict)
     for a, b, strength in con.execute("""
-        SELECT i.legacy_id,j.legacy_id,k.strength FROM label_links k
-        JOIN label_identifiers i ON i.id=k.from_id JOIN label_identifiers j ON j.id=k.to_id
+        SELECT k.from_id,k.to_id,k.strength FROM label_links k
         WHERE k.confirmed=1 AND k.strength>0
         """):
         peers[a][b] = peers[b][a] = strength
@@ -83,12 +82,17 @@ def linked_history(con, history):
             for lid in set(peers) | history.keys()}
 
 
+def statement_weight(con, lid):
+    history = linked_history(con, feedback(con)).get(lid, ())
+    return min(.99, learn_trust([(prior, answer, weight) for prior, answer, _, weight in history]))
+
+
 def propose(anchors, existing, links, histories, eligible=None):
     """Rank unresolved memberships by uncertainty times influence on unreviewed neighbours."""
     for lid, marks in anchors.items():
         history = histories.get(lid, ())
         trust = learn_trust([(p, a, w) for p, a, _, w in history])
-        anchored = {fid: max(-.99, min(.99, mark * trust / .9)) for fid, mark in marks.items()}
+        anchored = {fid: max(-.99, min(.99, trust if mark > 0 else -trust)) for fid, mark in marks.items()}
         for fid, evidence in influence(anchored, links).items():
             if eligible is not None and not eligible(lid, fid):
                 continue
@@ -119,25 +123,25 @@ def derive(con, files=None):
     wanted = {}
     for fid, target, roots in con.execute("""
         WITH RECURSIVE related(file_id,source,target) AS (
-            SELECT file_id,label_id,label_id FROM trusted_label_statements WHERE value>0
+            SELECT file_id,label_id,label_id FROM trusted_label_statements WHERE user_id=1 AND value>0
               AND (:files IS NULL OR file_id IN (SELECT value FROM json_each(:files)))
             UNION
             SELECT r.file_id,r.source,k.to_id FROM related r JOIN label_links k ON k.from_id=r.target
             WHERE k.direction='from_to' AND k.strength>0
               AND NOT EXISTS (SELECT 1 FROM trusted_label_statements veto
-                              WHERE veto.file_id=r.file_id AND veto.label_id=k.to_id AND veto.value<0)
+                              WHERE veto.user_id=1 AND veto.file_id=r.file_id AND veto.label_id=k.to_id AND veto.value<0)
         )
-        SELECT r.file_id,i.legacy_id,json_group_array(DISTINCT r.source)
-        FROM related r JOIN label_identifiers i ON i.id=r.target
+        SELECT r.file_id,r.target,json_group_array(DISTINCT r.source)
+        FROM related r
         JOIN labels l ON l.id=r.target JOIN files f ON f.id=r.file_id
-        WHERE r.target<>r.source AND l.service=0 AND f.trashed_at IS NULL
+        WHERE r.target<>r.source AND l.service=0 AND l.role IS NOT NULL AND f.trashed_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM trusted_label_statements veto
-                          WHERE veto.file_id=r.file_id AND veto.label_id=r.target AND veto.value<0)
-        GROUP BY r.file_id,i.legacy_id ORDER BY r.file_id,i.legacy_id
+                          WHERE veto.user_id=1 AND veto.file_id=r.file_id AND veto.label_id=r.target AND veto.value<0)
+        GROUP BY r.file_id,r.target ORDER BY r.file_id,r.target
         """, params):
         wanted[fid, target] = tuple(sorted(json.loads(roots)))
     old = {(r[0], r[1]): tuple(json.loads(r[2])["from"]) for r in con.execute(
-        """SELECT file_id,label_id,value FROM legacy_file_labels WHERE model=:model AND source='model'
+        """SELECT file_id,label_id,value FROM label_statements WHERE model=:model AND source='model'
            AND (:files IS NULL OR file_id IN (SELECT value FROM json_each(:files)))""", params)}
     changed = set()
     for key in old.keys() - wanted.keys():
@@ -166,9 +170,9 @@ def user_marks(con, *, complete_tasks=False):
     active = defaultdict(dict)
     periods = {}
     for fid, lid, value, extra in con.execute("""
-        SELECT s.file_id,s.legacy_id,s.value,l.extra FROM trusted_label_statements s
-        JOIN legacy_labels l ON l.id=s.legacy_id JOIN files f ON f.id=s.file_id
-        WHERE f.trashed_at IS NULL AND f.sensitive=0 AND l.type<>'event'
+        SELECT s.file_id,s.label_id,s.value,l.extra FROM trusted_label_statements s
+        JOIN label_details l ON l.id=s.label_id JOIN files f ON f.id=s.file_id
+        WHERE s.user_id=1 AND f.trashed_at IS NULL AND f.sensitive=0 AND l.type<>'event'
         """):
         active[lid][fid] = value
         if lid not in periods:
@@ -181,9 +185,9 @@ def user_marks(con, *, complete_tasks=False):
             records, parents=question.label_parents(con), omit_shared=True)
         links = adjacency(records, pairs, scores, cutoff)
         current = {(fid, lid) for fid, lid in con.execute("""
-            SELECT fl.file_id,fl.label_id FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
+            SELECT fl.file_id,fl.label_id FROM label_statements fl JOIN files f ON f.id=fl.file_id
             WHERE fl.sign=1 AND f.trashed_at IS NULL AND f.sensitive=0
-              AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no
+              AND NOT EXISTS (SELECT 1 FROM label_statements no
                  WHERE no.file_id=fl.file_id AND no.label_id=fl.label_id AND no.source='user' AND no.sign<0)
             """)}
         dates = {r[0]: r[1] for r in con.execute("SELECT id,substr(taken_at,1,10) FROM files")}
@@ -223,10 +227,10 @@ def questions(con, session, hidden):
             pending = []
             for r in con.execute("""
                 SELECT p.* FROM label_suggestions p JOIN files f ON f.id=p.file_id
-                JOIN legacy_labels l ON l.id=p.label_id
+                JOIN label_details l ON l.id=p.label_id
                 WHERE f.sensitive=0 AND f.trashed_at IS NULL
                   AND NOT EXISTS (SELECT 1 FROM trusted_label_statements s
-                                  WHERE s.file_id=p.file_id AND s.legacy_id=p.label_id)
+                                  WHERE s.user_id=1 AND s.file_id=p.file_id AND s.label_id=p.label_id)
                 ORDER BY impact DESC,file_id,label_id
                 """):
                 if r["file_id"] in hidden:
@@ -239,8 +243,8 @@ def questions(con, session, hidden):
                 if len(pending) >= SESSION_LIMIT:
                     break
         return [p for p in pending if p["files"][0] not in hidden and con.execute("""
-            SELECT 1 FROM files f,legacy_labels l WHERE f.id=? AND l.id=?
+            SELECT 1 FROM files f,label_details l WHERE f.id=? AND l.id=?
             AND f.sensitive=0 AND f.trashed_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM trusted_label_statements s
-                            WHERE s.file_id=f.id AND s.legacy_id=l.id)
+                            WHERE s.user_id=1 AND s.file_id=f.id AND s.label_id=l.id)
             """, (p["files"][0], p["labels"][0])).fetchone()]

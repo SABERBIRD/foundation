@@ -52,9 +52,19 @@ def _report(con, progress=SILENT):
         if con.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Після міграції знайдено пошкоджені посилання.")
     with progress.step("звірка призначень міток зі старими", con):
-        _check_memberships(con, count)
+        if db.schema_version(con) < 8:
+            _check_memberships(con, count)
+        elif con.execute("SELECT 1 FROM file_labels WHERE length(label_id)<>36 LIMIT 1").fetchone():
+            raise ValueError("Призначення мітки містить локальний ID.")
     with progress.step("звірка міток і журналу", con):
-        _check_labels_and_journal(con)
+        if db.schema_version(con) < 8:
+            _check_labels_and_journal(con)
+        else:
+            for table,column in (("labels","id"),("journal","label_refs"),("decisions","label_uuids")):
+                refs = "id" if table=="labels" else "ref.value"
+                join = "" if table=="labels" else f",json_each({column}) ref"
+                if con.execute(f"SELECT 1 FROM {table}{join} WHERE length({refs})<>36 LIMIT 1").fetchone():
+                    raise ValueError("Після міграції знайдено локальне посилання на мітку.")
     with progress.step("підрахунок результату", con):
         return _summary(count)
 
@@ -85,7 +95,7 @@ def _check_labels_and_journal(con):
 def _summary(count):
     return {
         "files": count("SELECT COUNT(*) FROM files"),
-        "migrated_labels": count("SELECT COUNT(*) FROM legacy_labels"),
+        "migrated_labels": count("SELECT COUNT(*) FROM labels WHERE role IS NOT NULL"),
         "file_labels": count("SELECT COUNT(*) FROM file_labels"),
         "user_statements": count("SELECT COUNT(*) FROM file_labels WHERE attribution='user' AND source IN ('set','confirmed')"),
         "user_rejections": count("SELECT COUNT(*) FROM file_labels WHERE attribution='user' AND source IN ('set','confirmed') AND value<0"),

@@ -46,13 +46,13 @@ class LabelLearning(unittest.TestCase):
                            evidence,versions,unanswered,details)
                            VALUES(?,1,'confirm',?,'[1]',1,.8,'{}','{}','[]','{}')""",
                         (db.now(), db.dumps([fid])))
-        db.migrate(old)
+        db.migrate(old, allow_labels=True)
         self.assertFalse(fusion.SAME_THING.load(old)[0].user_labels)
-        self.assertEqual(old.execute("SELECT sign,attribution FROM legacy_file_labels").fetchone()[:], (1, "historical"))
+        self.assertEqual(old.execute("SELECT sign,attribution FROM label_statements").fetchone()[:], (1, "historical"))
         self.assertEqual(old.execute("SELECT attribution FROM file_labels").fetchone()[0], "historical")
         self.assertFalse(old.execute("SELECT 1 FROM meta WHERE key='fusion_same_thing'").fetchone())
         self.app.mark(old, {"f": [fid], "label_id": ["1"], "review_old": ["1"]})
-        db.migrate(old)
+        db.migrate(old, allow_labels=True)
         self.assertTrue(fusion.SAME_THING.load(old)[0].user_labels)
         self.assertEqual(old.execute("SELECT source,attribution FROM file_labels").fetchone()[:],
                          ("confirmed", "user"))
@@ -72,7 +72,7 @@ class LabelLearning(unittest.TestCase):
         self.assertEqual({tuple(r) for r in proposals},
                          {(fid, lid, sign) for fid in self.ids[1:] for lid, sign in ((old, -1), (new, 1))})
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM trusted_label_statements").fetchone()[0], 2)
-        self.assertFalse(self.con.execute("SELECT 1 FROM legacy_file_labels WHERE label_id=? AND file_id<>?",
+        self.assertFalse(self.con.execute("SELECT 1 FROM label_statements WHERE label_id=? AND file_id<>?",
                                           (new, self.ids[0])).fetchone())
         page = self.app.service(self.con, {}, db.UNCERTAIN)
         self.assertIn("Уточнити мітки", page)
@@ -102,7 +102,7 @@ class LabelLearning(unittest.TestCase):
         with self.con:
             process.index_search(self.con, fid, "bag.jpg", "", "")
         self.mark(0, child)
-        self.assertEqual(self.con.execute("SELECT model,attribution FROM legacy_file_labels WHERE label_id=?",
+        self.assertEqual(self.con.execute("SELECT model,attribution FROM label_statements WHERE label_id=?",
                                           (parent,)).fetchone()[:], (checks.DERIVED, "archive"))
         self.assertIn("byLEUS", self.con.execute("SELECT labels FROM search WHERE file_id=?", (fid,)).fetchone()[0])
         record = next(f for f in fusion.SAME_THING.load(self.con) if f.id == fid)
@@ -121,7 +121,7 @@ class LabelLearning(unittest.TestCase):
             # Older archives retain derived evidence from the former duplicate cleanup.
             db.assign(self.con, self.ids[1], lid, "model", model="dedupe-label",
                       value={"from": self.ids[0]}, attribution="historical")
-        rows = self.con.execute("SELECT source,attribution FROM legacy_file_labels ORDER BY file_id").fetchall()
+        rows = self.con.execute("SELECT source,attribution FROM label_statements ORDER BY file_id").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("user", "historical"), ("model", "historical")])
         self.assertFalse(self.con.execute("SELECT 1 FROM trusted_label_statements").fetchone())
 

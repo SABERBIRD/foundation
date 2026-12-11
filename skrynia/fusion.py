@@ -585,6 +585,7 @@ def events(con, trace=None, monotone=True, outing=False, previous=None) -> dict:
     F = facts.load(con)
     trace.append({"step": "факти", "files": len(F), "s": round(time.time() - t0, 1)})
     hashes = {f.id: _fact_hash(f) for f in F} if outing else {}
+    member_support = {}
     if outing and previous and "fact_hashes" in previous:
         model = Model.from_table(previous["weights"], previous["prior"], graphs=event_graphs(outing=True),
                                  params=previous["params"])
@@ -619,8 +620,21 @@ def events(con, trace=None, monotone=True, outing=False, previous=None) -> dict:
             continue
         sess.append(list(range(len(parts), len(parts) + len(ps))))
         parts.extend(sorted((gs[p] for p in ps), key=len, reverse=True))
+    if not outing:
+        # Mean posterior among observed neighbours within this outing. Each compared pair
+        # contributes once per endpoint. Missing evidence is neutral.
+        owners = {i: outing_no for outing_no, ps in enumerate(outs) for part in ps for i in gs[part]}
+        totals = np.zeros(len(F))
+        counts = np.zeros(len(F), dtype=int)
+        for (a, b), probability in zip(pairs, P):
+            if a in owners and owners[a] == owners.get(b):
+                totals[a] += probability
+                totals[b] += probability
+                counts[a] += 1
+                counts[b] += 1
+        member_support = {F[i].id: round(float(totals[i]/counts[i]), 5) for i in owners if counts[i]}
     return {"ids": [f.id for f in F], "groups": [[F[i].id for i in g] for g in parts], "sessions": sess,
-            "pause": gap, "outing": outing, "fact_hashes": hashes,
+            "pause": gap, "outing": outing, "fact_hashes": hashes, "member_support": member_support,
             "weights": model.table(), "params": {g.name: g.params() for g in model.graphs}, "prior": model.prior,
             "trace": trace, "seconds": round(time.time() - t0, 1)}
 
@@ -786,7 +800,7 @@ def compare(con, groups_ids) -> dict:
     """Agreement with today's events (pairs of files): how many pairs of a new event are also together
     in an old one (precision against old), and how many old pairs the new events keep (recall)."""
     old = {}
-    for r in con.execute("""SELECT fl.file_id, l.id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+    for r in con.execute("""SELECT fl.file_id, l.id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                             WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1"""):
         old.setdefault(r[0], r[1])
     new = {}

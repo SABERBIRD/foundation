@@ -51,7 +51,7 @@ def parse_file(con, cfg, fid: str) -> str:
     extra = json.loads(f["extra"] or "{}")
 
     # чистий перерозбір: старі сигнали цього файлу знімаються (залізобетон не чіпається)
-    con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND source='signal' AND model='signal' AND solid=0",
+    con.execute("DELETE FROM label_statements WHERE file_id=? AND source='signal' AND model='signal' AND solid=0",
                 (fid,))
     db.clear_uncertain(con, fid, "dates")
 
@@ -268,10 +268,10 @@ def preview_path(cfg, fid: str) -> Path:
 
 
 def index_search(con, fid, name_text, path_text, body):
-    labels = con.execute("""SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM legacy_file_labels fl
-                            JOIN legacy_labels l ON l.id=fl.label_id LEFT JOIN legacy_labels p ON p.id=l.parent_id
+    labels = con.execute("""SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM label_statements fl
+                            JOIN label_details l ON l.id=fl.label_id LEFT JOIN label_details p ON p.id=l.parent_id
                             WHERE fl.file_id=? AND fl.sign=1
-                            AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no WHERE no.file_id=fl.file_id
+                            AND NOT EXISTS (SELECT 1 FROM label_statements no WHERE no.file_id=fl.file_id
                                  AND no.label_id=fl.label_id AND no.source='user' AND no.sign=-1)""", (fid,)).fetchall()
     con.execute("DELETE FROM search WHERE file_id=?", (fid,))
     con.execute("INSERT INTO search(file_id, name, path, body, labels) VALUES(?,?,?,?,?)",
@@ -524,9 +524,6 @@ def finish(con, progress=print) -> dict:
     else:
         progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
                  f"«Невпевнено» {e['uncertain']}")
-    # твої мітки без жодного файлу (зняв з усіх) — прибрати
-    con.execute("""DELETE FROM legacy_labels WHERE type IN ('tag','entity','collection')
-                   AND NOT EXISTS (SELECT 1 FROM legacy_file_labels fl WHERE fl.label_id=legacy_labels.id)""")
     con.commit()
     from . import checks, vision
     c = checks.user_marks(con, complete_tasks=True)

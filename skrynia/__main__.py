@@ -56,7 +56,7 @@ def cmd_status(con, cfg):
     _out(f"Файлів: {q('SELECT COUNT(*) FROM files')}  ({q('SELECT COALESCE(SUM(size),0) FROM files') / 1e9:.2f} ГБ)")
     for kind, n in con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind ORDER BY 2 DESC"):
         _out(f"  {process.KIND_UA.get(kind, kind)}: {n}")
-    n_events = q("SELECT COUNT(*) FROM legacy_labels WHERE type='event'")
+    n_events = q("SELECT COUNT(*) FROM label_details WHERE type='event'")
     n_queue = q("SELECT COUNT(*) FROM tasks WHERE state='queued'")
     _out(f"Подій: {n_events}")
     _out(f"Черга: {n_queue}")

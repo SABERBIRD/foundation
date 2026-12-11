@@ -352,11 +352,31 @@ def _install_triggers(con):
     """)
 
 
+def uuid_text(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value)
+
+
+def existing_id(con, value):
+    """Resolve old URLs and historical journal entries without allocating an identifier."""
+    if uuid_text(value):
+        return value
+    if str(value).isascii() and str(value).isdigit() and len(str(value)) <= 19:
+        row = con.execute("SELECT id FROM label_identifiers WHERE legacy_id=?", (str(value),)).fetchone()
+        if row:
+            return row[0]
+    return None
+
+
 def resolve_legacy(con, ids):
     """Keep legacy references resolvable even after a label is deleted."""
     result = []
     seen = set()
     for legacy_id in ids:
+        if isinstance(legacy_id, str) and uuid_text(legacy_id):
+            if legacy_id not in seen:
+                result.append(legacy_id)
+                seen.add(legacy_id)
+            continue
         if not isinstance(legacy_id, (str, int)) or not str(legacy_id).isascii() or not str(legacy_id).isdigit():
             continue
         key = int(legacy_id)
@@ -436,19 +456,35 @@ def search(con, name, *, user_id=1, limit=20):
     key = name_key(name[:200])
     if not key:
         return []
-    fields = """SELECT l.id,l.name,l.name_key FROM labels l
-                WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=?)"""
-    rows = con.execute(fields + """ AND l.name_key LIKE ?
-                         ORDER BY l.name_key<>?, l.name_key COLLATE NOCASE LIMIT ?""",
-                       (user_id, key + "%", key, limit)).fetchall()
-    if len(rows) >= limit or len(key) < 3:
-        return rows
-    trigrams = {key[i:i + 3] for i in range(len(key) - 2)}
-    match = " OR ".join('"' + gram + '"' for gram in sorted(trigrams))
-    candidates = con.execute(fields + """ AND l.rowid IN
-        (SELECT rowid FROM label_names WHERE label_names MATCH ? ORDER BY rank LIMIT ?)""",
-                             (user_id, match, max(limit, 100))).fetchall()
-    found = {r["id"] for r in rows}
-    # Offer one spelling correction (one edit or adjacent swap) after exact and prefix matches.
-    matches = [r for r in candidates if r["id"] not in found and _distance(key, r["name_key"]) <= 1]
-    return (rows + sorted(matches, key=lambda r: (r["name_key"], r["name"], r["id"])))[:limit]
+    def matches(table, index, personal):
+        if personal:
+            fields = """SELECT l.id,n.name,n.name_key FROM personal_label_names n JOIN labels l ON l.id=n.label_id
+                        WHERE n.user_id=:viewer AND (l.level='shared' OR l.author IS NULL OR l.author=:viewer)"""
+        else:
+            fields = """SELECT l.id,l.name,l.name_key FROM labels l
+                        WHERE (l.level='shared' OR l.author IS NULL OR l.author=:viewer)
+                        AND NOT EXISTS (SELECT 1 FROM personal_label_names n
+                                        WHERE n.user_id=:viewer AND n.label_id=l.id)"""
+        fields += " AND l.service=0"
+        params = {"viewer": user_id, "key": key, "prefix": key + "%", "cap": limit}
+        direct = con.execute(fields + f" AND {table}.name_key LIKE :prefix ORDER BY {table}.name_key<>:key,"
+                             f" {table}.name_key COLLATE NOCASE,l.id LIMIT :cap", params).fetchall()
+        if len(key) < 3 or len(direct) >= limit:
+            return direct
+        grams = sorted({key[i:i+3] for i in range(len(key)-2)})
+        params.update(search=" OR ".join('"' + gram + '"' for gram in grams), cap=max(100, limit))
+        fuzzy = con.execute(fields + f" AND {table}.rowid IN (SELECT rowid FROM {index} WHERE {index} MATCH "
+                            ":search ORDER BY rank LIMIT :cap)", params)
+        return direct + [r for r in fuzzy if _distance(key, r["name_key"]) <= 1]
+
+    found = {r["id"]: r for r in matches("l", "label_names", False) + matches("n", "personal_names_fts", True)}
+    return sorted(found.values(), key=lambda r: (r["name_key"] != key, not r["name_key"].startswith(key),
+                                                  r["name_key"], r["id"]))[:limit]
+
+
+def set_personal_name(con, label, user, name):
+    """Store the viewer's name for a shared label under its stable UUID."""
+    con.execute("""INSERT INTO personal_label_names(label_id,user_id,name,name_key)
+                   SELECT id,?,?,? FROM labels WHERE id=? AND level='shared'
+                   ON CONFLICT(user_id,label_id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key""",
+                (user, name, name_key(name), label))

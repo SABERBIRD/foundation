@@ -21,9 +21,10 @@ def collect(con, hidden, experiment):
     ) if r["id"] not in hidden}
     groups = {}
     rows = con.execute("""
-        SELECT l.id,l.name,l.updated_at AS changed,fl.file_id,max(fl.updated_at) AS applied,
+        SELECT l.id,coalesce(n.name,l.name) AS name,l.updated_at AS changed,fl.file_id,max(fl.updated_at) AS applied,
                max(fl.user_id=1 AND fl.attribution='user' AND fl.source IN ('set','confirmed')) AS personal
         FROM labels l JOIN file_labels fl ON fl.label_id=l.id
+        LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=1
         WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
         AND fl.value>0 AND NOT EXISTS (
             SELECT 1 FROM file_labels veto WHERE veto.label_id=l.id AND veto.file_id=fl.file_id

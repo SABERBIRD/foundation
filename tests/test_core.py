@@ -30,8 +30,8 @@ class Core(unittest.TestCase):
         return self.q("SELECT f.* FROM files f JOIN origins o ON o.file_id=f.id WHERE o.rel LIKE ?", f"%{part}%")[0]
 
     def labels_of(self, fid, facet):
-        return {r[0] for r in self.q("""SELECT l.name FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
-                                       JOIN legacy_labels p ON p.id=l.parent_id WHERE fl.file_id=? AND p.name=?""", fid, facet)}
+        return {r[0] for r in self.q("""SELECT l.name FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+                                       JOIN label_details p ON p.id=l.parent_id WHERE fl.file_id=? AND p.name=?""", fid, facet)}
 
     def test_exact_copy_stored_once(self):
         self.assertEqual(self.stats["copies"], 1)
@@ -44,7 +44,7 @@ class Core(unittest.TestCase):
         self.assertTrue(rel.startswith("2019/08/2019-08-10_140000_"))
 
     def test_events(self):
-        ev = {r["name"]: json.loads(r["extra"])["size"] for r in self.q("SELECT * FROM legacy_labels WHERE type='event'")}
+        ev = {r["name"]: json.loads(r["extra"])["size"] for r in self.q("SELECT * FROM label_details WHERE type='event'")}
         self.assertEqual(ev.get("Весілля Тані 2019 · 10 серпня 2019"), 8)  # Includes the smaller WhatsApp version.
         self.assertEqual(ev.get("з флешки · 3 липня 2021"), 11)      # дві камери + відео
         self.assertIn("Slide_…", ev)                                  # серія без надійних дат
@@ -52,29 +52,29 @@ class Core(unittest.TestCase):
 
     def test_series_across_years_is_not_event(self):
         f = self.file_by("Аватар 0001")
-        self.assertFalse(self.q("""SELECT 1 FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+        self.assertFalse(self.q("""SELECT 1 FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                    WHERE fl.file_id=? AND l.type='event'""", f["id"]))
         self.assertIn("Аватар #", self.labels_of(f["id"], "Серія назви"))
 
     def test_sub_events(self):
-        ev = self.q("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=0 AND name LIKE 'фотосесія%'")
+        ev = self.q("SELECT id FROM label_details WHERE type='event' AND parent_id=0 AND name LIKE 'фотосесія%'")
         self.assertEqual(len(ev), 1)
-        kids = self.q("SELECT id, extra FROM legacy_labels WHERE type='event' AND parent_id=?", ev[0][0])
+        kids = self.q("SELECT id, extra FROM label_details WHERE type='event' AND parent_id=?", ev[0][0])
         self.assertEqual(sorted(json.loads(k[1])["size"] for k in kids), [6, 6, 6])
 
     def test_zz_sub_event_named_by_label(self):
         """Твоя мітка на одній частині фотосесії → частина називається нею; інші фото з цією
         міткою (поза зйомкою) у під-подію не потрапляють."""
-        ev = self.q("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=0 AND name LIKE 'фотосесія%'")[0][0]
-        kid = self.q("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=? ORDER BY json_extract(extra,'$.start')", ev)[0][0]
-        part = [r[0] for r in self.q("SELECT file_id FROM legacy_file_labels WHERE label_id=?", kid)]
+        ev = self.q("SELECT id FROM label_details WHERE type='event' AND parent_id=0 AND name LIKE 'фотосесія%'")[0][0]
+        kid = self.q("SELECT id FROM label_details WHERE type='event' AND parent_id=? ORDER BY json_extract(extra,'$.start')", ev)[0][0]
+        part = [r[0] for r in self.q("SELECT file_id FROM label_statements WHERE label_id=?", kid)]
         outside = self.file_by("IMG_2035")["id"]
         tag = db.label_id(self.con, "tag", "Сумка Вуді")
         for fid in part + [outside]:
             db.assign(self.con, fid, tag, "user", confidence=0.9)
         legacy_event_fixture.regroup(self.con)
-        self.assertEqual(self.q("SELECT name FROM legacy_labels WHERE id=?", kid)[0][0], "Сумка Вуді")
-        self.assertEqual(sorted(r[0] for r in self.q("SELECT file_id FROM legacy_file_labels WHERE label_id=?", kid)), sorted(part))
+        self.assertEqual(self.q("SELECT name FROM label_details WHERE id=?", kid)[0][0], "Сумка Вуді")
+        self.assertEqual(sorted(r[0] for r in self.q("SELECT file_id FROM label_statements WHERE label_id=?", kid)), sorted(part))
 
     def test_accent_color(self):
         f = self.file_by("сумка з акцентом")
@@ -82,7 +82,7 @@ class Core(unittest.TestCase):
 
     def test_dups(self):
         # Copies and versions remain available for review.
-        groups = self.q("SELECT id FROM legacy_labels WHERE type='similar'")
+        groups = self.q("SELECT id FROM label_details WHERE type='similar'")
         self.assertEqual(len(groups), 2)
         wa = self.file_by("WA0001")
         self.assertIsNone(wa["trashed_at"])
@@ -114,7 +114,7 @@ class Core(unittest.TestCase):
         vid = self.file_by("VID_20210703")
         self.assertEqual(vid["date_source"], "video")
         unsure = self.file_by("IMG_20200101_120000")
-        self.assertTrue(self.q("""SELECT 1 FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+        self.assertTrue(self.q("""SELECT 1 FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                   WHERE fl.file_id=? AND l.name=?""", unsure["id"], db.UNCERTAIN))
 
     def test_zz_user_date(self):
@@ -125,7 +125,7 @@ class Core(unittest.TestCase):
         process.parse_file(self.con, self.cfg, f["id"])
         f = self.q("SELECT * FROM files WHERE id=?", f["id"])[0]
         self.assertEqual((f["taken_at"][:10], f["date_source"]), ("2020-01-01", "user"))
-        self.assertFalse(self.q("""SELECT 1 FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+        self.assertFalse(self.q("""SELECT 1 FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                    WHERE fl.file_id=? AND l.name=?""", f["id"], db.UNCERTAIN))
 
     def test_zz_drop_label(self):
@@ -133,12 +133,12 @@ class Core(unittest.TestCase):
         from skrynia import web
         app = web.App(self.cfg)
         f = self.file_by("IMG_2036.jpg")["id"]
-        ev = self.q("""SELECT fl.label_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+        ev = self.q("""SELECT fl.label_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                        WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1""", f)[0][0]
         lid, was = app.drop(self.con, {"f": [f], "label_id": [str(ev)]})
         self.assertEqual((lid, was), (ev, 0))
         legacy_event_fixture.regroup(self.con)
-        in_event = lambda: bool(self.q("SELECT 1 FROM legacy_file_labels WHERE file_id=? AND label_id=? AND sign=1", f, ev))  # noqa: E731
+        in_event = lambda: bool(self.q("SELECT 1 FROM label_statements WHERE file_id=? AND label_id=? AND sign=1", f, ev))  # noqa: E731
         self.assertFalse(in_event())
         app.undrop(self.con, {"f": [f], "label_id": [str(ev)], "was": ["0"]})
         legacy_event_fixture.regroup(self.con)
@@ -149,7 +149,7 @@ class Core(unittest.TestCase):
         self.assertEqual(f["sensitive"], 1)
         weak = self.file_by("нагадування.txt")
         self.assertEqual(weak["sensitive"], 1)                    # «схоже» — теж чутливе, але з «?»
-        self.assertTrue(self.q("""SELECT 1 FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+        self.assertTrue(self.q("""SELECT 1 FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                   WHERE fl.file_id=? AND l.name=? AND fl.model='secrets'""", weak["id"], db.UNCERTAIN))
         self.assertEqual(self.file_by("Договір оренди")["sensitive"], 0)
 
@@ -185,9 +185,9 @@ class Rotated(unittest.TestCase):
         process.run_queue(con, cfg, lambda *_: None)
         dups.refresh(con)
         def group(name, type_):
-            return {r[0] for r in con.execute("""SELECT o.rel FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+            return {r[0] for r in con.execute("""SELECT o.rel FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                        JOIN origins o ON o.file_id=fl.file_id WHERE l.type=? AND fl.file_id IN
-                       (SELECT file_id FROM legacy_file_labels WHERE label_id=fl.label_id)""", (type_,))}
+                       (SELECT file_id FROM label_statements WHERE label_id=fl.label_id)""", (type_,))}
         group_ = {c.rsplit("/", 1)[-1] for c in group(None, "similar")}
         self.assertEqual(group_, {"IMG_09.jpg", "Copy_09.jpg", "Dragon_121.jpg"})    # один список
         trashed = {r[0].rsplit("/", 1)[-1] for r in con.execute(
@@ -230,7 +230,7 @@ class NeighbourFrames(unittest.TestCase):
         process.run_queue(con, cfg, lambda *_: None)
         dups.refresh(con)
         groups = {}
-        for lid, rel in con.execute("""SELECT fl.label_id, o.rel FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
+        for lid, rel in con.execute("""SELECT fl.label_id, o.rel FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
                                        JOIN origins o ON o.file_id=fl.file_id WHERE l.type='similar'"""):
             groups.setdefault(lid, set()).add(rel.split("/", 1)[1])
         self.assertEqual(sorted(map(sorted, groups.values())),
@@ -284,13 +284,13 @@ class BurstOfFour(unittest.TestCase):
         self.assertTrue(clip.vectors(con))
         dups.refresh(con)
         rel = lambda fid: con.execute("SELECT rel FROM origins WHERE file_id=?", (fid,)).fetchone()[0].split("/", 1)[1]  # noqa: E731
-        groups = con.execute("SELECT id FROM legacy_labels WHERE type='similar'").fetchall()
+        groups = con.execute("SELECT id FROM label_details WHERE type='similar'").fetchall()
         self.assertEqual(len(groups), 1)
         g = groups[0][0]
-        self.assertEqual(con.execute("SELECT COUNT(*) FROM legacy_file_labels WHERE label_id=?", (g,)).fetchone()[0], 4)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM label_statements WHERE label_id=?", (g,)).fetchone()[0], 4)
         left = sorted(rel(r[0]) for r in con.execute("SELECT id FROM files WHERE trashed_at IS NULL"))
         self.assertEqual(len(left), 4)
-        asked = {r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE model='dups'")}
+        asked = {r[0] for r in con.execute("SELECT file_id FROM label_statements WHERE model='dups'")}
         self.assertEqual(sorted(rel(x) for x in asked), left)
         from skrynia.web import App
         app = App(cfg)
@@ -306,7 +306,7 @@ class BurstOfFour(unittest.TestCase):
         dups.keep_all(con, g)
         dups.refresh(con)
         self.assertFalse(con.execute("SELECT 1 FROM files WHERE trashed_at IS NOT NULL").fetchone())
-        self.assertFalse(con.execute("SELECT 1 FROM legacy_file_labels WHERE model='dups'").fetchone())
+        self.assertFalse(con.execute("SELECT 1 FROM label_statements WHERE model='dups'").fetchone())
 
         # Model pre-upgrade automatic and user-directed trash records in the same group.
         explicit = sorted(asked)[1]
@@ -355,13 +355,13 @@ class OneShootManyProducts(unittest.TestCase):
         process.run_queue(con, cfg, lambda *_: None)
         dups.refresh(con)
         legacy_event_fixture.regroup(con)
-        tops = con.execute("SELECT id, name FROM legacy_labels WHERE type='event' AND parent_id=0").fetchall()
+        tops = con.execute("SELECT id, name FROM label_details WHERE type='event' AND parent_id=0").fetchall()
         self.assertEqual(len(tops), 1, [t[1] for t in tops])
-        subs = con.execute("SELECT id FROM legacy_labels WHERE type='event' AND parent_id=?", (tops[0][0],)).fetchall()
+        subs = con.execute("SELECT id FROM label_details WHERE type='event' AND parent_id=?", (tops[0][0],)).fetchall()
         self.assertEqual(len(subs), 4)
-        sizes = sorted(con.execute("SELECT COUNT(*) FROM legacy_file_labels WHERE label_id=?", (s_[0],)).fetchone()[0] for s_ in subs)
+        sizes = sorted(con.execute("SELECT COUNT(*) FROM label_statements WHERE label_id=?", (s_[0],)).fetchone()[0] for s_ in subs)
         self.assertEqual(sizes, [2, 2, 2, 2])
-        names = {r[0] for r in con.execute("SELECT name FROM legacy_labels WHERE type='event' AND parent_id=?", (tops[0][0],))}
+        names = {r[0] for r in con.execute("SELECT name FROM label_details WHERE type='event' AND parent_id=?", (tops[0][0],))}
         self.assertEqual(names, {"Окуляри чорні", "Окуляри зелені", "Чохол", "Сумка"})
         self.assertTrue(tops[0][1].startswith("Фотосесія 2022"))
 
@@ -391,12 +391,12 @@ class ProjectFolder(unittest.TestCase):
         self.assertFalse(any("node_modules" in r or "/bin/" in r for r in rels))
         process.run_queue(con, cfg, lambda *_: None)
         process.finish(con, lambda *_: None)
-        lab = con.execute("SELECT id, extra FROM legacy_labels WHERE name='Bagling' AND type='collection'").fetchone()
+        lab = con.execute("SELECT id, extra FROM label_details WHERE name='Bagling' AND type='collection'").fetchone()
         self.assertEqual(json.loads(lab[1])["kind"], "проєкт")
         n_files = con.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-        self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM legacy_file_labels WHERE label_id=?", (lab[0],)).fetchone()[0],
+        self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM label_statements WHERE label_id=?", (lab[0],)).fetchone()[0],
                          n_files)
-        self.assertFalse(con.execute("SELECT 1 FROM legacy_labels WHERE type IN ('event','similar')").fetchone())
+        self.assertFalse(con.execute("SELECT 1 FROM label_details WHERE type IN ('event','similar')").fetchone())
         self.assertFalse(con.execute("SELECT 1 FROM files WHERE trashed_at IS NOT NULL").fetchone())
 
 
@@ -427,16 +427,16 @@ class PersonalProject(unittest.TestCase):
         importer.import_folder(con, cfg, str(root), lambda *_: None)
         process.run_queue(con, cfg, lambda *_: None)
         process.finish(con, lambda *_: None)
-        projs = con.execute("""SELECT id, name, extra FROM legacy_labels WHERE type='collection'
+        projs = con.execute("""SELECT id, name, extra FROM label_details WHERE type='collection'
                                AND json_extract(extra,'$.personal')""").fetchall()
         self.assertEqual([p_[1] for p_ in projs], ["Ремонт квартири"])
         lid = projs[0][0]
         self.assertFalse(json.loads(projs[0][2])["sure"])
-        self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM legacy_file_labels WHERE label_id=?", (lid,)).fetchone()[0], 9)
+        self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM label_statements WHERE label_id=?", (lid,)).fetchone()[0], 9)
         structure.not_project(con, lid)
         con.execute("UPDATE batches SET stats=json_remove(stats, '$.structure')")
         structure.check_batches(con, lambda *_: None)                   # повторна перевірка — не повертає
-        self.assertFalse(con.execute("""SELECT 1 FROM legacy_labels WHERE type='collection'
+        self.assertFalse(con.execute("""SELECT 1 FROM label_details WHERE type='collection'
                                         AND json_extract(extra,'$.personal')""").fetchone())
 
 
@@ -477,11 +477,11 @@ class WebsiteSetsOneDay(unittest.TestCase):
             importer.import_folder(con, cfg, str(root), lambda *_: None)
             process.run_queue(con, cfg, lambda *_: None)
             legacy_event_fixture.regroup(con)          # (no dups.refresh: the fake colour CLIP calls every grey frame a version)
-            tops = con.execute("SELECT id, name FROM legacy_labels WHERE type='event' AND parent_id=0").fetchall()
+            tops = con.execute("SELECT id, name FROM label_details WHERE type='event' AND parent_id=0").fetchall()
             self.assertEqual(len(tops), 1, [t[1] for t in tops])
-            self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM legacy_file_labels WHERE label_id=?",
+            self.assertEqual(con.execute("SELECT COUNT(DISTINCT file_id) FROM label_statements WHERE label_id=?",
                                          (tops[0][0],)).fetchone()[0], 8)
-            self.assertGreaterEqual(con.execute("SELECT COUNT(*) FROM legacy_labels WHERE type='event' AND parent_id=?",
+            self.assertGreaterEqual(con.execute("SELECT COUNT(*) FROM label_details WHERE type='event' AND parent_id=?",
                                                 (tops[0][0],)).fetchone()[0], 2)
         finally:
             os.environ.pop("SKRYNIA_FAKE_CLIP", None)
