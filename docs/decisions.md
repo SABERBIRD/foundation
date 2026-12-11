@@ -278,6 +278,48 @@ differ from older entries, these items hold; the older entries are marked "Super
     no pauses) cannot be cut by time; events and series come from all graphs together, time is one vote
     among them (colours, GPS, faces, look …).
 
+- **Worked example: a body camera and a café — how many graphs together find events and series**
+  (user, 2026-12-09 evening, in full; the reason the task "outings first by time only" was cancelled, item 21).
+  - *The body camera.* A camera on the body takes a photo every 2 minutes, nothing else, for days; one day the
+    user drops the whole pile into the archive. The **time** graph sees an even stream with no pauses — it cannot
+    cut it at all. The other graphs cut it, each its own way:
+    **colour** — at night the frames are dark (or grey / green with night vision), by day colourful; in a forest
+    green, in a city grey (asphalt, houses); at a birthday coloured balloons (blue for a boy, pink for a girl); at
+    a funeral many people in black; **GPS** — different places; **people present / faces** — different people;
+    **look** — different scenes. Together they say where one event ends and another begins: the night frames can
+    be one event "sleep on such a date", or all the dark frames of a month joined as "nights of that month / that
+    season".
+  - *The café — a series, not an event.* The person drops into the same café every few days (at about the same
+    hour, or not). Between the visits lie many unrelated pictures. Still the visits are alike: the café's colours
+    do not change (say, a brown interior, while brown is rare elsewhere in his archive), the furniture is the
+    same, **GPS** is the same, the barista's face is one of two — and even when a face is not recognised, the
+    barista's apron is the same. A graph sees "very alike a day ago, and four days before that". That is not one
+    event; it is a **series**: a set of data that says something very similar keeps happening.
+  - *Time is several graphs, not one.* Hour of day, day of week, day of month, month, season (summer / winter),
+    year — each its own graph: some files are alike by day of week ("every Monday"), others by year ("every
+    year"). More views → more certainty about how alike files are.
+  - *Every graph votes from −0.99 to +0.99, never ±1.* The time graph may say "the same" (same hour) while others
+    say "different" — the sum decides.
+  - *"The same thing" later by a model of its own:* a model may one day look at the files of a label (e.g. the bag
+    «Шрайк»), learn what they share and go find that thing elsewhere by eye — like today's models that find a
+    person and then tell people apart by face. Until then the other graphs carry it.
+  - *The face model and labels:* if a label (e.g. «Олег») usually sits on files with people, the face model may
+    look into a file where the label was just put without a person; finding no face is evidence too (the label is
+    about something near the picture — Oleg made or bought the thing), and a person seen with no face found can be
+    someone sitting with the back to the camera. Many graphs with different views, and the truth on their
+    crossing.
+  - *"Arrived in the archive together"* can be one more graph (the moment the files entered the archive).
+  The user's expectation: the archive finds both events and series this way, even with many other pictures
+  between them, and the archive must be built so that it can.
+- **Proposed, not decided: keep the math while it is enough** (2026-12-10, discussed with the user). The fusion is
+  a weighted sum of votes with learned trust (Fellegi–Sunter, Dawid–Skene, label propagation, graph clustering) —
+  a distant relative of one neural layer, but every weight is explainable and it learns from hundreds of the
+  user's answers, not tens of thousands. AI stays the "eyes" (CLIP, faces, OCR; later a language model for the
+  meaning of names and captions — «Таня фотограф» ≠ «Таня»; "father and son at the party"), each one more voter.
+  When thousands of recorded decisions exist and the sum of votes stops being enough, a trained model (gradient
+  boosting, later a graph neural network) may replace the sum — decided by the archive's own tests, not by feel;
+  the price is part of the explainability. The data for it is recorded from now on ("Every user decision is
+  recorded with its context").
 - **Fast label search: SQLite indexes, no structures of our own** (2026-12-09, user agreed). SQLite indexes are
   B-trees (prefix search: «D» → «Dan», «Dave» — the «+ мітка» hints), Python dicts are hash maps (exact
   lookups: file by SHA-256); FTS5 already finds a label by any word of its name. To lay into the label-schema

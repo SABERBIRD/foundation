@@ -49,6 +49,34 @@
 
 **Newest (2026-12-09 evening):** the user answered the documentation review — read `docs/decisions.md`, section "Answers to the documentation review", FIRST. In short: only labels (no types, kinds, roles, aliases, parents); links between labels have strength and an optional direction; no automatic merge / split, only questions (2–3 per session); one yes / no moves the same label on neighbouring files; trust starts as pseudo-counts. Older entries it replaces are marked "Superseded 2026-12-09 evening". Code still has the old behaviour (fallback to `events.regroup`, the user's "no" lost with an emptied event — `events.py` `_sync` / `drop_empty_events`, parent label written as the user's in `web.py`): fix first, after his yes. The fix also starts recording every user decision with its context (decisions.md, "Every user decision is recorded with its context").
 
+**Plan for the next agent: `docs/plan-graphs-labels.md`** (2026-12-11, draft — every stage starts only after the user's yes).
+
+**Code ≠ decisions — to change in code (found in the review 2026-12-09; the decisions are in `docs/decisions.md`):**
+1. `process.finish` falls back to the old `events.regroup` when `regroup_fused` fails; in the worker the message is
+   swallowed (`web.py`, `finish(con, lambda *_: None)`) — the old mechanism may run unseen.
+2. The user's "no" is lost: `events._sync` skips a label with no "yes" file left (`if lid in used or not old`) and
+   creates a new label for the same group; `drop_empty_events` deletes the label with ALL its rows, his sign −1 too.
+3. `web.py` (mark): sets the `part_of` parent label («Сумки») as `source='user'` — in his name; decided: never in
+   his name; wider labels are the archive's derived knowledge.
+4. `checks.py`: hand-set thresholds (SUGGEST_MIN 0.85, SPREAD 80 %, trust 8 / 5 / 10 %, NEGATIVE_SIM 0.92) the
+   fused graphs never see; `events.py` keeps the old hand-set constants (used only by the fallback).
+5. Two hierarchies: `labels.parent_id` (facets, sub-events) and `extra.part_of` (his sub-labels); `tree.py` sees
+   neither `part_of` nor links; decided: one network of links (strength, optional direction).
+6. Automatic merges by name: `labelops.auto_merge_same_names`, `auto_tidy`, `review` (same files + names alike by a
+   4-letter stem) — decided: merge / split only as questions.
+7. `tree.py`: fixed `BRANCHES` (no «Час»), `MAX_DEPTH` unused, branch by technical type / kind — decided: no
+   types or kinds, slices from data and his use.
+8. × on a file writes `sign=-1, solid=1` (absolute); «Це не подія» is a hard 70 % rule — decided: weighed votes.
+9. 0.9 hard-coded for his statements (`web.py` mark, merge, unmerge) — decided: starting trust as pseudo-counts
+   (~10 statements, 9 held), then learned per area.
+10. Confirmed ≠ set is not stored (✓ writes the same row as his own mark); the proposal's row with its confidence
+    is deleted after his answer; the journal keeps only file, label, sign.
+11. Integer label ids, `UNIQUE(type, parent_id, name)`, no user on `file_labels` — decided: global ids, two
+    levels (shared / own), names per user.
+12. `fusion.groups`: a component over `max_full` = 2500 files is kept whole with no chain check (the comment says
+    "strong core only").
+13. The HANDOFF test command omits `tests.test_fusion` and `tests.test_folders`.
+
 ### Where we are
 1. **The product is the fusion of many graphs** — read `docs/fusion-graph.md` first, then the END of
    `docs/decisions.md` (2026-12-08 evening and 2026-12-09: every decision of the last two days, in order).
