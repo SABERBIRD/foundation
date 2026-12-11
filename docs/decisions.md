@@ -14,7 +14,7 @@
 - Простори замість «особисте/спільне»; файл у кількох просторах без копій; без вкладених просторів.
 - «Чутливе» замість «приховане».
 - Ролі: адмін (≥2), учасник, тільки перегляд.
-- Вхід через Google OAuth у застосунку; відкрита сторінка + список запитів з полем «Хто ти?».
+- Вхід через Google OAuth у застосунку; відкрита сторінка + список запитів з полем «Хто ти?». *(Superseded 2026-12-11 evening: Google sign-in is not part of Скриня itself; it needs our own server and comes only with the paid services (cloud keeper, relay). Скриня pairs devices by QR code or words — see "Trash, roles and Скриня versions (2026-12-11, evening)".)*
 - Видалення зі спільного: автор — протягом року; потім лише адмін. «Зберегти собі» тримає файл.
 - Без «мені не треба» й дизлайків; ранжування за неявними сигналами.
 - Кошик, поки є місце; мінімум 30 днів; пошук у кошику. *(Superseded 2026-12-11 evening: no minimum, the trash timer is the user's own setting with any number of days — see "Trash, roles and Скриня versions (2026-12-11, evening)".)*
@@ -500,7 +500,7 @@ The archive performs routine updates itself. Keep forced recalculation available
 Agreed in the voice conversation of 2026-12-11. Details, the assistant's unconfirmed proposals and the places
 where this meets older entries: [spaces-and-devices.md](spaces-and-devices.md). Older entries stay as they are
 until those open questions are answered; only the Syncthing line above is marked (and, after the evening call,
-the trash line).
+the trash and Google sign-in lines).
 
 - **A space is an ordinary folder** that Скриня opens in place, like an Obsidian vault. The folder is the source
   of truth: the user adds, deletes, moves and renames files by hand with any program. Скриня is a wrapper for
@@ -553,3 +553,5 @@ places where this meets older entries: section 4, items 7, 9, 10.
 - **Conflicts between offline changes** (agreed in principle): labels merge; two different edits of a
   description or a file keep both versions and the person chooses; an edit beats a delete and the file comes
   back. Never overwrite silently. This holds for files deleted by hand too: the file comes back as a new version.
+- **Google sign-in is not part of Скриня itself.** It needs our own server, so it comes only together with the
+  paid services (cloud keeper, relay), not before. Скриня itself pairs devices by QR code or words.

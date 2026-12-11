@@ -4,7 +4,7 @@ Summary of the voice conversation of the afternoon of 2026-12-11 between the use
 It answers part of the questions in [archive-spaces-review.md](archive-spaces-review.md) (1, 3, 5, 8) and
 changes how Скриня keeps a space on several devices.
 
-Sections 1.10–1.14 and the changes to 1.4, 1.6 and 1.8 were added after the evening call of 2026-12-11.
+Sections 1.10–1.14 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of 2026-12-11.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -96,6 +96,10 @@ the rest through Скриня. In code the traveller may be called a thin client
 - Use proven libraries for connections, login and encryption; do not invent our own.
 
 ### 1.7 Adding a device, the device list, accounts
+
+- *(Evening call, 2026-12-11.)* **Google sign-in is not part of Скриня itself.** It needs our own server, so it
+  comes only together with the paid services (cloud keeper, relay), not before. Скриня itself pairs devices by a
+  QR code or words.
 
 - Adding a device is as easy as in Telegram or Obsidian. Both ways are allowed:
   1. from a device that is already in: "Add device" shows a few words and a QR code;
@@ -306,8 +310,9 @@ Settled on the evening call of 2026-12-11: different versions of Скриня on
 
 ## 4. Places that meet older decisions
 
-Older entries are not changed by this document, except the Syncthing line and the trash line («мінімум 30
-днів»), marked in decisions.md.
+Older entries are not changed by this document, except the Syncthing line, the trash line («мінімум 30
+днів») and the Google sign-in line, marked in decisions.md, and the trash and sign-in parts of
+family-and-access.md.
 
 1. **Import by date vs. folder in place.** 2026-12-07 and 2026-12-08: originals stored by date in
    `Оригінали/РРРР/ММ/`, never moved, import copies. Now a space is the user's own folder with his own layout,
@@ -317,14 +322,17 @@ Older entries are not changed by this document, except the Syncthing line and th
    built-in transfer (1.6); Syncthing stays a tool the user may use on full folders. Open: what happens to the
    «Скринька / Дзеркало / Двостороння» folder types and the Obsidian cards folder `Скриня/`.
 3. **Instance per family, Google OAuth, main node** (family-and-access.md; architecture.md, "Вузли й томи").
-   Now there is no central server, the account is optional and every device works alone. Open: what is left of the
-   family instance and of Google login, and which device runs search and ML models that today belong to the main
-   node (a keeper? each device for itself?).
+   Now there is no central server, the account is optional and every device works alone. *(Evening call,
+   2026-12-11: Google sign-in is superseded, it comes only with the paid services, 1.7.)* Open: what is left of
+   the family instance, and which device runs search and ML models that today belong to the main node (a keeper?
+   each device for itself?).
 4. **One physical copy per file** (architecture.md: a file in several spaces is stored once). A file from a
    private folder shared to a shared space is copied by its keeper, so the same bytes exist twice. Open: accepted
    as the price of "the folder is the source of truth", or does a keeper that is also the owner's device link
    instead of copying.
-5. **Monetization.** "Monetization is not planned" (2026-12-07) vs. 2.9. The user's decision.
+5. **Monetization.** "Monetization is not planned" (2026-12-07) vs. 2.9. The user's decision. *(Evening call,
+   2026-12-11: the user spoke of paid services, cloud keeper and relay, as the place for Google sign-in, 1.7;
+   the 2026-12-07 line is not marked yet.)*
 6. **Read-only originals** (architecture.md, principle 1). Still true for Скриня itself, but in a space the user
    edits and deletes originals by hand. Trash, journal and undo (family-and-access.md) cover what Скриня did;
    open how far they cover changes made by hand (2.2).
@@ -336,7 +344,7 @@ Older entries are not changed by this document, except the Syncthing line and th
 9. **Trash and versions** (2026-12-07: «Кошик, поки є місце; мінімум 30 днів»; 2026-12-08: final deletion only
    when space runs out). 1.4 and 1.8 agree with "while there is space" and add a timer the user may turn on.
    *(Resolved on the evening call, 2026-12-11: the timer has no minimum; the 30-day line in decisions.md is
-   marked. family-and-access.md still says «Гарантовано мінімум 30 днів» and needs the same change.)*
+   marked, and family-and-access.md is updated.)*
 10. **Links for outsiders** (open question in decisions.md: «Посилання для сторонніх: формат, терміни, захист»).
     1.10 settles only that someone who opens a shared document by link is a viewer.
 
