@@ -73,16 +73,22 @@ def _undismiss(con, fids: set):
 
 
 def _move(con, src_id, tgt_id) -> list[str]:
-    """Файли src → tgt як твої «так/ні»."""
+    """Move memberships without upgrading their attribution."""
     fids = sorted(_files(con, src_id))
     statements = {r["file_id"]: r for r in con.execute(
-        "SELECT file_id,sign,confidence,statement_source FROM legacy_file_labels WHERE label_id=? AND source='user'",
+        """SELECT file_id,sign,confidence,statement_source,attribution FROM legacy_file_labels
+           WHERE label_id=? AND source='user' AND model=''""",
         (src_id,))}
+    verified_targets = {r[0] for r in con.execute(
+        "SELECT file_id FROM trusted_label_statements WHERE legacy_id=?", (tgt_id,))}
     for fid in sorted(set(fids) | statements.keys()):
+        if fid in verified_targets:
+            continue
         prior = statements.get(fid)
         db.assign(con, fid, tgt_id, "user", sign=prior["sign"] if prior else 1,
                   confidence=prior["confidence"] if prior else 0.9,
-                  statement_source=(prior["statement_source"] or "set") if prior else "set")
+                  statement_source=(prior["statement_source"] or "set") if prior else "set",
+                  attribution=prior["attribution"] if prior else "archive")
     return fids
 
 
@@ -457,6 +463,7 @@ def set_part(con, child: int, parent: int) -> None:
     ex["part_of"] = parent
     con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(ex), child))
     db.log(con, "part-of", "label", child, {"ціле": parent}, user_id=1)
+    db.enqueue(con, "recheck", "", child, priority=90)
 
 
 def names_alike(a: str, b: str) -> bool:

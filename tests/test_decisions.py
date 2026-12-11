@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from skrynia import db, decisions, events, fusion, graphs, process, web
+from skrynia import checks, db, decisions, events, fusion, graphs, process, web
 from skrynia.config import Config
 
 
@@ -101,9 +101,11 @@ class Decisions(unittest.TestCase):
         self.con.commit()
         form = {"label_id": [str(child)], "f": [self.a]}
         self.app.mark(self.con, form)
+        with self.con:
+            checks.derive(self.con)
         self.assertEqual(tuple(self.con.execute(
             "SELECT source, model FROM legacy_file_labels WHERE label_id=?", (parent,)).fetchone()),
-            ("model", "derived"))
+            ("model", checks.DERIVED))
         self.app.unmark(self.con, form)
         self.app.rename(self.con, {"id": [str(child)], "name": ["Вуді червоний"]})
         self.app.merge(self.con, {"id": [str(child)], "into": ["Сумки"]})

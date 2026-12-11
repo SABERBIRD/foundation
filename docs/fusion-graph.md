@@ -367,3 +367,37 @@ explore, or use the zoom and reset controls. The canvas also supports arrow keys
   quadratic work in the number of embedded files. Layout and anchor changes reuse the cache.
 
 The map reads existing facts and requires no schema change or file reprocessing.
+
+## Stage 5 label review and propagation (2026-12-11)
+
+- An explicit assignment or confirmation contributes a positive anchor. An explicit rejection contributes a
+  negative anchor. The worker uses the candidate pairs and learned boundary of «Та сама річ». For this pass,
+  it omits the direct shared-label vote from the pair score because the label is already the propagated
+  evidence. Each anchor contributes through its strongest path of up to two edges. The worker combines
+  signed contributions and divides by one plus their total absolute weight. A manual answer always resolves
+  that file and label.
+- The binary Dawid–Skene update starts with nine agreeing pseudo-observations out of ten. It compares each
+  new answer to the saved pre-answer membership probability. Confirmed linked labels share observations
+  in proportion to link strength. A separate add-one acceptance estimate for each proposal direction scales
+  the combined score. Proposal confidence has a ceiling one percentage point below estimated user trust.
+- «Невпевнено» shows a batch of at most three learned membership questions per browser session. The worker
+  ranks candidates by uncertainty and the weight of further connections to unresolved files. A proposal whose
+  confidence rounds to zero on the 99-point scale is skipped. The batch stays fixed when an answer is recorded.
+  Each question shows the strongest available examples and whether they support or oppose the label. The saved
+  evidence and answer can later be used to measure expected precision by confidence. Adding and removing
+  memberships through propagation requires review until that calibration is available.
+- Verified positive memberships imply broader labels through positive directed links. The worker tracks the
+  source labels and their derived memberships for search and under «Показати ще мітки» on the file card. It
+  stops at explicitly rejected targets. A derived membership never acts as another training example.
+- Schema 6 marks old assignments as historical on the first upgrade, keeps them available for browsing and
+  search, and excludes their attribution and decision history from the new learning. The file card allows
+  explicit confirmation of historical memberships. See [the migration decision](decisions.md#stage-5-approved-2026-12-11)
+  for the removal condition. The former automatic label spreading and label merges are out of the worker path.
+
+On the synthetic product fixture, 69 held-out memberships across 23 labels were all proposed correctly in
+0.20 s on 360 files and 2.21 s with a 6,305-file mixed collection. The mixed same-thing benchmark recovered all
+36 product groups (pair precision and recall 1.000). The outing benchmark retained pair precision 0.978 and
+recall 0.986 on 7,010 files. These runs measure fixtures. Acceptance, precision by confidence and changes to
+existing labels on the user's archive require a review of that archive. The exact visual neighbour search
+has quadratic worst-case work in the number of embedded files. At 100,000 embedded files that part can require
+about 250 times the pair comparisons of 6,305 embedded files.

@@ -14,13 +14,14 @@ def proposals(con, session):
         "SELECT target, evidence FROM decision_proposals WHERE session=? AND answered=0", (session,))}
 
 
-def show(con, session, files, labels, kind, confidence=None):
+def show(con, session, files, labels, kind, confidence=None, details=None):
     if not session:
         return
     target = db.dumps([files, labels, kind])
-    evidence = db.dumps({"files": files, "labels": labels, "kind": kind, "confidence": confidence})
+    evidence = db.dumps({"files": files, "labels": labels, "kind": kind, "confidence": confidence, **(details or {})})
     con.execute("""INSERT INTO decision_proposals(session, target, evidence) VALUES(?,?,?)
-                   ON CONFLICT(session, target) DO UPDATE SET evidence=excluded.evidence, answered=0""",
+                   ON CONFLICT(session, target) DO UPDATE SET evidence=excluded.evidence, answered=0
+                   WHERE coalesce(json_extract(decision_proposals.evidence,'$.learning'),0)=0""",
                 (session, target, evidence))
 
 
@@ -41,7 +42,7 @@ class Capture:
 
     def _file_evidence(self, fid, lid, label_type):
         rows = [dict(r) for r in self.con.execute("""
-            SELECT source, model, sign, confidence, value FROM legacy_file_labels
+            SELECT source, model, sign, confidence, value, attribution, statement_source FROM legacy_file_labels
             WHERE file_id=? AND (label_id=? OR
                 (source='model' AND json_extract(value,'$.мітка')=?))
             ORDER BY confidence DESC, source, model

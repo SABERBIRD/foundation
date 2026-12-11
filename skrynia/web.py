@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import clip, db, decisions, dups, label_schema, process
+from . import checks, clip, db, decisions, dups, label_schema, process
 from .importer import file_path
 
 SOURCE_UA = db.SOURCES
@@ -611,8 +611,10 @@ class App:
     def service(self, con, q, name):
         lab = con.execute("SELECT id FROM legacy_labels WHERE type='service' AND name=?", (name,)).fetchone()
         if not lab:
+            if name == db.UNCERTAIN:
+                return self.uncertain(con, [])
             return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
-        rows = con.execute("""SELECT f.*, fl.value, fl.confidence AS proposal_confidence FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
+        rows = con.execute("""SELECT f.*, fl.value, fl.confidence AS proposal_confidence, fl.model AS reason_model FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
                               WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at""", (lab["id"],)).fetchall()
         if name == db.UNCERTAIN:
             return self.uncertain(con, rows)
@@ -652,6 +654,8 @@ class App:
             v = json.loads(r["value"]) if r["value"] else {}
             if v.get("дублі"):
                 by_dups.setdefault(int(v["дублі"]), {})[r["id"]] = r
+            elif v.get("мітка") and r["reason_model"].startswith(("suggest:", "user:")):
+                continue
             elif v.get("мітка"):
                 by_label.setdefault(int(v["мітка"]), {})[r["id"]] = (r, v.get("чому", ""))
             else:
@@ -660,47 +664,27 @@ class App:
         out = [f'<h1>{esc(db.UNCERTAIN)} <span class="badge">{len({r["id"] for r in rows})}</span></h1>'
                '<p class="muted">Система вирішила сама, але сумнівається. Нічого не вимагає — переглянь, коли буде час. '
                'Порівняй з файлами, у яких вона впевнена, і натисни «належить» чи «ні».</p>']
-        from . import labelops
-        pairs = [p_ for p_ in labelops.similar_pairs(con) if p_[0]["type"] != "event" and p_[1]["type"] != "event"]
-        parts = labelops.part_pairs(con, limit=5)
-        pairs = pairs[:5]
-        projs = [r for r in con.execute("""SELECT * FROM legacy_labels WHERE type='collection'
-                                             AND json_extract(extra,'$.personal') AND NOT json_extract(extra,'$.sure')""")]
-        if projs:
-            out.append('<h2>Папки — один проєкт?</h2><p class="muted">Система вважає, що ці папки були на комп\'ютері '
-                       'одним цілим, але не певна. Поки ти не скажеш інакше, кожна лишається одним проєктом.</p>')
-            for r in projs:
-                self.offer([], [r["id"]], "project")
-                ex_ = json.loads(r["extra"] or "{}")
-                n_ = con.execute("SELECT COUNT(DISTINCT file_id) FROM legacy_file_labels WHERE label_id=?", (r["id"],)).fetchone()[0]
-                out.append(f'<div class="event">«<a href="/label/{r["id"]}">{esc(r["name"])}</a>» '
-                           f'<span class="muted">({esc(ex_.get("project_root", ""))}, {n_} файлів — {esc(ex_.get("why", ""))})</span> '
-                           f'<form class="inline" method="post" action="/project"><input type="hidden" name="id" value="{r["id"]}">'
-                           f'<input type="hidden" name="back" value="{back}"><button class="yes" name="act" value="yes">✓ Так, один проєкт</button> '
-                           f'<button class="no" name="act" value="no">✗ Ні, просто папка</button></form></div>')
-        if pairs or parts:
-            out.append('<h2>Мітки</h2><p class="muted">Система переглядає мітки сама. Тут — те, що вона не вирішує без тебе.</p>')
-        def lbtn(a_, b_, act, text, cls="", proposal=None):
-            return (f'<form class="inline" method="post" action="/label_pair"><input type="hidden" name="a" value="{a_}">'
-                    f'<input type="hidden" name="b" value="{b_}"><input type="hidden" name="act" value="{act}">'
-                    f'<input type="hidden" name="proposal" value="{proposal or act}">'
-                    f'<input type="hidden" name="back" value="{back}"><button class="{cls}">{text}</button></form> ')
-        for a_, b_, share in pairs:
-            self.offer([], [a_["id"], b_["id"]], "merge", share)
-            out.append(f'<div class="event">«<a href="/label/{a_["id"]}">{esc(a_["name"])}</a>» і '
-                       f'«<a href="/label/{b_["id"]}">{esc(b_["name"])}</a>» стоять '
-                       + ("на тих самих файлах" if share >= 0.999 else f'майже на тих самих файлах <span class="muted">({share:.0%} спільних)</span>')
-                       + '. Це одне й те саме? '
-                       + lbtn(a_["id"], b_["id"], "merge", "✓ Об'єднати", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Це різні", "no", "merge")
-                       + '</div>')
-        for a_, b_, na, nb in parts:
-            self.offer([], [a_["id"], b_["id"]], "part", na / nb if nb else None)
-            out.append(f'<div class="event">«<a href="/label/{a_["id"]}">{esc(a_["name"])}</a>» ({na}) — лише на частині '
-                       f'файлів «<a href="/label/{b_["id"]}">{esc(b_["name"])}</a>» ({nb}). «{esc(a_["name"])}» — різновид '
-                       f'«{esc(b_["name"])}»? <span class="muted">(тоді: «{esc(b_["name"])} › {esc(a_["name"])}», і нова '
-                       f'«{esc(a_["name"])}» сама ставитиме «{esc(b_["name"])}»)</span> '
-                       + lbtn(a_["id"], b_["id"], "part", "✓ Так, частина", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Ні", "no", "part")
-                       + '</div>')
+        questions = checks.questions(con, getattr(self._tl, "session", None), self.hidden(con))
+        if questions:
+            out.append("<h2>Уточнити мітки</h2>")
+        for question in questions:
+            fid, lid = question["files"][0], question["labels"][0]
+            f = con.execute("SELECT * FROM files WHERE id=?", (fid,)).fetchone()
+            name = con.execute("SELECT name FROM legacy_labels WHERE id=?", (lid,)).fetchone()[0]
+            sources = self.names(con, self.visible(con, [source for source, _ in question["contributions"]]))
+            why = " · ".join(("✓ " if value > 0 else "✗ ") +
+                             (f'<a href="/file/{source}">{esc(sources.get(source, source[:8]))}</a>'
+                              if source in sources else "файл недоступний")
+                             for source, value in question["contributions"])
+            add = question["sign"] > 0
+            title = f"Додати «{name}»?" if add else f"Прибрати «{name}»?"
+            controls = (f'<form method="post" action="/mark"><input type="hidden" name="f" value="{fid}">'
+                        f'<input type="hidden" name="label_id" value="{lid}"><input type="hidden" name="back" value="{back}">'
+                        f'<button class="yes" name="sign" value="{1 if add else -1}">Так</button> '
+                        f'<button class="no" name="sign" value="{-1 if add else 1}">Ні</button></form>')
+            tile = self.tile(con, f, self.names(con, [fid]).get(fid, "?"))
+            out.append(f'<div class="event"><b>{esc(title)}</b>{tile}'
+                       f'<p class="muted">Опорні файли з подібними зв’язками: {why}</p>{controls}</div>')
         if by_dups:
             out.append(f'<h2>Майже однакові кадри <span class="badge">{len(by_dups)}</span></h2>'
                        '<p class="muted">Система лишає найбільший і найякісніший кадр сама, але тут вони майже рівні. '
@@ -889,7 +873,7 @@ class App:
         for r in rows:
             if r["type"] == "service" and r["name"] == db.UNCERTAIN and r["value"]:
                 v = json.loads(r["value"])
-                if v.get("мітка"):
+                if v.get("мітка") and not r["model"].startswith(("suggest:", "user:")):
                     doubts.setdefault(int(v["мітка"]), []).append(v.get("чому", ""))
                 elif r["model"] == "dates":
                     date_doubt = v.get("чому", "")
@@ -900,6 +884,7 @@ class App:
         # мітки — групами; технічне згорнуто; службове не показується зовсім
         from . import tree
         groups_ = {k: [] for k in tree.BRANCHES}
+        extra_labels = []
         places = tree.file_places(con, fid)
         named_parents = tree.named_parents(con, fid)
         sub_parents = {r["parent_id"] for r in rows if r["type"] == "event" and r["parent_id"] and r["sign"] == 1}
@@ -907,8 +892,10 @@ class App:
             r0 = rs[0]
             if r0["type"] in ("space", "service", "copies", "similar", "letter"):
                 continue
-            user = next((r for r in rs if r["source"] == "user" and r["solid"]), None)
-            if user and user["sign"] == -1:
+            rejection = any(r["source"] == "user" and r["sign"] < 0 for r in rs)
+            user = any(r["attribution"] == "user" and r["sign"] > 0 for r in rs)
+            historical = not user and any(r["attribution"] == "historical" and r["sign"] > 0 for r in rs)
+            if rejection:
                 continue                                      # «точно ні» — не показувати як мітку
             if r0["type"] == "event" and r0["parent_id"] == 0 and lid_ in sub_parents:
                 continue                                      # подію видно через її частину: «Подія › частина»
@@ -932,7 +919,16 @@ class App:
             hidden = (f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="label_id" value="{lid_}">'
                       f'<input type="hidden" name="back" value="/file/{fid}">')
             ctl = ""
-            if notes:
+            if all(r["model"] == checks.DERIVED for r in rs):
+                extra_labels.append(f'<a class="lchip" href="/label/{lid_}">{esc(shown)}</a>')
+                continue
+            if historical:
+                ctl = (f'<form class="inline" method="post" action="/mark">{hidden}'
+                       '<input type="hidden" name="review_old" value="1">'
+                       '<button class="x yes" name="sign" value="1" title="Підтвердити стару мітку">✓</button>'
+                       '<button class="x no" formaction="/drop" title="Прибрати стару мітку">×</button></form>')
+                q_ = '<span class="q-inline" title="Походження старої мітки невідоме">?</span>'
+            elif notes:
                 self.offer([fid], [lid_], "membership",
                            max((r["confidence"] for r in rs if r["source"] == "model"), default=None))
                 # система питає — так / ні (як на подіях)
@@ -979,6 +975,8 @@ class App:
             else:
                 blocks.append(f'<div class="lcat"><div class="lcat-h">{cat}</div>{body}</div>')
         labels_html = "".join(blocks)
+        if extra_labels:
+            labels_html += '<details><summary>Показати ще мітки</summary>' + " ".join(extra_labels) + "</details>"
         dsrc = DATE_SRC_UA.get(f["date_source"], f["date_source"] or "")
         date_cell = (f'{(f["taken_at"] or "").replace("T", " ")} <span class="muted">(з: {esc(dsrc)})</span>'
                      + (f'<div style="color:#7a5306;font-size:13px"><span class="q-inline">?</span>{esc(date_doubt)}</div>'
@@ -1190,7 +1188,8 @@ class App:
                     self.decision(con).record("reject", files=[f], labels=[lid], details={"journal": row["id"]})
                     con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=? AND model='spread'", (f, lid))
                     # щоб не повернулась з наступною перевіркою — «тут не треба»
-                    db.assign(con, f, lid, "user", sign=-1, confidence=0.9)
+                    db.assign(con, f, lid, "user", sign=-1, confidence=0.9,
+                              statement_source="set", attribution="user")
                     con.execute("UPDATE legacy_file_labels SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
                                 (f, lid))
                     process.reindex_labels(con, f)
@@ -1239,26 +1238,18 @@ class App:
             lab = con.execute("SELECT * FROM legacy_labels WHERE id=?", (lid,)).fetchone()
             if not lab:
                 return
-            lex = json.loads(lab["extra"] or "{}")
-            learn = lex.setdefault("learn", {})
             capture = self.decision(con)
+            review_old = (form.get("review_old") or [""])[0] == "1"
             for fid in dict.fromkeys(fids):
-                action = capture.record("reject" if sign == -1 else "set", files=[fid], labels=[lid],
-                                        proposal_kind="membership", details={"sign": sign})
-                # рішення щодо пропозиції системи — урок для неї (див. checks.py → довіра)
-                if con.execute("SELECT 1 FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source='model' AND model='suggest'",
-                               (fid, lid)).fetchone():
-                    key = "так" if sign == 1 else "ні"
-                    learn[key] = learn.get(key, 0) + 1
+                action = capture.record("reject" if sign == -1 else "confirm" if review_old else "set",
+                                        files=[fid], labels=[lid], proposal_kind="membership", details={"sign": sign})
                 if lab["type"] == "service" and lab["name"] == db.SENSITIVE:
                     fx = json.loads(con.execute("SELECT extra FROM files WHERE id=?", (fid,)).fetchone()[0])
                     fx["sensitive_user"] = sign == 1
                     con.execute("UPDATE files SET sensitive=?, extra=? WHERE id=?", (1 if sign == 1 else 0, db.dumps(fx), fid))
                 # людина теж помиляється: найвища вага, але не 100% (перевірка за виглядом може засумніватись)
                 db.assign(con, fid, lid, "user", sign=sign, confidence=0.9,
-                          statement_source="confirmed" if action == "confirm" else "set")
-                if sign == 1 and lex.get("part_of"):
-                    db.assign(con, fid, int(lex["part_of"]), "model", model="derived", confidence=0.9)
+                          statement_source="confirmed" if action == "confirm" else "set", attribution="user")
                 con.execute("UPDATE legacy_file_labels SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
                             (sign, fid, lid))
                 db.log(con, "mark", "file", fid, {"label": lid, "sign": sign}, user_id=1)
@@ -1272,7 +1263,7 @@ class App:
                                AND label_id=?""", (fid, db.label_id(con, "service", db.UNCERTAIN))) \
                     if lab["name"] == db.SENSITIVE else None
                 process.reindex_labels(con, fid)
-            con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(lex), lid))
+            checks.derive(con, fids)
             if lab["type"] == "event":
                 db.enqueue(con, "regroup", "", 0, priority=40)
             # перевірка інших файлів з цією міткою — лише у фонову чергу, не зараз
@@ -1293,6 +1284,7 @@ class App:
                 process.reindex_labels(con, fid)
             if con.execute("SELECT 1 FROM legacy_labels WHERE id=? AND type='event'", (int(lid),)).fetchone():
                 db.enqueue(con, "regroup", "", 0, priority=40)
+            db.enqueue(con, "recheck", "", int(lid), priority=90)
 
     def merge(self, con, form):
         """Об'єднати мітку з іншою («HML» і «Андрій» — одне й те саме). Файли переходять до цільової,
@@ -1349,6 +1341,7 @@ class App:
                 process.reindex_labels(con, fid)
             db.log(con, "delete-label", "label", lab["id"], {"name": lab["name"], "type": lab["type"], "files": fids},
                    user_id=1)
+            db.enqueue(con, "recheck", "", priority=90)
         return "/events" if lab["type"] == "event" else "/labels"
 
     def drop(self, con, form):
@@ -1365,27 +1358,21 @@ class App:
             lab = con.execute("SELECT * FROM legacy_labels WHERE id=?", (lid,)).fetchone()
             if not lab:
                 return None, None
-            lex = json.loads(lab["extra"] or "{}")
-            learn = lex.setdefault("learn", {})
             capture = self.decision(con)
             for fid in dict.fromkeys(fids):
                 capture.record("reject", files=[fid], labels=[lid], proposal_kind="membership")
                 prev = con.execute("SELECT sign FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source='user'",
                                    (fid, lid)).fetchone()
                 was = 1 if prev and prev[0] == 1 else 0
-                if con.execute("SELECT 1 FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source='model' AND model='suggest'",
-                               (fid, lid)).fetchone():
-                    learn["ні"] = learn.get("ні", 0) + 1          # відхилена пропозиція — урок для довіри
                 if lab["type"] in ("tag", "entity", "collection"):
                     con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source<>'user'", (fid, lid))
-                db.assign(con, fid, lid, "user", sign=-1, confidence=0.9, statement_source="set")
+                db.assign(con, fid, lid, "user", sign=-1, confidence=0.9, statement_source="set", attribution="user")
                 con.execute("UPDATE legacy_file_labels SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
                             (fid, lid))
                 for why in (f"suggest:{lid}", f"events:{lid}", f"user:{lid}"):
                     db.clear_uncertain(con, fid, why)
                 process.reindex_labels(con, fid)
                 db.log(con, "drop", "file", fid, {"label": lid, "name": lab["name"], "was": was}, user_id=1)
-            con.execute("UPDATE legacy_labels SET extra=? WHERE id=?", (db.dumps(lex), lid))
             db.enqueue(con, "recheck", "", lid, priority=90)
             if lab["type"] == "event":
                 db.enqueue(con, "regroup", "", 0, priority=40)
@@ -1399,10 +1386,24 @@ class App:
             return
         with con:
             was = (form.get("was") or [""])[0] == "1"
+            prior = None
+            if was:
+                row = con.execute("""
+                    SELECT evidence FROM decisions d
+                    WHERE action='reject' AND EXISTS (SELECT 1 FROM json_each(d.files) WHERE value=?)
+                    AND EXISTS (SELECT 1 FROM json_each(d.labels) WHERE value=?)
+                    ORDER BY id DESC LIMIT 1
+                    """, (fid, int(lid))).fetchone()
+                if row:
+                    old = json.loads(row[0]).get("files", [])
+                    prior = next((entry for item in old for entry in item["before"]
+                                  if entry["source"] == "user" and entry["sign"] == 1), None)
             self.decision(con).record("set" if was else "remove", files=[fid], labels=[int(lid)],
                                       details={"undo": "reject"})
             if was:
-                con.execute("UPDATE legacy_file_labels SET sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
+                db.assign(con, fid, int(lid), "user", confidence=prior["confidence"] if prior else .9,
+                          statement_source=(prior or {}).get("statement_source") or "set",
+                          attribution=(prior or {}).get("attribution") or "historical")
             else:
                 con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
             process.reindex_labels(con, fid)
@@ -2130,7 +2131,7 @@ class App:
             capture = self.decision(con)
             for fid in fids:
                 capture.record("set", files=[fid], labels=[new], details={"adopted_from": lab["id"]})
-                db.assign(con, fid, new, "user", confidence=0.9)
+                db.assign(con, fid, new, "user", confidence=0.9, statement_source="set", attribution="user")
                 con.execute("UPDATE legacy_file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
                             (fid, new))
                 process.reindex_labels(con, fid)
@@ -2561,13 +2562,7 @@ class Worker(threading.Thread):
                 # «точно так/ні», «зробити своєю», період → перевірити й поширити твої мітки (швидко)
                 if con.execute("SELECT 1 FROM tasks WHERE kind='recheck' AND state='queued' LIMIT 1").fetchone():
                     set_status("перевірка твоїх міток")
-                    from . import checks, labelops
-                    labelops.auto_merge_same_names(con)
-                    labelops.review(con)              # мітки на тих самих файлах — одна (з «Повернути»)
-                    checks.user_marks(con)
-                    con.execute("UPDATE tasks SET state='done', done_at=? WHERE kind='recheck' AND state='queued'",
-                                (db.now(),))
-                    con.commit()
+                    checks.user_marks(con, complete_tasks=True)
                 fast = [k for k in process.ALL_KINDS if k != "vision"]
                 if dirty and not process.queued(con, fast):
                     set_status("перерахунок подій і дублікатів")

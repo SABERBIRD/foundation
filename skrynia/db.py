@@ -46,7 +46,7 @@ UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 SENSITIVE = "Чутливе"
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 MIGRATIONS = {
     1: """
@@ -230,6 +230,43 @@ MIGRATIONS = {
         PRIMARY KEY(session, target)
     );
     """,
+    6: """
+    ALTER TABLE legacy_file_labels ADD COLUMN attribution TEXT NOT NULL DEFAULT 'archive'
+        CHECK(attribution IN ('archive','historical','user'));
+    ALTER TABLE file_labels ADD COLUMN attribution TEXT NOT NULL DEFAULT 'archive'
+        CHECK(attribution IN ('archive','historical','user'));
+    CREATE TRIGGER file_labels_attribution_insert AFTER INSERT ON file_labels WHEN NEW.provenance<>'' BEGIN
+        UPDATE file_labels SET attribution=coalesce((
+            SELECT old.attribution FROM legacy_file_labels old
+            JOIN label_identifiers i ON i.legacy_id=old.label_id
+            WHERE i.id=NEW.label_id AND old.file_id=NEW.file_id
+              AND old.source=NEW.provenance AND old.model=NEW.model
+        ),'archive') WHERE rowid=NEW.rowid;
+    END;
+    CREATE TRIGGER file_labels_attribution_update AFTER UPDATE OF updated_at ON file_labels WHEN NEW.provenance<>'' BEGIN
+        UPDATE file_labels SET attribution=coalesce((
+            SELECT old.attribution FROM legacy_file_labels old
+            JOIN label_identifiers i ON i.legacy_id=old.label_id
+            WHERE i.id=NEW.label_id AND old.file_id=NEW.file_id
+              AND old.source=NEW.provenance AND old.model=NEW.model
+        ),'archive') WHERE rowid=NEW.rowid;
+    END;
+    CREATE VIEW trusted_label_statements AS
+        SELECT fl.file_id,i.legacy_id,fl.label_id,fl.user_id,fl.value
+        FROM file_labels fl JOIN label_identifiers i ON i.id=fl.label_id
+        JOIN labels l ON l.id=i.id
+        WHERE fl.attribution='user' AND fl.source IN ('set','confirmed') AND fl.model='' AND l.service=0;
+    CREATE TABLE label_suggestions(
+        file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        label_id INTEGER NOT NULL,
+        sign INTEGER NOT NULL CHECK(sign IN (-1,1)),
+        score REAL NOT NULL,
+        prior REAL NOT NULL,
+        impact REAL NOT NULL,
+        evidence TEXT NOT NULL,
+        PRIMARY KEY(file_id,label_id)
+    );
+    """,
 }
 
 
@@ -275,8 +312,22 @@ def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSIO
                 label_schema.install(con)
             else:
                 label_schema.statements(con, MIGRATIONS[version])
+            if version == 6 and current:
+                _establish_label_baseline(con)
             con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)", (str(version),))
         return verify(con) if verify else max(current, target)
+
+
+def _establish_label_baseline(con):
+    """One-time upgrade for development archives with unreliable old attribution."""
+    con.execute("""UPDATE legacy_file_labels SET attribution='historical'
+                   WHERE label_id IN (SELECT id FROM legacy_labels
+                                      WHERE type IN ('tag','entity','collection','smart','event'))""")
+    con.execute("""INSERT INTO meta(key,value) SELECT 'label_learning_after',coalesce(max(id),0) FROM decisions""")
+    con.execute("DELETE FROM meta WHERE key='fusion_same_thing'")
+    con.execute("""DELETE FROM decision_proposals WHERE json_extract(evidence,'$.kind')='membership'""")
+    con.execute("""DELETE FROM legacy_file_labels WHERE (model LIKE 'suggest:%' OR model LIKE 'user:%')
+                   AND label_id IN (SELECT id FROM legacy_labels WHERE type='service')""")
 
 
 def open_db(cfg):
@@ -330,7 +381,7 @@ def personal_space(con, user_id: int) -> int:
 
 
 def assign(con, file_id: str, lid: int, source: str, *, model: str = "", sign: int = 1,
-           confidence: float = 1.0, value=None, confirm: bool = False, statement_source=None) -> None:
+           confidence: float = 1.0, value=None, confirm: bool = False, statement_source=None, attribution=None) -> None:
     """Поставити мітку файлу. Повторне призначення тим самим джерелом оновлює впевненість;
     confirm=True ще й рахує його як незалежне підтвердження."""
     t = now()
@@ -339,17 +390,18 @@ def assign(con, file_id: str, lid: int, source: str, *, model: str = "", sign: i
                       (file_id, lid, source, model)).fetchone()
     if row is None:
         con.execute("""INSERT INTO legacy_file_labels(file_id, label_id, source, model, sign, confidence,
-                       confirmations, solid, value, created_at, updated_at, statement_source)
-                       VALUES(?,?,?,?,?,?,1,?,?,?,?,?)""",
+                       confirmations, solid, value, created_at, updated_at, statement_source, attribution)
+                       VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?)""",
                     (file_id, lid, source, model, sign, confidence,
-                     1 if source == "user" else 0, val, t, t, statement_source))
+                     1 if source == "user" else 0, val, t, t, statement_source, attribution or "archive"))
     elif row["solid"] and source != "user":
         return  # залізобетон автоматика не чіпає
     else:
         con.execute("""UPDATE legacy_file_labels SET sign=?, confidence=?, value=?, updated_at=?,
-                       confirmations = confirmations + ?, statement_source=coalesce(?,statement_source)
+                       confirmations = confirmations + ?, statement_source=coalesce(?,statement_source),
+                       attribution=coalesce(?,attribution)
                        WHERE file_id=? AND label_id=? AND source=? AND model=?""",
-                    (sign, confidence, val, t, 1 if confirm else 0, statement_source, file_id, lid, source, model))
+                    (sign, confidence, val, t, 1 if confirm else 0, statement_source, attribution, file_id, lid, source, model))
 
 
 def unassign(con, file_id: str, lid: int, source: str, model: str = "") -> None:

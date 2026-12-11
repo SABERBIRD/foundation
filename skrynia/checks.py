@@ -1,164 +1,246 @@
-"""Твої мітки: перевірка й поширення. Людина теж помиляється: «точно так» — найвища вага,
-але не 100%. Система нічого не перезаписує й не питає — лише ставить «Невпевнено» з причиною:
+"""Learn label proposals from explicit decisions on the same-thing neighbourhood."""
 
-- файл позначено міткою, але він зовсім не схожий на решту (зайвий випадково) — за CLIP;
-- файл не позначено, але він, найімовірніше, теж сюди — мітка пропонується автоматично
-  («можливо, теж …»), рішення — за користувачем одним натиском:
-    * за подією: у тій самій зйомці більшість уже позначено (так новий архів чату з фотографом
-      підтягнеться до мітки «WAR»: його фото потраплять у ті самі події);
-    * за виглядом (CLIP): дуже схожий на позначені (та сама сумка, сфотографована завтра).
-- Мітка може мати **період** (з … по …): поза ним вона сама не поширюється — «WAR» закінчився.
-
-Довіра росте з твоїми рішеннями. Кожне «належить / ні» на пропозиції рахується (labels.extra.learn).
-Коли мітку вже позначено на ≥ TRUST_MARKED файлах, ти розглянув ≥ TRUST_DECISIONS пропозицій і
-відхилив ≤ 10% — система ставить мітку сама, без «?» (звичайна авто-мітка). Варто відхилити кілька —
-довіра падає, і нові знову йдуть з «?». Файли, дуже схожі на ті, що ти відхилив, не пропонуються зовсім.
-"""
-
+from collections import defaultdict
 import json
 
-from . import db
+from . import db, decisions
 
-MODEL = "suggest"
-MIN_MARKED = 4          # для перевірки за виглядом: з меншою кількістю «середнє» ще нічого не каже
-OUTLIER_MAX = 0.70      # нижче цього (і нижче середнього − 2σ) — «не схожий на решту»
-SUGGEST_MIN = 0.85      # вище цього (і не нижче найменш схожого позначеного) — «можливо, теж»
-SUGGEST_LIMIT = 60
-EVENT_SHARE = 0.5       # частка позначених файлів у події, з якої пропонуємо решту
-TRUST_MARKED = 8        # довіра: стільки твоїх позначок …
-TRUST_DECISIONS = 5     # … стільки розглянутих пропозицій …
-TRUST_NO_SHARE = 0.10   # … і відхилено не більше цієї частки
-NEGATIVE_SIM = 0.92     # дуже схожий на відхилений тобою — не пропонувати
-SPREAD_SHARE = 0.8      # у зйомці мітка вже на ≥ 80% файлів …
-SPREAD_SIM = 0.85       # … і решта виглядає так само (CLIP) — мітка ставиться сама, без питання
-SPREAD = "spread"
+SESSION_LIMIT = 3
+DERIVED = "label-link"
 
 
-def _in_period(taken, period) -> bool:
-    if not period or not taken:
-        return True
-    lo, hi = period.get("from"), period.get("to")
-    d = taken[:10]
-    return (not lo or d >= lo) and (not hi or d <= hi)
+def adjacency(records, pairs, probabilities, cutoff):
+    """Positive affinity above the question's learned boundary."""
+    links = defaultdict(dict)
+    for (a, b), probability in zip(pairs, probabilities):
+        if probability >= cutoff and probability > 0:
+            weight = min(.99, float(probability))
+            x, y = records[a].id, records[b].id
+            links[x][y] = links[y][x] = weight
+    return links
 
 
-def user_marks(con) -> dict:
-    try:
-        import numpy as np
-        from . import clip
-        vecs = clip.vectors(con)
-    except Exception:
-        np, vecs = None, {}
-    # пропозиції попереднього формату
-    con.execute("DELETE FROM legacy_file_labels WHERE source='model' AND model='clip-suggest'")
-    taken = {r[0]: r[1] for r in con.execute("SELECT id, taken_at FROM files")}
-    events = {}
-    for r in con.execute("""SELECT fl.label_id, fl.file_id FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
-                            WHERE l.type='event' AND l.parent_id=0 AND fl.sign=1 AND fl.source<>'user'"""):
-        events.setdefault(r[0], set()).add(r[1])
-    stats = {"labels": 0, "outliers": 0, "suggested": 0}
-    labels = con.execute("""SELECT fl.label_id, l.name, l.extra FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
-                            WHERE fl.source='user' AND fl.sign=1 AND l.type NOT IN ('space','event')
-                            GROUP BY fl.label_id""").fetchall()
-    active = set()
-    for lab in labels:
-        lid, name = lab["label_id"], lab["name"]
-        lex = json.loads(lab["extra"] or "{}")
-        period = lex.get("period")
-        learn = lex.get("learn", {})
-        decided = learn.get("так", 0) + learn.get("ні", 0)
-        yes = {r[0] for r in con.execute(
-            "SELECT file_id FROM legacy_file_labels WHERE label_id=? AND source='user' AND sign=1", (lid,))}
-        no = {r[0] for r in con.execute(
-            "SELECT file_id FROM legacy_file_labels WHERE label_id=? AND source='user' AND sign=-1", (lid,))}
-        stats["labels"] += 1
-        active.add(lid)
-        trusted = (len(yes) >= TRUST_MARKED and decided >= TRUST_DECISIONS
-                   and learn.get("ні", 0) <= TRUST_NO_SHARE * decided)
-        negatives = [vecs[f] for f in no if f in vecs]
-        fresh = {}                                    # File → (confidence, reason, evidence).
+def influence(anchors, links):
+    """Two steps of propagation. Count each anchor once using its strongest path."""
+    reached = defaultdict(dict)
+    for seed, value in anchors.items():
+        immediate = links.get(seed, {})
+        paths = dict(immediate)
+        for via, first in immediate.items():
+            for fid, second in links.get(via, {}).items():
+                paths[fid] = max(paths.get(fid, 0), first * second)
+        for fid, strength in paths.items():
+            if fid not in anchors:
+                reached[fid][seed] = value * strength
+    return reached
 
-        # 1) за подією: більшість зйомки вже з цією міткою → решта зйомки, мабуть, теж.
-        # Майже вся зйомка (≥ 80%) і решта на вигляд така сама → мітка ставиться сама (з «Повернути» в журналі);
-        # інакше — пропозиція з «?».
-        spread = []
-        already = {r[0] for r in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND model=?", (lid, SPREAD))}
-        for members in events.values():
-            marked = members & yes
-            if len(marked) >= 2 and len(marked) >= EVENT_SHARE * len(members):
-                c_ev = None
-                if np is not None and len(marked) >= SPREAD_SHARE * len(members):
-                    mv = [vecs[f] for f in marked if f in vecs]
-                    if len(mv) >= 2:
-                        c_ev = np.stack(mv).mean(axis=0)
-                        c_ev /= np.linalg.norm(c_ev)
-                        floor_ev = max(SPREAD_SIM, min(float(v @ c_ev) for v in mv) - 0.02)
-                for f in members - yes - no:
-                    if not _in_period(taken.get(f), period) or f in already:
-                        continue
-                    if c_ev is not None and f in vecs and float(vecs[f] @ c_ev) >= floor_ev:
-                        spread.append(f)
-                        continue
-                    fresh[f] = (0.7, f"можливо, теж «{name}» — та сама зйомка, більшість її файлів уже з цією міткою",
-                                {"graph": "event", "marked": len(marked), "members": len(members)})
-        if spread:
-            for f in spread:
-                db.assign(con, f, lid, "model", model=SPREAD, confidence=0.85)
-                fresh.pop(f, None)
-            db.log(con, "spread", "label", lid, {"name": name, "files": spread,
-                                                  "чому": "та сама зйомка, майже всі її файли вже з міткою, і ці виглядають так само"})
-            stats["spread"] = stats.get("spread", 0) + len(spread)
 
-        # 2) за виглядом (CLIP)
-        marked = [f for f in yes if f in vecs]
-        if np is not None and len(marked) >= MIN_MARKED:
-            m = np.stack([vecs[f] for f in marked])
-            c = m.mean(axis=0)
-            c /= np.linalg.norm(c)
-            sims = m @ c
-            mean, std = float(sims.mean()), float(sims.std())
-            for f, s in zip(marked, sims):
-                if s < min(OUTLIER_MAX, mean - 2 * std):
-                    db.mark_uncertain(con, f, f"user:{lid}",
-                                      f"ти позначив «{name}», але файл не схожий на решту з цією міткою", float(s), about=lid)
-                    stats["outliers"] += 1
-                else:
-                    db.clear_uncertain(con, f, f"user:{lid}")
-            floor = max(SUGGEST_MIN, float(sims.min()))
-            ids = list(vecs)
-            s_all = np.stack([vecs[f] for f in ids]) @ c
-            n = 0
-            for i in s_all.argsort()[::-1]:
-                if float(s_all[i]) < floor or n >= SUGGEST_LIMIT:
-                    break
-                f = ids[i]
-                if f in yes or f in no or f in already or f in spread or not _in_period(taken.get(f), period):
+def learn_trust(observations):
+    """Binary Dawid–Skene reliability with an independent pre-answer archive prior."""
+    trust = .9
+    for _ in range(40):
+        held = 0.0
+        for probability, answer, weight in observations:
+            agree = probability if answer else 1 - probability
+            held += weight * (trust * agree / (trust * agree + (1 - trust) * (1 - agree)))
+        estimate = (9 + held) / (10 + sum(weight for _, _, weight in observations))
+        if abs(estimate - trust) < 1e-6:
+            return estimate
+        trust = estimate
+    return trust
+
+
+def feedback(con):
+    """Read the review evidence saved before each new explicit answer."""
+    history = defaultdict(list)
+    for row in con.execute("""
+        SELECT action,labels,evidence FROM decisions
+        WHERE id>coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='label_learning_after'),0)
+          AND answered_proposal=1 AND action IN ('confirm','reject')
+        ORDER BY id
+        """):
+        labels = json.loads(row["labels"])
+        proposals = json.loads(row["evidence"]).get("proposals", [])
+        if len(labels) != 1:
+            continue
+        for p in proposals:
+            if p.get("learning"):
+                history[labels[0]].append((p["prior"], row["action"] == "confirm", p["sign"]))
+    return history
+
+
+def linked_history(con, history):
+    peers = defaultdict(dict)
+    for a, b, strength in con.execute("""
+        SELECT i.legacy_id,j.legacy_id,k.strength FROM label_links k
+        JOIN label_identifiers i ON i.id=k.from_id JOIN label_identifiers j ON j.id=k.to_id
+        WHERE k.confirmed=1 AND k.strength>0
+        """):
+        peers[a][b] = peers[b][a] = strength
+    return {lid: [(prob, answer, sign, weight)
+                  for peer, weight in {lid: 1.0, **peers[lid]}.items()
+                  for prob, answer, sign in history.get(peer, ())]
+            for lid in set(peers) | history.keys()}
+
+
+def propose(anchors, existing, links, histories, eligible=None):
+    """Rank unresolved memberships by uncertainty times influence on unreviewed neighbours."""
+    for lid, marks in anchors.items():
+        history = histories.get(lid, ())
+        trust = learn_trust([(p, a, w) for p, a, _, w in history])
+        anchored = {fid: max(-.99, min(.99, mark * trust / .9)) for fid, mark in marks.items()}
+        for fid, evidence in influence(anchored, links).items():
+            if eligible is not None and not eligible(lid, fid):
+                continue
+            mass = sum(abs(v) for v in evidence.values())
+            score = sum(evidence.values()) / (1 + mass)
+            desired = 1 if score > 0 else -1
+            if not score or ((fid, lid) in existing) == (desired == 1):
+                continue
+            relevant = [(answer == (sign == 1), weight) for _, answer, sign, weight in history if sign == desired]
+            acceptance = (1 + sum(weight for accepted, weight in relevant if accepted)) / (
+                2 + sum(weight for _, weight in relevant))
+            confidence = min(abs(score) * acceptance, max(0.0, trust - .01))
+            # If the same examples disagree, the sign of the stronger evidence is the proposal.
+            # A vote with no confidence never occupies a session slot.
+            if round(99 * confidence) == 0:
+                continue
+            onward = sum(weight for target, weight in links.get(fid, {}).items() if target not in marks)
+            priority = confidence * (1 - confidence) * (1 + onward)
+            top = sorted(evidence.items(), key=lambda item: (-abs(item[1]), item[0]))[:SESSION_LIMIT]
+            yield fid, lid, desired, confidence, (1 + score) / 2, priority, db.dumps(top)
+
+
+def derive(con, files=None):
+    """Follow directed positive links for retrieval and keep their provenance on each file."""
+    from . import process
+
+    params = {"files": db.dumps(list(files)) if files is not None else None, "model": DERIVED}
+    wanted = {}
+    for fid, target, roots in con.execute("""
+        WITH RECURSIVE related(file_id,source,target) AS (
+            SELECT file_id,label_id,label_id FROM trusted_label_statements WHERE value>0
+              AND (:files IS NULL OR file_id IN (SELECT value FROM json_each(:files)))
+            UNION
+            SELECT r.file_id,r.source,k.to_id FROM related r JOIN label_links k ON k.from_id=r.target
+            WHERE k.direction='from_to' AND k.strength>0
+              AND NOT EXISTS (SELECT 1 FROM trusted_label_statements veto
+                              WHERE veto.file_id=r.file_id AND veto.label_id=k.to_id AND veto.value<0)
+        )
+        SELECT r.file_id,i.legacy_id,json_group_array(DISTINCT r.source)
+        FROM related r JOIN label_identifiers i ON i.id=r.target
+        JOIN labels l ON l.id=r.target JOIN files f ON f.id=r.file_id
+        WHERE r.target<>r.source AND l.service=0 AND f.trashed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM trusted_label_statements veto
+                          WHERE veto.file_id=r.file_id AND veto.label_id=r.target AND veto.value<0)
+        GROUP BY r.file_id,i.legacy_id ORDER BY r.file_id,i.legacy_id
+        """, params):
+        wanted[fid, target] = tuple(sorted(json.loads(roots)))
+    old = {(r[0], r[1]): tuple(json.loads(r[2])["from"]) for r in con.execute(
+        """SELECT file_id,label_id,value FROM legacy_file_labels WHERE model=:model AND source='model'
+           AND (:files IS NULL OR file_id IN (SELECT value FROM json_each(:files)))""", params)}
+    changed = set()
+    for key in old.keys() - wanted.keys():
+        db.unassign(con, *key, "model", DERIVED)
+        changed.add(key[0])
+    for key, roots in wanted.items():
+        if roots != old.get(key):
+            db.assign(con, *key, "model", model=DERIVED, value={"from": roots}, confidence=.9)
+            changed.add(key[0])
+    for fid in changed:
+        process.reindex_labels(con, fid)
+
+
+def revision(con):
+    return tuple(con.execute("""
+        SELECT (SELECT coalesce(max(id),0) FROM decisions),
+               (SELECT value FROM meta WHERE key='fusion_outings_generation')
+        """).fetchone())
+
+
+def user_marks(con, *, complete_tasks=False):
+    """Publish a fresh set of unanswered suggestions, without writing any user marks."""
+    from . import fusion
+
+    generation = revision(con)
+    active = defaultdict(dict)
+    periods = {}
+    for fid, lid, value, extra in con.execute("""
+        SELECT s.file_id,s.legacy_id,s.value,l.extra FROM trusted_label_statements s
+        JOIN legacy_labels l ON l.id=s.legacy_id JOIN files f ON f.id=s.file_id
+        WHERE f.trashed_at IS NULL AND f.sensitive=0 AND l.type<>'event'
+        """):
+        active[lid][fid] = value
+        if lid not in periods:
+            periods[lid] = json.loads(extra).get("period")
+    rows = []
+    if active:
+        question = fusion.SAME_THING
+        records = question.load(con)
+        _, pairs, scores, cutoff = question.affinities(
+            records, parents=question.label_parents(con), omit_shared=True)
+        links = adjacency(records, pairs, scores, cutoff)
+        current = {(fid, lid) for fid, lid in con.execute("""
+            SELECT fl.file_id,fl.label_id FROM legacy_file_labels fl JOIN files f ON f.id=fl.file_id
+            WHERE fl.sign=1 AND f.trashed_at IS NULL AND f.sensitive=0
+              AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no
+                 WHERE no.file_id=fl.file_id AND no.label_id=fl.label_id AND no.source='user' AND no.sign<0)
+            """)}
+        dates = {r[0]: r[1] for r in con.execute("SELECT id,substr(taken_at,1,10) FROM files")}
+
+        def eligible(lid, fid):
+            period, d = periods[lid], dates.get(fid)
+            return not period or not d or (period.get("from") or "") <= d <= (period.get("to") or "9999")
+
+        rows = list(propose(active, current, links, linked_history(con, feedback(con)), eligible))
+    with con:
+        if not con.in_transaction:
+            con.execute("BEGIN IMMEDIATE")
+        if revision(con) != generation:
+            return {"retry": True}
+        derive(con)
+        con.execute("DELETE FROM label_suggestions")
+        con.executemany("INSERT INTO label_suggestions VALUES(?,?,?,?,?,?,?)", rows)
+        if complete_tasks:
+            con.execute("UPDATE tasks SET state='done',done_at=? WHERE kind='recheck' AND state='queued'", (db.now(),))
+    return {"labels": len(active), "suggested": len(rows)}
+
+
+def questions(con, session, hidden):
+    """Reserve one batch per browser session, including the questions already answered."""
+    if not session:
+        return []
+    with con:
+        if not con.in_transaction:
+            con.execute("BEGIN IMMEDIATE")
+        rows = con.execute("""
+            SELECT evidence,answered FROM decision_proposals
+            WHERE session=? AND json_extract(evidence,'$.learning')=1 ORDER BY rowid
+            """, (session,)).fetchall()
+        if rows:
+            pending = [json.loads(r[0]) for r in rows if not r[1]]
+        else:
+            pending = []
+            for r in con.execute("""
+                SELECT p.* FROM label_suggestions p JOIN files f ON f.id=p.file_id
+                JOIN legacy_labels l ON l.id=p.label_id
+                WHERE f.sensitive=0 AND f.trashed_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM trusted_label_statements s
+                                  WHERE s.file_id=p.file_id AND s.legacy_id=p.label_id)
+                ORDER BY impact DESC,file_id,label_id
+                """):
+                if r["file_id"] in hidden:
                     continue
-                if negatives and max(float(vecs[f] @ v) for v in negatives) >= NEGATIVE_SIM:
-                    continue                  # схожий на те, що ти вже відхилив
-                n += 1
-                if f not in fresh or fresh[f][0] < float(s_all[i]):
-                    fresh[f] = (round(float(s_all[i]), 3), f"можливо, теж «{name}» — дуже схожий на позначені",
-                                {"graph": "CLIP", "similarity": float(s_all[i]), "marked": len(marked)})
-
-        for f, (conf, why, evidence) in list(fresh.items())[:500]:
-            db.assign(con, f, lid, "model", model=MODEL, confidence=conf, value=evidence)
-            if trusted:
-                db.clear_uncertain(con, f, f"suggest:{lid}")      # довіра є — ставить сама
-                stats["auto"] = stats.get("auto", 0) + 1
-            else:
-                db.mark_uncertain(con, f, f"suggest:{lid}", why, conf, about=lid)
-        stats["suggested"] += len(fresh)
-        for (f,) in con.execute("SELECT file_id FROM legacy_file_labels WHERE label_id=? AND source='model' AND model=?",
-                                (lid, MODEL)).fetchall():
-            if f not in fresh:
-                db.unassign(con, f, lid, "model", MODEL)
-                db.clear_uncertain(con, f, f"suggest:{lid}")
-    # пропозиції для міток, де вже нема твоїх позначок, — прибрати
-    for (f, lid) in con.execute("SELECT file_id, label_id FROM legacy_file_labels WHERE source='model' AND model=?",
-                                (MODEL,)).fetchall():
-        if lid not in active:
-            db.unassign(con, f, lid, "model", MODEL)
-            db.clear_uncertain(con, f, f"suggest:{lid}")
-    con.commit()
-    return stats
+                details = {"learning": True, "sign": r["sign"], "prior": r["prior"],
+                           "contributions": json.loads(r["evidence"])}
+                files, labels = [r["file_id"]], [r["label_id"]]
+                decisions.show(con, session, files, labels, "membership", r["score"], details)
+                pending.append({"files": files, "labels": labels, "confidence": r["score"], **details})
+                if len(pending) >= SESSION_LIMIT:
+                    break
+        return [p for p in pending if p["files"][0] not in hidden and con.execute("""
+            SELECT 1 FROM files f,legacy_labels l WHERE f.id=? AND l.id=?
+            AND f.sensitive=0 AND f.trashed_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM trusted_label_statements s
+                            WHERE s.file_id=f.id AND s.legacy_id=l.id)
+            """, (p["files"][0], p["labels"][0])).fetchone()]

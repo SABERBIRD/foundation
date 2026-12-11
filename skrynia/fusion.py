@@ -651,7 +651,7 @@ class Question:
         look = look_pairs - shared - picture
         return {"look": look, "picture": picture, "labels": shared}
 
-    def analyse(self, F, trace=None, parents=None):
+    def affinities(self, F, trace=None, parents=None, omit_shared=False):
         graphs = self.graphs(parents)
         by_rule = self.candidates(F, graphs)
         pairs = sorted(set().union(*by_rule.values()))
@@ -659,7 +659,13 @@ class Question:
         cutoff = self.cutoff(F, model, by_rule["labels"])
         if trace is not None:
             trace[-1]["cutoff"] = cutoff
-        return groups(F, pairs, model.score(levels), model, cutoff=cutoff), model, pairs
+        if omit_shared:
+            levels[:, next(i for i, graph in enumerate(graphs) if isinstance(graph, G.SharedLabels))] = -1
+        return model, pairs, model.score(levels), cutoff
+
+    def analyse(self, F, trace=None, parents=None):
+        model, pairs, scores, cutoff = self.affinities(F, trace, parents)
+        return groups(F, pairs, scores, model, cutoff=cutoff), model, pairs
 
     def cutoff(self, F, model, marked_pairs):
         visual = next(g for g in model.graphs if isinstance(g, G.ThingLook))
@@ -691,16 +697,10 @@ class Question:
         F = facts.load(con, include_sensitive=False)
         endorsed = {}
         for fid, label in con.execute("""
-            SELECT DISTINCT fl.file_id, fl.label_id
-            FROM file_labels fl JOIN labels l ON l.id=fl.label_id JOIN files f ON f.id=fl.file_id
-            WHERE fl.user_id=? AND fl.source IN ('set','confirmed') AND fl.value>0 AND l.service=0
-              AND (l.level='shared' OR l.author IS NULL OR l.author=fl.user_id)
-              AND f.trashed_at IS NULL AND f.sensitive=0
-              AND NOT EXISTS (
-                SELECT 1 FROM file_labels no WHERE no.user_id=fl.user_id AND no.label_id=fl.label_id
-                AND no.file_id=fl.file_id AND no.source IN ('set','confirmed') AND no.value<0
-              )
-            """, (user_id,)):
+            SELECT s.file_id,s.label_id FROM trusted_label_statements s
+            JOIN labels l ON l.id=s.label_id
+            WHERE s.value>0 AND s.user_id=? AND (l.level='shared' OR l.author IS NULL OR l.author=?)
+            """, (user_id, user_id)):
             endorsed.setdefault(fid, set()).add(label)
         for f in F:
             f.user_labels = frozenset(endorsed.get(f.id, ()))

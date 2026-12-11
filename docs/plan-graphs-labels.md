@@ -178,6 +178,11 @@ label on neighbouring files; key labels end up on the files with few questions.
 Tests: one "no" lowers the same label on neighbours; «Таня» rejected + «Таня фотограф» set on a folder file → on
 the folder's other files «Таня» drops and «Таня фотограф» rises; nothing written in his name; no proposal shown
 beyond the session limit.
+
+Implementation: [Label review and propagation](fusion-graph.md#stage-5-label-review-and-propagation-2026-12-11).
+The [temporary provenance migration](decisions.md#stage-5-approved-2026-12-11) establishes a clean starting
+point for this development archive. Review on the user's archive and calibration from its new answers are pending.
+
 Show him: the proposals on his archive for a few of his labels, with "why".
 Stop: his yes.
 

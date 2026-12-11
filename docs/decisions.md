@@ -427,6 +427,19 @@ a more saturated red and green, one neutral colour around zero, and clear breaks
 scale so strong and moderate votes remain distinguishable across the full map.
 [Map design and controls](fusion-graph.md#interactive-graph-map-2026-12-11)
 
+## Stage 5 approved (2026-12-11)
+
+The development archive previously recorded some automatic label assignments as if the user had made them,
+including in the journal. That history does not identify which claims the user actually made. On the first
+upgrade of an existing archive to schema 6, treat its ordinary label memberships as historically unverified.
+Keep label assignments, rejections and journal entries. Start learning from new explicit assignments,
+confirmations and rejections. A fresh archive starts recording provenance with its first assignment.
+
+The temporary part is the historical reset in `skrynia.db._establish_label_baseline`. Remove that upgrade step
+when pre-6 databases no longer need direct upgrade support. Keep the provenance columns, the historical state
+for upgraded archives, and the verified-statement view. Existing archives run the reset once, and further
+upgrades preserve the new confirmations. Stage 5 was authorized as its own code and documentation commit.
+
 ## Відкриті питання
 
 - Ліцензія: MIT чи AGPL (схиляюсь до MIT). Поки код пишу сам — змінити легко.

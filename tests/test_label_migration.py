@@ -61,7 +61,7 @@ class LabelMigration(unittest.TestCase):
         report, backup = label_migration.run(self.cfg.db_path)
         self.assertIsNone(backup)
         self.assertEqual(report, {"files": 2, "migrated_labels": 5, "file_labels": 8,
-                                  "user_statements": 3, "user_rejections": 2, "links": 6,
+                                  "user_statements": 0, "user_rejections": 0, "links": 6,
                                   "journal_entries": 2, "decisions": 1})
         with closing(db.connect(self.cfg.db_path)) as con:
             self.assertEqual(db.schema_version(con), 4)

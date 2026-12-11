@@ -218,15 +218,12 @@ def _best_values(rows):
 
 
 def _move_labels(con, src, dst):
-    """Мітки файлу, що йде в кошик як дубль, переходять на збережений: твої мітки — як твої,
-    папки (звідки прийшов) — як автоматичні з позначкою, з якого файлу."""
+    """Keep copied label evidence as an archive derivation with the source file."""
     for r in con.execute("""SELECT fl.*, l.type, p.name AS pname FROM legacy_file_labels fl JOIN legacy_labels l ON l.id=fl.label_id
                             LEFT JOIN legacy_labels p ON p.id=l.parent_id WHERE fl.file_id=? AND fl.sign=1""", (src,)).fetchall():
         if r["type"] in ("tag", "entity", "collection") and r["source"] == "user":
-            db.assign(con, dst, r["label_id"], "user", confidence=r["confidence"],
-                      statement_source=r["statement_source"])
-            con.execute("UPDATE legacy_file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
-                        (dst, r["label_id"]))
+            db.assign(con, dst, r["label_id"], "model", model="dedupe-label", confidence=r["confidence"],
+                      value={"from": src}, attribution="historical" if r["attribution"] == "historical" else "archive")
         elif r["type"] == "facet" and r["pname"] == "Папка":
             db.assign(con, dst, r["label_id"], "model", model="dedupe", confidence=r["confidence"], value={"з": src})
 

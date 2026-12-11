@@ -270,7 +270,9 @@ def preview_path(cfg, fid: str) -> Path:
 def index_search(con, fid, name_text, path_text, body):
     labels = con.execute("""SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM legacy_file_labels fl
                             JOIN legacy_labels l ON l.id=fl.label_id LEFT JOIN legacy_labels p ON p.id=l.parent_id
-                            WHERE fl.file_id=? AND fl.sign=1""", (fid,)).fetchall()
+                            WHERE fl.file_id=? AND fl.sign=1
+                            AND NOT EXISTS (SELECT 1 FROM legacy_file_labels no WHERE no.file_id=fl.file_id
+                                 AND no.label_id=fl.label_id AND no.source='user' AND no.sign=-1)""", (fid,)).fetchall()
     con.execute("DELETE FROM search WHERE file_id=?", (fid,))
     con.execute("INSERT INTO search(file_id, name, path, body, labels) VALUES(?,?,?,?,?)",
                 (fid, name_text, path_text, body, " ".join(r[0] for r in labels)))
@@ -526,17 +528,14 @@ def finish(con, progress=print) -> dict:
     # твої мітки без жодного файлу (зняв з усіх) — прибрати
     con.execute("""DELETE FROM legacy_labels WHERE type IN ('tag','entity','collection')
                    AND NOT EXISTS (SELECT 1 FROM legacy_file_labels fl WHERE fl.label_id=legacy_labels.id)""")
-    from . import checks, labelops, vision
-    n = 0 if 'error' in e else labelops.auto_merge_same_names(con) + labelops.review(con)
-    if n:
-        progress(f"Однакові мітки злито: {n}")
-    c = checks.user_marks(con)
+    con.commit()
+    from . import checks, vision
+    c = checks.user_marks(con, complete_tasks=True)
     v = vision.enqueue(con)
     if v:
         progress(f"Модель зору: у черзі {v} (назви подій і описи; розбирає сторінка у фоні)")
     if c.get("labels"):
-        progress(f"Перевірка твоїх міток за виглядом: не схожих на решту {c['outliers']}, "
-                 f"схожих, але не позначених {c['suggested']}")
+        progress(f"Пропозицій міток для перегляду: {c['suggested']}")
     for (fid,) in con.execute("SELECT id FROM files").fetchall():
         reindex_labels(con, fid)
     con.commit()
