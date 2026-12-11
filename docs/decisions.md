@@ -451,3 +451,14 @@ upgrades preserve the new confirmations. Stage 5 was authorized as its own code 
 - Механізм прибирання («Забуте»), квоти.
 - Назва проєкту (робоча — «Скриня»).
 - Відповіді на питання: зберігати в архів автоматично чи лише за запитом.
+
+## Visible progress for the label migration (2026-12-11)
+
+The user's `migrate-labels` preview ran for more than 20 minutes of CPU with no output, so it could not be told
+apart from a hang. `migrate-labels` now prints the archive size and row counts first, then every step as it
+starts (`[N/M] …`) and ends, with the step's own and the total elapsed time. A SQLite progress handler prints
+"ще триває «…»" every 10 seconds inside a long statement, so the last line on screen always names the running
+step. The snapshot and the dated backup are copied in 64 MB chunks with the megabytes copied. Output is
+flushed on every line, and the console is set to replace characters it cannot show. `skrynia/progress.py`;
+the web page and tests use a silent reporter. The user asked for this before any speed-up, so that his real
+run shows where the time goes.

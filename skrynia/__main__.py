@@ -94,11 +94,14 @@ def main(argv=None):
 
     cfg = config.load(args.data)
     if args.cmd == "migrate-labels":
-        from . import label_migration
+        from . import label_migration, progress
+        progress.stdout_ready()
+        steps = progress.Progress(_out)
         try:
-            report, backup = label_migration.run(cfg.db_path, apply=args.apply)
+            report, backup = label_migration.run(cfg.db_path, apply=args.apply, progress=steps)
         except (OSError, ValueError) as exc:
             ap.exit(1, f"{exc}\n")
+        _out("Перевірку пройдено." if not backup else "Міграцію застосовано й перевірено.")
         if backup:
             _out(f"Резервна копія: {backup}")
         for key, title in (("files", "Файлів"), ("migrated_labels", "Міток"),

@@ -7,6 +7,7 @@ import unicodedata
 from uuid import uuid4
 
 from . import tree
+from .progress import SILENT
 
 CYRILLIC = str.maketrans(dict(zip(
     "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя",
@@ -237,7 +238,30 @@ def statements(con, sql):
         raise ValueError("incomplete label migration SQL")
 
 
-def install(con):
+# Steps reported by install(); label_migration counts them for "step N of M".
+INSTALL_STEPS = 7
+
+
+def install(con, progress=SILENT):
+    with progress.step("нова схема міток", con):
+        _install_schema(con)
+    with progress.step("твої підтвердження з журналу рішень", con):
+        _mark_confirmations(con)
+    with progress.step("нові номери міток", con):
+        con.execute("INSERT INTO label_identifiers SELECT id,label_uuid() FROM legacy_labels")
+        con.execute(PROJECT_LABEL.format(updated="created_at", filter="1"))
+    rows = con.execute("SELECT COUNT(*) FROM legacy_file_labels").fetchone()[0]
+    with progress.step(f"перенесення призначень міток ({rows} рядків)", con):
+        con.execute(PROJECT_MEMBER.format(filter="1"))
+    with progress.step("групи й зв’язки міток", con):
+        _project_links(con)
+    with progress.step("тригери сумісності", con):
+        _install_triggers(con)
+    with progress.step("посилання на мітки в журналі й рішеннях", con):
+        migrate_references(con, progress)
+
+
+def _install_schema(con):
     statements(con, SCHEMA)
     con.execute("""UPDATE legacy_labels SET level='shared'
                    WHERE type IN ('service','facet','space','copies','similar','letter')""")
@@ -245,6 +269,9 @@ def install(con):
                    WHERE type IN ('tag','entity','smart') OR json_extract(extra,'$.renamed')
                    OR json_extract(extra,'$.made_by')='user'
                    OR id IN (SELECT label_id FROM legacy_file_labels WHERE source='user')""")
+
+
+def _mark_confirmations(con):
     answered = {}
     for action, files, labels in con.execute(
             "SELECT action,files,labels FROM decisions WHERE action IN ('confirm','set','reject','remove') ORDER BY id"):
@@ -254,10 +281,9 @@ def install(con):
     con.executemany("""UPDATE legacy_file_labels SET statement_source='confirmed'
                        WHERE file_id=? AND label_id=? AND source='user' AND sign=1""",
                     (pair for pair, action in answered.items() if action == "confirm"))
-    con.execute("INSERT INTO label_identifiers SELECT id,label_uuid() FROM legacy_labels")
-    con.execute(PROJECT_LABEL.format(updated="created_at", filter="1"))
-    con.execute(PROJECT_MEMBER.format(filter="1"))
 
+
+def _project_links(con):
     anchors = {name: ensure_slice(con, name) for name in tree.BRANCHES}
     for branch, group in sorted(set(tree.KIND_BRANCH.values()) | set(tree.FACET_BRANCH.values()),
                                 key=lambda pair: (pair[0], pair[1] or "")):
@@ -271,6 +297,8 @@ def install(con):
     con.execute(PROJECT_LINKS.format(filter=""))
     con.execute("INSERT INTO label_names(rowid,name_key) SELECT rowid,name_key FROM labels")
 
+
+def _install_triggers(con):
     statements(con, f"""
     CREATE TRIGGER labels_names_insert AFTER INSERT ON labels BEGIN
         INSERT INTO label_names(rowid,name_key) VALUES(NEW.rowid,NEW.name_key);
@@ -315,7 +343,6 @@ def install(con):
         {DELETE_MEMBER}
     END;
     """)
-    migrate_references(con)
 
 
 def resolve_legacy(con, ids):
@@ -353,13 +380,17 @@ def dump(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
-def migrate_references(con):
-    for row in con.execute("SELECT id,entity,entity_id,action,data FROM journal").fetchall():
+def migrate_references(con, progress=SILENT):
+    rows = con.execute("SELECT id,entity,entity_id,action,data FROM journal").fetchall()
+    for done, row in enumerate(rows, 1):
         refs = journal_refs(con, row["entity"], row["entity_id"], row["action"], json.loads(row["data"]))
         con.execute("UPDATE journal SET label_refs=? WHERE id=?", (dump(refs), row["id"]))
-    for row in con.execute("SELECT id,labels FROM decisions").fetchall():
+        progress.count(done, len(rows), "записи журналу")
+    rows = con.execute("SELECT id,labels FROM decisions").fetchall()
+    for done, row in enumerate(rows, 1):
         refs = resolve_legacy(con, json.loads(row["labels"]))
         con.execute("UPDATE decisions SET label_uuids=? WHERE id=?", (dump(refs), row["id"]))
+        progress.count(done, len(rows), "рішення")
     sync_meta(con, "labels_distinct")
     sync_meta(con, "dismissed_events")
 

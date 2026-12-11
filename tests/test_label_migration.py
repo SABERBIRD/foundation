@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from skrynia import db, label_migration, label_schema, tree, web
+from skrynia import db, label_migration, label_schema, progress, tree, web
 from skrynia.config import Config
 
 
@@ -66,6 +66,26 @@ class LabelMigration(unittest.TestCase):
         with closing(db.connect(self.cfg.db_path)) as con:
             self.assertEqual(db.schema_version(con), 4)
             self.assertEqual(con.execute("SELECT count(*) FROM file_labels").fetchone()[0], 8)
+
+    def test_preview_numbers_every_step_it_reports(self):
+        lines = []
+        label_migration.run(self.cfg.db_path, progress=progress.Progress(lines.append))
+        starts = [line for line in lines if line.startswith("[")]
+        total = 1 + db.migration_steps(4) + label_migration.REPORT_STEPS
+        self.assertEqual(starts[0], f"[1/{total}] " + starts[0].split("] ", 1)[1])
+        self.assertTrue(starts[-1].startswith(f"[{total}/{total}] "))
+        self.assertEqual(len(starts), total)
+        self.assertEqual(sum("готово за" in line for line in lines), total)
+
+    def test_heartbeat_names_the_running_step(self):
+        lines = []
+        ticks = iter(range(0, 10_000, 30))
+        steps = progress.Progress(lines.append, clock=lambda: next(ticks))
+        with closing(db.connect(self.cfg.db_path)) as con:
+            with steps.step("довгий запит", con):
+                con.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<300000) "
+                            "SELECT count(*) FROM n").fetchone()
+        self.assertTrue(any("ще триває «довгий запит»" in line for line in lines))
 
     def test_failed_validation_rolls_back_the_working_copy(self):
         with patch.object(label_migration, "_report", side_effect=ValueError("validation failed")):

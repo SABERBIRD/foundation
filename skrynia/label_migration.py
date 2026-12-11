@@ -7,20 +7,59 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import db
+from .progress import SILENT
+
+# Steps reported by _report(); counted for "step N of M".
+REPORT_STEPS = 4
+MB = 1024 * 1024
 
 
-def _snapshot(source, destination):
+def _snapshot(source, destination, progress=SILENT):
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
         with closing(sqlite3.connect(destination)) as dst:
-            src.backup(dst)
+            page_size = src.execute("PRAGMA page_size").fetchone()[0]
+
+            def copied(_status, remaining, total):
+                if total * page_size >= MB:
+                        progress.count((total - remaining) * page_size // MB, total * page_size // MB, "скопійовано МБ")
+
+            # Copy in chunks so that a multi-gigabyte archive shows how far the copy has got.
+            src.backup(dst, pages=max(1, 64 * MB // page_size), progress=copied)
 
 
-def _report(con):
+def describe(path, progress):
+    """Print the archive's size before the long work, so a slow run can be judged from its output."""
+    progress.out(f"База: {path} ({path.stat().st_size / MB:.0f} МБ)")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as con:
+        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        counts = []
+        for table, title in (("files", "файлів"), ("labels", "міток"), ("legacy_labels", "міток"),
+                             ("file_labels", "призначень"), ("legacy_file_labels", "старих призначень"),
+                             ("journal", "записів журналу"), ("decisions", "рішень"),
+                             ("embeddings", "ембедингів")):
+            if table in tables:
+                counts.append(f"{title} {con.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]}")
+        version = db.schema_version(con)
+    progress.out("У базі: " + ", ".join(counts))
+    return version
+
+
+def _report(con, progress=SILENT):
     def count(sql):
         return con.execute(sql).fetchone()[0]
 
-    if con.execute("PRAGMA foreign_key_check").fetchone():
-        raise ValueError("Після міграції знайдено пошкоджені посилання.")
+    with progress.step("перевірка посилань між таблицями", con):
+        if con.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("Після міграції знайдено пошкоджені посилання.")
+    with progress.step("звірка призначень міток зі старими", con):
+        _check_memberships(con, count)
+    with progress.step("звірка міток і журналу", con):
+        _check_labels_and_journal(con)
+    with progress.step("підрахунок результату", con):
+        return _summary(count)
+
+
+def _check_memberships(con, count):
     # Check each original assignment against the real UUID table. Include provenance so that two
     # sources with the same model name cannot silently overwrite one another.
     assignment_columns = ("file_id,label_id,user_id,source,model,provenance,value,confidence,properties,"
@@ -30,6 +69,9 @@ def _report(con):
         raise ValueError("Після міграції бракує початкових призначень міток.")
     if count("SELECT COUNT(*) FROM legacy_file_labels") != count("SELECT COUNT(*) FROM file_labels"):
         raise ValueError("Кількість призначень міток змінилася.")
+
+
+def _check_labels_and_journal(con):
     if con.execute("""SELECT 1 FROM legacy_labels old LEFT JOIN label_identifiers i ON i.legacy_id=old.id
                       LEFT JOIN labels l ON l.id=i.id WHERE l.id IS NULL OR old.name<>l.name LIMIT 1""").fetchone():
         raise ValueError("Після міграції бракує початкових міток.")
@@ -38,6 +80,9 @@ def _report(con):
                            LEFT JOIN label_identifiers i ON i.id=ref.value
                            WHERE i.id IS NULL LIMIT 1""").fetchone():
             raise ValueError("Є нерозпізнане посилання в журналі.")
+
+
+def _summary(count):
     return {
         "files": count("SELECT COUNT(*) FROM files"),
         "migrated_labels": count("SELECT COUNT(*) FROM legacy_labels"),
@@ -50,17 +95,20 @@ def _report(con):
     }
 
 
-def run(path: Path, *, apply=False):
+def run(path: Path, *, apply=False, progress=SILENT):
     """A preview migrates a disposable SQLite snapshot. Applying first saves a dated backup."""
     path = path.resolve(strict=True)
+    version = describe(path, progress)
     if not apply:
         with TemporaryDirectory(prefix="skrynia-labels-") as tmp:
             copy = Path(tmp) / path.name
-            _snapshot(path, copy)
+            progress.total = 1 + db.migration_steps(version) + REPORT_STEPS
+            with progress.step(f"копіювання бази в тимчасову папку {tmp}"):
+                _snapshot(path, copy, progress)
             with closing(db.connect(copy)) as con:
                 if not db.schema_version(con):
                     raise ValueError("Файл не містить бази Скрині.")
-                report = db.migrate(con, allow_labels=True, verify=_report)
+                report = db.migrate(con, allow_labels=True, verify=lambda c: _report(c, progress), progress=progress)
             return report, None
 
     with closing(db.connect(path)) as con:
@@ -68,13 +116,17 @@ def run(path: Path, *, apply=False):
             con.execute("BEGIN IMMEDIATE")
             version = db.schema_version(con)
             if version >= db.SCHEMA_VERSION:
-                return _report(con), None
+                progress.total = REPORT_STEPS
+                return _report(con, progress), None
             if not version:
                 raise ValueError("Файл не містить бази Скрині.")
+            progress.total = 1 + db.migration_steps(version) + REPORT_STEPS
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S.%fZ")
             backup = path.with_name(f"{path.stem}.before-labels-{stamp}{path.suffix}")
             with backup.open("xb"):
                 pass
             # The write reservation prevents changes between the snapshot and the migration.
-            _snapshot(path, backup)
-            return db.migrate(con, allow_labels=True, verify=_report), backup
+            with progress.step(f"резервна копія {backup.name}"):
+                _snapshot(path, backup, progress)
+            report = db.migrate(con, allow_labels=True, verify=lambda c: _report(c, progress), progress=progress)
+            return report, backup

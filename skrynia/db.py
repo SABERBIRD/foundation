@@ -17,6 +17,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 from . import label_schema
+from .progress import SILENT
 
 # Джерела призначення мітки (architecture.md → «Мітка на файлі»)
 SOURCES = {
@@ -299,7 +300,20 @@ def schema_version(con):
     return int(row[0]) if row else 0
 
 
-def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSION, verify=None):
+def migration_steps(current, target=SCHEMA_VERSION):
+    """How many progress steps migrate() reports for this upgrade."""
+    steps = 0
+    for version in range(current + 1, target + 1):
+        if version == 5:
+            steps += label_schema.INSTALL_STEPS
+        elif version == 6 and current:
+            steps += 2
+        elif current:
+            steps += 1
+    return steps
+
+
+def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSION, verify=None, progress=SILENT):
     """All schema changes and the new version number commit together."""
     with con:
         if not con.in_transaction:
@@ -309,11 +323,16 @@ def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSIO
             raise LabelMigrationRequired("Для цього архіву потрібне окреме підтвердження міграції міток.")
         for version in range(current + 1, target + 1):
             if version == 5:
-                label_schema.install(con)
-            else:
+                label_schema.install(con, progress)
+            elif not current:
                 label_schema.statements(con, MIGRATIONS[version])
+            else:
+                with progress.step(f"оновлення схеми до версії {version}", con):
+                    label_schema.statements(con, MIGRATIONS[version])
             if version == 6 and current:
-                _establish_label_baseline(con)
+                rows = con.execute("SELECT COUNT(*) FROM legacy_file_labels").fetchone()[0]
+                with progress.step(f"старі призначення міток стають неперевіреними ({rows} рядків)", con):
+                    _establish_label_baseline(con)
             con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)", (str(version),))
         return verify(con) if verify else max(current, target)
 
