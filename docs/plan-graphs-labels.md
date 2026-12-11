@@ -198,6 +198,11 @@ Series will use the same page and label actions when stage 6 supplies them.
 
 Goal: separate outings that belong together (the café every few days, yearly family gatherings, the same product
 in May and December) are proposed as a series.
+
+On «Знахідки», open the proposed series to see its file count, previews and the separate visits it covers.
+For example, the café photos from three dates should still make sense as three visits when viewed together.
+Giving the series a name turns it into an ordinary label. Reviewing a series leaves every file in place.
+
 1. Calendar graphs, voting ONLY here: hour of day (circular, only clocks that know the moment), day of week, day of
    month, same date across years, month / season, year; plus look, place, «спільні мітки», faces later.
 2. Unit = outings (stage 3), not files: a pair of outings gets levels from their files (e.g. share of alike files,
@@ -209,6 +214,8 @@ Stop: his yes.
 ### Stage 7 — operations on labels as questions
 
 Goal: merge, split, duplicate, removal — proposed, never done by themselves.
+For example, review whether «Шрайк» and «Shrike» name the same product or two different variants.
+Before implementation, resolve the exception in point 1 for a label fully contained in another label.
 1. Merge candidates: overlap of files, link strength, names alike (normalised key, trigram, Levenshtein), «Шрайк» =
    «Shrike» by sound. Overlap alone never merges (two Shrike variants share photos with both bags). Naming rule:
    a small label entirely inside a big one → merged quietly with the big one's name; otherwise ask with the big
