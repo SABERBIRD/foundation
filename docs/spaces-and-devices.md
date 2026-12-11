@@ -4,7 +4,7 @@ Summary of the voice conversation of the afternoon of 2026-12-11 between the use
 It answers part of the questions in [archive-spaces-review.md](archive-spaces-review.md) (1, 3, 5, 8) and
 changes how Скриня keeps a space on several devices.
 
-Sections 1.10–1.18, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
+Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
 2026-12-11.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
@@ -241,6 +241,32 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
   - «Ковка ключа хранителя…»
   - when done: «Новий хранитель прийняв варту!»
 
+### 1.19 Shared and private labels and captions (evening call, 2026-12-11)
+
+- **Shared and private labels are separate MD records**, each in the service folder of its own space: shared ones
+  in the shared space's folder, private ones in the same kind of folder of the user's private space. So a file has
+  two MD records in two places, and private ones never leave the private space. (The user corrected the idea of a
+  record lying next to the file.)
+- **Captions too: a shared caption and a private caption are separate fields**, kept the same way.
+- **Draft sketch of the interface, to be reworked once it is built** (the user: «це теж як такий ескіз на
+  майбутнє»):
+  - own labels in one colour, shared labels in another; a label that is both is painted in both colours, split
+    along a diagonal;
+  - *tentative:* a small icon as well, for people who do not tell colours apart well (the assistant's proposal);
+  - identical shared and private captions are shown once, with a small «і мій теж» mark; different ones are shown
+    on separate lines, each with its own mark. Never colour two halves of one text (the user: «некрасиво і
+    нечитабельно»).
+
+### 1.20 "Save to mine", links and guests (evening call, 2026-12-11)
+
+- **Any member of a shared space may save any file of it to their own space** (the user: «на те цей спільний
+  простір»). The copy carries the shared labels and captions plus the member's own private ones; other people's
+  private labels never travel, since nobody sees them anyway.
+- **A link** opens plain files: a view with "download" and "copy link" buttons, without labels or captions.
+- **An invited guest** (a distant relative, for example) is a separate mechanism: a user with reader rights who
+  sees the full interface of the space, labels and captions included, and may save files for himself with the
+  shared labels and captions. This refines 1.10, where someone who opens a document by link was counted as a viewer.
+
 ## 2. Proposals and open questions
 
 Proposed by the assistant, not confirmed by the user. Where the user reacted, it is noted.
@@ -407,7 +433,8 @@ Proposal for Скриня:
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
 (1.10), the first download and mobile data (1.12), "keep offline" (1.13), conflicts between offline changes
 (1.14), recognition and the paid service (1.15), voice input and settings (1.16), when a new file is visible
-(1.17), device roles and a lost keeper (1.18).
+(1.17), device roles and a lost keeper (1.18), shared and private labels (1.19), "save to mine", links and guests
+(1.20).
 
 ## 4. Places that meet older decisions
 
@@ -449,7 +476,9 @@ family-and-access.md.
    *(Resolved on the evening call, 2026-12-11: the timer has no minimum; the 30-day line in decisions.md is
    marked, and family-and-access.md is updated.)*
 10. **Links for outsiders** (open question in decisions.md: «Посилання для сторонніх: формат, терміни, захист»).
-    1.10 settles only that someone who opens a shared document by link is a viewer.
+    1.10 settles only that someone who opens a shared document by link is a viewer. *(Evening call: 1.20, a link
+    shows plain files with download and copy-link buttons; an invited guest is a separate reader role. Terms and
+    protection of links are still open.)*
 
 ## 5. Notes: signing the app (no decision)
 

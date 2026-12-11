@@ -583,3 +583,16 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.17, 1.18, 2.10.
   shared space. A device becomes a keeper only after it has downloaded everything. Space check and "the last
   keeper stays" are tentative.
 - **Playful labels while a traveller becomes a keeper**: a draft list of variants, to be reworked.
+
+## Shared and private labels, "save to mine", links and guests (2026-12-11, evening)
+
+Details: [spaces-and-devices.md](spaces-and-devices.md), 1.19, 1.20.
+
+- **Shared and private labels and captions are separate MD records**, each in its own space's service folder;
+  private ones never leave the private space.
+- **Interface sketch (draft)**: own and shared labels in different colours, a label that is both split diagonally;
+  identical captions shown once with «і мій теж», different ones on separate lines; no two-coloured text.
+- **Any member of a shared space may save any file to their own space**, with shared labels and captions plus
+  their own private ones, never other people's private ones.
+- **A link shows plain files** with download and copy-link buttons, no labels or captions. **An invited guest** is
+  a reader with the full interface and may save files with shared labels and captions.
