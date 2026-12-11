@@ -4,6 +4,8 @@ Summary of the voice conversation of the afternoon of 2026-12-11 between the use
 It answers part of the questions in [archive-spaces-review.md](archive-spaces-review.md) (1, 3, 5, 8) and
 changes how Скриня keeps a space on several devices.
 
+Sections 1.10–1.11 and the changes to 1.4 and 1.8 were added after the evening call of 2026-12-11.
+
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
 - **Section 2** lists the assistant's proposals that the user has not confirmed. They are not decisions.
@@ -60,6 +62,13 @@ the rest through Скриня. In code the traveller may be called a thin client
 - "Free space on this device" and "delete from the collection" are two separate, explicit actions. The user
   must never have to clean the same files twice (his experience with Google Photos after deleting in the phone
   gallery).
+- **Deleted files go to the trash** («кошик») of the space. The trash is never emptied by itself. A timer that
+  empties it is only a setting the user turns on. With no timer, deleted files stay in the trash while there is
+  enough space; when space runs out, the oldest go first. (Evening call, 2026-12-11.)
+- **Скриня watches the size of the trash** compared with the main data of the space. When the trash has grown too
+  large, Скриня shows the user a message suggesting to turn on the trash timer or to empty it by hand, so that
+  after years of use the device does not fill up with files nobody sees. (Evening call, 2026-12-11.) How large is
+  "too large" is open.
 
 ### 1.5 Settings inside the space, files excluded from sync
 
@@ -101,13 +110,30 @@ the rest through Скриня. In code the traveller may be called a thin client
 - Keepers keep old versions (changed and deleted files), not full extra copies.
 - The archive of versions is synced to the second keeper **by default**, so losing one keeper does not lose
   versions the user turned on to keep. (The user: he keeps versions precisely so that they exist.)
-- The archive syncs **append-only**: a deletion in it never travels to another keeper. Each keeper removes old
-  versions on its own timer (for example older than a month or a year).
+- The archive syncs **append-only**: a deletion in it never travels to another keeper.
+- *(Corrected after the evening call, 2026-12-11: earlier this said each keeper removes old versions on its own
+  timer.)* Old versions follow the trash rule of 1.4: nothing is removed by itself; a timer is only a setting the
+  user turns on; without it, the oldest go first when space runs out, and the size watch of 1.4 counts them too.
 - A user who wants another backup tool on top of Скриня uses it separately; it makes its own copy elsewhere.
 
 ### 1.9 Encryption later
 
 - Encryption and protection are discussed at the end, as a separate point.
+
+### 1.10 Roles in a shared space: equal first, roles later
+
+- For now all members of a shared space are **equal** (the user: «автоматично ролі були рівноправними… легше
+  всього починати роботу»).
+- Later Скриня adds roles with their own settings: **admin** (may do anything), **member** (limited access),
+  **viewer**.
+- People who open a document **shared by link** count as viewers.
+
+### 1.11 Different versions of Скриня on devices
+
+- A **format version number** goes into the MD files Скриня writes and into the sync protocol.
+- An older Скриня **keeps fields it does not know** and writes them back unchanged instead of dropping them.
+  The user agreed this is easy to solve. Open: which MD files exactly (file cards, saved answers, the journal
+  files proposed in 2.1), and what an older version does with a newer format it cannot read at all.
 
 ## 2. Proposals and open questions
 
@@ -209,7 +235,7 @@ keeper until keepers are named. Open: is the spread-out mode without keepers sti
    folder. A relay sees only encrypted traffic, never spaces or settings.
 3. Taking Syncthing as the engine through its API was considered and rejected by the user (tie to one tool).
 
-### 2.8 Roles in a shared space (partly discussed)
+### 2.8 Roles in a shared space (earlier proposals; the start is decided in 1.10)
 
 The user's own requirements: some rule set for what members may do, because a company needs only admins or
 managers to make labels while staff only view; Discord-style fine permissions are too much for ordinary users.
@@ -217,7 +243,9 @@ Proposals: three or four ready roles (owner, editor who makes and deletes labels
 labels, viewer), finer settings hidden under "Advanced" (the user: "Ну, припустимо"). For a family, everyone
 equal, and removing a shared label shows "Оля прибрала мітку «Сім'я»" with "Return" (the user: "Ну,
 сподіваюся"); an earlier rights-based variant he found inconvenient. Personal labels visible only to their owner,
-synced only between the owner's devices. Not decided; continue.
+synced only between the owner's devices. *(Evening call, 2026-12-11: the start is decided in 1.10, all members
+equal, roles admin / member / viewer later. What a member may and may not do, and personal labels, are still
+open.)*
 
 ### 2.9 Money
 
@@ -226,10 +254,11 @@ A paid "cloud keeper" for people with no always-on device, a possible way for С
 
 ## 3. Not discussed yet
 
-- Different versions of Скриня on devices (one updated, another not).
 - The first download of a large archive; limits on mobile data and battery.
 - Encryption and protection in general (deferred by the user to the end, 1.9).
-- Roles in a shared space: started, see 2.8.
+
+Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11) and the start of
+roles (1.10).
 
 ## 4. Places that meet older decisions
 
@@ -254,10 +283,16 @@ Older entries are not changed by this document, except the Syncthing line, marke
 6. **Read-only originals** (architecture.md, principle 1). Still true for Скриня itself, but in a space the user
    edits and deletes originals by hand. Trash, journal and undo (family-and-access.md) cover what Скриня did;
    open how far they cover changes made by hand (2.2).
-7. **Roles** (2026-12-07: admin (at least two), member, view only; family-and-access.md). 2.8 discusses other
-   roles; open whether they replace or extend these.
+7. **Roles** (2026-12-07: admin (at least two), member, view only; family-and-access.md). 1.10 starts with all
+   members equal and adds admin / member / viewer later: the same three roles, but not from day one. Open: does
+   "at least two admins" stay once roles come.
 8. **Database as the store of labels** (core.md, schema 7). 2.1 makes the journal the source and SQLite a
    rebuildable cache; a migration path from today's single database is open.
+9. **Trash and versions** (2026-12-07: «Кошик, поки є місце; мінімум 30 днів»; 2026-12-08: final deletion only
+   when space runs out). 1.4 and 1.8 agree with "while there is space" and add a timer the user may turn on.
+   Open: may that timer be shorter than 30 days.
+10. **Links for outsiders** (open question in decisions.md: «Посилання для сторонніх: формат, терміни, захист»).
+    1.10 settles only that someone who opens a shared document by link is a viewer.
 
 ## 5. Notes: signing the app (no decision)
 

@@ -520,6 +520,22 @@ until those open questions are answered; only the Syncthing line above is marked
   on the new device. A login must be approved on a device already in; before that the new device gets only the
   names of the spaces. A "your devices" list marks the current one. The account is optional, as in Obsidian.
   In a shared space you invite a person, who then adds their own devices.
-- **Versions on keepers**, synced append-only to the second keeper by default; each keeper prunes old versions
-  on its own timer.
+- **Versions on keepers**, synced append-only to the second keeper by default. ~~Each keeper prunes old versions
+  on its own timer.~~ *(Corrected on the evening call, 2026-12-11: old versions follow the trash rule below.)*
 - **Encryption** is discussed last, as its own point.
+
+## Trash, roles and Скриня versions (2026-12-11, evening)
+
+Agreed on the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.4, 1.8, 1.10, 1.11;
+places where this meets older entries: section 4, items 7, 9, 10.
+
+- **Trash**: deleted files go to the trash of the space, which is never emptied by itself. A timer that empties
+  it is only a setting the user turns on. Without a timer, files stay while there is enough space; when space
+  runs out, the oldest go first. Old versions on keepers follow the same rule.
+- **Trash size watch**: Скриня compares the trash with the main data of the space and, when the trash has grown
+  too large, suggests turning on the timer or emptying it by hand, so the device does not fill up over the years
+  with files nobody sees.
+- **Roles in a shared space**: all members equal for now. Later roles with settings: admin (anything), member
+  (limited access), viewer. Someone who opens a document shared by link is a viewer.
+- **Different Скриня versions on devices**: a format version number in the MD files and in the sync protocol;
+  an older version keeps fields it does not know instead of dropping them.
