@@ -4,7 +4,7 @@ Summary of the voice conversation of the afternoon of 2026-12-11 between the use
 It answers part of the questions in [archive-spaces-review.md](archive-spaces-review.md) (1, 3, 5, 8) and
 changes how Скриня keeps a space on several devices.
 
-Sections 1.10–1.16, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
+Sections 1.10–1.18, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
 2026-12-11.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
@@ -213,6 +213,34 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
   them anyway (the user: «не завалювати користувача зразу всіма налаштуваннями, іначе він… офігіє»). Settings
   for a computer or a subscription appear when he adds them.
 
+### 1.17 When a new file becomes visible (evening call, 2026-12-11)
+
+- **A new file is visible to everyone as soon as it reaches the first keeper.** The second copy is only for
+  reliability and loads in the background. It does not matter whether the file came in through a keeper or a
+  traveller. (The user: we cannot guarantee more anyway, a file can be deleted quickly through the file system.)
+- *Tentative:* until the second copy exists, the file carries a quiet mark «поки одна копія», so the owner knows
+  it is not protected yet (the assistant's proposal).
+
+### 1.18 Device roles and a lost keeper (evening call, 2026-12-11)
+
+- **A lost keeper is handled as proposed in 2.10** (the user: «ну все, тим паче нормально»): other devices show
+  "keeper not seen for N days"; "gone for good" is pressed by the owner on another device; on a replacement the
+  role passes only after the new keeper has a full copy.
+- **The role of each device (keeper or traveller) is switched in settings.** It can be changed **remotely**: from
+  any of the user's own devices in a private space, and by admins in a shared space, without touching the device.
+  (Until roles exist, 1.10, who may do this in a shared space is open.)
+- **A device is marked keeper only after it has downloaded everything** (the user's words).
+- *Tentative safeguards* (the assistant's proposals): before becoming a keeper the device checks it has enough
+  space and shows this on the device itself; the last keeper cannot be made a traveller until another keeper
+  exists; a keeper becomes a traveller only when the other keepers hold all its files.
+- **Draft, to be reworked:** while a traveller is becoming a keeper, Скриня shows a playful label in a strategy
+  or MMORPG mood instead of a dry progress line (the user's idea). All variants are kept, and they may take turns:
+  - «Учень хранителя: 42% скрині вивчено»
+  - «Проходить посвяту в хранителі…»
+  - «Мандрівник складає присягу: 1200 з 3000 файлів»
+  - «Ковка ключа хранителя…»
+  - when done: «Новий хранитель прийняв варту!»
+
 ## 2. Proposals and open questions
 
 Proposed by the assistant, not confirmed by the user. Where the user reacted, it is noted.
@@ -329,7 +357,12 @@ synced only between the owner's devices. *(Evening call, 2026-12-11: the start i
 equal, roles admin / member / viewer later. What a member may and may not do, and personal labels, are still
 open.)*
 
-### 2.10 Losing or replacing a keeper (research after the evening call, 2026-12-11)
+### 2.9 Money
+
+A paid "cloud keeper" for people with no always-on device, a possible way for Скриня to earn. Conflicts with
+"monetization is not planned" (see 4.5).
+
+### 2.10 Losing or replacing a keeper (research after the evening call, 2026-12-11; agreed in 1.18)
 
 How others do it:
 
@@ -366,11 +399,6 @@ Proposal for Скриня:
 - Settings show the recognition level each device gives (basic, good, best) and what would improve it.
 - A short speed test on first start, because the hardware list does not tell everything.
 
-### 2.9 Money
-
-A paid "cloud keeper" for people with no always-on device, a possible way for Скриня to earn. Conflicts with
-"monetization is not planned" (see 4.5).
-
 ## 3. Not discussed yet
 
 - Encryption and protection in general (deferred by the user to the end, 1.9). Next on the agenda.
@@ -378,7 +406,8 @@ A paid "cloud keeper" for people with no always-on device, a possible way for С
 
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
 (1.10), the first download and mobile data (1.12), "keep offline" (1.13), conflicts between offline changes
-(1.14), recognition and the paid service (1.15), voice input and settings (1.16).
+(1.14), recognition and the paid service (1.15), voice input and settings (1.16), when a new file is visible
+(1.17), device roles and a lost keeper (1.18).
 
 ## 4. Places that meet older decisions
 

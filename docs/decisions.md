@@ -570,3 +570,16 @@ where search and models run and on losing a keeper: 2.10, 2.11.
 - **Voice notes**: text on the phone at once; later improved by a stronger own device or by our server with a
   subscription and consent; a «покращено» mark with a way back (tentative).
 - **Plan point: show only the settings that work on the user's current devices and subscriptions.**
+
+## New files, device roles and a lost keeper (2026-12-11, evening)
+
+Details: [spaces-and-devices.md](spaces-and-devices.md), 1.17, 1.18, 2.10.
+
+- **A new file is visible to everyone once it reaches the first keeper**; the second copy is for reliability only.
+  A quiet «поки одна копія» mark until then (tentative).
+- **Lost keeper**: "not seen for N days" on other devices; the owner presses "gone for good"; a replacement takes
+  the role only after it has a full copy.
+- **Device roles are switched in settings, also remotely**: from any own device in a private space, by admins in a
+  shared space. A device becomes a keeper only after it has downloaded everything. Space check and "the last
+  keeper stays" are tentative.
+- **Playful labels while a traveller becomes a keeper**: a draft list of variants, to be reworked.
