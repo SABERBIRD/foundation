@@ -47,7 +47,27 @@ UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 SENSITIVE = "Чутливе"
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
+
+# The alias of legacy_file_labels must not be "old" inside a trigger (see label_schema.PROJECTION_VIEWS).
+ATTRIBUTION_TRIGGERS = """
+    CREATE TRIGGER file_labels_attribution_insert AFTER INSERT ON file_labels WHEN NEW.provenance<>'' BEGIN
+        UPDATE file_labels SET attribution=coalesce((
+            SELECT lg.attribution FROM legacy_file_labels lg
+            JOIN label_identifiers i ON i.legacy_id=lg.label_id
+            WHERE i.id=NEW.label_id AND lg.file_id=NEW.file_id
+              AND lg.source=NEW.provenance AND lg.model=NEW.model
+        ),'archive') WHERE rowid=NEW.rowid;
+    END;
+    CREATE TRIGGER file_labels_attribution_update AFTER UPDATE OF updated_at ON file_labels WHEN NEW.provenance<>'' BEGIN
+        UPDATE file_labels SET attribution=coalesce((
+            SELECT lg.attribution FROM legacy_file_labels lg
+            JOIN label_identifiers i ON i.legacy_id=lg.label_id
+            WHERE i.id=NEW.label_id AND lg.file_id=NEW.file_id
+              AND lg.source=NEW.provenance AND lg.model=NEW.model
+        ),'archive') WHERE rowid=NEW.rowid;
+    END;
+"""
 
 MIGRATIONS = {
     1: """
@@ -236,22 +256,7 @@ MIGRATIONS = {
         CHECK(attribution IN ('archive','historical','user'));
     ALTER TABLE file_labels ADD COLUMN attribution TEXT NOT NULL DEFAULT 'archive'
         CHECK(attribution IN ('archive','historical','user'));
-    CREATE TRIGGER file_labels_attribution_insert AFTER INSERT ON file_labels WHEN NEW.provenance<>'' BEGIN
-        UPDATE file_labels SET attribution=coalesce((
-            SELECT old.attribution FROM legacy_file_labels old
-            JOIN label_identifiers i ON i.legacy_id=old.label_id
-            WHERE i.id=NEW.label_id AND old.file_id=NEW.file_id
-              AND old.source=NEW.provenance AND old.model=NEW.model
-        ),'archive') WHERE rowid=NEW.rowid;
-    END;
-    CREATE TRIGGER file_labels_attribution_update AFTER UPDATE OF updated_at ON file_labels WHEN NEW.provenance<>'' BEGIN
-        UPDATE file_labels SET attribution=coalesce((
-            SELECT old.attribution FROM legacy_file_labels old
-            JOIN label_identifiers i ON i.legacy_id=old.label_id
-            WHERE i.id=NEW.label_id AND old.file_id=NEW.file_id
-              AND old.source=NEW.provenance AND old.model=NEW.model
-        ),'archive') WHERE rowid=NEW.rowid;
-    END;
+""" + ATTRIBUTION_TRIGGERS + """
     CREATE VIEW trusted_label_statements AS
         SELECT fl.file_id,i.legacy_id,fl.label_id,fl.user_id,fl.value
         FROM file_labels fl JOIN label_identifiers i ON i.id=fl.label_id
@@ -268,6 +273,14 @@ MIGRATIONS = {
         PRIMARY KEY(file_id,label_id)
     );
     """,
+    # 7: projection views and triggers without the "old" alias (archives that reached 5 or 6 before the fix)
+    7: """
+    DROP TRIGGER file_labels_attribution_insert;
+    DROP TRIGGER file_labels_attribution_update;
+    DROP VIEW legacy_label_projection;
+    DROP VIEW legacy_membership_projection;
+    DROP VIEW legacy_link_projection;
+    """ + label_schema.PROJECTION_VIEWS + ATTRIBUTION_TRIGGERS,
 }
 
 
@@ -329,6 +342,9 @@ def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSIO
             else:
                 with progress.step(f"оновлення схеми до версії {version}", con):
                     label_schema.statements(con, MIGRATIONS[version])
+                    if version == 7 and current >= 5:
+                        # Restore memberships that a deletion removed through the old views.
+                        con.execute(label_schema.PROJECT_MEMBER.format(filter="1"))
             if version == 6 and current:
                 rows = con.execute("SELECT COUNT(*) FROM legacy_file_labels").fetchone()[0]
                 with progress.step(f"старі призначення міток стають неперевіреними ({rows} рядків)", con):

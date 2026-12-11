@@ -23,7 +23,7 @@
   Якщо змінювався розбір (сигнали) — перед `serve` додати `python -m skrynia --data "W:\Скриня" process --all --queue-only;`.
 - Дані архіву: `W:\Скриня`. Тестові папки: `W:\Files_W\qweer – копія – копія` (у назві **коротке тире «–»**; у командах використовувати `(Get-Item "W:\Files_W\qweer ? копія ? копія").FullName`), `W:\Files_W\byLEUS`.
 - **Прямого доступу до його ПК нема.** Усе запускає він. У пісочниці агента: Python 3.13 (+3.11 для перевірки синтаксису `py_compile`), Pillow, pypdf, docx/openpyxl/odfpy/reportlab, numpy, playwright. **Нема torch/open_clip і Ollama** — CLIP і модель зору тестуються підставними (`SKRYNIA_FAKE_CLIP=1`, фейковий сервер у `tests/test_vision.py`).
-- Перед відповіддю — `python -m unittest tests.test_core tests.test_clip tests.test_vision tests.test_labels tests.test_patches` (42 tests incl. `tests.test_patches`), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
+- Перед відповіддю — `python -m unittest tests.test_label_migration tests.test_core tests.test_clip tests.test_vision tests.test_labels tests.test_patches tests.test_fusion tests.test_folders tests.test_decisions tests.test_label_learning tests.test_things tests.test_graph_map` (84 tests on 2026-12-11; needs scipy and scikit-learn), скрін сторінки playwright за потреби; пуш з `-c push.negotiate=true`.
 
 ## Залізо
 
@@ -44,6 +44,8 @@
 - Модель зору (`vision.py`, Ollama): назви подій і описи фото з контекстом (мітки з видом і кількістю, подія, сусідні описи), мітки в тексті — посилання. **На справжній Ollama ще не перевірено.**
 
 ## Наступні завдання
+
+**Label migration (2026-12-11):** `migrate-labels` prints numbered steps with timings and a heartbeat; the slow step was a view alias bug, fixed in schema 7 (`docs/decisions.md`, "Label migration: view alias fix"). The user runs the code from a git clone in `C:\code\foundation`: `cd C:\code\foundation; git pull; python -m skrynia --data "W:\Скриня" migrate-labels` (preview), then the same with `--apply`.
 
 **START HERE (state at 2026-12-09 15:30; last commit — `git log -1`). A new chat continues from here.**
 

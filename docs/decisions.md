@@ -462,3 +462,22 @@ step. The snapshot and the dated backup are copied in 64 MB chunks with the mega
 flushed on every line, and the console is set to replace characters it cannot show. `skrynia/progress.py`;
 the web page and tests use a silent reporter. The user asked for this before any speed-up, so that his real
 run shows where the time goes.
+
+## Label migration: view alias fix, schema 7 (2026-12-11)
+
+Cause of the slow `migrate-labels`: the projection views used the table alias `old`. Inside a trigger,
+`old.rowid` in a view resolves to the trigger's OLD row, so the filter `legacy_rowid=NEW.rowid` in the
+`legacy_file_labels` triggers matched every row. Each change to one legacy membership re-projected all
+memberships (and fired the attribution trigger for each), so the one-time step that marks old memberships as
+historical grew with the square of the row count: 3,000 memberships took 34 s, 10,000 did not finish in
+5 minutes. The same fault made a deletion of one legacy membership delete every projected membership, which is
+why the preview's own check ("бракує початкових призначень міток") failed on archives with suggestion rows on
+service labels.
+
+The views and the attribution triggers now use the alias `lg`. Schema 7 recreates them in archives that were
+migrated with the old definitions and re-projects memberships to restore rows a deletion removed. The migration
+produces the same rows; all checks in `_report` are kept. On a synthetic archive of 50,000 files, 504,559
+memberships, 150,000 journal entries and 10,000 decisions (349 MB), the whole preview takes 17 s. Not yet
+measured on the user's archive. The preview still copies the whole database, including embeddings: a 349 MB
+copy takes under a second, so skipping blob tables is not worth the extra code for now.
+Regression tests: `tests/test_label_migration.py` (one change touches one membership; schema 7 repairs old views).

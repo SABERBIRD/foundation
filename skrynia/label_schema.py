@@ -54,6 +54,68 @@ def register(con):
     con.create_function("legacy_slice", 3, slice_name, deterministic=True)
 
 
+# The table alias in these views must not be "old" or "new": inside a trigger, "old.rowid" in a view resolves
+# to the trigger's OLD row, so "legacy_rowid=NEW.rowid" matched every row. Each change to one legacy membership
+# then rewrote all memberships (quadratic time), and a deletion removed every projected membership.
+# Schema 7 recreates the views in archives that were migrated with the old definitions.
+PROJECTION_VIEWS = """
+CREATE VIEW legacy_label_projection AS
+    SELECT lg.id AS legacy_id, ident.id, lg.name, label_name_key(lg.name) AS name_key,
+           lg.author, coalesce(lg.level,'own') AS level,
+           lg.type IN ('service','facet','space','copies','similar','letter') AS service,
+           lg.name='Чутливе' AND lg.type='service' OR coalesce(json_extract(lg.extra,'$.sensitive'),0)<>0 AS sensitive,
+           coalesce(json_extract(lg.extra,'$.nsfw'),0)<>0 AS nsfw,
+           json_remove(lg.extra,'$.kind','$.part_of','$.aliases') AS properties, lg.created_at
+    FROM legacy_labels lg JOIN label_identifiers ident ON ident.legacy_id=lg.id;
+
+CREATE VIEW legacy_membership_projection AS
+    -- The minimum positive normal float retains the direction of a legacy zero-confidence statement.
+    SELECT lg.rowid AS legacy_rowid, lg.label_id AS legacy_label_id, lg.file_id, ident.id AS label_id,
+           CASE WHEN lg.source='user' THEN 1 END AS user_id,
+           CASE WHEN lg.model='owner' AND l.type='space' THEN 'service'
+                WHEN lg.source='user' THEN coalesce(lg.statement_source,'set')
+                WHEN l.type IN ('service','facet','space','copies','similar','letter') THEN 'service'
+                WHEN lg.model IN ('suggest','clip-suggest') OR (lg.source='model' AND l.type='event')
+                     OR (lg.model='project' AND lg.confidence<1) THEN 'proposal'
+                ELSE 'derived' END AS source,
+           lg.model, lg.source AS provenance, lg.sign * min(0.99,max(2.2250738585072014e-308,lg.confidence)) AS value,
+           lg.confidence, lg.value AS properties, lg.confirmations, lg.created_at, lg.updated_at
+    FROM legacy_file_labels lg
+    JOIN label_identifiers ident ON ident.legacy_id=lg.label_id
+    JOIN legacy_labels l ON l.id=lg.label_id;
+
+CREATE VIEW legacy_link_projection AS
+    SELECT lg.id AS legacy_id, src.id AS from_id,
+           coalesce(dest.id, ls.label_id, service_slice.label_id) AS to_id,
+           CASE WHEN dest.id IS NOT NULL THEN 'user'
+                WHEN json_extract(lg.extra,'$.kind') IS NOT NULL AND lg.type<>'event'
+                     AND json_extract(lg.extra,'$.project_root') IS NULL THEN 'user'
+                ELSE 'archive' END AS source
+    FROM legacy_labels lg JOIN label_identifiers src ON src.legacy_id=lg.id
+    LEFT JOIN legacy_labels parent ON parent.id=lg.parent_id
+    LEFT JOIN legacy_labels part ON part.id=json_extract(lg.extra,'$.part_of') AND part.id<>lg.id
+    LEFT JOIN label_identifiers dest ON dest.legacy_id=part.id
+    LEFT JOIN label_slices ls ON ls.name=legacy_slice(lg.type,json_extract(lg.extra,'$.kind'),parent.name)
+    LEFT JOIN label_slices service_slice ON lg.type='facet' AND service_slice.name='Метадані'
+    WHERE lg.type NOT IN ('service','space','copies','similar')
+      AND (lg.type<>'facet' OR lg.parent_id<>0)
+    UNION ALL
+    SELECT lg.id, src.id, parent.id, 'archive'
+    FROM legacy_labels lg JOIN label_identifiers src ON src.legacy_id=lg.id
+    JOIN legacy_labels p ON p.id=lg.parent_id
+    JOIN label_identifiers parent ON parent.legacy_id=p.id
+    WHERE lg.id<>p.id
+    UNION ALL
+    SELECT lg.id, src.id, ls.label_id,
+           CASE WHEN json_extract(lg.extra,'$.kind') IS NOT NULL AND lg.type<>'event'
+                     AND json_extract(lg.extra,'$.project_root') IS NULL THEN 'user' ELSE 'archive' END
+    FROM legacy_labels lg JOIN label_identifiers src ON src.legacy_id=lg.id
+    LEFT JOIN legacy_labels parent ON parent.id=lg.parent_id
+    JOIN label_slices ls ON ls.name=legacy_slice(lg.type,json_extract(lg.extra,'$.kind'),parent.name)
+    WHERE json_extract(lg.extra,'$.part_of') IS NOT NULL
+      AND lg.type NOT IN ('service','space','copies','similar');
+"""
+
 SCHEMA = """
 ALTER TABLE labels RENAME TO legacy_labels;
 ALTER TABLE file_labels RENAME TO legacy_file_labels;
@@ -133,62 +195,7 @@ CREATE INDEX file_labels_by_label ON file_labels(label_id, file_id);
 ALTER TABLE journal ADD COLUMN label_refs TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE decisions ADD COLUMN label_uuids TEXT NOT NULL DEFAULT '[]';
 
-CREATE VIEW legacy_label_projection AS
-    SELECT old.id AS legacy_id, ident.id, old.name, label_name_key(old.name) AS name_key,
-           old.author, coalesce(old.level,'own') AS level,
-           old.type IN ('service','facet','space','copies','similar','letter') AS service,
-           old.name='Чутливе' AND old.type='service' OR coalesce(json_extract(old.extra,'$.sensitive'),0)<>0 AS sensitive,
-           coalesce(json_extract(old.extra,'$.nsfw'),0)<>0 AS nsfw,
-           json_remove(old.extra,'$.kind','$.part_of','$.aliases') AS properties, old.created_at
-    FROM legacy_labels old JOIN label_identifiers ident ON ident.legacy_id=old.id;
-
-CREATE VIEW legacy_membership_projection AS
-    -- The minimum positive normal float retains the direction of a legacy zero-confidence statement.
-    SELECT old.rowid AS legacy_rowid, old.label_id AS legacy_label_id, old.file_id, ident.id AS label_id,
-           CASE WHEN old.source='user' THEN 1 END AS user_id,
-           CASE WHEN old.model='owner' AND l.type='space' THEN 'service'
-                WHEN old.source='user' THEN coalesce(old.statement_source,'set')
-                WHEN l.type IN ('service','facet','space','copies','similar','letter') THEN 'service'
-                WHEN old.model IN ('suggest','clip-suggest') OR (old.source='model' AND l.type='event')
-                     OR (old.model='project' AND old.confidence<1) THEN 'proposal'
-                ELSE 'derived' END AS source,
-           old.model, old.source AS provenance, old.sign * min(0.99,max(2.2250738585072014e-308,old.confidence)) AS value,
-           old.confidence, old.value AS properties, old.confirmations, old.created_at, old.updated_at
-    FROM legacy_file_labels old
-    JOIN label_identifiers ident ON ident.legacy_id=old.label_id
-    JOIN legacy_labels l ON l.id=old.label_id;
-
-CREATE VIEW legacy_link_projection AS
-    SELECT old.id AS legacy_id, src.id AS from_id,
-           coalesce(dest.id, ls.label_id, service_slice.label_id) AS to_id,
-           CASE WHEN dest.id IS NOT NULL THEN 'user'
-                WHEN json_extract(old.extra,'$.kind') IS NOT NULL AND old.type<>'event'
-                     AND json_extract(old.extra,'$.project_root') IS NULL THEN 'user'
-                ELSE 'archive' END AS source
-    FROM legacy_labels old JOIN label_identifiers src ON src.legacy_id=old.id
-    LEFT JOIN legacy_labels parent ON parent.id=old.parent_id
-    LEFT JOIN legacy_labels part ON part.id=json_extract(old.extra,'$.part_of') AND part.id<>old.id
-    LEFT JOIN label_identifiers dest ON dest.legacy_id=part.id
-    LEFT JOIN label_slices ls ON ls.name=legacy_slice(old.type,json_extract(old.extra,'$.kind'),parent.name)
-    LEFT JOIN label_slices service_slice ON old.type='facet' AND service_slice.name='Метадані'
-    WHERE old.type NOT IN ('service','space','copies','similar')
-      AND (old.type<>'facet' OR old.parent_id<>0)
-    UNION ALL
-    SELECT old.id, src.id, parent.id, 'archive'
-    FROM legacy_labels old JOIN label_identifiers src ON src.legacy_id=old.id
-    JOIN legacy_labels p ON p.id=old.parent_id
-    JOIN label_identifiers parent ON parent.legacy_id=p.id
-    WHERE old.id<>p.id
-    UNION ALL
-    SELECT old.id, src.id, ls.label_id,
-           CASE WHEN json_extract(old.extra,'$.kind') IS NOT NULL AND old.type<>'event'
-                     AND json_extract(old.extra,'$.project_root') IS NULL THEN 'user' ELSE 'archive' END
-    FROM legacy_labels old JOIN label_identifiers src ON src.legacy_id=old.id
-    LEFT JOIN legacy_labels parent ON parent.id=old.parent_id
-    JOIN label_slices ls ON ls.name=legacy_slice(old.type,json_extract(old.extra,'$.kind'),parent.name)
-    WHERE json_extract(old.extra,'$.part_of') IS NOT NULL
-      AND old.type NOT IN ('service','space','copies','similar');
-"""
+""" + PROJECTION_VIEWS
 
 # Old hierarchy and kind assignments were explicit links, not estimated similarities.
 # Use the highest bounded vote until link strengths are learned. Keep provenance per edge.

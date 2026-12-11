@@ -87,6 +87,47 @@ class LabelMigration(unittest.TestCase):
                             "SELECT count(*) FROM n").fetchone()
         self.assertTrue(any("ще триває «довгий запит»" in line for line in lines))
 
+    def test_one_legacy_change_touches_one_membership(self):
+        label_migration.run(self.cfg.db_path, apply=True)
+        with closing(db.connect(self.cfg.db_path)) as con:
+            with con:
+                con.executemany("INSERT INTO files(id,size,added_at) VALUES(?,1,'2020-01-01')",
+                                [(f"{i:064x}",) for i in range(2000)])
+                con.executemany("""INSERT INTO legacy_file_labels(file_id,label_id,source,model,created_at,updated_at)
+                                   VALUES(?,1,'signal','exif','2020-01-01','2020-01-01')""",
+                                [(f"{i:064x}",) for i in range(2000)])
+            before = con.execute("SELECT COUNT(*) FROM file_labels").fetchone()[0]
+            ops = []
+            con.set_progress_handler(lambda: ops.append(1) and 0, 100)
+            with con:
+                con.execute("UPDATE legacy_file_labels SET attribution='historical' WHERE file_id=? AND label_id=1",
+                            (f"{0:064x}",))
+            con.set_progress_handler(None, 0)
+            # A scan of all 2000 rows per trigger costs tens of thousands of instructions.
+            self.assertLess(len(ops) * 100, 10_000)
+            with con:
+                con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=1", (f"{1:064x}",))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM file_labels").fetchone()[0], before - 1)
+            self.assertEqual(con.execute("SELECT attribution FROM file_labels WHERE file_id=? AND label_id=?",
+                                         (f"{0:064x}", con.execute("SELECT id FROM label_identifiers WHERE legacy_id=1")
+                                          .fetchone()[0])).fetchone()[0], "historical")
+
+    def test_schema_7_repairs_views_of_an_archive_migrated_before_the_fix(self):
+        with closing(db.connect(self.cfg.db_path)) as con:
+            db.migrate(con, allow_labels=True, target=6)
+            with con:
+                for name in ("legacy_membership_projection",):
+                    sql = con.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()[0]
+                    con.execute(f"DROP VIEW {name}")
+                    con.execute(sql.replace("lg.", "old.").replace("legacy_file_labels lg", "legacy_file_labels old"))
+                con.execute("DELETE FROM legacy_file_labels WHERE file_id=? AND label_id=3", (self.photo,))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM file_labels").fetchone()[0], 0)
+        with closing(db.open_db(self.cfg)) as con:
+            self.assertEqual(db.schema_version(con), db.SCHEMA_VERSION)
+            self.assertNotIn("old.", con.execute(
+                "SELECT sql FROM sqlite_master WHERE name='legacy_membership_projection'").fetchone()[0])
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM file_labels").fetchone()[0], 7)
+
     def test_failed_validation_rolls_back_the_working_copy(self):
         with patch.object(label_migration, "_report", side_effect=ValueError("validation failed")):
             with self.assertRaisesRegex(ValueError, "validation failed"):
