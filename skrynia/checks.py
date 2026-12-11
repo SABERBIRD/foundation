@@ -76,7 +76,7 @@ def user_marks(con) -> dict:
         trusted = (len(yes) >= TRUST_MARKED and decided >= TRUST_DECISIONS
                    and learn.get("ні", 0) <= TRUST_NO_SHARE * decided)
         negatives = [vecs[f] for f in no if f in vecs]
-        fresh = {}                                    # файл → (впевненість, чому)
+        fresh = {}                                    # File → (confidence, reason, evidence).
 
         # 1) за подією: більшість зйомки вже з цією міткою → решта зйомки, мабуть, теж.
         # Майже вся зйомка (≥ 80%) і решта на вигляд така сама → мітка ставиться сама (з «Повернути» в журналі);
@@ -99,7 +99,8 @@ def user_marks(con) -> dict:
                     if c_ev is not None and f in vecs and float(vecs[f] @ c_ev) >= floor_ev:
                         spread.append(f)
                         continue
-                    fresh[f] = (0.7, f"можливо, теж «{name}» — та сама зйомка, більшість її файлів уже з цією міткою")
+                    fresh[f] = (0.7, f"можливо, теж «{name}» — та сама зйомка, більшість її файлів уже з цією міткою",
+                                {"graph": "event", "marked": len(marked), "members": len(members)})
         if spread:
             for f in spread:
                 db.assign(con, f, lid, "model", model=SPREAD, confidence=0.85)
@@ -137,10 +138,11 @@ def user_marks(con) -> dict:
                     continue                  # схожий на те, що ти вже відхилив
                 n += 1
                 if f not in fresh or fresh[f][0] < float(s_all[i]):
-                    fresh[f] = (round(float(s_all[i]), 3), f"можливо, теж «{name}» — дуже схожий на позначені")
+                    fresh[f] = (round(float(s_all[i]), 3), f"можливо, теж «{name}» — дуже схожий на позначені",
+                                {"graph": "CLIP", "similarity": float(s_all[i]), "marked": len(marked)})
 
-        for f, (conf, why) in list(fresh.items())[:500]:
-            db.assign(con, f, lid, "model", model=MODEL, confidence=conf)
+        for f, (conf, why, evidence) in list(fresh.items())[:500]:
+            db.assign(con, f, lid, "model", model=MODEL, confidence=conf, value=evidence)
             if trusted:
                 db.clear_uncertain(con, f, f"suggest:{lid}")      # довіра є — ставить сама
                 stats["auto"] = stats.get("auto", 0) + 1

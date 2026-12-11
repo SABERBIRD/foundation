@@ -367,6 +367,14 @@ differ from older entries, these items hold; the older entries are marked "Super
 - Ядро v1 одразу обробляє документи (PDF, TXT, MD, HTML, DOCX, ODT, RTF, CSV, XLSX, EML), не лише фото; відео — пізніше.
 - Файли будь-якого формату приймаються одразу: назва, шлях/папки, метадані ФС, тип за сигнатурою, дешеві вбудовані метадані → мітки-сигнали, участь у пошуку й групуванні; мітка «Вміст не розібрано» → фонова черга, коли з'явиться читач.
 
+
+## Stage 1 authorized (2026-12-11)
+
+After reviewing the first-stage proposal, the user approved preserving rejected event memberships
+across recounts and picture versions, reporting failed recounts, attributing derived parent labels to
+the archive, and recording the context of label decisions. A browser session records offered
+proposals and the answers received. The existing event overlap rule and label weights are reused.
+
 ## Відкриті питання
 
 - Ліцензія: MIT чи AGPL (схиляюсь до MIT). Поки код пишу сам — змінити легко.

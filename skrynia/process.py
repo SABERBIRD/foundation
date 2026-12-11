@@ -512,17 +512,22 @@ def finish(con, progress=print) -> dict:
     progress(f"Дублікати: груп {d['groups']}, у кошик (лишено найкращий) {d['trashed']}, "
              f"чекають твого вибору {d['ask']}")
     try:
-        e = events.regroup_fused(con)              # «Події» from the fused graphs (user, 2026-12-08)
-    except Exception as ex:                        # e.g. scipy missing — the old way, but say so
-        progress(f"Події з графів не вдались ({ex}); старий спосіб")
-        e = events.regroup(con)
-    progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
-             f"«Невпевнено» {e['uncertain']}")
+        with con:
+            e = events.regroup_fused(con)
+    except Exception as ex:
+        message = f"Події з графів не вдалося перерахувати: {ex}"
+        with con:
+            db.log(con, "events-error", "worker", "", {"error": str(ex)})
+        progress(message)
+        e = {"error": message}
+    else:
+        progress(f"Події: {e['events']}, під-подій {e['sub']} (нових разом {e['new']}), файлів у подіях {e['files']}, "
+                 f"«Невпевнено» {e['uncertain']}")
     # твої мітки без жодного файлу (зняв з усіх) — прибрати
     con.execute("""DELETE FROM labels WHERE type IN ('tag','entity','collection')
                    AND NOT EXISTS (SELECT 1 FROM file_labels fl WHERE fl.label_id=labels.id)""")
     from . import checks, labelops, vision
-    n = labelops.auto_merge_same_names(con) + labelops.review(con)
+    n = 0 if 'error' in e else labelops.auto_merge_same_names(con) + labelops.review(con)
     if n:
         progress(f"Однакові мітки злито: {n}")
     c = checks.user_marks(con)

@@ -398,26 +398,35 @@ def _label_name(con, part, members):
     return best[1] if best else None
 
 
-def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
+def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats, versions=None):
     """Записати групи як мітки-події під parent_id: приєднати до наявних (перетин ≥ 30%),
     нові створити, зниклі прибрати. groups: [(members, name, lo, hi)]."""
+    versions = versions or {}
+
+    def picture(fid):
+        return versions.get(fid, (fid, None))[0]
+
+    rejected = {}
+    for fid, lid in vetoed:
+        rejected.setdefault(lid, set()).add(picture(fid))
     existing = {}
     # склад події — і що зібрала система, і що позначив ти (твоя подія «Ювілей 50 років» підхоплює свою зйомку)
     for r in con.execute("""SELECT fl.label_id, fl.file_id FROM file_labels fl JOIN labels l ON l.id=fl.label_id
-                            WHERE l.type='event' AND l.parent_id=? AND fl.sign=1
-                            AND ((fl.source='model' AND fl.model=?) OR fl.source='user')""",
+                            WHERE l.type='event' AND l.parent_id=? AND ((fl.source='model' AND fl.model=? AND fl.sign=1) OR fl.source='user')""",
                          (parent_id, MODEL)):
         existing.setdefault(r["label_id"], set()).add(r["file_id"])
     for r in con.execute("SELECT id FROM labels WHERE type='event' AND parent_id=?", (parent_id,)):
         existing.setdefault(r["id"], set())
+    history = {lid: {picture(f) for f in fs} for lid, fs in existing.items()}
     used, out = set(), []
     for members, name, lo, hi in groups:
         mset = set(members)
         cand, overlap = None, 0.0
-        for lid, old in existing.items():
+        pictures = {picture(f) for f in mset}
+        for lid, old in history.items():
             if lid in used or not old:
                 continue
-            j = len(mset & old) / len(mset | old)
+            j = len(pictures & old) / len(pictures | old)
             if j > overlap:
                 cand, overlap = lid, j
         if cand is not None and overlap >= 0.3:
@@ -440,6 +449,8 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
                 db.unassign(con, gone, lid, "model", MODEL)
                 db.clear_uncertain(con, gone, f"events:{lid}")
         else:
+            if parent_id and pictures <= rejected.get(parent_id, set()):
+                continue
             base, k = name, 2
             while con.execute("SELECT 1 FROM labels WHERE type='event' AND parent_id=? AND name=?",
                               (parent_id, name)).fetchone():
@@ -449,9 +460,10 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
             stats["new"] += 1
         used.add(lid)
         confs = []
+        blocked = rejected.get(lid, set()) | rejected.get(parent_id, set())
         for m in members:
-            if (m, lid) in vetoed:          # «точно ні» від користувача
-                db.unassign(con, m, lid, "model", MODEL)
+            if picture(m) in blocked:
+                con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='model'", (m, lid))
                 db.clear_uncertain(con, m, f"events:{lid}")
                 continue
             c = round(best.get(m, LINK), 2)
@@ -484,22 +496,21 @@ def _sync(con, groups, parent_id, items, best, vetoed, last_batch, stats):
 
 
 def _drop_if_empty(con, lid):
-    """An event with no file left in it goes. Files the user excluded («точно ні») do not keep it alive
-    (user, 2026-12-08: an event whose two files he both excluded stayed, "no files in it")."""
+    """Remove obsolete events while preserving the history of rejected files."""
     for (kid,) in con.execute("SELECT id FROM labels WHERE parent_id=? AND type='event'", (lid,)).fetchall():
         con.execute("DELETE FROM file_labels WHERE label_id=? AND source='model' AND model=?", (kid, MODEL))
         _drop_if_empty(con, kid)
-    if not con.execute("SELECT 1 FROM file_labels WHERE label_id=? AND sign=1", (lid,)).fetchone() and \
+    if not con.execute("SELECT 1 FROM file_labels WHERE label_id=? AND (sign=1 OR source='user')", (lid,)).fetchone() and \
             not con.execute("SELECT 1 FROM labels WHERE parent_id=?", (lid,)).fetchone():
         con.execute("DELETE FROM file_labels WHERE label_id=?", (lid,))
         con.execute("DELETE FROM labels WHERE id=?", (lid,))
 
 
 def drop_empty_events(con) -> int:
-    """Every event (and sub-event) without a single file that is in it."""
+    """Remove empty leaf events that have no user statements."""
     n = 0
     for (lid,) in con.execute("""SELECT id FROM labels l WHERE type='event' AND NOT EXISTS
-                                 (SELECT 1 FROM file_labels fl WHERE fl.label_id=l.id AND fl.sign=1)
+                                 (SELECT 1 FROM file_labels fl WHERE fl.label_id=l.id AND (fl.sign=1 OR fl.source='user'))
                                  AND NOT EXISTS (SELECT 1 FROM labels k WHERE k.parent_id=l.id)""").fetchall():
         con.execute("DELETE FROM file_labels WHERE label_id=?", (lid,))
         con.execute("DELETE FROM labels WHERE id=?", (lid,))
@@ -507,15 +518,27 @@ def drop_empty_events(con) -> int:
     return n
 
 
-def _versions(con):
+def _versions(con, include_trashed=False):
     """Групи копій/версій: файл → (група, оригінал групи)."""
     out, mains = {}, {}
     for r in con.execute("""SELECT fl.file_id, fl.label_id, fl.value FROM file_labels fl JOIN labels l ON l.id=fl.label_id
                             JOIN files f ON f.id=fl.file_id
-                            WHERE l.type IN ('copies','similar') AND fl.source='model' AND f.trashed_at IS NULL"""):
+                            WHERE l.type IN ('copies','similar') AND fl.source='model'
+                            AND (f.trashed_at IS NULL OR ?)""", (include_trashed,)):
         out[r["file_id"]] = r["label_id"]
         if r["value"] and "головна" in r["value"]:
             mains[r["label_id"]] = r["file_id"]
+    if include_trashed:
+        # A deduplicated version can outlive the group that originally linked it.
+        replacements = dict(con.execute("SELECT id, json_extract(extra,'$.dedupe.лишено') FROM files "
+                                        "WHERE json_extract(extra,'$.dedupe.лишено') IS NOT NULL"))
+        for fid, kept in replacements.items():
+            seen = {fid}
+            while kept not in out and kept in replacements and kept not in seen:
+                seen.add(kept)
+                kept = replacements[kept]
+            if fid not in out:
+                out[fid] = out.setdefault(kept, kept)
     return {f: (g, mains.get(g)) for f, g in out.items()}
 
 
@@ -579,7 +602,7 @@ def regroup(con) -> dict:
                         best[other] = max(best.get(other, 0), 0.8)
         groups.append((expanded, name, lo, hi))
         origs.append(members)
-    tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats)
+    tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats, vg)
     stats["events"] = len(tops)
     stats["files"] = sum(len(m) for _, m in tops)
 
@@ -597,7 +620,7 @@ def regroup(con) -> dict:
             name = _label_name(con, part, members) or (old.split(" · ")[0] if old else None) \
                 or folder_ or _sub_name(plo, phi, part, items)
             sub.append((part, name, min(ts), max(ts)))
-        stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
+        stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats, vg))
     del stats["_solid"]
     con.commit()
     return stats
@@ -614,7 +637,7 @@ def regroup_fused(con) -> dict:
     res["compare"] = fusion.compare(con, [[f for p in ps for f in res["groups"][p]] for ps in res["sessions"]])
     res["computed"] = db.now()
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fusion_events', ?)", (db.dumps(res),))
-    vg = _versions(con)
+    vg = _versions(con, include_trashed=True)
     row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
     dismissed = [set(x) for x in json.loads(row[0])] if row else []
     last_batch = con.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
@@ -639,17 +662,20 @@ def regroup_fused(con) -> dict:
         groups.append((members, name, lo, hi))
         parts_of.append(parts)
     # events the user named and nothing matches any more → his labels (before _sync drops them)
-    named = {r["id"]: r for r in con.execute("""SELECT * FROM labels WHERE type='event' AND parent_id=0
-                                               AND json_extract(extra, '$.renamed')""")}
+    named = [r[0] for r in con.execute("""SELECT id FROM labels WHERE type='event' AND parent_id=0
+                                        AND json_extract(extra, '$.renamed')""")]
     if named:
-        sets = [set(g[0]) for g in groups]
-        for lid, r in named.items():
+        sets = [{vg.get(f, (f, None))[0] for f in g[0]} for g in groups]
+        for lid in named:
             fs = {x[0] for x in con.execute("SELECT file_id FROM file_labels WHERE label_id=? AND sign=1", (lid,))}
-            if fs and not any(len(fs & g) / len(fs | g) >= 0.3 for g in sets):
+            history = fs | {x[0] for x in con.execute(
+                "SELECT file_id FROM file_labels WHERE label_id=? AND source='user' AND sign=-1", (lid,))}
+            history = {vg.get(f, (f, None))[0] for f in history}
+            if fs and not any(len(history & g) / len(history | g) >= 0.3 for g in sets):
                 from . import labelops
                 labelops.to_tag(con, lid)
                 stats["named_kept"] += 1
-    tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats)
+    tops = _sync(con, groups, 0, items, best, vetoed, last_batch, stats, vg)
     stats["events"] = len(tops)
     stats["files"] = sum(len(m) for _, m in tops)
     for (lid, members), parts in zip(tops, parts_of):
@@ -663,8 +689,7 @@ def regroup_fused(con) -> dict:
                 folder_ = folder_.split(" · ")[0] if " · " in folder_ else None
                 nm = _label_name(con, part, members) or folder_ or _sub_name(plo, phi, part, items)
                 sub.append((part, nm, min(ts), max(ts)))
-        stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats))
+        stats["sub"] += len(_sync(con, sub, lid, items, best, vetoed, last_batch, stats, vg))
     stats["dropped_empty"] = drop_empty_events(con)
     del stats["_solid"]
-    con.commit()
     return stats

@@ -8,13 +8,15 @@ import html
 import json
 import mimetypes
 import re
+import secrets
 import threading
 import time
 import webbrowser
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import clip, db, dups, process
+from . import clip, db, decisions, dups, process
 from .importer import file_path
 
 SOURCE_UA = db.SOURCES
@@ -296,6 +298,14 @@ class App:
         self.cfg = cfg
         self._tl = threading.local()           # per request: files the open label page may still show
 
+    def offer(self, files, labels, kind, confidence=None):
+        shown = getattr(self._tl, "offers", None)
+        if shown is not None:
+            shown.append((files, labels, kind, confidence))
+
+    def decision(self, con):
+        return decisions.Capture(con, getattr(self._tl, "session", None))
+
     # ------------------------------------------------------------ сховані мітки (user, 2026-12-08)
     def hidden(self, con) -> set:
         """Files of labels the user hid «звідусіль, допоки не перемкну» (and of their sub-labels). Display
@@ -459,7 +469,8 @@ class App:
         return f'нових {s.get("new", 0)}, уже були {s.get("copies", 0)}, помилок {s.get("errors", 0)}'
 
     def events_list(self, con, limit=None):
-        rows = con.execute("SELECT * FROM labels WHERE type='event' AND parent_id=0 ORDER BY json_extract(extra,'$.start') DESC"
+        rows = con.execute("SELECT * FROM labels l WHERE type='event' AND parent_id=0 AND id IN "
+                           "(SELECT label_id FROM file_labels WHERE sign=1) ORDER BY json_extract(extra,'$.start') DESC"
                            + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
         if not rows:
             return '<p class="muted">Подій ще нема.</p>'
@@ -467,7 +478,7 @@ class App:
         for r in rows:
             ex = json.loads(r["extra"] or "{}")
             conf = ex.get("confidence", 0)
-            kids = con.execute("SELECT COUNT(*) FROM labels WHERE type='event' AND parent_id=?", (r["id"],)).fetchone()[0]
+            kids = con.execute("SELECT COUNT(*) FROM labels WHERE type='event' AND parent_id=? AND id IN (SELECT label_id FROM file_labels WHERE sign=1)", (r["id"],)).fetchone()[0]
             out.append(f'<div class="event"><a href="/label/{r["id"]}"><b>{esc(r["name"])}</b></a>'
                        f'<span class="badge">{ex.get("size", "?")} файлів</span>'
                        + (f'<span class="badge">під-подій: {kids}</span>' if kids else "")
@@ -550,7 +561,7 @@ class App:
         vetoed = con.execute("""SELECT f.* FROM file_labels fl JOIN files f ON f.id=fl.file_id
                                 WHERE fl.label_id=? AND fl.source='user' AND fl.sign=-1""", (lab["id"],)).fetchall()
         veto = ("<h2>Точно ні</h2>" + self.grid(con, vetoed)) if vetoed else ""
-        kids = con.execute("SELECT * FROM labels WHERE type='event' AND parent_id=? ORDER BY json_extract(extra,'$.start')",
+        kids = con.execute("SELECT * FROM labels WHERE type='event' AND parent_id=? AND id IN (SELECT label_id FROM file_labels WHERE sign=1) ORDER BY json_extract(extra,'$.start')",
                            (lab["id"],)).fetchall() if lab["type"] == "event" else []
         if kids:
             inside, sections = set(), []
@@ -626,7 +637,7 @@ class App:
         lab = con.execute("SELECT id FROM labels WHERE type='service' AND name=?", (name,)).fetchone()
         if not lab:
             return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
-        rows = con.execute("""SELECT f.*, fl.value FROM file_labels fl JOIN files f ON f.id=fl.file_id
+        rows = con.execute("""SELECT f.*, fl.value, fl.confidence AS proposal_confidence FROM file_labels fl JOIN files f ON f.id=fl.file_id
                               WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at""", (lab["id"],)).fetchall()
         if name == db.UNCERTAIN:
             return self.uncertain(con, rows)
@@ -684,6 +695,7 @@ class App:
             out.append('<h2>Папки — один проєкт?</h2><p class="muted">Система вважає, що ці папки були на комп\'ютері '
                        'одним цілим, але не певна. Поки ти не скажеш інакше, кожна лишається одним проєктом.</p>')
             for r in projs:
+                self.offer([], [r["id"]], "project")
                 ex_ = json.loads(r["extra"] or "{}")
                 n_ = con.execute("SELECT COUNT(DISTINCT file_id) FROM file_labels WHERE label_id=?", (r["id"],)).fetchone()[0]
                 out.append(f'<div class="event">«<a href="/label/{r["id"]}">{esc(r["name"])}</a>» '
@@ -693,23 +705,26 @@ class App:
                            f'<button class="no" name="act" value="no">✗ Ні, просто папка</button></form></div>')
         if pairs or parts:
             out.append('<h2>Мітки</h2><p class="muted">Система переглядає мітки сама. Тут — те, що вона не вирішує без тебе.</p>')
-        def lbtn(a_, b_, act, text, cls=""):
+        def lbtn(a_, b_, act, text, cls="", proposal=None):
             return (f'<form class="inline" method="post" action="/label_pair"><input type="hidden" name="a" value="{a_}">'
                     f'<input type="hidden" name="b" value="{b_}"><input type="hidden" name="act" value="{act}">'
+                    f'<input type="hidden" name="proposal" value="{proposal or act}">'
                     f'<input type="hidden" name="back" value="{back}"><button class="{cls}">{text}</button></form> ')
         for a_, b_, share in pairs:
+            self.offer([], [a_["id"], b_["id"]], "merge", share)
             out.append(f'<div class="event">«<a href="/label/{a_["id"]}">{esc(a_["name"])}</a>» і '
                        f'«<a href="/label/{b_["id"]}">{esc(b_["name"])}</a>» стоять '
                        + ("на тих самих файлах" if share >= 0.999 else f'майже на тих самих файлах <span class="muted">({share:.0%} спільних)</span>')
                        + '. Це одне й те саме? '
-                       + lbtn(a_["id"], b_["id"], "merge", "✓ Об'єднати", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Це різні", "no")
+                       + lbtn(a_["id"], b_["id"], "merge", "✓ Об'єднати", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Це різні", "no", "merge")
                        + '</div>')
         for a_, b_, na, nb in parts:
+            self.offer([], [a_["id"], b_["id"]], "part", na / nb if nb else None)
             out.append(f'<div class="event">«<a href="/label/{a_["id"]}">{esc(a_["name"])}</a>» ({na}) — лише на частині '
                        f'файлів «<a href="/label/{b_["id"]}">{esc(b_["name"])}</a>» ({nb}). «{esc(a_["name"])}» — різновид '
                        f'«{esc(b_["name"])}»? <span class="muted">(тоді: «{esc(b_["name"])} › {esc(a_["name"])}», і нова '
                        f'«{esc(a_["name"])}» сама ставитиме «{esc(b_["name"])}»)</span> '
-                       + lbtn(a_["id"], b_["id"], "part", "✓ Так, частина", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Ні", "no")
+                       + lbtn(a_["id"], b_["id"], "part", "✓ Так, частина", "yes") + lbtn(a_["id"], b_["id"], "distinct", "✗ Ні", "no", "part")
                        + '</div>')
         if by_dups:
             out.append(f'<h2>Майже однакові кадри <span class="badge">{len(by_dups)}</span></h2>'
@@ -739,6 +754,7 @@ class App:
                             if r["id"] not in hid_)
             tiles = []
             for fid, (r, why) in items.items():
+                self.offer([fid], [lid], "membership", r["proposal_confidence"])
                 tiles.append(self.tile(con, r, names.get(fid, "?"), extra=(
                     f'<div class="why">{esc(why)}<form method="post" action="/mark"><input type="hidden" name="f" value="{fid}">'
                     f'<input type="hidden" name="label_id" value="{lid}"><input type="hidden" name="back" value="{back}">'
@@ -811,6 +827,7 @@ class App:
             out.append("<h2>Можливо, одне й те саме</h2><p class='muted'>Ці мітки стоять майже на тих самих файлах. "
                        "Після об'єднання лишиться одна мітка зі спільною назвою.</p>")
             for a, b, share in pairs:
+                self.offer([], [a["id"], b["id"]], "merge", share)
                 out.append(f'<div class="event"><a href="/label/{a["id"]}">{esc(a["name"])}</a> і '
                            f'<a href="/label/{b["id"]}">{esc(b["name"])}</a> <span class="muted">— спільних файлів {share:.0%}</span> '
                            f'<form class="inline" method="post" action="/merge"><input type="hidden" name="id" value="{a["id"]}">'
@@ -818,6 +835,7 @@ class App:
                            f'<button>Об\'єднати</button></form> '
                            f'<form class="inline" method="post" action="/label_pair"><input type="hidden" name="a" value="{a["id"]}">'
                            f'<input type="hidden" name="b" value="{b["id"]}"><input type="hidden" name="act" value="distinct">'
+                           f'<input type="hidden" name="proposal" value="merge">'
                            f'<input type="hidden" name="back" value="/labels"><button>Це різні</button></form></div>')
         return page("Мітки", "".join(out))
 
@@ -943,7 +961,10 @@ class App:
             hidden = (f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="label_id" value="{lid_}">'
                       f'<input type="hidden" name="back" value="/file/{fid}">')
             ctl = ""
-            if notes:                                         # система питає — так / ні (як на подіях)
+            if notes:
+                self.offer([fid], [lid_], "membership",
+                           max((r["confidence"] for r in rs if r["source"] == "model"), default=None))
+                # система питає — так / ні (як на подіях)
                 ctl = (f'<form class="inline" method="post" action="/mark">{hidden}'
                        f'<button class="x yes" name="sign" value="1" title="так, правильно">✓</button>'
                        f'<button class="x no" formaction="/drop" title="ні — прибрати з цього файлу">✗</button></form>')
@@ -1135,7 +1156,7 @@ class App:
         rows = con.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 300").fetchall()
         ACT = {"vision": "модель зору", "process": "розбір", "trash": "у кошик", "restore": "з кошика",
                "mark": "мітка", "unmark": "зняв мітку", "drop": "прибрав мітку", "undrop": "повернув мітку",
-               "rename": "перейменування", "set-date": "своя дата", "keep-all": "лишити всі",
+               "rename": "перейменування", "events-error": "помилка перерахунку подій", "set-date": "своя дата", "keep-all": "лишити всі",
                "delete-label": "видалив мітку", "spread": "мітку поставила система", "undo": "повернуто",
                "merge-auto": "мітки злила система", "merge": "об'єднання міток", "distinct": "мітки різні",
                "part-of": "мітка — частина іншої", "forget-folder": "забув папку", "hide-label": "сховав файли мітки",
@@ -1191,6 +1212,7 @@ class App:
                     if later:
                         skipped += 1
                         continue
+                    self.decision(con).record("reject", files=[f], labels=[lid], details={"journal": row["id"]})
                     con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND model='spread'", (f, lid))
                     # щоб не повернулась з наступною перевіркою — «тут не треба»
                     db.assign(con, f, lid, "user", sign=-1, confidence=0.9)
@@ -1202,6 +1224,7 @@ class App:
                 skipped = fo.unforget(con, d)
             elif row["action"] == "merge-auto":
                 from . import labelops
+                self.decision(con).record("split", labels=[int(row["entity_id"])], details={"journal": row["id"]})
                 labelops.unmerge(con, int(row["entity_id"]), d)
             elif row["action"] == "trash":
                 f = row["entity_id"]
@@ -1239,9 +1262,14 @@ class App:
             else:
                 return
             lab = con.execute("SELECT * FROM labels WHERE id=?", (lid,)).fetchone()
+            if not lab:
+                return
             lex = json.loads(lab["extra"] or "{}")
             learn = lex.setdefault("learn", {})
-            for fid in fids:
+            capture = self.decision(con)
+            for fid in dict.fromkeys(fids):
+                capture.record("reject" if sign == -1 else "set", files=[fid], labels=[lid],
+                               proposal_kind="membership", details={"sign": sign})
                 # рішення щодо пропозиції системи — урок для неї (див. checks.py → довіра)
                 if con.execute("SELECT 1 FROM file_labels WHERE file_id=? AND label_id=? AND source='model' AND model='suggest'",
                                (fid, lid)).fetchone():
@@ -1253,10 +1281,8 @@ class App:
                     con.execute("UPDATE files SET sensitive=?, extra=? WHERE id=?", (1 if sign == 1 else 0, db.dumps(fx), fid))
                 # людина теж помиляється: найвища вага, але не 100% (перевірка за виглядом може засумніватись)
                 db.assign(con, fid, lid, "user", sign=sign, confidence=0.9)
-                if sign == 1 and lex.get("part_of"):          # «Вуді» — різновид «Сумки»: і «Сумки» теж
-                    db.assign(con, fid, int(lex["part_of"]), "user", confidence=0.9)
-                    con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
-                                (fid, int(lex["part_of"])))
+                if sign == 1 and lex.get("part_of"):
+                    db.assign(con, fid, int(lex["part_of"]), "model", model="derived", confidence=0.9)
                 con.execute("UPDATE file_labels SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
                             (sign, fid, lid))
                 db.log(con, "mark", "file", fid, {"label": lid, "sign": sign}, user_id=1)
@@ -1271,6 +1297,8 @@ class App:
                     if lab["name"] == db.SENSITIVE else None
                 process.reindex_labels(con, fid)
             con.execute("UPDATE labels SET extra=? WHERE id=?", (db.dumps(lex), lid))
+            if lab["type"] == "event":
+                db.enqueue(con, "regroup", "", 0, priority=40)
             # перевірка інших файлів з цією міткою — лише у фонову чергу, не зараз
             db.enqueue(con, "recheck", "", lid, priority=90)
 
@@ -1281,10 +1309,14 @@ class App:
         if not (fids and lid.isdigit()):
             return
         with con:
-            for fid in fids:
+            capture = self.decision(con)
+            for fid in dict.fromkeys(fids):
+                capture.record("remove", files=[fid], labels=[int(lid)])
                 con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
                 db.log(con, "unmark", "file", fid, {"label": int(lid)}, user_id=1)
                 process.reindex_labels(con, fid)
+            if con.execute("SELECT 1 FROM labels WHERE id=? AND type='event'", (int(lid),)).fetchone():
+                db.enqueue(con, "regroup", "", 0, priority=40)
 
     def merge(self, con, form):
         """Об'єднати мітку з іншою («HML» і «Андрій» — одне й те саме). Файли переходять до цільової,
@@ -1303,6 +1335,7 @@ class App:
             tgt = row[0] if row else (find_label(con, into) or db.label_id(con, "tag", into))
             if tgt == src["id"]:
                 return None
+            self.decision(con).record("merge", labels=[src["id"], tgt], proposal_kind="merge")
             tgt, fids = labelops.merge(con, src["id"], tgt)
             for fid in fids:
                 process.reindex_labels(con, fid)
@@ -1323,6 +1356,7 @@ class App:
                                                              (lab["id"],))]
             fids = [r[0] for r in con.execute(
                 f"SELECT DISTINCT file_id FROM file_labels WHERE label_id IN ({','.join('?' * len(ids))})", ids)]
+            self.decision(con).record("remove", labels=ids, details={"files": fids})
             if lab["type"] == "event" and lab["parent_id"] == 0:
                 row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
                 dismissed = json.loads(row[0]) if row else []
@@ -1356,7 +1390,9 @@ class App:
                 return None, None
             lex = json.loads(lab["extra"] or "{}")
             learn = lex.setdefault("learn", {})
-            for fid in fids:
+            capture = self.decision(con)
+            for fid in dict.fromkeys(fids):
+                capture.record("reject", files=[fid], labels=[lid], proposal_kind="membership")
                 prev = con.execute("SELECT sign FROM file_labels WHERE file_id=? AND label_id=? AND source='user'",
                                    (fid, lid)).fetchone()
                 was = 1 if prev and prev[0] == 1 else 0
@@ -1385,7 +1421,10 @@ class App:
         if not (re.fullmatch(r"[0-9a-f]{64}", fid) and lid.isdigit()):
             return
         with con:
-            if (form.get("was") or [""])[0] == "1":
+            was = (form.get("was") or [""])[0] == "1"
+            self.decision(con).record("set" if was else "remove", files=[fid], labels=[int(lid)],
+                                      details={"undo": "reject"})
+            if was:
                 con.execute("UPDATE file_labels SET sign=1 WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
             else:
                 con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND source='user'", (fid, int(lid)))
@@ -1920,7 +1959,9 @@ class App:
             new = row[0] if row else db.label_id(con, "tag", lab["name"])
             fids = [r[0] for r in con.execute(
                 "SELECT DISTINCT file_id FROM file_labels WHERE label_id=? AND sign=1", (lab["id"],))]
+            capture = self.decision(con)
             for fid in fids:
+                capture.record("set", files=[fid], labels=[new], details={"adopted_from": lab["id"]})
                 db.assign(con, fid, new, "user", confidence=0.9)
                 con.execute("UPDATE file_labels SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
                             (fid, new))
@@ -1951,12 +1992,14 @@ class App:
         if not (lid.isdigit() and name):
             return
         with con:
-            ex = json.loads(con.execute("SELECT extra FROM labels WHERE id=?", (int(lid),)).fetchone()[0])
-            ex["renamed"] = True
-            try:
-                con.execute("UPDATE labels SET name=?, extra=? WHERE id=?", (name[:200], db.dumps(ex), int(lid)))
-            except Exception:
+            label = con.execute("SELECT * FROM labels WHERE id=?", (int(lid),)).fetchone()
+            if not label or con.execute("SELECT 1 FROM labels WHERE type=? AND parent_id=? AND name=? AND id<>?",
+                                        (label["type"], label["parent_id"], name[:200], int(lid))).fetchone():
                 return
+            self.decision(con).record("rename", labels=[int(lid)], details={"name": name[:200]})
+            ex = json.loads(label["extra"])
+            ex["renamed"] = True
+            con.execute("UPDATE labels SET name=?, extra=? WHERE id=?", (name[:200], db.dumps(ex), int(lid)))
             db.log(con, "rename", "label", lid, {"name": name}, user_id=1)
 
 
@@ -1965,10 +2008,30 @@ def make_handler(app: App):
         def log_message(self, *a):
             pass
 
+        def start_session(self):
+            try:
+                cookie = SimpleCookie(self.headers.get("Cookie", "")).get("skrynia_session")
+            except CookieError:
+                cookie = None
+            if cookie and re.fullmatch(r"[0-9a-f]{32}", cookie.value):
+                self.session_cookie = None
+                app._tl.session = cookie.value
+            else:
+                app._tl.session = secrets.token_hex(16)
+                self.session_cookie = f"skrynia_session={app._tl.session}; Path=/; HttpOnly; SameSite=Lax"
+
+        def save_offers(self, con):
+            if app._tl.offers:
+                with con:
+                    for offer in app._tl.offers:
+                        decisions.show(con, app._tl.session, *offer)
+
         def send_html(self, body, code=200):
             data = body.encode("utf-8")
             try:
                 self.send_response(code)
+                if self.session_cookie:
+                    self.send_header("Set-Cookie", self.session_cookie)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -1993,6 +2056,8 @@ def make_handler(app: App):
                 pass
 
         def do_GET(self):
+            self.start_session()
+            app._tl.offers = []
             u = urlparse(self.path)
             q = parse_qs(u.query)
             parts = [p for p in u.path.split("/") if p]
@@ -2034,7 +2099,9 @@ def make_handler(app: App):
                 routes = {"fusion": app.fusion, "experiment": app.experiment, "trash": app.trash_page, "events": app.events, "labels": app.labels, "dups": app.dups, "search": app.search,
                           "journal": app.journal, "folder": app.folder}
                 if head in routes:
-                    return self.send_html(routes[head](con, q))
+                    body = routes[head](con, q)
+                    self.save_offers(con)
+                    return self.send_html(body)
                 if head == "label" and arg and arg.isdigit():
                     sub = con.execute("""SELECT parent_id FROM labels WHERE id=? AND type='event' AND parent_id<>0""",
                                       (int(arg),)).fetchone()
@@ -2055,6 +2122,7 @@ def make_handler(app: App):
                     body = None
                 if body is None:
                     return self.send_html(page("Нема", "<h1>Сторінку не знайдено</h1>"), 404)
+                self.save_offers(con)
                 return self.send_html(body)
             except (ConnectionError, BrokenPipeError):
                 return
@@ -2065,6 +2133,7 @@ def make_handler(app: App):
                 con.close()
 
         def do_POST(self):
+            self.start_session()
             n = int(self.headers.get("Content-Length") or 0)
             form = parse_qs(self.rfile.read(n).decode("utf-8"), keep_blank_values=True)
             con = app.con()
@@ -2107,6 +2176,8 @@ def make_handler(app: App):
                     id_, act = (form.get("id") or [""])[0], (form.get("act") or [""])[0]
                     if id_.isdigit():
                         with con:
+                            app.decision(con).record("confirm" if act == "yes" else "reject",
+                                                     labels=[int(id_)], proposal_kind="project")
                             (structure.confirm if act == "yes" else structure.not_project)(con, int(id_))
                         if act != "yes" and (form.get("back") or [""])[0].startswith("/label/"):
                             form["back"] = ["/labels"]
@@ -2115,6 +2186,11 @@ def make_handler(app: App):
                     a_, b_, act = (form.get("a") or [""])[0], (form.get("b") or [""])[0], (form.get("act") or [""])[0]
                     if a_.isdigit() and b_.isdigit():
                         with con:
+                            labels = [int(a_), int(b_)]
+                            if act in ("merge", "part", "distinct"):
+                                proposal = (form.get("proposal") or [act])[0]
+                                app.decision(con).record({"merge": "merge", "part": "direction", "distinct": "reject"}[act],
+                                                         labels=labels, proposal_kind=proposal)
                             if act == "merge":
                                 labelops.merge(con, int(a_), int(b_))
                             elif act == "part":
@@ -2215,6 +2291,8 @@ def make_handler(app: App):
             if not back.startswith("/"):
                 back = "/"
             self.send_response(303)
+            if self.session_cookie:
+                self.send_header("Set-Cookie", self.session_cookie)
             self.send_header("Location", back)
             self.end_headers()
 
@@ -2244,6 +2322,7 @@ class Worker(threading.Thread):
             pass
         unloaded = False
         kinds_done = False
+        events_error = ""
         while not self.stop.is_set():
             if (self.cfg.data / "paused").exists():           # «Звільнити комп'ютер»
                 if not unloaded:
@@ -2295,7 +2374,8 @@ class Worker(threading.Thread):
                     except Exception as e:
                         set_status(f"«що це»: CLIP не порахував підказки: {e}")
                         self.stop.wait(5)
-                    process.finish(con, lambda *_: None)
+                    result = process.finish(con, set_status)
+                    events_error = result["events"].get("error", "")
                     if run["t0"]:
                         process.log_run(con, run["n"], time.time() - run["t0"])
                         run.update(t0=None, n={})
@@ -2308,7 +2388,8 @@ class Worker(threading.Thread):
                              f"CLIP {by['clip']}" if by.get("clip") else "",
                              f"карти кадру {by['patches']}" if by.get("patches") else "",
                              process.vision_eta(by)]
-                    set_status("у черзі: " + ", ".join(p for p in parts if p))
+                    queue_status = "у черзі: " + ", ".join(p for p in parts if p)
+                    set_status(f"{events_error} · {queue_status}" if events_error else queue_status)
                     r = process.run_queue(con, self.cfg, lambda *_: None, limit=10, stop=self.stop,
                                           kinds=process.ALL_KINDS)
                     if any(r.values()):
@@ -2320,10 +2401,11 @@ class Worker(threading.Thread):
                                 run["n"][k] = run["n"].get(k, 0) + v
                         continue
                     # усе забрав інший виконавець (команда в іншому вікні) — чекаємо
-                    set_status(f"розбір в іншому вікні: у черзі {left}")
+                    queue_status = f"розбір в іншому вікні: у черзі {left}"
+                    set_status(f"{events_error} · {queue_status}" if events_error else queue_status)
                     self.stop.wait(3)
                     continue
-                set_status("")
+                set_status(events_error)
             except Exception as e:                # сторінка має жити далі
                 set_status(f"помилка фонового розбору: {e}")
                 try:

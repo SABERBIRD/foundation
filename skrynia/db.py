@@ -44,7 +44,7 @@ UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 SENSITIVE = "Чутливе"
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 MIGRATIONS = {
     1: """
@@ -202,6 +202,30 @@ MIGRATIONS = {
         vec BLOB NOT NULL,                         -- float32, нормований
         created_at TEXT NOT NULL,
         PRIMARY KEY(file_id, model)
+    );
+    """,
+    4: """
+    CREATE TABLE IF NOT EXISTS decisions(
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        files TEXT NOT NULL,
+        labels TEXT NOT NULL,
+        answered_proposal INTEGER NOT NULL,
+        confidence REAL,
+        evidence TEXT NOT NULL,
+        versions TEXT NOT NULL,
+        session TEXT,
+        unanswered TEXT NOT NULL,
+        details TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS decision_proposals(
+        session TEXT NOT NULL,
+        target TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        answered INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(session, target)
     );
     """,
 }

@@ -210,7 +210,8 @@ def auto_tidy(con) -> int:
     3) папка з тією ж назвою («Ювілей+50+років») → її файли автоматично отримують мітку."""
     changed = 0
     rows = con.execute(f"""SELECT l.* FROM labels l WHERE l.type IN ({",".join("?" * len(USER_TYPES))})
-                           OR (l.type='event' AND l.parent_id=0)""", USER_TYPES).fetchall()
+                           OR (l.type='event' AND l.parent_id=0 AND l.id IN
+                               (SELECT label_id FROM file_labels WHERE sign=1))""", USER_TYPES).fetchall()
     groups = {}
     for r in rows:
         if r["type"] == "event" and not _is_mine(r):
@@ -258,7 +259,8 @@ def auto_tidy(con) -> int:
     # папки з тією самою назвою
     keepers = {base(r["name"]): r["id"] for r in con.execute(
         f"""SELECT * FROM labels WHERE type IN ({",".join("?" * len(USER_TYPES))})
-            OR (type='event' AND parent_id=0 AND json_extract(extra,'$.renamed'))""", USER_TYPES)}
+            OR (type='event' AND parent_id=0 AND json_extract(extra,'$.renamed')
+                AND id IN (SELECT label_id FROM file_labels WHERE sign=1))""", USER_TYPES)}
     for f in con.execute("SELECT l.* FROM labels l JOIN labels p ON p.id=l.parent_id WHERE l.type='facet' AND p.name='Папка'"):
         tgt = keepers.get(base(f["name"]))
         if not tgt:
