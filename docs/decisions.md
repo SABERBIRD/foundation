@@ -526,7 +526,7 @@ until those open questions are answered; only the Syncthing line above is marked
 
 ## Trash, roles and Скриня versions (2026-12-11, evening)
 
-Agreed on the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.4, 1.8, 1.10, 1.11;
+Agreed on the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.4, 1.8, 1.10–1.14;
 places where this meets older entries: section 4, items 7, 9, 10.
 
 - **Trash**: deleted files go to the trash of the space, which is never emptied by itself. A timer that empties
@@ -539,3 +539,13 @@ places where this meets older entries: section 4, items 7, 9, 10.
   (limited access), viewer. Someone who opens a document shared by link is a viewer.
 - **Different Скриня versions on devices**: a format version number in the MD files and in the sync protocol;
   an older version keeps fields it does not know instead of dropping them.
+- **First download of a large archive**: the network is the user's setting (Wi-Fi only, or Wi-Fi plus mobile
+  data; on a computer wired first, then Wi-Fi, then other connections). Structure first, then light files, then
+  larger and larger. Only what the user opens is fetched; free space is no reason to download the rest. No
+  previews up front for now.
+- **"Keep offline"** is a setting of the device. On a traveller a pinned folder is downloaded in full and never
+  evicted; offline changes queue for the keepers; if pinned folders need more than the free space, Скриня warns
+  and drops nothing. On a keeper it means nothing.
+- **Conflicts between offline changes** (agreed in principle): labels merge; two different edits of a
+  description or a file keep both versions and the person chooses; an edit beats a delete and the file comes
+  back. Never overwrite silently.

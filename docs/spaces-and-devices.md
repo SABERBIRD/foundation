@@ -4,7 +4,7 @@ Summary of the voice conversation of the afternoon of 2026-12-11 between the use
 It answers part of the questions in [archive-spaces-review.md](archive-spaces-review.md) (1, 3, 5, 8) and
 changes how Скриня keeps a space on several devices.
 
-Sections 1.10–1.11 and the changes to 1.4 and 1.8 were added after the evening call of 2026-12-11.
+Sections 1.10–1.14 and the changes to 1.4, 1.6 and 1.8 were added after the evening call of 2026-12-11.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -84,7 +84,9 @@ the rest through Скриня. In code the traveller may be called a thin client
   the app; the user did not object (see 2.7).
 - Each device decides which of its spaces it shares. A new device sees only what it is allowed to see and
   downloads only what the user picks.
-- Order: first the structure and the previews (small and fast), then a file's content when it is opened.
+- Order: first the structure, then a file's content when it is opened. *(Corrected after the evening call,
+  2026-12-11: earlier this said "the structure and the previews". Previews up front are left out for now, and
+  the full order of a first download is in 1.12.)*
 - Devices in different networks need a relay (the user: "some volunteer server"). Скриня must not tie users to
   the author's own ecosystem or server (his worry: "users from China would go to my server?").
 - Use proven libraries for connections, login and encryption; do not invent our own.
@@ -135,6 +137,37 @@ the rest through Скриня. In code the traveller may be called a thin client
   The user agreed this is easy to solve. Open: which MD files exactly (file cards, saved answers, the journal
   files proposed in 2.1), and what an older version does with a newer format it cannot read at all.
 
+### 1.12 The first download of a large archive
+
+- **Which network** is the user's setting: Wi-Fi only, or Wi-Fi plus mobile data. On a computer the order is a
+  wired connection first, then Wi-Fi, then other connections.
+- **Order:** first the structure (folders, descriptions, what is where), then light files (usually text), then
+  larger and larger files, from small to large.
+- **Only what the user needs.** Free space on the device is no reason to download everything. What the user
+  opens is fetched; files the user never opens are not fetched in advance, even when there is room.
+- **Previews up front: not now** (the user said to skip them for the time being).
+- Limits on battery were not discussed.
+
+### 1.13 "Keep offline" for a folder
+
+- "Keep offline" (pinning a folder) is a setting **of the device**.
+- On a keeper it means nothing, because a keeper already holds the whole archive.
+- On a traveller a pinned folder is downloaded in full and is **never evicted** when space runs low.
+- Changes made offline wait in a queue and are handed to the keepers later.
+- If the pinned folders need more than the free space, Скриня **warns the user** and never silently drops
+  anything.
+
+### 1.14 Conflicts between offline changes (agreed in principle)
+
+Several travellers, possibly of different users, may gather changes offline. The user agreed to these rules in
+principle («теоретично, да»):
+
+- **Labels merge**: the union of both sides, nothing is lost.
+- **Two different edits** of a description or of the file itself: both versions are kept, the conflict is
+  marked, and the person chooses.
+- **Delete against edit**: the edit wins and the file comes back.
+- **Core rule: never overwrite silently.**
+
 ## 2. Proposals and open questions
 
 Proposed by the assistant, not confirmed by the user. Where the user reacted, it is noted.
@@ -160,7 +193,8 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
 7. Built-in sync-exclusion list (device-only files, `Thumbs.db`, `desktop.ini`, `.DS_Store`, Office lock files
    `~$*` and the like) plus the user's own additions.
 8. Previews of files that are not on the device could travel with the journal (they are small, but a large
-   archive has several GB of them), with a way to limit that.
+   archive has several GB of them), with a way to limit that. *(Evening call, 2026-12-11: previews up front are
+   left out for now, 1.12.)*
 9. Alternatives mentioned and not chosen: Automerge, cr-sqlite.
 
 ### 2.2 Labels and changes made by hand
@@ -172,10 +206,12 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    hash, and if in doubt Скриня asks. While the app runs, the system reports changes; a full comparison is needed
    only after start. Open: how labels move to a new version of a file edited by hand.
 3. Other devices get "was X, now Y" and apply it only if they still have X. When two devices changed the same
-   file differently, nothing is overwritten: both versions stay and Скриня asks the user.
+   file differently, nothing is overwritten: both versions stay and Скриня asks the user. *(Agreed in principle
+   on the evening call, 2026-12-11, together with merging labels and "an edit beats a delete": 1.14.)*
 4. A file that vanished from the folder by hand counts as a local removal, and Скриня asks what was meant. Скриня
    never brings a vanished file back by itself (unlike OneDrive). A real delete first goes to the trash on the
-   other devices.
+   other devices. *(Open after 1.14: when another device edited the same file, the edit wins and the file comes
+   back. Does that also hold for a file removed by hand, or only for a delete made in Скриня?)*
 5. Deleting a file that has not been sent yet just cancels the transfer.
 6. Sync tools and other programs can make false conflicts (a gallery rotating a photo or rewriting EXIF,
    Syncthing's `.sync-conflict` copies, OneDrive leaving an empty placeholder). Скриня has to recognise them.
@@ -187,7 +223,8 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    open. On Android, DocumentsProvider: Скриня appears in the system file picker, but the gallery and plain file
    managers do not see missing files. Linux has no standard (FUSE, as `rclone mount`, or keep every file).
 2. A "keep on device" button for a folder: it holds real files there, as on a keeper; for example the last month
-   of photos, so they show in the phone's gallery.
+   of photos, so they show in the phone's gallery. *(Agreed on the evening call, 2026-12-11, as "keep offline":
+   1.13.)*
 3. Placeholders are a file-system mark, never a file to copy: each Скриня makes its own from the journal.
 4. On a traveller, a sync tool must not copy the files folder, only the journals. Proposed: on a traveller,
    journals and previews live in a separate folder next to the files folder (the user's idea: choose what goes
@@ -254,11 +291,12 @@ A paid "cloud keeper" for people with no always-on device, a possible way for С
 
 ## 3. Not discussed yet
 
-- The first download of a large archive; limits on mobile data and battery.
-- Encryption and protection in general (deferred by the user to the end, 1.9).
+- Encryption and protection in general (deferred by the user to the end, 1.9). Next on the agenda.
+- Limits on battery during transfer.
 
-Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11) and the start of
-roles (1.10).
+Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
+(1.10), the first download and mobile data (1.12), "keep offline" (1.13) and conflicts between offline changes
+(1.14).
 
 ## 4. Places that meet older decisions
 
