@@ -9,6 +9,7 @@ module boundaries and how both share one archive are in [docs/rust-core.md](../d
 | `crates/skrynia-store` | The SQLite archive: open and create, labels and memberships, personal names, search, journal, task queue, results, and the single writer thread that puts the user's writes first. |
 | `crates/skrynia-import` | Import of a folder into the archive (hashing while copying, originals by date, origins, real file type, project folders, the archive check), duplicate groups for review, and the video codec probe. |
 | `crates/skrynia-graphs` | Graphs between files and their fusion: events and outings, the same-thing question, series of visits, and label suggestions spread through the graphs, each with its reasons. |
+| `crates/skrynia-parse` | Reading what is inside files: EXIF date, place and camera, colours and quality, the text of documents and e-mails, identifiers and secrets in text, video length; and the parse queue that turns it into signal labels. |
 
 ## Running the tests
 
@@ -17,9 +18,10 @@ cd rust
 cargo test
 ```
 
-SQLite is built in, so nothing else has to be installed. The interop tests run the Python code
+SQLite and the image and document readers are built in, so nothing else has to be installed (Rust 1.89 or newer). The interop tests run the Python code
 (`tools/interop_python.py`) on the same archives when Python 3.10+ is found (the import test also needs
-Pillow, as the Python app does; the graphs comparison, `tools/graphs_reference.py`, needs numpy); set `SKRYNIA_REQUIRE_PYTHON=1`
+Pillow, as the Python app does; the graphs comparison, `tools/graphs_reference.py`, needs numpy; the parse comparison,
+`tools/parse_reference.py`, needs Pillow); set `SKRYNIA_REQUIRE_PYTHON=1`
 to make a missing Python an error, or `SKRYNIA_PYTHON` to pick the interpreter.
 
 ## When the Python schema changes
@@ -30,3 +32,8 @@ python rust/tools/python_reference.py --check  # only check
 ```
 
 Then run `cargo test`: it shows what the Rust core has to follow.
+
+## Tables generated from Python
+
+`crates/skrynia-parse/src/tables.rs` (code pages, encoding aliases, HTML entities) is written by
+`python rust/tools/gen_parse_tables.py` and `cargo fmt` from the Python standard library; run both again if Python changes them.

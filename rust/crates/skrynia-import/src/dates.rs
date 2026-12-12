@@ -185,6 +185,84 @@ pub(crate) fn atoms(f: &mut File, start: u64, end: u64) -> Vec<([u8; 4], u64, u6
     out
 }
 
+/// `media.mp4_meta`: the creation time (local) and the length in seconds, from the `mvhd` atom.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mp4Meta {
+    pub created: Option<NaiveDateTime>,
+    /// Python's `round(duration / scale, 1)`.
+    pub duration: Option<f64>,
+}
+
+/// `media.mp4_meta`.
+pub fn mp4_meta(path: &Path) -> Mp4Meta {
+    let mut out = Mp4Meta::default();
+    let Ok(mut f) = File::open(path) else {
+        return out;
+    };
+    let Ok(end) = f.seek(SeekFrom::End(0)) else {
+        return out;
+    };
+    for (typ, body, stop) in atoms(&mut f, 0, end) {
+        if &typ != b"moov" {
+            continue;
+        }
+        for (t2, b2, _) in atoms(&mut f, body, stop) {
+            if &t2 != b"mvhd" {
+                continue;
+            }
+            if f.seek(SeekFrom::Start(b2)).is_err() {
+                return out;
+            }
+            let Some(version) = read_exact_or_none(&mut f, 1) else {
+                return out;
+            };
+            if read_exact_or_none(&mut f, 3).is_none() {
+                return out;
+            }
+            let (created, scale, dur) = if version[0] == 1 {
+                let Some(raw) = read_exact_or_none(&mut f, 28) else {
+                    return out;
+                };
+                let q = |i: usize| u64::from_be_bytes(raw[i..i + 8].try_into().expect("8 bytes"));
+                (
+                    q(0),
+                    u64::from(u32::from_be_bytes(raw[16..20].try_into().expect("4 bytes"))),
+                    q(20),
+                )
+            } else {
+                let Some(raw) = read_exact_or_none(&mut f, 16) else {
+                    return out;
+                };
+                let d = |i: usize| {
+                    u64::from(u32::from_be_bytes(
+                        raw[i..i + 4].try_into().expect("4 bytes"),
+                    ))
+                };
+                (d(0), d(8), d(12))
+            };
+            if created > 0 {
+                let epoch = Utc
+                    .with_ymd_and_hms(1904, 1, 1, 0, 0, 0)
+                    .single()
+                    .expect("1904");
+                let d = i64::try_from(created)
+                    .ok()
+                    .and_then(Duration::try_seconds)
+                    .and_then(|s| epoch.checked_add_signed(s));
+                if let Some(d) = d.filter(|d| (1990..=2100).contains(&d.year())) {
+                    out.created = Some(d.with_timezone(&Local).naive_local());
+                }
+            }
+            if scale != 0 {
+                let secs = dur as f64 / scale as f64;
+                out.duration = Some(format!("{secs:.1}").parse().unwrap_or(secs));
+            }
+            return out;
+        }
+    }
+    out
+}
+
 /// `media.mp4_meta(...)["created"]`: the creation time of an MP4/MOV/3GP from its `mvhd` atom, in local
 /// time.
 pub fn mp4_created(path: &Path) -> Result<Option<NaiveDateTime>, DateOutOfRange> {

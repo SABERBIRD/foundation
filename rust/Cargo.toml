@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/skrynia-labels", "crates/skrynia-store", "crates/skrynia-import", "crates/skrynia-graphs"]
+members = ["crates/skrynia-labels", "crates/skrynia-store", "crates/skrynia-import", "crates/skrynia-graphs", "crates/skrynia-parse"]
 
 [workspace.package]
 edition = "2021"
 publish = false
-rust-version = "1.80"
+rust-version = "1.89"
 
 [workspace.dependencies]
 skrynia-labels = { path = "crates/skrynia-labels" }

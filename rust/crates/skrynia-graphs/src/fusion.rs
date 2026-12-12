@@ -250,7 +250,7 @@ pub fn non_increasing(v: &[f64], w: &[f64]) -> Vec<f64> {
     }
     blocks
         .into_iter()
-        .flat_map(|(val, _, n)| std::iter::repeat(val).take(n))
+        .flat_map(|(val, _, n)| std::iter::repeat_n(val, n))
         .collect()
 }
 
@@ -1007,7 +1007,7 @@ pub fn pause_fit(times: &[f64]) -> Option<(f64, f64)> {
         }
         let (w, mu, sd, ll) = gmm1(&x, k, 300);
         let bic = (3 * k - 1) as f64 * (x.len() as f64).ln() - 2.0 * ll;
-        if best.as_ref().map_or(true, |b| bic < b.0) {
+        if best.as_ref().is_none_or(|b| bic < b.0) {
             best = Some((bic, w, mu, sd));
         }
     }

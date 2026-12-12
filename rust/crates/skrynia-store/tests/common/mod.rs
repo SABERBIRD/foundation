@@ -22,7 +22,7 @@ pub fn db_path(dir: &TempDir) -> PathBuf {
 
 /// A file row with a made-up SHA-256 built from one character.
 pub fn add_file(con: &Connection, c: char) -> String {
-    let id: String = std::iter::repeat(c).take(64).collect();
+    let id: String = std::iter::repeat_n(c, 64).collect();
     con.execute(
         "INSERT INTO files(id,size,added_at) VALUES(?,1,'2020-01-01')",
         params![id],

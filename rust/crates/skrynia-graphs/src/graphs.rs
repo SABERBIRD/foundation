@@ -470,7 +470,7 @@ pub fn separation_cut(matches: &[f64], controls: &[f64]) -> Option<f64> {
     for c in choices {
         let contrast = searchsorted(&chance, c) as f64 / chance.len() as f64
             - searchsorted(&matched, c) as f64 / matched.len() as f64;
-        if best.map_or(true, |(b, _)| contrast > b) {
+        if best.is_none_or(|(b, _)| contrast > b) {
             best = Some((contrast, c));
         }
     }
@@ -985,7 +985,7 @@ pub fn candidates(facts: &[Facts], focus: Option<&BTreeSet<usize>>) -> Rules {
     if focus.is_some_and(|f| f.is_empty()) {
         return rules.into_iter().collect();
     }
-    let keep = |i: usize, j: usize| focus.map_or(true, |f| f.contains(&i) || f.contains(&j));
+    let keep = |i: usize, j: usize| focus.is_none_or(|f| f.contains(&i) || f.contains(&j));
     let mut add = |rule: &'static str, i: usize, j: usize| {
         if i != j && keep(i, j) {
             rules.get_mut(rule).unwrap().insert((i.min(j), i.max(j)));
@@ -1074,7 +1074,7 @@ pub fn union(rules: &Rules) -> Vec<Pair> {
 
 /// Pairs with the same pixels or a shared quarter of their dHash.
 pub fn picture_candidates(facts: &[Facts], focus: Option<&BTreeSet<usize>>) -> BTreeSet<Pair> {
-    let keep = |i: usize, j: usize| focus.map_or(true, |f| f.contains(&i) || f.contains(&j));
+    let keep = |i: usize, j: usize| focus.is_none_or(|f| f.contains(&i) || f.contains(&j));
     let mut buckets: BTreeMap<(i8, String), Vec<usize>> = BTreeMap::new();
     for (i, f) in facts.iter().enumerate() {
         if let Some(p) = &f.pixel {

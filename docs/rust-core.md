@@ -27,8 +27,8 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-labels` | Pure label rules with no database: name folding for search (`name_key`), membership source of a statement, the starting slice (branch) of a label. | Milestone 1 |
 | `skrynia-store` | The SQLite archive database: open, check the schema, label records, memberships, personal names, search, journal, task queue, processing results. Registers the SQL functions the schema's triggers call. | Milestone 1 |
 | `skrynia-import` | Import (hashing while copying, originals by date, origins, real file type, project folders), the duplicate groups for review, and the codec probe that decides how a video is played. | Milestone 2 |
-| `skrynia-read` | Readers: EXIF, documents, text. | Later |
-| `skrynia-graphs` | The graphs and their fusion, events, series. | Later |
+| `skrynia-graphs` | The graphs and their fusion, events and outings, the same-thing question, series, label suggestions with their reasons. | Milestone 3 |
+| `skrynia-parse` | Reading what is inside files (EXIF date, place and camera, colours and quality, document text and metadata, e-mail and attachments, video length), identifiers and secrets in text, and the parse queue that turns it all into signal labels. | Milestone 4 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
 | `skrynia-ocr` | Text on photos and scans with the position of every line and word, so it can be selected and copied (see below). | Later |
@@ -181,6 +181,51 @@ which links), never on a lone heuristic, and carries its reasons so the interfac
   `cKDTree.query_pairs` (brute force), which give the same partitions and pairs. With scipy installed the real
   functions are used. Rust itself needs neither.
 
+## Milestone 4 (this branch): reading dates, places and text from files
+
+Crate `skrynia-parse`, a port of `images.py`, `docs.py`, `entities.py`, `secrets.py`, `media.mp4_meta` and the
+parse part of `process.py` (`parse_file`, `index_search`, the parse queue, `requeue_unparsed`).
+
+- **Pictures.** JPEG (through libjpeg-turbo, the decoder Pillow uses, so the pixels are the same), PNG in all
+  of Pillow's modes, GIF, BMP, TIFF and WebP. EXIF date, fractions of a second, camera, program, GPS and
+  orientation; the pixel hash, the difference hash, the palette with named colours and accents, and the frame
+  quality (sharpness, clipping, brightness, contrast), computed with Pillow's own resampling and integer
+  rounding. Checked on more than 20 kinds of picture: every value equals Pillow's.
+- **Documents.** Plain text in any of Python's single-byte code pages and UTF-16, HTML (a port of Python 3.13's
+  `html.parser` and its entities), RTF with code pages and Unicode escapes, Word, Excel, PowerPoint,
+  OpenDocument, PDF and e-mail with its attachments. Title, author, program, dates and page counts.
+- **What text tells.** Phone numbers, e-mail addresses, IBANs, car plates, contract numbers, company codes
+  (ЄДРПОУ), sums and dates; and keys, tokens and passwords, which make a file «Чутливе» (with a doubt when
+  it is only a mention). The user's own date and his own «sensitive or not» stay above all of it.
+- **Videos.** The creation time and length from the MP4/MOV atoms.
+- **Signals.** Every label Python puts on a file from these (type, format, folders, name date and series,
+  camera, place, colours, orientation, animation, author, language, sender, identifiers, date with its
+  reliability, the doubt when the EXIF date and the date in the name disagree, «Скан без тексту», «Вміст не
+  розібрано»), the stored results, the file's data, the preview and the search index.
+- **The interface never waits.** The file is read and decoded on the calling thread with a read connection;
+  only one short job goes to the writer, at background priority, with every change of that file in Python's
+  order. If the user changed the file meanwhile (his own date, «not sensitive»), the work is done again, so
+  his change is never overwritten.
+- **Same results as Python.** `tests/python_reference.rs` has the Python code write a folder of 50 files of
+  every kind above (with EXIF, GPS, a clashing date in the name, transparency, animation, a broken JPEG, code,
+  secrets, e-mails with attachments, a project folder and a folder copied in one go), import it into two equal
+  archives, and parse one; Rust parses the other. Files, their data, origins, labels, every membership with
+  its confidence and value, results, the search index and the queue must be the same.
+
+### Where Rust deliberately differs
+
+- **PDF.** Python reads PDF with pypdf, Rust with `pdf-extract`. Titles, authors, dates, page counts and the
+  «scan without text» check are the same; the line breaks inside the text can differ, so PDF is left out of
+  the comparison. The reader is recorded as `pdf`, not `pypdf`.
+- **Previews** are made the same way but are not byte-identical (another JPEG encoder; transparency is laid
+  on grey before shrinking, not after).
+- **CLIP.** Pictures are queued for CLIP only when the caller says the model is installed
+  (`Options::enqueue_clip`); there is no CLIP in Rust yet.
+- **Rare cases.** Text in East Asian multi-byte encodings is decoded with `encoding_rs`, which can differ from
+  Python's codecs on broken bytes; ISO week dates in documents are not read; an MP4 date past the year 9999
+  is skipped instead of failing; multi-page TIFF counts as one frame, MPO is not counted as an animation; the
+  wording of a reader's error differs.
+
 ## Videos that open: MOV and others (partly built)
 
 The user's requirement of 2026-12-12: .mov files must open in Скриня. No own decoder is written; the web view
@@ -280,7 +325,7 @@ structured, not a heap of words without punctuation or speakers ("таке мі�
 The user's queue of 2026-12-12, after milestone 3, in the order that is easiest to build:
 
 3. Graphs, fusion, events and series, and label suggestions spread through the graphs: built, see above.
-4. Reading files: EXIF date and place, document text.
+4. Reading files: EXIF date and place, document text: built, see above.
 5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes.
 6. Faces and the same-person graph; structured speech to text from voice messages and videos.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.

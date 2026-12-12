@@ -389,7 +389,7 @@ impl SameThing {
     /// The cached question if the archive has not changed since, else a fresh one.
     pub fn current(cache: &mut Option<SameThing>, con: &Connection) -> skrynia_store::Result<()> {
         let revision = thing_revision(con)?;
-        if cache.as_ref().map_or(true, |c| c.revision != revision) {
+        if cache.as_ref().is_none_or(|c| c.revision != revision) {
             *cache = Some(SameThing::learn(con)?);
         }
         Ok(())

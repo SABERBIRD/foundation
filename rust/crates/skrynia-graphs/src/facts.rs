@@ -363,7 +363,7 @@ fn nearest_kind(kinds: &[(String, Vec<f32>)], look: &[f32]) -> Option<String> {
     let mut best: Option<(f32, &str)> = None;
     for (name, prompt) in kinds {
         let score: f32 = prompt.iter().zip(look).map(|(a, b)| a * b).sum();
-        if best.map_or(true, |(s, _)| score > s) {
+        if best.is_none_or(|(s, _)| score > s) {
             best = Some((score, name));
         }
     }

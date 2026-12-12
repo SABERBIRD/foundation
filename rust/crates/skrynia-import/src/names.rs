@@ -111,6 +111,92 @@ pub fn series(stem: &str) -> Option<(String, u64)> {
     Some((pattern, value))
 }
 
+/// `GENERIC_FOLDERS`: folders that say nothing about what is inside (only a very weak signal).
+pub const GENERIC_FOLDERS: &[&str] = &[
+    "dcim",
+    "camera",
+    "100andro",
+    "100media",
+    "download",
+    "downloads",
+    "завантаження",
+    "загрузки",
+    "new folder",
+    "нова папка",
+    "новая папка",
+    "фото",
+    "photos",
+    "photo",
+    "pictures",
+    "зображення",
+    "изображения",
+    "images",
+    "img",
+    "desktop",
+    "робочий стіл",
+    "рабочий стол",
+    "documents",
+    "документи",
+    "документы",
+    "whatsapp images",
+    "whatsapp",
+    "telegram",
+    "telegram images",
+    "screenshots",
+    "скріншоти",
+    "скриншоты",
+    "misc",
+    "різне",
+    "разное",
+    "temp",
+    "tmp",
+    "backup",
+    "copy",
+    "копія",
+    "media",
+    "sent",
+    "private",
+    "мої документи",
+    "мои документы",
+    "users",
+    "files",
+    "файли",
+];
+
+/// `is_generic_folder`: DCIM, «Нова папка», 100CANON, 2019, C: …
+pub fn is_generic_folder(name: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE
+        .get_or_init(|| Regex::new(r"^(?:\d{3}[a-z_]*|\d{1,4}|[a-z]:?)$").expect("generic folder"));
+    let n = py_strip(name).to_lowercase();
+    GENERIC_FOLDERS.contains(&n.as_str()) || re.is_match(&n)
+}
+
+/// `words`: words for search, also split at CamelCase, underscores and between digits and letters.
+pub fn words(text: &str) -> Vec<String> {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    static PART: OnceLock<FancyRegex> = OnceLock::new();
+    let word = WORD.get_or_init(|| Regex::new(r"[\p{L}\p{N}]+").expect("word"));
+    let part = PART.get_or_init(|| {
+        FancyRegex::new(r"[A-ZА-ЯІЇЄҐ]?[a-zа-яіїєґ']+|[A-ZА-ЯІЇЄҐ]+(?![a-zа-яіїєґ])|\d+")
+            .expect("word part")
+    });
+    let mut out = Vec::new();
+    for w in word.find_iter(text) {
+        let parts: Vec<String> = part
+            .find_iter(w.as_str())
+            .filter_map(Result::ok)
+            .map(|m| m.as_str().to_string())
+            .collect();
+        if parts.is_empty() {
+            out.push(w.as_str().to_string());
+        } else {
+            out.extend(parts);
+        }
+    }
+    out
+}
+
 /// `os.path.splitext(name)[1]`: the extension with its dot; leading dots are not an extension.
 pub fn splitext_ext(name: &str) -> &str {
     let sep = name.rfind(['/', '\\']).map_or(0, |i| i + 1);
@@ -138,6 +224,21 @@ pub fn stem(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_split_like_python() {
+        assert_eq!(
+            words("IMG_2034 ФотоЗВідпустки"),
+            ["IMG", "2034", "Фото", "З", "Відпустки"]
+        );
+        assert_eq!(words("PDFReport2024"), ["PDF", "Report", "2024"]);
+        assert!(is_generic_folder(" DCIM "));
+        assert!(
+            is_generic_folder("100CANON")
+                && is_generic_folder("c:")
+                && !is_generic_folder("Відпустка")
+        );
+    }
 
     #[test]
     fn python_examples() {
