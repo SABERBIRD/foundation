@@ -1063,6 +1063,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "skrynia-cli"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+ "skrynia-graphs",
+ "skrynia-import",
+ "skrynia-media",
+ "skrynia-ocr",
+ "skrynia-parse",
+ "skrynia-store",
+ "tempfile",
+]
+
+[[package]]
 name = "skrynia-graphs"
 version = "0.1.0"
 dependencies = [

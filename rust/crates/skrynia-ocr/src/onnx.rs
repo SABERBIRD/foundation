@@ -122,6 +122,7 @@ pub struct OnnxEngine {
     rec: Session,
     charset: Vec<String>,
     name: String,
+    line_height: usize,
 }
 
 impl OnnxEngine {
@@ -130,11 +131,24 @@ impl OnnxEngine {
         let models = Models::locate(data).map_err(|m| format!("немає {}", m.join(", ")))?;
         runtime(data)?;
         let dict = std::fs::read_to_string(&models.dict).map_err(|e| e.to_string())?;
+        let rec = session(&models.rec)?;
+        // the line height the recogniser was exported with (1 × 3 × H × W); model.json may say it too
+        let from_model = rec
+            .inputs
+            .first()
+            .and_then(|i| i.input_type.tensor_shape())
+            .and_then(|s| (s.len() == 4 && s[2] > 0).then(|| s[2] as usize));
+        let from_json = std::fs::read_to_string(models.dict.with_file_name("model.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["line_height"].as_u64())
+            .map(|h| h as usize);
         Ok(Self {
             det: session(&models.det)?,
-            rec: session(&models.rec)?,
+            rec,
             charset: charset(&dict),
             name: models.name,
+            line_height: from_json.or(from_model).unwrap_or(crate::rec::HEIGHT),
         })
     }
 }
@@ -164,6 +178,9 @@ impl Engine for OnnxEngine {
     }
     fn recognize(&mut self, input: &Tensor) -> Result<Tensor, String> {
         run(&mut self.rec, input)
+    }
+    fn line_height(&self) -> usize {
+        self.line_height
     }
 }
 

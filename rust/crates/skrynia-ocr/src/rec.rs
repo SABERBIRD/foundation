@@ -56,6 +56,12 @@ fn sample(rgb: &Raster, x: f32, y: f32) -> [f32; 3] {
 /// Cut a line out of an RGB picture: straightened, turned upright when it is much taller than wide
 /// (vertical text), scaled to 48 pixels high and normalised as the recogniser was trained.
 pub fn prepare(rgb: &Raster, q: &Quad) -> Option<Crop> {
+    prepare_at(rgb, q, HEIGHT)
+}
+
+/// [`prepare`] for a recogniser that takes lines `height` pixels high (read from the model).
+pub fn prepare_at(rgb: &Raster, q: &Quad, height: usize) -> Option<Crop> {
+    let h = height.max(8);
     let mut quad = *q;
     let mut cw = q[0].dist(q[1]).max(q[3].dist(q[2]));
     let mut ch = q[0].dist(q[3]).max(q[1].dist(q[2]));
@@ -68,12 +74,12 @@ pub fn prepare(rgb: &Raster, q: &Quad) -> Option<Crop> {
         std::mem::swap(&mut cw, &mut ch);
     }
     let ratio = cw / ch;
-    let padded = ((HEIGHT as f32 * ratio.max(MIN_WIDTH as f32 / HEIGHT as f32)) as usize).max(1);
-    let width = ((HEIGHT as f32 * ratio).ceil() as usize).clamp(1, padded);
-    let mut data = vec![0f32; 3 * HEIGHT * padded];
-    let plane = HEIGHT * padded;
-    for v in 0..HEIGHT {
-        let fv = (v as f32 + 0.5) / HEIGHT as f32;
+    let padded = ((h as f32 * ratio.max(MIN_WIDTH as f32 / h as f32)) as usize).max(1);
+    let width = ((h as f32 * ratio).ceil() as usize).clamp(1, padded);
+    let mut data = vec![0f32; 3 * h * padded];
+    let plane = h * padded;
+    for v in 0..h {
+        let fv = (v as f32 + 0.5) / h as f32;
         let left = quad[0].lerp(quad[3], fv);
         let right = quad[1].lerp(quad[2], fv);
         for u in 0..width {
@@ -87,7 +93,7 @@ pub fn prepare(rgb: &Raster, q: &Quad) -> Option<Crop> {
     }
     Some(Crop {
         tensor: Tensor {
-            shape: vec![1, 3, HEIGHT, padded],
+            shape: vec![1, 3, h, padded],
             data,
         },
         quad,

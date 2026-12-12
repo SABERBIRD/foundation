@@ -22,8 +22,12 @@ pub trait Engine {
     fn charset(&self) -> &[String];
     /// The detector: 1 × 3 × H × W in, the text map 1 × 1 × H × W (values 0 … 1) out.
     fn detect(&mut self, input: &Tensor) -> Result<Tensor, String>;
-    /// The recogniser: 1 × 3 × 48 × W in, 1 × steps × classes out.
+    /// The recogniser: 1 × 3 × H × W in (H = [`Engine::line_height`]), 1 × steps × classes out.
     fn recognize(&mut self, input: &Tensor) -> Result<Tensor, String>;
+    /// How high the recogniser wants its lines (48 for PP-OCRv3 and later, unless the model says).
+    fn line_height(&self) -> usize {
+        rec::HEIGHT
+    }
 }
 
 /// How a picture is read.
@@ -183,7 +187,7 @@ pub fn recognize(engine: &mut dyn Engine, rgb: &Raster, cfg: &Config) -> Result<
     reading_order(&mut boxes);
     let charset = engine.charset().to_vec();
     for (q, _) in boxes {
-        let Some(crop) = rec::prepare(rgb, &q) else {
+        let Some(crop) = rec::prepare_at(rgb, &q, engine.line_height()) else {
             continue;
         };
         let out = engine.recognize(&crop.tensor)?;

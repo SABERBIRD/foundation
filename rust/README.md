@@ -11,6 +11,7 @@ module boundaries and how both share one archive are in [docs/rust-core.md](../d
 | `crates/skrynia-graphs` | Graphs between files and their fusion: events and outings, the same-thing question, series of visits, and label suggestions spread through the graphs, each with its reasons. |
 | `crates/skrynia-parse` | Reading what is inside files: EXIF date, place and camera, colours and quality, the text of documents and e-mails, identifiers and secrets in text, video length; and the parse queue that turns it into signal labels. |
 | `crates/skrynia-media` | Videos that open: which play as they are, and H.264 playback copies made by ffmpeg in a background job. |
+| `crates/skrynia-cli` | `skrynia-rs`, a command line for trying the core on a test archive before the Tauri shell: import, reading, duplicates, label suggestions, setup from files downloaded by hand, playback copies, text recognition, search. |
 | `crates/skrynia-ocr` | Text on photos, scanned PDF pages and pictures inside documents, with the box of every line and word: the detector and recogniser pipeline, the ONNX engine (feature `onnx`), and the background job that adds the text to search and the secrets check. |
 
 ## Running the tests
@@ -30,6 +31,18 @@ The playback-copy tests make their test videos with the `ffmpeg` found on PATH a
 (`SKRYNIA_REQUIRE_FFMPEG=1` makes that an error). Скриня itself never looks on PATH: it uses only the
 ffmpeg the setup step puts in `<data>/інструменти`. `cargo test --all-features` also builds the ONNX engine;
 it needs no ONNX Runtime at build time (the library is loaded at run time from the same folder).
+
+## Trying it on a test archive
+
+```
+cargo build --release
+target/release/skrynia-rs --help
+```
+
+`skrynia-rs --data FOLDER …` works like the Python app's `--data`. It imports only into an archive whose
+originals folder is inside that data folder, so a copy of the real archive file (its originals stay where
+they are) can be read and recognised but is never imported into. `setup` copies ffmpeg, ONNX Runtime and
+the text models from files downloaded by hand; nothing is downloaded by the program.
 
 ## When the Python schema changes
 
