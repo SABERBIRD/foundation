@@ -15,6 +15,7 @@ use skrynia_review::{actions, findings, job, labelops};
 mod file;
 mod graphs;
 mod labels;
+mod map;
 mod records;
 use skrynia_store::Priority;
 
@@ -194,6 +195,7 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "stats" => graphs::stats(core),
         "votes" => graphs::votes(core, args),
         "votes_part" => graphs::votes_part(core, args),
+        "graph_map" => map::page(core, args),
         "setup" => Ok(
             json!({"parts": skrynia_setup::parts_json(&core.data), "data": core.data.display().to_string()}),
         ),
@@ -667,6 +669,65 @@ pub(crate) mod tests {
             .cloned()
             .unwrap();
         assert!(voice["installed"].is_string(), "{voice}");
+    }
+
+    #[test]
+    fn graph_map_view_focus_and_pair() {
+        let (_d, core, ids) = archive(6);
+        let v = page(&core, "graph_map", &json!({})).unwrap();
+        let token = v["token"].as_str().unwrap().to_string();
+        assert_eq!(v["nodes"].as_array().unwrap().len(), 6, "{v}");
+        assert_eq!(v["points"].as_array().unwrap().len(), 6);
+        assert_eq!(v["scores"].as_array().unwrap().len(), 6);
+        let options: Vec<&str> = v["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["id"].as_str().unwrap())
+            .collect();
+        assert!(
+            options.contains(&"all") && options.iter().any(|o| o.starts_with("raw:")),
+            "{v}"
+        );
+        // the same token gets no nodes again, and the same layout no points
+        let again = page(
+            &core,
+            "graph_map",
+            &json!({"token": token, "positions": "all"}),
+        )
+        .unwrap();
+        assert!(again.get("nodes").is_none() && again.get("points").is_none());
+        let f = page(
+            &core,
+            "graph_map",
+            &json!({"action": "focus", "token": token, "anchor": ids[0]}),
+        )
+        .unwrap();
+        assert_eq!(f["scores"].as_array().unwrap().len(), 6, "{f}");
+        assert!(f["scores"][0].is_null());
+        let p = page(
+            &core,
+            "graph_map",
+            &json!({"action": "pair", "token": token, "anchor": ids[0], "target": ids[1]}),
+        )
+        .unwrap();
+        assert!(p["signals"].as_array().unwrap().len() > 5, "{p}");
+        assert!(p["scores"].get("all").is_some());
+        let stale = page(
+            &core,
+            "graph_map",
+            &json!({"action": "focus", "token": "old", "anchor": ids[0]}),
+        )
+        .unwrap();
+        assert_eq!(stale["changed"], true);
+        assert!(page(&core, "graph_map", &json!({"view": "nope"})).is_err());
+        let pre = page(
+            &core,
+            "graph_map",
+            &json!({"action": "preview", "file": ids[2]}),
+        )
+        .unwrap();
+        assert_eq!(pre["id"], ids[2], "{pre}");
     }
 
     #[test]
