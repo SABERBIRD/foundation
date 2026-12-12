@@ -17,7 +17,13 @@ skrynia-import = { path = "../skrynia-import" }
 skrynia-parse = { path = "../skrynia-parse" }
 rusqlite.workspace = true
 serde_json.workspace = true
+# pictures inside PDFs, decoded from the file itself (same lopdf as the text reader)
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
+fax = "0.2"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+png = "0.17"
+zip.workspace = true
+mozjpeg = { version = "0.10", default-features = false }

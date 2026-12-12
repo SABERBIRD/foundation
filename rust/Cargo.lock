@@ -1121,13 +1121,18 @@ dependencies = [
 name = "skrynia-ocr"
 version = "0.1.0"
 dependencies = [
+ "fax",
+ "lopdf",
+ "mozjpeg",
  "ort",
+ "png",
  "rusqlite",
  "serde_json",
  "skrynia-import",
  "skrynia-parse",
  "skrynia-store",
  "tempfile",
+ "zip",
 ]
 
 [[package]]

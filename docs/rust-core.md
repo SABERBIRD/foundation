@@ -300,9 +300,31 @@ highlighted, so he can select it and copy it.
 - **Tested** with a stand-in engine (the models cannot be fetched in the test environment): boxes, words,
   search, the secrets check, reading again, a broken model. The first run with the real models will be on
   his computer after the setup step; any tuning of the sizes and thresholds then follows his archive.
-- **Not yet.** Scans inside PDFs without a text layer (they need a PDF renderer; they keep the «Скан без
-  тексту» label for now), a classifier for text upside down, and the setup step itself (with the Tauri
-  shell).
+- **Text in documents** (`documents`, the user's question of 2026-12-12: "not only on photos, but in PDFs
+  and others too?"). The text layer of PDF, Word, Excel, PowerPoint and OpenDocument files is read by
+  `skrynia-parse`; the same `ocr` job now reads their pictures too, queued after reading like photos:
+  - *PDF.* Each page's content (with its forms) is walked to find every picture it draws and where. The
+    picture is decoded from the file itself, no page renderer: JPEG, fax (CCITT G3/G4) and the plain
+    encodings (Flate, LZW, ASCII85/Hex, RunLength; grey, RGB, CMYK, indexed, separation; soft masks laid
+    on white). JPEG 2000 and JBIG2 are counted under `skipped` and not read yet. On a page that has a text
+    layer, a picture covering more than half of the page is a scan that already has its text (or a
+    background) and is not read again (`covered_by_text`); smaller pictures there (a screenshot, a stamp)
+    are read. A picture is turned the way the reader sees it (the page's `/Rotate` and the drawing matrix)
+    before it is read, so sideways scans read upright. A picture drawn on many pages is read once.
+  - *Boxes on the page*: every line and word of a PDF is kept in points from the top left of the page as
+    the reader sees it (rotation applied), per page: `{"kind": "pdf", "pages": [{"number", "width",
+    "height", "rotate", "text_layer", "lines"}], "text", "pictures_read", "covered_by_text", "skipped"}`.
+    The interface draws the page and lays the boxes over it, scaled, so text can be selected on a PDF page
+    as on a photo.
+  - *Office and OpenDocument*: the pictures kept in the file (`word/media`, `ppt/media`, `xl/media`,
+    `Pictures`), boxes in each picture's pixels with its path in the file: `{"kind": "document", "parts":
+    [{"path", "width", "height", "lines"}], "text", "skipped"}`. Drawings (EMF, WMF, SVG) are skipped.
+  - At most 300 pages and 400 pictures per document. A document stopped half way goes back to the queue
+    and is read from its start next time. The recognised text joins search and the «Чутливе» check as for
+    photos.
+- **Not yet.** JPEG 2000 and JBIG2 pictures in PDFs, inline pictures in page content (small, skipped),
+  a classifier for text upside down, text in video frames (planned with faces, which samples the same
+  frames), and the setup step itself (with the Tauri shell).
 
 ## Faces and the same-person graph (planned)
 

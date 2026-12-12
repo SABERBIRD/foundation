@@ -56,6 +56,9 @@ pub const DATE_PRIORITY: [&str; 8] = [
 
 /// `images.READABLE`.
 pub const IMAGE_READABLE: [&str; 6] = ["jpeg", "png", "gif", "bmp", "tiff", "webp"];
+/// Documents whose pictures are read for text (scanned PDF pages, pictures in Office and OpenDocument
+/// files); their own text layer is read by the readers here.
+pub const DOCUMENT_OCR: [&str; 7] = ["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp"];
 /// Text recognition waits behind reading (10) and before playback copies.
 pub const OCR_PRIORITY: i64 = 40;
 /// The same number as `skrynia_media::playback::PRIORITY`.
@@ -702,6 +705,9 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     }
     if row.kind == "video" && opt.enqueue_playback {
         steps.push(Step::Enqueue("playback", PLAYBACK_PRIORITY));
+    }
+    if opt.enqueue_ocr && DOCUMENT_OCR.contains(&row.sniffed.as_str()) {
+        steps.push(Step::Enqueue("ocr", OCR_PRIORITY));
     }
     // text recognised on the picture is searched and checked for secrets with the rest
     if let Some(ocr) = &f.ocr {

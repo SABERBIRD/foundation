@@ -18,9 +18,12 @@
 //!
 //! [`job`] is the background job: queue kind `ocr`, one picture at a time through the single writer, with
 //! the result in `results` (step `ocr`), the text added to search and checked for secrets, so a screenshot
-//! of a password or a 2FA code becomes «Чутливе» like a text file would.
+//! of a password or a 2FA code becomes «Чутливе» like a text file would. The same job reads the pictures inside
+//! documents ([`documents`]): scanned PDF pages, with every box on its page, and the pictures kept in Office
+//! and OpenDocument files.
 
 pub mod det;
+pub mod documents;
 pub mod geometry;
 pub mod job;
 #[cfg(feature = "onnx")]

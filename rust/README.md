@@ -11,7 +11,7 @@ module boundaries and how both share one archive are in [docs/rust-core.md](../d
 | `crates/skrynia-graphs` | Graphs between files and their fusion: events and outings, the same-thing question, series of visits, and label suggestions spread through the graphs, each with its reasons. |
 | `crates/skrynia-parse` | Reading what is inside files: EXIF date, place and camera, colours and quality, the text of documents and e-mails, identifiers and secrets in text, video length; and the parse queue that turns it into signal labels. |
 | `crates/skrynia-media` | Videos that open: which play as they are, and H.264 playback copies made by ffmpeg in a background job. |
-| `crates/skrynia-ocr` | Text on photos with the box of every line and word: the detector and recogniser pipeline, the ONNX engine (feature `onnx`), and the background job that adds the text to search and the secrets check. |
+| `crates/skrynia-ocr` | Text on photos, scanned PDF pages and pictures inside documents, with the box of every line and word: the detector and recogniser pipeline, the ONNX engine (feature `onnx`), and the background job that adds the text to search and the secrets check. |
 
 ## Running the tests
 

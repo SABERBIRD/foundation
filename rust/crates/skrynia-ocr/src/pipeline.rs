@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use skrynia_parse::pillow::Raster;
 
 use crate::det::{self, DetConfig};
-use crate::geometry::Quad;
+use crate::geometry::{Pt, Quad};
 use crate::rec::{self, Piece};
 
 /// A dense array of numbers with its shape (row-major).
@@ -92,25 +92,42 @@ impl Page {
 
     /// The form kept in `results.data` (step `ocr`): boxes in pixels of the upright picture.
     pub fn to_json(&self) -> Value {
-        let r1 = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
-        let r3 = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
-        let quad = |q: &Quad| json!(q.iter().map(|p| [r1(p.x), r1(p.y)]).collect::<Vec<_>>());
         json!({
             "width": self.width,
             "height": self.height,
             "text": self.text(),
-            "lines": self.lines.iter().map(|l| json!({
-                "text": l.text,
-                "conf": r3(l.conf),
-                "box": quad(&l.quad),
-                "words": l.words.iter().map(|w| json!({
-                    "text": w.text,
-                    "conf": r3(w.conf),
-                    "box": quad(&w.quad),
-                })).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
+            "lines": lines_json(&self.lines, |p| p),
         })
     }
+}
+
+/// Lines with their words as kept in results, every point passed through `place` (a picture inside a
+/// document gives its boxes on the page).
+pub fn lines_json(lines: &[Line], place: impl Fn(Pt) -> Pt) -> Value {
+    let r1 = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
+    let r3 = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+    let quad = |q: &Quad| {
+        json!(q
+            .iter()
+            .map(|&p| {
+                let p = place(p);
+                [r1(p.x), r1(p.y)]
+            })
+            .collect::<Vec<_>>())
+    };
+    json!(lines
+        .iter()
+        .map(|l| json!({
+            "text": l.text,
+            "conf": r3(l.conf),
+            "box": quad(&l.quad),
+            "words": l.words.iter().map(|w| json!({
+                "text": w.text,
+                "conf": r3(w.conf),
+                "box": quad(&w.quad),
+            })).collect::<Vec<_>>(),
+        }))
+        .collect::<Vec<_>>())
 }
 
 /// Reading order (PaddleOCR's `sorted_boxes`): top to bottom, and left to right among boxes that start at
