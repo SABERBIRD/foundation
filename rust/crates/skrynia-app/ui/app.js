@@ -60,6 +60,7 @@ async function openArchive(create) {
   try {
     const o = await invoke("open_archive", { data: $("data").value, create });
     showOverview(o);
+    showWorkGate(o);
     $("hits").replaceChildren();
   } catch (e) {
     showError(e);
@@ -80,6 +81,22 @@ async function upgradeArchive(ev) {
   } catch (e) {
     showError(e);
   }
+}
+
+// An archive this window has not worked on: say what was found and wait for the user's go before the
+// background work writes anything to it.
+function showWorkGate(o) {
+  const gate = $("work-gate");
+  if (o.work_ok !== false) return fill(gate);
+  fill(gate,
+    el("p", { text: `Знайдено архів: схема ${o.schema}, файлів ${o.files}. Поки що Скриня його тільки читає: фонова робота не почнеться, доки ти її не дозволиш, бо вона дописує в архів те, що прочитала з файлів.` }),
+    el("button", { text: "Почати фонову роботу", onclick: async () => {
+      try {
+        paused = await invoke("work_pause", { pause: false });
+        $("pause").textContent = paused ? "Продовжити" : "Призупинити";
+        fill(gate);
+      } catch (e) { showError(e); }
+    } }));
 }
 
 function showOverview(o) {
@@ -189,20 +206,46 @@ listen("import", ({ payload: p }) => {
 
 let current = null;
 
+// Results are shown a page at a time (more as the list is scrolled), each picture by its small preview,
+// so a search never makes the window lay out and decode hundreds of photos at once.
+const HITS_PAGE = 60;
+let findSerial = 0;
+
 async function find() {
+  const mine = ++findSerial;
+  $("hits").replaceChildren(el("p", { class: "muted", text: "Шукаю…" }));
   try {
     const hits = await invoke("search", { words: $("words").value, limit: 300 });
-    $("hits").replaceChildren(...hits.map((h) => hitCard(h, "detail")));
-    if (!hits.length) $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
+    if (mine !== findSerial) return;
+    $("hits").replaceChildren();
+    if (!hits.length) return $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
+    showHits(hits, 0, mine);
   } catch (e) {
-    $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
+    if (mine === findSerial) $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
   }
+}
+
+function showHits(hits, from, mine) {
+  if (mine !== findSerial) return;
+  const box = $("hits");
+  box.querySelector(".more")?.remove();
+  box.append(...hits.slice(from, from + HITS_PAGE).map((h) => hitCard(h, "detail")));
+  const next = from + HITS_PAGE;
+  if (next >= hits.length) return;
+  const more = el("button", { class: "quiet more", text: `Показати ще (${hits.length - next})`, onclick: () => showHits(hits, next, mine) });
+  box.append(more);
+  new IntersectionObserver((seen, obs) => {
+    if (seen.some((s) => s.isIntersecting)) { obs.disconnect(); showHits(hits, next, mine); }
+  }, { root: box }).observe(more);
+}
+
+function picture(h) {
+  return h.thumb ? el("img", { src: convertFileSrc(h.thumb), loading: "lazy", decoding: "async", alt: "" }) : KINDS[h.kind] || h.kind;
 }
 
 function hitCard(h, target) {
   return el("div", { class: "hit", onclick: (e) => openFile(h.id, e.currentTarget, target) },
-    el("div", { class: "thumb" },
-      h.path ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind),
+    el("div", { class: "thumb" }, picture(h)),
     el("div", { class: "name", text: h.name, title: h.rel }));
 }
 
@@ -787,7 +830,7 @@ function photoTile(h, ticked) {
   const box = el("input", { type: "checkbox" });
   box.checked = true;
   const tile = el("div", { class: "ph", title: h.rel || h.name },
-    h.path && h.kind === "image" ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind,
+    picture(h),
     box);
   const flip = () => {
     if (box.checked) ticked.add(h.id);
@@ -818,7 +861,7 @@ function card(p) {
     n > (p.photos || []).length ? el("p", { class: "muted small", text: `і ще ${n - p.photos.length} (вони теж відмічені)` }) : null,
     ev.photos && ev.photos.length ? el("div", { class: "old" }, el("p", { class: "muted small", text: named ? "Подія зараз:" : "Давніший вихід:" }),
       el("div", { class: "photos" }, ev.photos.map((h) => el("div", { class: "ph" },
-        h.path && h.kind === "image" ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind)))) : null,
+        picture(h))))) : null,
     el("div", { class: "row" },
       nameInput,
       el("button", { text: "Так", onclick: async (e) => {

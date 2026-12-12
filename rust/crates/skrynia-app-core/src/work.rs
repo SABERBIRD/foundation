@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use skrynia_faces::engine::FaceEngine;
@@ -38,6 +38,9 @@ const SLOW_BATCH: usize = 3;
 const IDLE: Duration = Duration::from_secs(30);
 /// On battery with nothing light to do, look at the power again after this long.
 const ON_BATTERY_LOOK: Duration = Duration::from_secs(60);
+/// Progress notes go to the window at most this often (a rest or a pause is always told), so fast
+/// batches never flood the window with events.
+pub const TELL_EVERY: Duration = Duration::from_millis(500);
 
 /// The steps, in the order the work takes them.
 pub const STEPS: [&str; 5] = ["parse", "ocr", "faces", "speech", "playback"];
@@ -98,11 +101,22 @@ pub struct Work {
 }
 
 impl Work {
-    /// Start the work; `report` gets a JSON progress note after every batch and when the work rests.
+    /// Start the work; `report` gets a JSON progress note after batches (at most every `TELL_EVERY`)
+    /// and when the work rests.
     pub fn start(core: Arc<Core>, report: impl Fn(Value) + Send + 'static) -> Work {
+        Self::start_with(core, false, report)
+    }
+
+    /// Start the work, paused when `paused`: then nothing is written to the archive (not even the
+    /// queues of newly installed models) until `resume`.
+    pub fn start_with(
+        core: Arc<Core>,
+        paused: bool,
+        report: impl Fn(Value) + Send + 'static,
+    ) -> Work {
         let signal = Arc::new(Signal {
-            stop: AtomicBool::new(false),
-            paused: AtomicBool::new(false),
+            stop: AtomicBool::new(paused),
+            paused: AtomicBool::new(paused),
             quit: AtomicBool::new(false),
             woken: Mutex::new(false),
             bell: Condvar::new(),
@@ -255,6 +269,10 @@ struct Worker {
     /// Why a step stands still (a model that did not load or did not work).
     notes: BTreeMap<&'static str, String>,
     done: BTreeMap<&'static str, usize>,
+    /// When the last progress note went out.
+    told: Option<Instant>,
+    /// Whether the queues of installed models were filled (only once the work may write).
+    queued: bool,
 }
 
 impl Worker {
@@ -268,10 +286,16 @@ impl Worker {
             speech: Slot::Empty,
             notes: BTreeMap::new(),
             done: BTreeMap::new(),
+            told: None,
+            queued: false,
         }
     }
 
-    fn tell(&self, step: &str, idle: bool) {
+    fn tell(&mut self, step: &str, idle: bool) {
+        if !idle && self.told.is_some_and(|t| t.elapsed() < TELL_EVERY) {
+            return;
+        }
+        self.told = Some(Instant::now());
         let left = self
             .core
             .reader()
@@ -308,7 +332,6 @@ impl Worker {
     }
 
     fn run(mut self) {
-        self.queue_all();
         loop {
             if self.signal.quit.load(Ordering::SeqCst) {
                 return;
@@ -319,6 +342,10 @@ impl Worker {
                     self.retry_broken();
                 }
                 continue;
+            }
+            if !self.queued {
+                self.queued = true;
+                self.queue_all();
             }
             let heavy = self.heavy_allowed();
             let mut did = 0;
@@ -402,7 +429,11 @@ impl Worker {
 
     /// Heavy work runs while plugged in, or on battery when the user allowed it.
     fn heavy_allowed(&mut self) -> bool {
-        let allowed = self.core.reader().map(|con| power::on_battery(&con)).unwrap_or(false);
+        let allowed = self
+            .core
+            .reader()
+            .map(|con| power::on_battery(&con))
+            .unwrap_or(false);
         let ok = power::heavy_allowed(power::now(), allowed);
         if ok {
             self.notes.remove("battery");
@@ -533,7 +564,9 @@ impl Worker {
                     return Ok(0);
                 }
                 let mut voice_note = None;
-                let m = self.speech.get(|| load_speech(data, tools, &mut voice_note))?;
+                let m = self
+                    .speech
+                    .get(|| load_speech(data, tools, &mut voice_note))?;
                 let c = speech::run_queue(
                     writer,
                     &reader,
@@ -565,7 +598,9 @@ impl Worker {
                 })?;
                 let mut voice_note = None;
                 let tools = Tools::locate(data);
-                let m = self.speech.get(|| load_speech(data, tools, &mut voice_note))?;
+                let m = self
+                    .speech
+                    .get(|| load_speech(data, tools, &mut voice_note))?;
                 match story::read_waiting(data, &mut m.engine, &m.tk, stop) {
                     Ok(read) => Ok(usize::from(read.is_some())),
                     Err(e) => {
