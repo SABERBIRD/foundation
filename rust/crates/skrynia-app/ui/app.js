@@ -46,9 +46,8 @@ for (const b of document.querySelectorAll("nav button")) {
   b.addEventListener("click", () => {
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.tab));
-    if (b.dataset.tab === "search" && !$("hits").childElementCount) find();
+    if (b.dataset.tab === "search") loadSlices();
     if (b.dataset.tab === "people") loadPeople();
-    if (b.dataset.tab === "slices") loadSlices();
     if (b.dataset.tab === "story") loadBatches();
   });
 }
@@ -209,49 +208,6 @@ let current = null;
 // Results are shown a page at a time (more as the list is scrolled), each picture by its small preview,
 // so a search never makes the window lay out and decode hundreds of photos at once.
 const HITS_PAGE = 60;
-let findSerial = 0;
-
-async function find() {
-  const mine = ++findSerial;
-  const words = $("words").value;
-  $("hits").replaceChildren(el("p", { class: "muted", text: "Шукаю…" }));
-  try {
-    const page = await invoke("search_page", { words, offset: 0, limit: HITS_PAGE });
-    if (mine !== findSerial) return;
-    $("hits").replaceChildren();
-    if (!page.total) return $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
-    $("hits").append(el("p", { class: "muted count", text: `${words.trim() ? "Знайдено" : "Усього файлів"}: ${page.total}` }));
-    showHits(page, words, mine);
-  } catch (e) {
-    if (mine === findSerial) $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
-  }
-}
-
-// Shows one page from the core, then a button (and a scroll watcher) that asks the core for the next.
-function showHits(page, words, mine) {
-  if (mine !== findSerial) return;
-  const box = $("hits");
-  box.querySelector(".more")?.remove();
-  box.append(...page.hits.map((h) => hitCard(h, "detail")));
-  const next = page.offset + page.hits.length;
-  if (next >= page.total || !page.hits.length) return;
-  let asked = false;
-  const load = async () => {
-    if (asked) return;
-    asked = true;
-    more.disabled = true;
-    try {
-      showHits(await invoke("search_page", { words, offset: next, limit: HITS_PAGE }), words, mine);
-    } catch (e) {
-      more.replaceWith(el("p", { class: "error", text: String(e) }));
-    }
-  };
-  const more = el("button", { class: "quiet more", text: `Показати ще (${page.total - next})`, onclick: load });
-  box.append(more);
-  new IntersectionObserver((seen, obs) => {
-    if (seen.some((s) => s.isIntersecting)) { obs.disconnect(); load(); }
-  }, { root: box }).observe(more);
-}
 
 function picture(h) {
   return h.thumb ? el("img", { src: convertFileSrc(h.thumb), loading: "lazy", decoding: "async", alt: "" }) : KINDS[h.kind] || h.kind;
@@ -263,8 +219,6 @@ function hitCard(h, target) {
     el("div", { class: "name", text: h.name, title: h.rel }));
 }
 
-$("find").addEventListener("click", find);
-$("words").addEventListener("keydown", (e) => e.key === "Enter" && find());
 
 function player(f) {
   if (f.kind === "image" && f.path) return el("img", { class: "preview", src: convertFileSrc(f.path), alt: "" });
@@ -356,6 +310,7 @@ function later(fn, ms, timer) {
 
 function sliceError(e) {
   $("slice-error").textContent = e ? String(e) : "";
+  $("slice-error").hidden = !e;
 }
 
 const OPS = [["і", "обидві умови"], ["або", "хоча б одна"], ["не", "виключити"], ["(", "відкрити дужку"], [")", "закрити дужку"]];
@@ -501,6 +456,7 @@ function render() {
   const ff = $("ff");
   ff.querySelectorAll(".tok, .ff-mark").forEach((c) => c.remove());
   toks.forEach((tk, i) => ff.insertBefore(tokEl(tk, i), $("ff-input")));
+  $("slice-chips").firstElementChild?.classList.toggle("on", !openSlice && !toks.length && !complex);
   const warn = $("ff-warn");
   if (complex) {
     warn.textContent = "Цей зріз складніший, ніж показує поле (тип, дата чи місце стоять у дужках): він працює як є, а змінити його можна в його файлі або почати новий фільтр.";
@@ -734,23 +690,50 @@ async function runFilter() {
   if (!complex && parseToks().err) {
     // the hint under the field says what is wrong; the files wait for a whole formula
     $("slice-count").textContent = "";
-    $("slice-hits").replaceChildren();
+    $("hits").replaceChildren();
     return;
   }
   const query = buildQuery();
   try {
-    const r = await invoke("filter_run", { query, limit: 300 });
+    const r = await invoke("filter_run", { query, limit: HITS_PAGE, offset: 0 });
     if (seq !== runSeq) return;
     sliceError(null);
-    $("slice-count").textContent = !r.total ? "Нічого не знайдено"
-      : r.total > r.files.length ? `Знайдено ${r.total}, показано ${r.files.length}` : `Знайдено ${r.total}`;
-    $("slice-hits").replaceChildren(...r.files.map((h) => hitCard(h, "slice-detail")));
+    const everything = !toks.length && !complex && query.filter.all && !query.filter.all.length;
+    $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? `Усього файлів: ${r.total}` : `Знайдено ${r.total}`;
+    $("hits").replaceChildren();
+    showPage(r, 0, query, seq);
   } catch (e) {
     if (seq !== runSeq) return;
     sliceError(e);
     $("slice-count").textContent = "";
-    $("slice-hits").replaceChildren();
+    $("hits").replaceChildren();
   }
+}
+
+// One page of found files, then a button (and a scroll watcher) that asks the core for the next.
+function showPage(r, offset, query, seq) {
+  if (seq !== runSeq) return;
+  const box = $("hits");
+  box.querySelector(".more")?.remove();
+  box.append(...r.files.map((h) => hitCard(h, "detail")));
+  const next = offset + r.files.length;
+  if (next >= r.total || !r.files.length) return;
+  let asked = false;
+  const load = async () => {
+    if (asked) return;
+    asked = true;
+    more.disabled = true;
+    try {
+      showPage(await invoke("filter_run", { query, limit: HITS_PAGE, offset: next }), next, query, seq);
+    } catch (e) {
+      more.replaceWith(el("p", { class: "error", text: String(e) }));
+    }
+  };
+  const more = el("button", { class: "quiet more", text: `Показати ще (${r.total - next})`, onclick: load });
+  box.append(more);
+  new IntersectionObserver((seen, obs) => {
+    if (seen.some((x) => x.isIntersecting)) { obs.disconnect(); load(); }
+  }, { root: box }).observe(more);
 }
 
 // Labels with one name (left from the old typed labels): merged only when the user presses «Об'єднати».
@@ -831,10 +814,13 @@ async function loadSlices() {
   }
   try {
     const list = await invoke("slices_list");
-    $("slice-list").replaceChildren(...(list.length ? list.map((s) => s.error
-      ? el("p", { class: "error small", text: s.error })
-      : el("button", { text: s.name, title: s.description || "", class: openSlice && openSlice.file === s.file ? "on" : "", onclick: () => loadSlice(s.file) }))
-      : [el("p", { class: "muted small", text: "Ще жодного. Збери фільтр і збережи його під назвою." })]));
+    // «Усі файли» first, then the saved slices; a press puts the slice's formula into the field
+    $("slice-chips").replaceChildren(
+      el("span", { class: "slice-chip", text: "Усі файли", onclick: allFiles }),
+      ...list.map((s) => s.error
+        ? el("span", { class: "error small", text: s.error })
+        : sliceChip(s)));
+    markChips();
     showTwins();
     const w = await invoke("slices_warnings");
     $("slice-notes").textContent = w.warnings.length ? `Нотатки міток, які не вдалося застосувати: ${w.warnings.join("; ")}` : "";
@@ -845,28 +831,47 @@ async function loadSlices() {
   await runFilter();
 }
 
+// Light up the chip of the slice shown. The chips are not rebuilt, so a double-click still reaches the same chip.
+function markChips() {
+  for (const c of $("slice-chips").querySelectorAll(".slice-chip")) {
+    c.classList.toggle("on", openSlice ? c.dataset.file === openSlice.file : !c.dataset.file && !toks.length && !complex);
+  }
+}
+
 async function loadSlice(file) {
   try {
     const s = await invoke("slice_open", { file });
     openSlice = { file: s.file, name: s.name };
     fromQuery(s);
     $("slice-name").value = s.name;
-    loadSlices();
+    $("slice-name").hidden = true;
+    markChips();
+    runFilter();
     if (s.error) sliceError(s.error);
   } catch (e) {
     sliceError(e);
   }
 }
 
-$("slice-new").addEventListener("click", () => {
+function allFiles() {
   openSlice = null;
   resetFilter();
   $("slice-name").value = "";
-  loadSlices();
+  $("slice-name").hidden = true;
   render();
-});
+  markChips();
+  runFilter();
+}
 
-$("slice-save").addEventListener("click", async () => {
+// A short name for a new slice from its first labels: «Шрайк», «Шрайк і ще 2». The formula is never the name.
+function autoName() {
+  const labels = toks.filter((t) => t.t === "label").map((t) => t.name);
+  if (labels.length) return labels.length === 1 ? labels[0] : `${labels[0]} і ще ${labels.length - 1}`;
+  const words = toks.filter((t) => t.t === "text" || t.t === "unknown").map((t) => t.v);
+  return words.length ? words[0] : "Новий зріз";
+}
+
+async function saveSlice() {
   const name = $("slice-name").value.trim();
   if (!name) return sliceError("Дай зрізу назву.");
   // the slice shown is saved over only under its own name; any other name makes a new slice
@@ -875,12 +880,72 @@ $("slice-save").addEventListener("click", async () => {
     const s = await invoke("slice_save", { name, query: buildQuery(), over });
     openSlice = s;
     sliceError(null);
+    $("slice-name").hidden = true;
     await loadSlices();
     $("slice-count").textContent += ` · збережено як «${s.name}»`;
   } catch (e) {
     sliceError(e);
   }
+}
+
+// The name field shows only when saving, already filled in; a second press (or Enter) saves.
+$("slice-save").addEventListener("click", () => {
+  const input = $("slice-name");
+  if (input.hidden) {
+    input.hidden = false;
+    input.value = openSlice ? openSlice.name : autoName();
+    input.focus();
+    input.select();
+    return;
+  }
+  saveSlice();
 });
+$("slice-name").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") saveSlice();
+  if (e.key === "Escape") $("slice-name").hidden = true;
+});
+
+// Double-click on a slice chip (a long press on a touch screen) renames it in place.
+function renameChip(chip, s) {
+  const input = el("input", { class: "slice-rename", value: s.name, spellcheck: "false" });
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (save && name && name !== s.name) {
+      try {
+        const r = await invoke("slice_rename", { file: s.file, name });
+        if (openSlice && openSlice.file === s.file) openSlice = r;
+        sliceError(null);
+      } catch (e) {
+        sliceError(e);
+      }
+    }
+    loadSlices();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") finish(true);
+    if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+  chip.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function sliceChip(s) {
+  const chip = el("span", { class: "slice-chip", text: s.name, title: s.description || "" });
+  chip.dataset.file = s.file;
+  chip.addEventListener("click", () => loadSlice(s.file));
+  chip.addEventListener("dblclick", () => renameChip(chip, s));
+  let hold = null;
+  chip.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") hold = setTimeout(() => renameChip(chip, s), 600);
+  });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) chip.addEventListener(ev, () => clearTimeout(hold));
+  return chip;
+}
 
 for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km"]) $(id).addEventListener("input", changed);
 $("proposals").addEventListener("change", changed);

@@ -639,10 +639,17 @@ picked by its name or one of its aliases.
 - **In the core** the formula is the same JSON as before (`all`, `any`, `not`, `label`), plus `text` (words
   inside files: the text index for files already read, the folder and name for files not read yet) and `unknown`
   (text kept as a label that does not exist: matches no file, kept as typed in a saved slice).
-- **The window.** A «Зрізи» tab: the formula field and the files at once (every call off the window's thread,
-  the newest answer wins); save and open slices on the left; clicking a label chip opens its panel, where its
-  aliases are added and removed. A saved slice that puts a type, date or place inside brackets runs as it is and
-  is changed in its file. Built and run on Linux under a virtual screen.
+- **The window.** The «Пошук» tab, top to bottom (the user's layout, 2026-12-12): a block of slice chips that wrap
+  onto more lines, «Усі файли» first; the formula field with its palette; the found files, 60 at a time with
+  «Показати ще». There is no separate «Зрізи» tab. A slice chip starts with a magnifier, a label chip with «#», so
+  the two never look alike. A press on a slice chip puts its formula into the field. «Зберегти зріз» first shows a
+  name field already filled from the first labels («Шрайк», «Шрайк і ще 2»), never the raw formula; a second press
+  or Enter saves. A double-click on a slice chip (a long press on a touch screen) renames it in place, and its file
+  is renamed with it. Every call is off the window's thread and the newest answer wins. Clicking a label chip opens
+  its panel, where its aliases are added and removed. A saved slice that puts a type, date or place inside brackets
+  runs as it is and is changed in its file. Words typed into the field and kept as «слово всередині файлів»
+  replace the old search box; results are sorted by the sort choice, not by how well they match. Built and run on
+  Linux under a virtual screen.
 - **Where the folders are.** For now the data folder is the user's one private space, so notes and slices live in
   `<data>/.skrynia/`. Obsidian does not show dot-folders, so these notes do not appear in an Obsidian vault opened
   on the same folder; whether Скриня should keep them in a visible folder is open.

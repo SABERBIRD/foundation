@@ -486,6 +486,12 @@ async fn slice_save(
 }
 
 #[tauri::command]
+async fn slice_rename(state: State<'_, App>, file: String, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::rename(&core, &file, &name)).await
+}
+
+#[tauri::command]
 async fn slices_warnings(state: State<'_, App>) -> Res<Value> {
     let core = state.core()?;
     off(move || slices::warnings(&core)).await
@@ -521,6 +527,7 @@ fn main() {
             slice_open,
             slice_save,
             slices_warnings,
+            slice_rename,
             story_batches,
             story_get,
             story_write,

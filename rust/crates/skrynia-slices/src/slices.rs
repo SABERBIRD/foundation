@@ -127,6 +127,42 @@ pub fn open(space: &Path, file: &str) -> Res<Slice> {
     Ok(Slice::from_doc(&p, front::read(&p)?))
 }
 
+/// Give a slice a new name: its file follows the name, everything else in it stays. A name another slice
+/// already has is refused.
+pub fn rename(space: &Path, file: &str, name: &str) -> Res<Slice> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("дай зрізу назву".into());
+    }
+    if name.chars().count() > 120 || name.contains(['\n', '\r']) {
+        return Err("назва зрізу — один рядок до 120 знаків".into());
+    }
+    let s = open(space, file)?;
+    if s.format > FORMAT {
+        return Err(format!("зріз «{}» записала новіша версія Скрині", s.name));
+    }
+    if let Some(same) = list(space)
+        .into_iter()
+        .flatten()
+        .find(|o| o.file != s.file && fold(&o.name) == fold(name))
+    {
+        return Err(format!("зріз «{}» уже є; дай іншу назву", same.name));
+    }
+    let old = path_of(space, file)?;
+    let mut doc = s.doc;
+    doc.head.insert("name".into(), json!(name));
+    let path = if fold(&s.name) == fold(name) {
+        old.clone()
+    } else {
+        front::free_path(&dir(space), name)
+    };
+    front::write(&path, &doc)?;
+    if path != old {
+        std::fs::remove_file(&old).map_err(|e| e.to_string())?;
+    }
+    Ok(Slice::from_doc(&path, doc))
+}
+
 /// Save a filter as a slice. `over`: the file of the slice being saved again (its unknown fields and text
 /// stay); without it a new file is made, and a name another slice already has is refused, so nothing is
 /// overwritten unasked. Returns the slice as written.

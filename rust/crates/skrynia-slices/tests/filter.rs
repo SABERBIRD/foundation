@@ -492,3 +492,27 @@ fn words_inside_files_and_labels_kept_as_typed() {
         json!({"any": [{"text": "озеро"}, {"unknown": "Шрайкк"}]})
     );
 }
+
+#[test]
+fn a_slice_is_renamed_and_its_file_follows() {
+    let w = world();
+    let con = w.con();
+    let index = Index::load(&con, w.space()).unwrap();
+    let mut f = Filter::from_json(&json!({"filter": {"label": "Шрайк"}})).unwrap();
+    f.cond.resolve(&index).unwrap();
+    let a = slices::save(w.space(), "Шрайк", &f, None).unwrap();
+    slices::save(w.space(), "Оля", &f, None).unwrap();
+    // a name another slice has is refused
+    assert!(slices::rename(w.space(), &a.file, "оля")
+        .unwrap_err()
+        .contains("уже є"));
+    let b = slices::rename(w.space(), &a.file, "Вироби").unwrap();
+    assert_eq!(b.name, "Вироби");
+    assert!(slices::dir(w.space()).join("Вироби.md").is_file());
+    assert!(!slices::dir(w.space()).join("Шрайк.md").exists());
+    assert_eq!(slices::list(w.space()).len(), 2);
+    // only the case changes: the same file
+    let c = slices::rename(w.space(), &b.file, "вироби").unwrap();
+    assert_eq!(c.file, b.file);
+    assert_eq!(slices::open(w.space(), &c.file).unwrap().name, "вироби");
+}

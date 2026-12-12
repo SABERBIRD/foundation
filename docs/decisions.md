@@ -725,3 +725,9 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
 - Only found files are shown, and «Нічого не знайдено» when there are none. The user: «Не знайдене мене не
   цікавить.»
 - No extra buttons beyond the palette (his standing rule).
+- Slices live in the «Пошук» tab as chips above the field, not in a tab of their own, a left column or browser-like
+  tabs. The user: «не як вкладки в тому ж Google Chrome… а швидше як чіпи». The first chip is «Усі файли».
+- A label chip starts with «#», a slice chip with a magnifier. The user: «якщо у мітки на початку чіпу стоїть
+  решітка, то у пошукового запиту у зрізу буде на початку стояти лупа».
+- A new slice gets a short name from its first labels, which the user can change before saving; renaming later is
+  a double-click on the chip.

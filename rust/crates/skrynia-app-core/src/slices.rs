@@ -274,6 +274,12 @@ pub fn save(core: &Core, name: &str, v: &Value, over: Option<&str>) -> Res<Value
     Ok(json!({"file": s.file, "name": s.name}))
 }
 
+/// A slice under a new name (its file follows the name).
+pub fn rename(core: &Core, file: &str, name: &str) -> Res<Value> {
+    let s = slices::rename(&core.data, file, name)?;
+    Ok(json!({"file": s.file, "name": s.name}))
+}
+
 /// Notes that could not be used (shown, nothing changed), and where the notes and slices live.
 pub fn warnings(core: &Core) -> Res<Value> {
     let con = core.reader()?;

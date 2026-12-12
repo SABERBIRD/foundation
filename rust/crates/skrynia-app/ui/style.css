@@ -63,12 +63,7 @@ select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; ba
 input.mid { width: 130px; flex: none; }
 .row.wrap { flex-wrap: wrap; }
 #slices.on { display: flex; flex-direction: column; }
-.slices { flex: 1; display: grid; grid-template-columns: 210px 1fr; gap: 16px; min-height: 0; }
-.slices aside { overflow: auto; }
-.slice-list button { display: block; width: 100%; text-align: left; margin: 3px 0; background: none; color: var(--text); border-color: var(--line); }
-.slice-list button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .slice-main { display: flex; flex-direction: column; min-height: 0; }
-.slice-main .split { min-height: 260px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 1px 4px 1px 9px; font-size: 13px; cursor: pointer; }
 .chip button { border: none; background: none; color: var(--accent); padding: 0 4px; font-size: 13px; }
 .label-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 4px 0 8px; }
@@ -99,7 +94,7 @@ textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border
 #story .slice-main > * { flex-shrink: 0; }
 .gate:not(:empty) { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin: 6px 0; background: var(--accent-soft); }
 /* the formula field of «Зрізи» */
-.ff-wrap { display: grid; grid-template-columns: 1fr 130px; gap: 12px; align-items: start; margin: 4px 0 8px; }
+.ff-wrap { display: grid; grid-template-columns: 1fr 200px; gap: 12px; align-items: start; margin: 4px 0 8px; }
 .small { font-size: 13px; }
 .ff { position: relative; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 46px; margin-top: 4px;
       border: 2px solid var(--line); border-radius: 10px; padding: 6px 8px; background: var(--panel); cursor: text; }
@@ -131,6 +126,24 @@ textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border
 .ff-list .it .tok { cursor: pointer; }
 .ff-list .n { margin-left: auto; color: var(--muted); font-size: 12px; }
 .ff-warn { color: var(--error); font-size: 13px; min-height: 18px; margin: 4px 0 0; }
-.ff-pal { display: flex; flex-direction: column; gap: 8px; padding-top: 22px; }
+.ff-pal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding-top: 22px; }
+.ff-pal .tok.add { grid-column: span 3; }
+#slice-notes:empty { display: none; }
 .ff-pal .tok { justify-content: center; padding: 6px 10px; font-size: 15px; }
 .ff-pal .tok.add { background: transparent; border: 1px dashed var(--blue); color: var(--blue); cursor: pointer; }
+.ff-pal .tok.paren { background: var(--op); font-size: 17px; padding: 3px 10px; }
+
+/* «Пошук»: the saved slices as chips above the field, wrapping onto more lines */
+.slice-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.slice-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px 5px 10px; border-radius: 999px;
+              border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 14px; user-select: none; }
+/* a slice is a saved search: a magnifier in front, as a label has «#» */
+.slice-chip::before { content: ""; width: 14px; height: 14px; background: currentColor; opacity: .7;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='6.5' cy='6.5' r='4.8' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M10 10l4.5 4.5' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='6.5' cy='6.5' r='4.8' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M10 10l4.5 4.5' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.slice-rename { flex: none; width: 200px; padding: 4px 10px; border-radius: 999px; }
+.slice-chip:hover { border-color: var(--accent); }
+.slice-chip.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+#search .split { min-height: 320px; }
+#search > * { flex-shrink: 0; }
+#search > .split { flex-shrink: 1; }
