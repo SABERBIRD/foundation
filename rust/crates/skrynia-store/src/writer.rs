@@ -1,0 +1,181 @@
+//! The one writer thread of an archive.
+//!
+//! The interface must never wait on the core (the user's requirement of 2026-12-12). So every write goes
+//! through one thread that owns the only writing connection and takes jobs from two queues: the user's own
+//! actions always run before background work. Each job is one short transaction. Readers use their own
+//! connections ([`crate::Archive::reader`]) and, with SQLite in WAL mode, never wait for the writer.
+//!
+//! [`Writer::submit`] returns at once with a [`Pending`] handle; the caller may wait on it, poll it, or
+//! drop it.
+
+use std::collections::VecDeque;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+
+use rusqlite::Connection;
+
+use crate::archive::in_transaction;
+use crate::{Archive, Error, Result};
+
+/// Which queue a write goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    /// The user's own action: runs before any queued background work.
+    User,
+    /// Work the archive does by itself: recognition, regrouping, relearning.
+    Background,
+}
+
+type Job = Box<dyn FnOnce(&Connection) + Send>;
+
+#[derive(Default)]
+struct Queues {
+    user: VecDeque<Job>,
+    background: VecDeque<Job>,
+    closed: bool,
+}
+
+struct Shared {
+    queues: Mutex<Queues>,
+    ready: Condvar,
+}
+
+/// The result of a submitted write, delivered when its transaction has committed or rolled back.
+pub struct Pending<T>(mpsc::Receiver<Result<T>>);
+
+impl<T> Pending<T> {
+    /// Wait for the result.
+    pub fn wait(self) -> Result<T> {
+        self.0.recv().unwrap_or(Err(Error::WriterStopped))
+    }
+
+    /// The result if it is ready; `None` while the job still waits or runs.
+    pub fn try_get(&self) -> Option<Result<T>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(Error::WriterStopped)),
+        }
+    }
+}
+
+/// Owns the archive's writing connection on its own thread.
+pub struct Writer {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+    path: PathBuf,
+}
+
+impl Writer {
+    /// Start the writer thread; it takes over the archive's writing connection.
+    pub fn start(archive: Archive) -> Self {
+        let (con, path) = archive.into_connection();
+        let shared = Arc::new(Shared {
+            queues: Mutex::new(Queues::default()),
+            ready: Condvar::new(),
+        });
+        let worker = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("skrynia-writer".into())
+            .spawn(move || run(con, &worker))
+            .expect("the writer thread starts");
+        Self {
+            shared,
+            thread: Some(thread),
+            path,
+        }
+    }
+
+    /// The archive file, to open readers on.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// Queue a write. `job` runs in one `BEGIN IMMEDIATE` transaction on the writer thread; it commits when
+    /// the job returns `Ok` and rolls back otherwise (also if the job panics).
+    pub fn submit<T, F>(&self, priority: Priority, job: F) -> Pending<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        let (send, receive) = mpsc::channel();
+        let wrapped: Job = Box::new(move |con| {
+            let outcome = catch_unwind(AssertUnwindSafe(|| in_transaction(con, job)));
+            let result = outcome.unwrap_or_else(|_| {
+                if !con.is_autocommit() {
+                    let _ = con.execute_batch("ROLLBACK");
+                }
+                Err(Error::JobPanicked)
+            });
+            let _ = send.send(result);
+        });
+        {
+            let mut queues = self.shared.queues.lock().expect("writer queues");
+            if queues.closed {
+                drop(queues);
+                let (send, receive) = mpsc::channel();
+                let _ = send.send(Err(Error::WriterStopped));
+                return Pending(receive);
+            }
+            match priority {
+                Priority::User => queues.user.push_back(wrapped),
+                Priority::Background => queues.background.push_back(wrapped),
+            }
+        }
+        self.shared.ready.notify_one();
+        Pending(receive)
+    }
+
+    /// Jobs still waiting: (user, background).
+    pub fn waiting(&self) -> (usize, usize) {
+        let queues = self.shared.queues.lock().expect("writer queues");
+        (queues.user.len(), queues.background.len())
+    }
+
+    /// Finish the queued jobs and stop the thread.
+    pub fn close(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        self.shared.queues.lock().expect("writer queues").closed = true;
+        self.shared.ready.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn run(con: Connection, shared: &Shared) {
+    loop {
+        let job = {
+            let mut queues = shared.queues.lock().expect("writer queues");
+            loop {
+                if let Some(job) = queues
+                    .user
+                    .pop_front()
+                    .or_else(|| queues.background.pop_front())
+                {
+                    break Some(job);
+                }
+                if queues.closed {
+                    break None;
+                }
+                queues = shared.ready.wait(queues).expect("writer queues");
+            }
+        };
+        match job {
+            Some(job) => job(&con),
+            None => return,
+        }
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "skrynia-labels"
+version = "0.1.0"
+description = "Label rules of Скриня that need no database: name folding, statement sources, starting slices."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+regex.workspace = true
+caseless.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

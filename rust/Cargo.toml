@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/skrynia-labels", "crates/skrynia-store"]
+
+[workspace.package]
+edition = "2021"
+publish = false
+rust-version = "1.80"
+
+[workspace.dependencies]
+skrynia-labels = { path = "crates/skrynia-labels" }
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+regex = "1"
+caseless = "0.2"
+unicode-normalization = "0.1"
+thiserror = "1"
+tempfile = "3"
