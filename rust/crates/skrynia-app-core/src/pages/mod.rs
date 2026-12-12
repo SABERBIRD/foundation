@@ -550,7 +550,76 @@ pub(crate) mod tests {
             0
         );
         let d = page(&core, "dups", &json!({})).unwrap();
-        assert!(d["groups"].is_array() && d["places"].is_array(), "{d}");
+        assert!(d["proposed"].is_array() && d["places"].is_array(), "{d}");
+    }
+
+    /// One group of duplicates moves between the tabs by what the user does, never by itself:
+    /// «Це навмисно» puts it in «Погоджені», a file in the bin shows under «Видалені» too, and a new
+    /// file joining the group brings it back to «Пропозиції».
+    #[test]
+    fn duplicate_tabs() {
+        let (_d, core, ids) = archive(4);
+        let (ids2, sizes) = (ids.clone(), [300i64, 500, 200, 400]);
+        let group = core
+            .writer()
+            .submit(Priority::User, move |con| {
+                for (k, f) in ids2.iter().enumerate() {
+                    con.execute(
+                        "UPDATE files SET size=?, added_at=? WHERE id=?",
+                        params![sizes[k], format!("2026-12-0{}", k + 1), f],
+                    )?;
+                }
+                let lid = label_id(con, "similar", "Схожі · 2024-05-01 10:01", None, None, None, Scope::Own)?;
+                for f in &ids2[..3] {
+                    assign(con, f, &lid, "model", &Assign {
+                        model: "dups", confidence: 1.0, value: Some(json!({"як": "копія"})), ..Default::default()
+                    })?;
+                }
+                Ok(lid)
+            })
+            .wait()
+            .unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!(d["totals"]["proposed"], 1, "{d}");
+        let files: Vec<&str> = d["proposed"][0]["files"].as_array().unwrap().iter()
+            .map(|f| f["id"].as_str().unwrap()).collect();
+        assert_eq!(files, vec![ids[2].as_str(), ids[1].as_str(), ids[0].as_str()], "newest first");
+        assert_eq!(d["bytes"], 300 + 200, "all but the largest");
+        assert_eq!(d["agreed_bytes"], 0);
+
+        act(&core, "keep_all", &json!({"group": group})).unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(0), Some(1)), "{d}");
+        assert_eq!(d["agreed_bytes"], d["bytes"]);
+
+        // a file put in the bin from an agreed group: the group stays agreed and shows under «Видалені»
+        act(&core, "trash", &json!({"files": [ids[2]]})).unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!(d["totals"]["agreed"], 1, "{d}");
+        assert_eq!(d["totals"]["deleted"], 1);
+        let gone: Vec<bool> = d["deleted"][0]["files"].as_array().unwrap().iter()
+            .map(|f| f["trashed"].as_bool().unwrap()).collect();
+        assert_eq!(gone, vec![true, false, false], "{d}");
+        assert_eq!(d["bin_bytes"], 200);
+
+        // a new file in the group: back to «Пропозиції»
+        let (g, f) = (group.clone(), ids[3].clone());
+        core.writer()
+            .submit(Priority::User, move |con| {
+                assign(con, &f, &g, "model", &Assign {
+                    model: "dups", confidence: 1.0, value: Some(json!({"як": "копія"})), ..Default::default()
+                })?;
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(1), Some(0)), "{d}");
+        assert_eq!(d["proposed"][0]["files"][0]["id"], ids[3].as_str(), "the new file on top");
+
+        act(&core, "restore", &json!({"files": [ids[2]]})).unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!(d["totals"]["deleted"], 0, "{d}");
     }
 
     #[test]

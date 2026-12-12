@@ -617,6 +617,19 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   marked, and files trashed before this stay where they are. The tree at the left never shows `.trash`
   (nor any dot-folder). The bin is never emptied on its own. «Налаштування» has a part «Кошик» that leads to
   the bin's tab, which says where each file was.
+- **Duplicates in three tabs (agreed with the user 2026-12-12: «давай зробиш так, як ти пропонуєш»).** He
+  must know duplicates take room, but nothing nags: no popups, warnings or "new" badges. One group per set
+  of copies or similar shots, newest first, each file with its picture, size, resolution, where it lies
+  and when it was added. «Пропозиції»: groups he has not marked; «У кошик» per file and «Це навмисно» for
+  the group (the old «Лишити всі», `dups_keep_all`). «Погоджені»: the marked groups, the same view, still
+  with «У кошик»; a new file joining the group brings it back to «Пропозиції» (the files still in the
+  archive are no longer a subset of the kept set). «Видалені»: groups with files in the bin, each shown
+  where it lies in `.trash` and where it was, with «↩ Відновити», and the group's other files beside it. A
+  file he puts in the bin from a group keeps its place in the group (`dedupe.чому` «ти обрав інший
+  кадр», as in the Python app), so it shows there. The page and «Огляд» say how much room the extra files
+  take (each group less its largest file) and how much of it is on purpose. Byte-identical files are
+  stored once by design (`locations` is one row per content and volume), so they take no extra room; the
+  page lists them folded away under «Пропозиції». Keeping real separate copies would need a schema change.
 - **Full screen (the user's wish of 2026-12-12).** F11 or Alt+Enter puts the window over the whole screen with no title
   bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 or Alt+Enter again, or Esc,
   brings it back as it was. Esc first closes an open «+». Alt+Enter is caught before any field, so it puts no new line in a note (Shift+Enter and Ctrl+Enter stay the note's own).

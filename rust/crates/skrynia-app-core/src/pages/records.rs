@@ -288,10 +288,31 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
 
 const DUP_GROUPS: usize = 300;
 
-/// Every group of copies and similar shots with what went to the trash and why, and files kept once
-/// that came from several places.
+/// What one member of a group of duplicates is, for the page.
+struct Member {
+    id: String,
+    how: String,
+    trashed: bool,
+    why: String,
+    size: i64,
+    added: String,
+    lies: String,
+    was: Option<String>,
+}
+
+fn folder_of(rel: &str) -> &str {
+    rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+/// The duplicates page, one group per set of copies or similar shots, in three tabs: «Пропозиції»
+/// (the files of the group still in the archive, which the user has not said to keep as they are),
+/// «Погоджені» (groups he marked «Це навмисно»; the same group comes back to «Пропозиції» when a new
+/// file joins it) and «Видалені» (groups with files in the bin, with where they lie now and where they
+/// were). Newest first, in the groups and in each group. `bytes` is the room the extra files take (each
+/// group less its largest file), `agreed_bytes` the part of it in «Погоджені». Nothing here asks or warns.
 pub fn dups(core: &Core) -> Res<Value> {
     let con = core.reader()?;
+    let agreed_sets = skrynia_import::dups::dismissed_sets(&con).map_err(err)?;
     let mut st = con
         .prepare(
             "SELECT id FROM label_details WHERE type IN ('copies','similar') ORDER BY name DESC",
@@ -302,15 +323,20 @@ pub fn dups(core: &Core) -> Res<Value> {
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
-    let mut out = Vec::new();
-    for g in groups.iter().take(DUP_GROUPS) {
-        let mut st = con
-            .prepare(
-                "SELECT f.id, fl.value, f.trashed_at IS NOT NULL, f.extra FROM applied_statements fl
-                 JOIN files f ON f.id=fl.file_id WHERE fl.label_id=?
-                 ORDER BY f.trashed_at IS NOT NULL, f.width*f.height DESC",
-            )
-            .map_err(err)?;
+    let mut st = con
+        .prepare(
+            "SELECT f.id, fl.value, f.trashed_at IS NOT NULL, f.extra, f.size, f.added_at,
+                    (SELECT l.rel_path FROM locations l WHERE l.file_id=f.id ORDER BY l.volume_id LIMIT 1)
+             FROM applied_statements fl JOIN files f ON f.id=fl.file_id WHERE fl.label_id=?",
+        )
+        .map_err(err)?;
+    struct Group {
+        id: String,
+        members: Vec<Member>,
+        newest: String,
+    }
+    let mut all = Vec::new();
+    for g in &groups {
         let rows = st
             .query_map([g], |r| {
                 Ok((
@@ -318,36 +344,132 @@ pub fn dups(core: &Core) -> Res<Value> {
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, bool>(2)?,
                     r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
                 ))
             })
             .map_err(err)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(err)?;
         let mut seen = std::collections::HashSet::new();
-        let rows: Vec<_> = rows
-            .into_iter()
-            .filter(|r| seen.insert(r.0.clone()))
-            .collect();
-        let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-        let mut files = hits(&con, &ids)?;
-        for (f, (_, value, trashed, extra)) in files.iter_mut().zip(rows) {
+        let mut members = Vec::new();
+        for (id, value, trashed, extra, size, added, rel) in rows {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
             let how = value
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                 .and_then(|v| v["як"].as_str().map(str::to_owned))
                 .unwrap_or_default();
-            f["how"] = json!(match how.as_str() {
-                "копія" => "та сама картинка",
-                "версія" => "можлива версія",
-                "серія" => "схожий кадр серії",
-                _ => "",
+            let was = if trashed {
+                skrynia_import::trash::whereabouts(&con, &id)
+                    .map_err(err)?
+                    .1
+            } else {
+                None
+            };
+            members.push(Member {
+                how: match how.as_str() {
+                    "копія" => "та сама картинка",
+                    "версія" => "можлива версія",
+                    "серія" => "схожий кадр серії",
+                    _ => "",
+                }
+                .into(),
+                why: if trashed { dedupe_why(extra) } else { String::new() },
+                id,
+                trashed,
+                size,
+                added,
+                lies: rel.unwrap_or_default().replace('\\', "/"),
+                was,
             });
-            f["trashed"] = json!(trashed);
-            if trashed {
-                f["why"] = json!(dedupe_why(extra));
+        }
+        members.sort_by(|a, b| b.added.cmp(&a.added).then_with(|| a.id.cmp(&b.id)));
+        let newest = members.first().map(|m| m.added.clone()).unwrap_or_default();
+        all.push(Group {
+            id: g.clone(),
+            members,
+            newest,
+        });
+    }
+    all.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| a.id.cmp(&b.id)));
+
+    let (mut bytes, mut agreed_bytes, mut bin_bytes) = (0i64, 0i64, 0i64);
+    let (mut proposed, mut agreed, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
+    for g in &all {
+        let active: Vec<&Member> = g.members.iter().filter(|m| !m.trashed).collect();
+        let ids: std::collections::HashSet<String> =
+            active.iter().map(|m| m.id.clone()).collect();
+        let is_agreed = active.len() >= 2 && agreed_sets.iter().any(|set| ids.is_subset(set));
+        let extra = active.iter().map(|m| m.size).sum::<i64>()
+            - active.iter().map(|m| m.size).max().unwrap_or(0);
+        if active.len() >= 2 {
+            bytes += extra;
+            if is_agreed {
+                agreed_bytes += extra;
             }
         }
-        out.push(json!({"group": g, "files": files}));
+        let gone = g.members.iter().filter(|m| m.trashed).count();
+        bin_bytes += g.members.iter().filter(|m| m.trashed).map(|m| m.size).sum::<i64>();
+        let render = |only_active: bool| -> Res<Value> {
+            let chosen: Vec<&Member> = g
+                .members
+                .iter()
+                .filter(|m| !only_active || !m.trashed)
+                .collect();
+            let ids: Vec<String> = chosen.iter().map(|m| m.id.clone()).collect();
+            let mut files = hits(&con, &ids)?;
+            for (f, m) in files.iter_mut().zip(&chosen) {
+                f["how"] = json!(m.how);
+                f["trashed"] = json!(m.trashed);
+                f["size"] = json!(m.size);
+                f["added_at"] = json!(m.added);
+                f["lies"] = json!(m.lies);
+                if m.trashed {
+                    f["why"] = json!(m.why);
+                    f["was"] = json!(m.was);
+                }
+            }
+            let folders: std::collections::HashSet<&str> =
+                active.iter().map(|m| folder_of(&m.lies)).collect();
+            Ok(json!({
+                "group": g.id,
+                "files": files,
+                "extra_bytes": extra.max(0),
+                "one_folder": active.len() >= 2 && folders.len() == 1,
+            }))
+        };
+        if active.len() >= 2 {
+            let tab = if is_agreed { &mut agreed } else { &mut proposed };
+            if tab.len() < DUP_GROUPS {
+                tab.push(render(true)?);
+            }
+        }
+        if gone > 0 && deleted.len() < DUP_GROUPS {
+            deleted.push(render(false)?);
+        }
     }
+    let count = |want: fn(usize, bool) -> bool| {
+        all.iter()
+            .filter(|g| {
+                let active: std::collections::HashSet<String> = g
+                    .members
+                    .iter()
+                    .filter(|m| !m.trashed)
+                    .map(|m| m.id.clone())
+                    .collect();
+                let ok = active.len() >= 2 && agreed_sets.iter().any(|s| active.is_subset(s));
+                want(active.len(), ok)
+            })
+            .count()
+    };
+    let totals = json!({
+        "proposed": count(|n, ok| n >= 2 && !ok),
+        "agreed": count(|n, ok| n >= 2 && ok),
+        "deleted": all.iter().filter(|g| g.members.iter().any(|m| m.trashed)).count(),
+    });
     let mut st = con
         .prepare(
             "SELECT f.id FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NULL
@@ -371,5 +493,14 @@ pub fn dups(core: &Core) -> Res<Value> {
             .map_err(err)?;
         places.push(json!({"file": f, "places": rels.into_iter().flatten().collect::<Vec<_>>()}));
     }
-    Ok(json!({"total": groups.len(), "groups": out, "places": places}))
+    Ok(json!({
+        "totals": totals,
+        "proposed": proposed,
+        "agreed": agreed,
+        "deleted": deleted,
+        "bytes": bytes,
+        "agreed_bytes": agreed_bytes,
+        "bin_bytes": bin_bytes,
+        "places": places,
+    }))
 }

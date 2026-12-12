@@ -537,7 +537,7 @@ async function loadUnsure() {
       const t = tile(h, el("button", { class: "quiet", text: "У кошик лише цей кадр", onclick: () => change("trash", { files: [h.id] }, line, t).catch(() => {}) }));
       return t;
     })),
-    el("button", { text: "Лишити всі", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }));
+    el("button", { text: "Це навмисно", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }));
     return card;
   });
   const labels = u.labels.map((g) => {
@@ -561,8 +561,8 @@ async function loadUnsure() {
     line,
     questions.length ? [el("h3", { text: "Уточнити мітки" }), questions] : null,
     dups.length ? [el("h3", { text: `Можливі дублікати (${dups.length})` }),
-      el("p", { class: "muted small", text: "Можливо, якийсь кадр зайвий? Відкрий фото, щоб порівняти деталі. Можна лишити всі або перемістити окремий кадр у кошик." }),
-      el("p", {}, el("a", { text: "Усі групи дублікатів і що пішло в кошик", onclick: () => openView(showDups, { tab: "unsure" }) })), dups] : null,
+      el("p", { class: "muted small", text: "Можливо, якийсь кадр зайвий? Відкрий фото, щоб порівняти деталі. Можна позначити групу «Це навмисно» або перемістити окремий кадр у кошик." }),
+      el("p", {}, el("a", { text: "Усі групи дублікатів і що пішло в кошик", onclick: () => openView((v) => showDups(v, "proposed"), { tab: "unsure" }) })), dups] : null,
     labels,
     u.other.length ? el("div", { class: "group" }, el("strong", { text: "Дати не збігаються" }),
       el("p", { class: "muted small", text: "У файлі кілька різних дат (наприклад, у метаданих і в назві). Архів узяв найнадійнішу. Якщо правильна інша, відкрий файл і зміни дату." }),
@@ -698,7 +698,7 @@ async function loadTrash(source = trashSource) {
   fill(box,
     el("h2", { text: `Кошик (${r.total})` }),
     el("nav", { class: "sub" }, tab("Усі файли", ""), tab("Раніше прибрані автоматично", "auto"),
-      el("button", { text: "Дублікати", onclick: () => openView(showDups, { tab: "trash" }) })),
+      el("button", { text: "Дублікати", onclick: () => openView((v) => showDups(v, "deleted"), { tab: "trash" }) })),
     el("p", { class: "muted", text: `Файли лежать у схованій папці ${r.folder} в архіві; відновлений файл повертається туди, де був. Архів кошик сам не очищує.` }),
     r.files.length ? el("div", { class: "row bar" }, el("button", { text: "Відновити вибрані", onclick: () => {
       const f = [...g.picked];
@@ -709,7 +709,19 @@ async function loadTrash(source = trashSource) {
     r.files.length ? g : el("p", { class: "muted", text: "Кошик порожній." }));
 }
 
-async function showDups(v) {
+// Room on disk in words: 2,4 ГБ, 310 МБ, 12 КБ.
+function bytesText(n) {
+  const units = [["ГБ", 1073741824], ["МБ", 1048576], ["КБ", 1024]];
+  for (const [u, k] of units) if (n >= k) return `${(n / k).toLocaleString("uk-UA", { maximumFractionDigits: 1 })} ${u}`;
+  return `${n} Б`;
+}
+
+// One group per set of copies or similar shots, in three tabs. A group moves between them only by what
+// the user does: «Це навмисно» → «Погоджені»; a new file in the group brings it back to «Пропозиції»;
+// files in the bin show under «Видалені» with where they were. No badges, no warnings.
+let dupsTab = "proposed";
+async function showDups(v, tab = dupsTab) {
+  dupsTab = tab;
   let r;
   try {
     r = await page("dups");
@@ -717,25 +729,44 @@ async function showDups(v) {
     return fill(v, backLink("← Назад"), el("p", { class: "error", text: String(e) }));
   }
   const line = el("p", { class: "muted" });
-  const groups = r.groups.map((g) => el("div", { class: "group" }, el("div", { class: "hits" }, g.files.map((h) => {
+  const again = () => showDups(v, dupsTab);
+  const fileTile = (h) => {
+    const facts = [h.how, h.width ? `${h.width}×${h.height}` : "", bytesText(h.size)].filter(Boolean).join(" · ");
+    const where = h.trashed ? `у кошику: ${h.lies}${h.was ? ` · було: ${h.was}` : ""}` : (h.lies || "");
+    const added = h.added_at ? `додано ${new Date(h.added_at).toLocaleDateString("uk-UA")}` : "";
     const t = tile(h,
-      el("div", { class: "why small", text: [h.how, h.width ? `${h.width}×${h.height}` : ""].filter(Boolean).join(" · ") }),
-      el("div", { class: `small ${h.trashed ? "error" : "muted"}`, text: h.trashed ? `у кошику: ${h.why}` : "в архіві" }),
-      h.trashed ? el("button", { class: "quiet", text: "Відновити", onclick: () => change("restore", { files: [h.id] }, line).then(() => showDups(v)).catch(() => {}) })
-        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id] }, line).then(() => showDups(v)).catch(() => {}) }));
+      el("div", { class: "why small", text: facts }),
+      el("div", { class: "muted small", text: where, title: where }),
+      added ? el("div", { class: "muted small", text: added }) : null,
+      h.trashed ? el("button", { class: "quiet", text: "↩ Відновити", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) })
+        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id] }, line).then(again).catch(() => {}) }));
     if (h.trashed) t.classList.add("gone");
     return t;
-  }))));
+  };
+  const card = (g, canAgree) => el("div", { class: "group" },
+    el("p", { class: "muted small", text: [g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ") }),
+    el("div", { class: "hits" }, g.files.map(fileTile)),
+    canAgree ? el("button", { class: "quiet", text: "Це навмисно", onclick: () => change("keep_all", { group: g.group }, line).then(again).catch(() => {}) }) : null);
+  const t = r.totals;
+  const tabBtn = (id, text, n) => el("button", { class: id === tab ? "on" : "", text: `${text} (${n})`, onclick: () => showDups(v, id) });
+  const lists = {
+    proposed: [r.proposed.map((g) => card(g, true)),
+      r.places.length ? el("details", {}, el("summary", { class: "muted small", text: `Ще ${r.places.length} файлів прийшли з кількох місць, але зберігаються один раз і місця не займають` }),
+        r.places.map((p) => el("div", { class: "group placed" }, tile(p.file), el("pre", { class: "muted small", text: p.places.join("\n") })))) : null],
+    agreed: r.agreed.map((g) => card(g, false)),
+    deleted: r.deleted.map((g) => card(g, false)),
+  };
+  const empty = { proposed: "Пропозицій немає.", agreed: "Тут будуть групи, які ти позначиш «Це навмисно».", deleted: "У кошику немає файлів із дублікатів." };
+  const room = r.bytes ? `Дублі займають ${bytesText(r.bytes)}${r.agreed_bytes ? `, з них навмисних ${bytesText(r.agreed_bytes)}` : ""}.` : "Дублі зайвого місця не займають.";
+  const bin = r.bin_bytes ? ` У кошику з них лежить ще ${bytesText(r.bin_bytes)}.` : "";
+  const shown = lists[tab];
   fill(v,
     backLink("← Назад"),
-    el("h2", { text: "Можливі дублікати" }),
-    el("p", { class: "muted", text: "Порівняй схожі знімки. Вибрати окремий кадр для кошика або лишити всі можна й на сторінці «Невпевнено»." }),
+    el("h2", { text: "Дублікати" }),
+    el("p", { class: "muted", text: room + bin }),
+    el("nav", { class: "sub" }, tabBtn("proposed", "Пропозиції", t.proposed), tabBtn("agreed", "Погоджені", t.agreed), tabBtn("deleted", "Видалені", t.deleted)),
     line,
-    el("h3", { text: `Групи: ${r.total}${r.total > r.groups.length ? ` (показано ${r.groups.length})` : ""}` }),
-    groups,
-    el("h3", { text: `Один файл у кількох місцях: ${r.places.length}` }),
-    el("p", { class: "muted small", text: "Той самий вміст байт у байт зберігається один раз; архів пам'ятає кожне місце." }),
-    r.places.map((p) => el("div", { class: "group placed" }, tile(p.file), el("pre", { class: "muted small", text: p.places.join("\n") }))));
+    (Array.isArray(shown) ? shown.flat().filter(Boolean).length : shown) ? shown : el("p", { class: "muted", text: empty[tab] }));
 }
 
 // ---------------------------------------------------------------- which page to fill when its tab opens
@@ -809,7 +840,7 @@ async function loadOverview(part = overviewPart) {
     return fill(box, overviewNav(part), el("p", { class: "error", text: String(e) }));
   }
   const go = { search: () => showTab("search"), unsure: () => { showTab("unsure"); window.onPage("unsure"); },
-    unread: () => { showTab("unread"); window.onPage("unread"); }, dups: () => openView(showDups, { tab: "overview" }) };
+    unread: () => { showTab("unread"); window.onPage("unread"); }, dups: () => openView((v) => showDups(v, "proposed"), { tab: "overview" }) };
   fill(box, overviewNav(part),
     el("div", { class: "cards" }, r.cards.map((c) => el("div", { class: "stat" }, el("b", { text: String(c.value) }),
       c.go ? el("a", { text: c.name, onclick: go[c.go] }) : el("span", { text: c.name })))),

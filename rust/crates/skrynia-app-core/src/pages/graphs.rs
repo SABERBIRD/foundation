@@ -21,20 +21,39 @@ fn count(con: &Connection, sql: &str, p: impl rusqlite::Params) -> Res<i64> {
 
 // ---------------------------------------------------------------- «Статистика та імпорти»
 
+/// Room on disk in words: `2,4 ГБ`, `310 МБ`, `12 КБ`.
+pub fn bytes_text(n: i64) -> String {
+    for (unit, k) in [("ГБ", 1u64 << 30), ("МБ", 1 << 20), ("КБ", 1 << 10)] {
+        if n as u64 >= k {
+            let v = n as f64 / k as f64;
+            let t = if v >= 10.0 { format!("{v:.0}") } else { format!("{v:.1}") };
+            return format!("{} {unit}", t.replace('.', ","));
+        }
+    }
+    format!("{} Б", n.max(0))
+}
+
 pub fn stats(core: &Core) -> Res<Value> {
     let con = core.reader()?;
     let service = "SELECT COUNT(DISTINCT file_id) FROM applied_statements fl JOIN label_details l
                    ON l.id=fl.label_id WHERE l.type='service' AND l.name=?";
     let size: i64 = count(&con, "SELECT COALESCE(SUM(size),0) FROM files", [])?;
+    // the room the duplicates take, and how much of it the user keeps on purpose
+    let d = super::records::dups(core)?;
+    let dup_bytes = d["bytes"].as_i64().unwrap_or(0);
+    let agreed = d["agreed_bytes"].as_i64().unwrap_or(0);
+    let dups_name = if agreed > 0 {
+        format!("Дублі займають, з них навмисних {}", bytes_text(agreed))
+    } else {
+        "Дублі займають".to_string()
+    };
     let cards = json!([
         {"name": "Файлів", "value": count(&con, "SELECT COUNT(*) FROM files", [])?, "go": "search"},
         {"name": "Обсяг, ГБ", "value": format!("{:.2}", size as f64 / 1e9)},
         {"name": "Подій", "value": count(&con, "SELECT COUNT(*) FROM label_details WHERE type='event'", [])?},
         {"name": UNCERTAIN, "value": count(&con, service, [UNCERTAIN])?, "go": "unsure"},
         {"name": UNPARSED, "value": count(&con, service, [UNPARSED])?, "go": "unread"},
-        {"name": "Дублікати (службове)",
-         "value": count(&con, "SELECT COUNT(*) FROM label_details WHERE type IN ('copies','similar')", [])?,
-         "go": "dups"},
+        {"name": dups_name, "value": bytes_text(dup_bytes), "go": "dups"},
         {"name": "У черзі", "value": count(&con, "SELECT COUNT(*) FROM tasks WHERE state='queued'", [])?},
     ]);
     let mut kinds = Vec::new();
