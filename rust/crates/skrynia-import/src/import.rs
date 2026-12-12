@@ -19,6 +19,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use skrynia_store::labels::{self, Assign};
+
+/// Reading a new voice note (kind `audio`) goes before everything else in the queue, so its speech is
+/// queued at once and read before videos (see the background work's light steps).
+pub const VOICE_PARSE_PRIORITY: i64 = 5;
 use skrynia_store::{journal, now, queue, Archive, Error, Priority, Result, Writer};
 
 use crate::dates::{self, DateSource};
@@ -373,6 +377,7 @@ fn record(
         }
         make_read_only(&target); // originals are read-only
         let sniffed = sniff(&target, &ext);
+        let kind = kind_of(&sniffed);
         con.execute(
             "INSERT INTO files(id, size, ext, sniffed, kind, owner_id, batch_id, added_at)
              VALUES(?,?,?,?,?,1,?,?)",
@@ -381,7 +386,7 @@ fn record(
                 size as i64,
                 ext,
                 sniffed,
-                kind_of(&sniffed),
+                kind,
                 origin.batch_id,
                 t
             ],
@@ -401,7 +406,9 @@ fn record(
                 ..Assign::default()
             },
         )?;
-        queue::enqueue(con, "parse", fid, None, 10)?;
+        // voice notes are read first (as `skrynia_parse::parse::VOICE_PRIORITY`): short, and awaited
+        let priority = if kind == "audio" { VOICE_PARSE_PRIORITY } else { 10 };
+        queue::enqueue(con, "parse", fid, None, priority)?;
         let mut data = Map::new();
         data.insert("from".into(), origin.origin_path.clone().into());
         data.insert("to".into(), rel_path.into());

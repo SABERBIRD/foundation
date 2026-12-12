@@ -103,6 +103,39 @@ pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     b
 }
 
+/// The samples of a 16-bit PCM WAV (as [`wav`] writes; several channels are averaged), with its rate;
+/// `None` for anything else.
+pub fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let mut at = 12;
+    let mut format = None;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let len = u32_at(at + 4) as usize;
+        let body = at + 8;
+        if id == b"fmt " && body + 16 <= bytes.len() {
+            format = Some((u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14)));
+        } else if id == b"data" {
+            let (pcm, channels, rate, bits) = format?;
+            if pcm != 1 || bits != 16 || channels == 0 {
+                return None;
+            }
+            let end = (body + len).min(bytes.len());
+            let samples: Vec<f32> = bytes[body..end]
+                .chunks_exact(2)
+                .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
+                .collect();
+            return Some((downmix(&samples, usize::from(channels)), rate));
+        }
+        at = body + len + (len & 1);
+    }
+    None
+}
+
 fn segment_json(s: &Segment) -> Value {
     json!({"start": s.start, "end": s.end, "text": s.text})
 }
@@ -221,9 +254,9 @@ impl Session {
         self.feeder().feed(sound);
     }
 
-    /// Stop listening, let the core finish the last phrase, and save the recording and its text into
-    /// `folder` (when anything was said). Returns what was saved.
-    pub fn stop(mut self, folder: Option<&Path>) -> Res<Value> {
+    /// Stop listening and let the core finish the last phrase; what was heard and said, unsaved (a
+    /// story keeps it as its own note, see `crate::story`).
+    pub fn finish(mut self) -> Finished {
         drop(self.mic.take());
         let _ = self.tx.send(Msg::Finish);
         if let Some(t) = self.core.take() {
@@ -240,19 +273,52 @@ impl Session {
                 full: false,
             },
         );
-        let text = text_of(&shared.finals);
-        let mut out = json!({
-            "text": text,
-            "phrases": shared.finals.iter().map(segment_json).collect::<Vec<_>>(),
-            "seconds": shared.sound.len() as f64 / f64::from(RATE),
-            "full": shared.full,
-        });
-        if let Some(folder) = folder.filter(|_| !shared.sound.is_empty()) {
-            let (wav_path, txt_path) = save(folder, &shared.sound, &text)?;
+        Finished {
+            sound: shared.sound,
+            finals: shared.finals,
+            full: shared.full,
+        }
+    }
+
+    /// Stop listening, let the core finish the last phrase, and save the recording and its text into
+    /// `folder` (when anything was said). Returns what was saved.
+    pub fn stop(self, folder: Option<&Path>) -> Res<Value> {
+        let done = self.finish();
+        let text = done.text();
+        let mut out = done.to_json();
+        if let Some(folder) = folder.filter(|_| !done.sound.is_empty()) {
+            let (wav_path, txt_path) = save(folder, &done.sound, &text)?;
             out["wav"] = json!(wav_path.display().to_string());
             out["txt"] = json!(txt_path.display().to_string());
         }
         Ok(out)
+    }
+}
+
+/// What a finished session heard (16 kHz mono) and the phrases it read.
+pub struct Finished {
+    pub sound: Vec<f32>,
+    pub finals: Vec<Segment>,
+    /// The session reached its longest and stopped keeping sound.
+    pub full: bool,
+}
+
+impl Finished {
+    pub fn text(&self) -> String {
+        text_of(&self.finals)
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.sound.len() as f64 / f64::from(RATE)
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "text": self.text(),
+            "phrases": self.finals.iter().map(segment_json).collect::<Vec<_>>(),
+            "seconds": self.seconds(),
+            "full": self.full,
+        })
     }
 }
 
@@ -502,6 +568,11 @@ mod tests {
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         assert_eq!(samples, vec![0, 32767, -32767, 32767]);
+        let (back, rate) = read_wav(&w).unwrap();
+        assert_eq!(rate, 16_000);
+        assert_eq!(back.len(), 4);
+        assert!((back[1] - 32767.0 / 32768.0).abs() < 1e-6);
+        assert_eq!(read_wav(b"not a wav at all"), None);
     }
 
     #[test]

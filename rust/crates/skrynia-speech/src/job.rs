@@ -21,7 +21,7 @@ use skrynia_import::import;
 use skrynia_media::audio;
 use skrynia_media::frames;
 use skrynia_media::tools::Tools;
-use skrynia_parse::parse::{self, SPEECH_EXT, SPEECH_PRIORITY};
+use skrynia_parse::parse::{self, speech_priority, SPEECH_EXT};
 use skrynia_store::queue::{self, ResultMeta, Task};
 use skrynia_store::{Pending, Priority, Result, Writer};
 
@@ -90,19 +90,19 @@ fn readable() -> String {
 pub fn queue_all(writer: &Writer) -> Result<usize> {
     writer
         .submit(Priority::Background, |con| {
-            let ids: Vec<String> = {
+            let ids: Vec<(String, String)> = {
                 let mut st = con.prepare(&format!(
-                    "SELECT id FROM files WHERE {} AND trashed_at IS NULL AND NOT EXISTS
+                    "SELECT id, kind FROM files WHERE {} AND trashed_at IS NULL AND NOT EXISTS
                      (SELECT 1 FROM results r WHERE r.file_id=files.id AND r.step=? AND r.version>=?)",
                     readable()
                 ))?;
                 let rows = st
-                    .query_map(params![KIND, VERSION], |r| r.get(0))?
+                    .query_map(params![KIND, VERSION], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 rows
             };
-            for id in &ids {
-                queue::enqueue(con, KIND, id, None, SPEECH_PRIORITY)?;
+            for (id, kind) in &ids {
+                queue::enqueue(con, KIND, id, None, speech_priority(kind))?;
             }
             Ok(ids.len())
         })

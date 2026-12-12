@@ -3661,6 +3661,7 @@ dependencies = [
  "skrynia-slices",
  "skrynia-speech",
  "skrynia-store",
+ "skrynia-story",
  "tempfile",
 ]
 
@@ -3860,6 +3861,18 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "uuid",
+]
+
+[[package]]
+name = "skrynia-story"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "regex",
+ "serde_json",
+ "skrynia-labels",
+ "skrynia-slices",
+ "tempfile",
 ]
 
 [[package]]

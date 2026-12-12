@@ -3,7 +3,8 @@
 //!
 //! - `work`: the background work's progress (reading files, text, faces, speech, video copies);
 //! - `import`: how far an import got, then its result;
-//! - `dictation`: drafts and finished phrases while the user speaks.
+//! - `dictation`: drafts and finished phrases while the user speaks (also while telling a story about an
+//!   import batch, which `story_stop` keeps as its own note).
 //!
 //! The data folder is the user's choice, remembered in the app's own settings file.
 
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, pages, people, slices, Core};
+use skrynia_app_core::{browse, pages, people, power, slices, story, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -295,6 +296,98 @@ async fn act(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Va
     Ok(out)
 }
 
+// ---- stories: a spoken or typed story about an import batch, and the proposal cards it guides
+
+#[tauri::command]
+async fn story_batches(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::batches(&core, 30)).await
+}
+
+#[tauri::command]
+async fn story_get(state: State<'_, App>, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::get(&core, &name)).await
+}
+
+/// A typed story about `batch`.
+#[tauri::command]
+async fn story_write(state: State<'_, App>, batch: Option<i64>, text: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::write(&core, batch, &text)).await
+}
+
+/// Stop the dictation started with `dictate_start` and keep it as the story of `batch`: the recording
+/// as it is, the text cleaned. With no text yet the background work reads it first.
+#[tauri::command]
+async fn story_stop(state: State<'_, App>, batch: Option<i64>) -> Res<Value> {
+    let core = state.core()?;
+    let session = state
+        .dictation
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("диктування не йде")?;
+    let r = off(move || {
+        let done = session.finish();
+        story::from_dictation(&core, batch, &done)
+    })
+    .await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(r)
+}
+
+#[tauri::command]
+async fn story_edit(state: State<'_, App>, name: String, body: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::edit(&core, &name, &body)).await
+}
+
+#[tauri::command]
+async fn story_proposals(state: State<'_, App>, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::proposals(&core, &name)).await
+}
+
+/// «Так» on a card: only the ticked photos, only into this event.
+#[tauri::command]
+async fn story_accept(
+    state: State<'_, App>,
+    name: String,
+    key: String,
+    files: Vec<String>,
+    event_name: String,
+) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::accept(&core, &name, &key, &files, &event_name)).await
+}
+
+/// «Ні» on a card: not offered again for this story.
+#[tauri::command]
+async fn story_decline(state: State<'_, App>, name: String, key: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::decline(&core, &name, &key)).await
+}
+
+/// The power now and the setting «фонова робота й від батареї».
+#[tauri::command]
+async fn power_state(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || power::state(&core)).await
+}
+
+#[tauri::command]
+async fn power_set(state: State<'_, App>, on_battery: bool) -> Res<Value> {
+    let core = state.core()?;
+    let r = off(move || power::set(&core, on_battery)).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(r)
+}
+
 // ---- the label filter and slices (labels picked by name or alias; aliases live in the label notes)
 
 #[tauri::command]
@@ -392,6 +485,16 @@ fn main() {
             slice_open,
             slice_save,
             slices_warnings,
+            story_batches,
+            story_get,
+            story_write,
+            story_stop,
+            story_edit,
+            story_proposals,
+            story_accept,
+            story_decline,
+            power_state,
+            power_set,
             page,
             act
         ])
