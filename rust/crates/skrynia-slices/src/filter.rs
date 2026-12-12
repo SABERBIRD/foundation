@@ -85,10 +85,16 @@ pub enum Cond {
     },
     /// Taken within `km` of a point (the photo's GPS).
     Near { lat: f64, lon: f64, km: f64 },
+    /// Words inside the file (its text, name, folder or labels), as the text index has them.
+    Text(String),
+    /// Words the user kept in the formula though no label has that name: kept as typed, matches no file.
+    Unknown(String),
 }
 
 const LOGIC: [&str; 3] = ["all", "any", "not"];
-const LEAVES: [&str; 6] = ["label", "person", "place", "kind", "date", "near"];
+const LEAVES: [&str; 8] = [
+    "label", "person", "place", "kind", "date", "near", "text", "unknown",
+];
 
 fn date_ok(d: &str) -> bool {
     let b = d.as_bytes();
@@ -173,6 +179,17 @@ impl Cond {
                         return Err("у фільтрі є порожня мітка".into());
                     }
                     Cond::Label { named, text, id }
+                }
+                "text" | "unknown" => {
+                    let t = v.as_str().map(str::trim).unwrap_or_default().to_string();
+                    if t.is_empty() {
+                        return Err("у фільтрі є порожнє слово".into());
+                    }
+                    if k == "text" {
+                        Cond::Text(t)
+                    } else {
+                        Cond::Unknown(t)
+                    }
                 }
                 "kind" => {
                     let kinds: Vec<String> = match v {
@@ -266,6 +283,8 @@ impl Cond {
                 json!({"date": m})
             }
             Cond::Near { lat, lon, km } => json!({"near": {"lat": lat, "lon": lon, "km": km}}),
+            Cond::Text(t) => json!({"text": t}),
+            Cond::Unknown(t) => json!({"unknown": t}),
         }
     }
 
@@ -383,6 +402,19 @@ fn sql(c: &Cond, proposals: bool, p: &mut Vec<Sql>) -> Res<String> {
             "coalesce(skrynia_km(json_extract(f.extra,'$.gps[0]'),json_extract(f.extra,'$.gps[1]'),?,?)<=?,0)"
                 .into()
         }
+        Cond::Text(t) => {
+            // Files already read are found by the text index; files not read yet by their folder and name.
+            let words: Vec<String> = t
+                .split_whitespace()
+                .map(|w| format!("\"{}\"", w.replace('"', "")))
+                .collect();
+            p.push(Sql::Text(words.join(" ")));
+            p.push(Sql::Text(format!("%{}%", t.replace(['%', '_'], ""))));
+            "(f.id IN (SELECT file_id FROM search WHERE search MATCH ?) OR (f.id NOT IN (SELECT file_id FROM search) \
+             AND EXISTS (SELECT 1 FROM origins o WHERE o.file_id=f.id AND o.rel LIKE ?)))"
+                .into()
+        }
+        Cond::Unknown(_) => "0".into(),
     })
 }
 

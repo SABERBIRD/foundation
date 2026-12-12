@@ -624,14 +624,25 @@ picked by its name or one of its aliases.
 - **Counts include proposals separately.** A label shows its applied files and «ще N лише в пропозиціях». An
   automatic event whose members are still only proposals shows 0 files with N proposals; this is why many dated
   events showed «файлів 0». Labels with neither files nor proposals go to the end of the picker; nothing is deleted.
-- **The formula is shown.** Under the three groups the window writes the whole query with brackets, e.g.
-  «Я» і («Вектор» або «Оля») без («Робота»). When nothing is found it names each label with its count, so the user
-  sees that the groups combine with «і» (a file needs every group) and which label has no files.
-- **The window.** A «Зрізи» tab: type a word, see the matching labels with their file count, add each
-  with «і», «або» or «без»; kind, dates, a point on the map and the proposals switch under «Тип, дата, місце на
-  мапі»; the files show at once (every call off the window's thread, the newest answer wins); save and open
-  slices on the left; a label's aliases are added and removed in its panel. A saved slice nested deeper than the
-  three groups runs as it is and is changed in its file. Built and run on Linux under a virtual screen.
+- **The formula field (the user's choice, 2026-12-12).** The filter is one field, like a search box with chips:
+  labels are blue chips with «#», «і», «або», «не» and brackets are chips of their own. Typing opens a list under
+  the field: «Мітки» (with file counts), «Для формули» (the operators; first when the text is exactly one, so
+  «не» offers the operator and a label named «не»), and «Інше»: the word inside files, or the text kept as a label
+  that does not exist (shown dashed in red with a hint). The first choice is highlighted; ↑↓ move, Enter or Tab
+  accept, Space never accepts, Esc closes, Backspace in an empty field removes the chip before it. Clicking «і» or
+  «або» switches it, × removes a chip, chips are dragged to a new place, and a palette beside the field has «і»,
+  «або», «не», «(», «)» to click or drag in, plus «+ мітка». «не» binds first, then «і», then «або»; two labels side
+  by side mean «і». A broken formula (a missing bracket, an operator with nothing after it) shows a short hint and
+  runs nothing. There is no separate "reads as" line: the field shows the formula itself. Only found files are
+  shown; when none, «Нічого не знайдено». An empty field shows every file. The type, dates and place stay under
+  «Тип, дата, місце на мапі» and join the formula with «і».
+- **In the core** the formula is the same JSON as before (`all`, `any`, `not`, `label`), plus `text` (words
+  inside files: the text index for files already read, the folder and name for files not read yet) and `unknown`
+  (text kept as a label that does not exist: matches no file, kept as typed in a saved slice).
+- **The window.** A «Зрізи» tab: the formula field and the files at once (every call off the window's thread,
+  the newest answer wins); save and open slices on the left; clicking a label chip opens its panel, where its
+  aliases are added and removed. A saved slice that puts a type, date or place inside brackets runs as it is and
+  is changed in its file. Built and run on Linux under a virtual screen.
 - **Where the folders are.** For now the data folder is the user's one private space, so notes and slices live in
   `<data>/.skrynia/`. Obsidian does not show dot-folders, so these notes do not appear in an Obsidian vault opened
   on the same folder; whether Скриня should keep them in a visible folder is open.

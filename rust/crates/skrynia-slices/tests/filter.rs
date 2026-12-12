@@ -444,3 +444,51 @@ fn slices_are_saved_reopened_and_follow_a_rename() {
     assert!(slices::open(w.space(), "../skrynia").is_err());
     let _ = Cond::All(vec![]);
 }
+
+#[test]
+fn words_inside_files_and_labels_kept_as_typed() {
+    let w = world();
+    let p = w.space().join("skrynia.sqlite");
+    let mut a = Archive::open(&p).unwrap();
+    a.write(|con| {
+        // files 1 and 3 are read: their text is in the index; file 4 is not read yet, only its folder is known
+        for (n, body) in [(0, "гори озеро вранці"), (2, "студія стіл")] {
+            con.execute(
+                "INSERT INTO search(file_id,name,path,body,labels) VALUES(?,'','',?,'')",
+                params![w.files[n], body],
+            )?;
+        }
+        con.execute(
+            "INSERT INTO origins(file_id,path,rel,seen_at) VALUES(?,'/x/Лекала/a.pdf','Імпорт/Лекала/a.pdf','2026-01-01')",
+            params![w.files[3]],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(run(&w, json!({"text": "озеро"})).unwrap(), [1]);
+    assert_eq!(run(&w, json!({"text": "Лекала"})).unwrap(), [4]);
+    assert_eq!(
+        run(
+            &w,
+            json!({"all": [{"label": "Шрайк"}, {"not": {"text": "студія"}}]})
+        )
+        .unwrap(),
+        [1]
+    );
+    // a word kept though no label has that name finds nothing, but does not spoil an «або»
+    assert!(run(&w, json!({"unknown": "Шрайкк"})).unwrap().is_empty());
+    assert_eq!(
+        run(
+            &w,
+            json!({"any": [{"unknown": "Шрайкк"}, {"label": "Шрайк червоний"}]})
+        )
+        .unwrap(),
+        [2, 3]
+    );
+    // both are kept in a saved slice as they are
+    let c = Cond::from_json(&json!({"any": [{"text": "озеро"}, {"unknown": "Шрайкк"}]})).unwrap();
+    assert_eq!(
+        c.to_json(true),
+        json!({"any": [{"text": "озеро"}, {"unknown": "Шрайкк"}]})
+    );
+}

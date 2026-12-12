@@ -716,3 +716,12 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
 - The old role stays in the archive only for the event engine and the proposal rules; it is never shown.
 - Labels left with the same name are offered as a merge the user confirms («Об'єднати» / «Це різні»); nothing
   merges by itself, and colour variants are never candidates (rule of 2026-12-12).
+
+## The filter is one formula field (2026-12-12)
+
+- The user chose the formula field over condition rows and frames: labels and «і», «або», «не», brackets as
+  chips in one field, a list of choices while typing, a palette beside it.
+- No "reads as" line. The user: «саме поле і являється таким полем читається як, бо там зразу все це видно.»
+- Only found files are shown, and «Нічого не знайдено» when there are none. The user: «Не знайдене мене не
+  цікавить.»
+- No extra buttons beyond the palette (his standing rule).

@@ -334,14 +334,20 @@ async function openFile(id, card, target = "detail") {
 
 // ---------------------------------------------------------------- slices: the label filter
 
-// The labels picked into the three groups: «і» (all), «або» (any), «без» (not). Each is {id, name, hint}.
-// Labels have no types, so none is shown; `hint` (the label it is most linked to) tells same-name labels apart.
-const pick = { all: [], any: [], not: [] };
+// The filter is one formula field: labels as chips, «і», «або», «не» and brackets as their own chips.
+// A token is {t: "label", id, name, hint} | {t: "op", v: "і"|"або"|"не"} | {t: "paren", v: "("|")"}
+// | {t: "text", v} (words inside files) | {t: "unknown", v} (no label has this name; kept as typed).
+// Order: «не» binds first, then «і», then «або»; two labels side by side mean «і».
+// Labels have no types, so none is shown; `hint` tells same-name labels apart.
+let toks = [];
 let openSlice = null; // {file, name} of the slice shown, when one is open
-let complex = null; // a saved filter too nested for the three groups: run as it is, changed in its file
+let complex = null; // a saved filter the field cannot show (a type, date or place inside brackets): run as it is
 let runSeq = 0;
 let runTimer = null;
 let hintTimer = null;
+let ffItems = []; // the list under the field: {sec} headings and {tok, note} choices
+let ffHl = -1; // the highlighted choice
+let ffAsk = null; // the label search running for the text typed, if any
 
 function later(fn, ms, timer) {
   clearTimeout(timer);
@@ -352,88 +358,369 @@ function sliceError(e) {
   $("slice-error").textContent = e ? String(e) : "";
 }
 
-function leafOf(l) {
-  return { label: l.name, id: l.id };
+const OPS = [["і", "обидві умови"], ["або", "хоча б одна"], ["не", "виключити"], ["(", "відкрити дужку"], [")", "закрити дужку"]];
+const isTerm = (tk) => tk.t === "label" || tk.t === "text" || tk.t === "unknown";
+const tokText = (tk) => (tk.t === "label" ? (tk.hint ? `${tk.name} (${tk.hint})` : tk.name) : tk.v);
+
+// Read the tokens into a tree, or say what is wrong in a few words.
+function parseToks() {
+  const sq = [];
+  for (const tk of toks) {
+    const prev = sq[sq.length - 1];
+    const starts = isTerm(tk) || tk.v === "(" || tk.v === "не";
+    if (prev && starts && (isTerm(prev) || prev.v === ")")) sq.push({ t: "op", v: "і" });
+    sq.push(tk);
+  }
+  let p = 0, err = "";
+  const orE = () => {
+    let n = andE();
+    while (sq[p] && sq[p].t === "op" && sq[p].v === "або") { p++; n = { o: "або", a: n, b: andE() }; }
+    return n;
+  };
+  const andE = () => {
+    let n = notE();
+    while (sq[p] && sq[p].t === "op" && sq[p].v === "і") { p++; n = { o: "і", a: n, b: notE() }; }
+    return n;
+  };
+  const notE = () => {
+    if (sq[p] && sq[p].t === "op" && sq[p].v === "не") { p++; return { o: "не", a: notE() }; }
+    return atom();
+  };
+  const atom = () => {
+    const tk = sq[p];
+    if (!tk) { err = err || "Формула обірвалась: наприкінці бракує мітки."; return null; }
+    if (tk.v === "(") {
+      p++;
+      const n = orE();
+      if (sq[p] && sq[p].v === ")") p++;
+      else err = err || "Бракує закривної дужки.";
+      return n;
+    }
+    if (isTerm(tk)) { p++; return { leaf: tk }; }
+    err = err || `Тут очікується мітка, а стоїть «${tk.v}».`;
+    p++;
+    return null;
+  };
+  const tree = sq.length ? orE() : null;
+  if (!err && p < sq.length) err = `Зайва «${sq[p].v}».`;
+  return { tree, err };
 }
 
-// The query the core runs and a slice keeps.
+// The tree as the core's condition: «і» → all, «або» → any, «не» → not.
+function condOf(n) {
+  if (n.leaf) {
+    const tk = n.leaf;
+    if (tk.t === "label") return { label: tk.name, id: tk.id };
+    return tk.t === "text" ? { text: tk.v } : { unknown: tk.v };
+  }
+  if (n.o === "не") return { not: condOf(n.a) };
+  const key = n.o === "і" ? "all" : "any";
+  const parts = [];
+  const flat = (m) => (m.o === n.o ? (flat(m.a), flat(m.b)) : parts.push(condOf(m)));
+  flat(n);
+  return { [key]: parts };
+}
+
+// A saved condition back into tokens, with brackets only where the order needs them.
+function toksOf(c, need) {
+  const prec = c.any ? 1 : c.all ? 2 : 3;
+  let out;
+  if (c.all || c.any) {
+    const list = c.all || c.any;
+    const op = c.all ? "і" : "або";
+    out = [];
+    list.forEach((x, i) => {
+      if (i) out.push({ t: "op", v: op });
+      out.push(...toksOf(x, prec + (x.all || x.any ? 1 : 0)));
+    });
+  } else if (c.not) {
+    out = [{ t: "op", v: "не" }, ...toksOf(c.not, 3)];
+  } else if (c.text) out = [{ t: "text", v: c.text }];
+  else if (c.unknown) out = [{ t: "unknown", v: c.unknown }];
+  else if (c.label || c.person || c.place) out = [{ t: "label", id: c.id, name: c.label || c.person || c.place }];
+  else throw new Error("extra");
+  return prec < need && out.length > 1 ? [{ t: "paren", v: "(" }, ...out, { t: "paren", v: ")" }] : out;
+}
+
+// The query the core runs and a slice keeps: the formula and, beside it, the type, dates and place.
 function buildQuery() {
   const proposals = $("proposals").checked;
   const sort = $("sort").value;
   if (complex) return { filter: complex, proposals, sort };
-  const all = pick.all.map(leafOf);
-  if (pick.any.length) all.push({ any: pick.any.map(leafOf) });
-  if (pick.not.length) all.push({ not: { any: pick.not.map(leafOf) } });
+  const all = [];
+  const { tree, err } = parseToks();
+  if (tree && !err) all.push(condOf(tree));
   const kinds = [...document.querySelectorAll("#kinds input:checked")].map((i) => i.value);
   if (kinds.length) all.push({ kind: kinds });
   const from = $("date-from").value.trim(), to = $("date-to").value.trim();
   if (from || to) all.push({ date: { from: from || null, to: to || null } });
   const lat = $("near-lat").value.trim(), lon = $("near-lon").value.trim(), km = $("near-km").value.trim();
   if (lat || lon || km) all.push({ near: { lat, lon, km: km || "1" } });
-  return { filter: { all }, proposals, sort };
+  return { filter: all.length === 1 ? all[0] : { all }, proposals, sort };
 }
 
 function resetFilter() {
-  pick.all = []; pick.any = []; pick.not = [];
+  toks = [];
   complex = null;
   document.querySelectorAll("#kinds input").forEach((i) => (i.checked = false));
-  for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km", "label-word"]) $(id).value = "";
+  for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km", "ff-input"]) $(id).value = "";
   $("proposals").checked = false;
   $("sort").value = "newest";
-  $("label-hints").replaceChildren();
+  closeList();
   $("label-panel").hidden = true;
 }
 
-// Put a saved query back into the three groups and the fields; a filter nested deeper is kept whole.
+// Put a saved query back into the field and the fields beside it.
 function fromQuery(q) {
   resetFilter();
   $("proposals").checked = !!q.proposals;
   $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
-  const isLeaf = (c) => c && c.id && (c.label || c.person || c.place);
-  const item = (c) => ({ id: c.id, name: c.label || c.person || c.place });
-  const top = q.filter && q.filter.all ? q.filter.all : [q.filter];
-  let ok = true;
+  const f = q.filter || { all: [] };
+  const top = f.all ? f.all : [f];
+  const rest = [];
   for (const c of top) {
-    if (isLeaf(c)) pick.all.push(item(c));
-    else if (c && c.any && c.any.every(isLeaf) && !pick.any.length) pick.any = c.any.map(item);
-    else if (c && c.not && isLeaf(c.not)) pick.not.push(item(c.not));
-    else if (c && c.not && c.not.any && c.not.any.every(isLeaf)) pick.not.push(...c.not.any.map(item));
-    else if (c && c.kind) document.querySelectorAll("#kinds input").forEach((i) => (i.checked = c.kind.includes(i.value)));
+    if (c && c.kind) document.querySelectorAll("#kinds input").forEach((i) => (i.checked = c.kind.includes(i.value)));
     else if (c && c.date) { $("date-from").value = c.date.from || ""; $("date-to").value = c.date.to || ""; }
     else if (c && c.near) { $("near-lat").value = c.near.lat; $("near-lon").value = c.near.lon; $("near-km").value = c.near.km; }
-    else ok = false;
+    else if (c) rest.push(c);
   }
-  if (!ok) {
+  try {
+    toks = rest.length ? toksOf(rest.length === 1 ? rest[0] : { all: rest }, 0) : [];
+  } catch (e) {
     resetFilter();
     complex = q.filter;
     $("proposals").checked = !!q.proposals;
     $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
   }
-  showGroups();
+  render();
 }
 
-function showGroups() {
-  $("slice-formula").textContent = complex ? "" : formula();
-  const names = { all: "g-all", any: "g-any", not: "g-not" };
-  for (const [g, id] of Object.entries(names)) {
-    $(id).replaceChildren(...pick[g].map((l, i) =>
-      el("span", { class: "chip", title: l.hint || "", onclick: () => showLabel(l.id) },
-        l.hint ? `${l.name} (${l.hint})` : l.name,
-        el("button", { text: "×", title: "прибрати", onclick: (e) => { e.stopPropagation(); pick[g].splice(i, 1); changed(); } }))));
+// ---- the field
+
+function render() {
+  const ff = $("ff");
+  ff.querySelectorAll(".tok, .ff-mark").forEach((c) => c.remove());
+  toks.forEach((tk, i) => ff.insertBefore(tokEl(tk, i), $("ff-input")));
+  const warn = $("ff-warn");
+  if (complex) {
+    warn.textContent = "Цей зріз складніший, ніж показує поле (тип, дата чи місце стоять у дужках): він працює як є, а змінити його можна в його файлі або почати новий фільтр.";
+    return;
   }
-  if (complex) $("g-all").replaceChildren(el("span", { class: "muted", text: "Цей зріз складніший, ніж показують три групи: він працює як є, а змінити його можна в його файлі або почати новий фільтр." }));
+  const { err } = parseToks();
+  const unknown = toks.filter((t) => t.t === "unknown").map((t) => `«${t.v}»`);
+  warn.textContent = err || (unknown.length
+    ? `${unknown.length > 1 ? "Міток" : "Мітки"} ${unknown.join(", ")} немає. Може, вона пишеться інакше?`
+    : "");
 }
 
-// The filter as one line with brackets: «Вектор» і («Я» або «Оля») без («Київ»).
-function formula() {
-  const q = (l) => `«${l.name}»`;
-  const parts = [];
-  if (pick.all.length) parts.push(pick.all.map(q).join(" і "));
-  if (pick.any.length) parts.push(`(${pick.any.map(q).join(" або ")})`);
-  let line = parts.join(" і ");
-  if (pick.not.length) line += `${line ? " " : ""}без (${pick.not.map(q).join(", ")})`;
-  return line;
+function tokEl(tk, i) {
+  const s = el("span", { class: `tok ${tk.t}`, text: tokText(tk) });
+  s.dataset.i = i;
+  if (tk.t === "op" && tk.v !== "не") s.title = "Клацни, щоб змінити на «" + (tk.v === "і" ? "або" : "і") + "»";
+  if (tk.t === "unknown") s.title = "Такої мітки немає";
+  if (tk.t === "text") s.title = "Слово всередині файлів";
+  s.append(el("span", { class: "x", text: "×", title: "прибрати" }));
+  return s;
 }
+
+function changed() {
+  render();
+  runTimer = later(runFilter, 200, runTimer);
+}
+
+function tokClick(i, target) {
+  const tk = toks[i];
+  if (target.classList.contains("x")) { toks.splice(i, 1); return changed(); }
+  if (tk.t === "op" && tk.v !== "не") { tk.v = tk.v === "і" ? "або" : "і"; return changed(); }
+  if (tk.t === "label" && tk.id) showLabel(tk.id);
+}
+
+// ---- the list under the field
+
+function closeList() {
+  ffItems = [];
+  ffHl = -1;
+  $("ff-list").hidden = true;
+}
+
+// The choices for the text typed. Labels come from the core; the rest is known at once.
+function listFor(text, labels) {
+  const q = text.trim().replace(/^#/, "");
+  const ql = q.toLowerCase();
+  const items = [];
+  const ops = OPS.filter(([v]) => v.startsWith(ql));
+  const opItems = ops.length ? [{ sec: "Для формули" }, ...ops.map(([v, note]) => ({ tok: { t: v === "(" || v === ")" ? "paren" : "op", v }, note }))] : [];
+  const labItems = labels && labels.length ? [{ sec: "Мітки" }, ...labels.map((h) => ({
+    tok: { t: "label", id: h.id, name: h.name, hint: h.hint },
+    note: countText(h) + (h.twins && !h.hint ? " · є ще мітка з такою назвою" : ""),
+  }))] : [];
+  if (ops.some(([v]) => v === ql)) items.push(...opItems, ...labItems);
+  else items.push(...labItems, ...opItems);
+  const exact = (labels || []).some((h) => h.name.toLowerCase() === ql);
+  items.push({ sec: "Інше" }, { tok: { t: "text", v: q }, note: "слово всередині файлів" });
+  if (!exact) items.push({ tok: { t: "unknown", v: q }, note: "залишити як є (такої мітки немає)" });
+  return items;
+}
+
+function drawList() {
+  const box = $("ff-list");
+  if (!ffItems.length) return closeList();
+  box.replaceChildren(...ffItems.map((x, i) => {
+    if (x.sec) return el("div", { class: "sec", text: x.sec });
+    const row = el("div", { class: "it" + (i === ffHl ? " hl" : "") },
+      el("span", { class: `tok ${x.tok.t}`, text: tokText(x.tok) }),
+      el("span", { class: "n", text: x.note || "" }));
+    row.addEventListener("mousedown", (e) => { e.preventDefault(); accept(i); });
+    row.addEventListener("mousemove", () => { if (ffHl !== i) { ffHl = i; drawList(); } });
+    return row;
+  }));
+  box.hidden = false;
+  const hl = box.querySelector(".hl");
+  if (hl) hl.scrollIntoView({ block: "nearest" });
+}
+
+const firstChoice = () => ffItems.findIndex((x) => !x.sec);
+
+async function suggest() {
+  const text = $("ff-input").value;
+  if (!text.trim()) return closeList();
+  // what needs no core shows at once; labels join when the core answers
+  ffItems = listFor(text, null);
+  ffHl = firstChoice();
+  drawList();
+  const ask = invoke("label_suggest", { text: text.trim().replace(/^#/, ""), limit: 8 }).catch(() => []);
+  ffAsk = ask;
+  const labels = await ask;
+  if (ffAsk !== ask || $("ff-input").value !== text) return;
+  ffAsk = null;
+  const kept = ffItems[ffHl] && ffItems[ffHl].tok;
+  const moved = kept && ffHl !== firstChoice();
+  ffItems = listFor(text, labels);
+  ffHl = moved ? ffItems.findIndex((x) => x.tok && x.tok.t === kept.t && x.tok.v === kept.v) : firstChoice();
+  if (ffHl < 0) ffHl = firstChoice();
+  drawList();
+}
+
+async function accept(i) {
+  const x = ffItems[i];
+  if (!x || x.sec) return;
+  toks.push({ ...x.tok });
+  $("ff-input").value = "";
+  $("ff-input").placeholder = "почни писати мітку або «і», «або», «не»…";
+  closeList();
+  complex = null;
+  changed();
+  $("ff-input").focus();
+}
+
+function moveHl(d) {
+  if (!ffItems.length) return;
+  let i = ffHl;
+  do { i = (i + d + ffItems.length) % ffItems.length; } while (ffItems[i].sec);
+  ffHl = i;
+  drawList();
+}
+
+$("ff-input").addEventListener("input", () => (hintTimer = later(suggest, 120, hintTimer)));
+$("ff-input").addEventListener("focus", () => $("ff").classList.add("focus"));
+$("ff-input").addEventListener("blur", () => { $("ff").classList.remove("focus"); closeList(); });
+$("ff-input").addEventListener("keydown", async (e) => {
+  const input = $("ff-input");
+  const open = !$("ff-list").hidden;
+  if (e.key === "ArrowDown" && open) { e.preventDefault(); moveHl(1); }
+  else if (e.key === "ArrowUp" && open) { e.preventDefault(); moveHl(-1); }
+  else if ((e.key === "Enter" || e.key === "Tab") && input.value.trim()) {
+    e.preventDefault();
+    // a label typed and accepted at once: wait for the core's answer so the first choice is the label
+    clearTimeout(hintTimer);
+    if (!open || ffAsk) await suggest();
+    accept(ffHl);
+  }
+  else if (e.key === "Escape") closeList();
+  else if (e.key === "Backspace" && !input.value && toks.length) { toks.pop(); changed(); }
+});
+
+// ---- dragging chips: within the field to reorder, from the palette to insert; a press without a move is a click
+
+let drag = null; // {from: index in toks | null, tok, el, ghost, x, y, moved}
+
+function dropIndex(x, y) {
+  for (const c of $("ff").querySelectorAll(".tok:not(.dragging)")) {
+    const r = c.getBoundingClientRect();
+    if (y < r.top) return +c.dataset.i;
+    if (y <= r.bottom && x < r.left + r.width / 2) return +c.dataset.i;
+  }
+  return toks.length;
+}
+
+function overField(x, y) {
+  const r = $("ff").getBoundingClientRect();
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+function startPress(e, from, tok, elem) {
+  if (e.button !== 0) return;
+  drag = { from, tok, el: elem, x: e.clientX, y: e.clientY, moved: false, ghost: null };
+}
+
+document.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.ghost = el("span", { class: `tok ${drag.tok.t} ghost`, text: tokText(drag.tok) });
+    document.body.append(drag.ghost);
+    if (drag.from !== null) drag.el.classList.add("dragging");
+  }
+  drag.ghost.style.left = `${e.clientX + 8}px`;
+  drag.ghost.style.top = `${e.clientY + 8}px`;
+  const ff = $("ff");
+  ff.querySelectorAll(".ff-mark").forEach((m) => m.remove());
+  const over = overField(e.clientX, e.clientY);
+  ff.classList.toggle("drop", over);
+  if (over) {
+    const i = dropIndex(e.clientX, e.clientY);
+    ff.insertBefore(el("span", { class: "ff-mark" }), ff.querySelector(`.tok[data-i="${i}"]:not(.dragging)`) || $("ff-input"));
+  }
+});
+
+document.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  $("ff").classList.remove("drop");
+  if (d.ghost) d.ghost.remove();
+  if (!d.moved) {
+    if (d.from === null) { toks.push({ ...d.tok }); complex = null; changed(); $("ff-input").focus(); }
+    else tokClick(d.from, e.target);
+    return;
+  }
+  if (!overField(e.clientX, e.clientY)) return render();
+  let i = dropIndex(e.clientX, e.clientY);
+  if (d.from === null) toks.splice(i, 0, { ...d.tok });
+  else {
+    const [t] = toks.splice(d.from, 1);
+    if (d.from < i) i--;
+    toks.splice(i, 0, t);
+  }
+  complex = null;
+  changed();
+});
+
+$("ff").addEventListener("pointerdown", (e) => {
+  const c = e.target.closest(".tok");
+  if (!c || !c.dataset.i) return;
+  e.preventDefault();
+  startPress(e, +c.dataset.i, toks[+c.dataset.i], c);
+});
+$("ff").addEventListener("click", (e) => { if (!e.target.closest(".tok")) $("ff-input").focus(); });
+document.querySelectorAll("#ff-pal .tok[data-t]").forEach((p) =>
+  p.addEventListener("pointerdown", (e) => { e.preventDefault(); startPress(e, null, { t: p.dataset.t, v: p.dataset.v }, p); }));
+document.querySelector("#ff-pal [data-add]").addEventListener("click", () => {
+  $("ff-input").value = "";
+  $("ff-input").placeholder = "назва мітки…";
+  $("ff-input").focus();
+});
 
 const plural = (n, one, few, many) => {
   const m10 = n % 10, m100 = n % 100;
@@ -442,68 +729,27 @@ const plural = (n, one, few, many) => {
 const filesText = (n) => `${n} ${plural(n, "файл", "файли", "файлів")}`;
 const countText = (h) => filesText(h.files) + (h.proposed ? `, ще ${h.proposed} лише в пропозиціях` : "");
 
-function changed() {
-  showGroups();
-  runTimer = later(runFilter, 200, runTimer);
-}
-
 async function runFilter() {
   const seq = ++runSeq;
-  const query = buildQuery();
-  if (query.filter.all && !query.filter.all.length) {
-    sliceError(null);
-    $("slice-count").textContent = "Напиши мітку, людину чи місце й додай через «і», «або» чи «без».";
+  if (!complex && parseToks().err) {
+    // the hint under the field says what is wrong; the files wait for a whole formula
+    $("slice-count").textContent = "";
     $("slice-hits").replaceChildren();
     return;
   }
+  const query = buildQuery();
   try {
     const r = await invoke("filter_run", { query, limit: 300 });
     if (seq !== runSeq) return;
     sliceError(null);
-    $("slice-count").textContent = r.total > r.files.length ? `Знайдено ${r.total}, показано ${r.files.length}` : `Знайдено ${r.total}`;
-    if (!r.total && r.parts && r.parts.length) {
-      // say why: each label's own files, and whether only proposals would match
-      const each = r.parts.map((p) => `«${p.name}»${p.hint ? ` (${p.hint})` : ""}: ${countText(p)}`).join("; ");
-      const several = pick.all.length + (pick.any.length ? 1 : 0) + (pick.not.length ? 1 : 0) > 1;
-      const why = several ? "Жоден файл не підходить під усю формулу разом." : "У цієї мітки немає файлів.";
-      const tip = !query.proposals && r.parts.some((p) => p.proposed) ? " Щоб врахувати пропозиції, постав галочку «рахувати й пропозиції» під «Тип, дата, місце на мапі»." : "";
-      $("slice-count").textContent = `Знайдено 0. ${why} ${each}.${tip}`;
-    }
+    $("slice-count").textContent = !r.total ? "Нічого не знайдено"
+      : r.total > r.files.length ? `Знайдено ${r.total}, показано ${r.files.length}` : `Знайдено ${r.total}`;
     $("slice-hits").replaceChildren(...r.files.map((h) => hitCard(h, "slice-detail")));
   } catch (e) {
     if (seq !== runSeq) return;
     sliceError(e);
     $("slice-count").textContent = "";
-  }
-}
-
-async function showHints() {
-  const text = $("label-word").value;
-  if (!text.trim()) return $("label-hints").replaceChildren();
-  try {
-    const hints = await invoke("label_suggest", { text, limit: 8 });
-    if ($("label-word").value !== text) return;
-    const add = (g, h) => {
-      if (![...pick.all, ...pick.any, ...pick.not].some((l) => l.id === h.id)) pick[g].push({ id: h.id, name: h.name, hint: h.hint });
-      $("label-word").value = "";
-      $("label-hints").replaceChildren();
-      complex = null;
-      changed();
-    };
-    $("label-hints").replaceChildren(...(hints.length ? hints.map((h) =>
-      el("div", { class: "label-hint" },
-        el("span", { class: "what" },
-          el("strong", { text: h.name }),
-          h.alias ? el("span", { class: "muted", text: ` (${h.alias})` }) : null,
-          h.hint ? el("span", { class: "muted", text: ` ${h.hint}` }) : null,
-          el("span", { class: "muted", text: ` · ${countText(h)}` }),
-          h.twins ? el("span", { class: "muted", text: " · є ще мітка з такою назвою" }) : null),
-        el("button", { text: "і", title: "мають бути всі ці мітки", onclick: () => add("all", h) }),
-        el("button", { text: "або", title: "хоч одна з цих міток", onclick: () => add("any", h) }),
-        el("button", { text: "без", title: "файли без цієї мітки", onclick: () => add("not", h) })))
-      : [el("p", { class: "muted", text: "Такої мітки немає." })]));
-  } catch (e) {
-    sliceError(e);
+    $("slice-hits").replaceChildren();
   }
 }
 
@@ -523,7 +769,6 @@ async function showTwins(done) {
     try {
       await invoke(cmd, { ids });
       await showTwins(done);
-      showHints();
       runTimer = later(runFilter, 200, runTimer);
     } catch (e) {
       box.append(el("p", { class: "error", text: String(e) }));
@@ -618,7 +863,7 @@ $("slice-new").addEventListener("click", () => {
   resetFilter();
   $("slice-name").value = "";
   loadSlices();
-  showGroups();
+  render();
 });
 
 $("slice-save").addEventListener("click", async () => {
@@ -637,7 +882,6 @@ $("slice-save").addEventListener("click", async () => {
   }
 });
 
-$("label-word").addEventListener("input", () => (hintTimer = later(showHints, 150, hintTimer)));
 for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km"]) $(id).addEventListener("input", changed);
 $("proposals").addEventListener("change", changed);
 $("sort").addEventListener("change", changed);

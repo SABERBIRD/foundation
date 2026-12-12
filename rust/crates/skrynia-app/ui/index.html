@@ -100,16 +100,24 @@
           <p id="slice-notes" class="muted small"></p>
         </aside>
         <div class="slice-main">
-          <div class="row">
-            <input id="label-word" placeholder="Мітка, людина чи місце: напиши слово" spellcheck="false" autocomplete="off">
+          <div class="ff-wrap">
+            <div>
+              <div class="muted small">Показати файли, де…</div>
+              <div id="ff" class="ff">
+                <input id="ff-input" placeholder="почни писати мітку або «і», «або», «не»…" spellcheck="false" autocomplete="off">
+                <div id="ff-list" class="ff-list" hidden></div>
+              </div>
+              <p id="ff-warn" class="ff-warn"></p>
+            </div>
+            <div id="ff-pal" class="ff-pal">
+              <span class="tok op" data-t="op" data-v="і">і</span>
+              <span class="tok op" data-t="op" data-v="або">або</span>
+              <span class="tok op" data-t="op" data-v="не">не</span>
+              <span class="tok paren" data-t="paren" data-v="(">(</span>
+              <span class="tok paren" data-t="paren" data-v=")">)</span>
+              <span class="tok add" data-add>+ мітка</span>
+            </div>
           </div>
-          <div id="label-hints" class="label-hints"></div>
-          <div class="groups3">
-            <div><span class="muted">Усі ці (і)</span><div id="g-all" class="chips"></div></div>
-            <div><span class="muted">Будь-яка з цих (або)</span><div id="g-any" class="chips"></div></div>
-            <div><span class="muted">Без цих</span><div id="g-not" class="chips"></div></div>
-          </div>
-          <p id="slice-formula" class="formula"></p>
           <div id="label-panel" class="label-panel" hidden></div>
           <div id="twins" class="twins"></div>
           <details class="more">
