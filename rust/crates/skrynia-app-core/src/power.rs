@@ -5,7 +5,10 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::{err, Res};
+use serde_json::{json, Value};
+use skrynia_store::Priority;
+
+use crate::{err, Core, Res};
 
 /// The `meta` key of the setting «працювати й від батареї» ('1' = yes).
 pub const ON_BATTERY_KEY: &str = "work_on_battery";
@@ -49,6 +52,28 @@ pub fn set_on_battery(con: &Connection, yes: bool) -> Res<()> {
     )
     .map_err(err)?;
     Ok(())
+}
+
+/// For the window: the power now and the setting.
+pub fn state(core: &Core) -> Res<Value> {
+    let yes = on_battery(&core.reader()?);
+    let p = now();
+    Ok(json!({"on_battery": yes, "battery": p == Power::Battery, "heavy": heavy_allowed(p, yes)}))
+}
+
+/// The user turned the setting on or off.
+pub fn set(core: &Core, yes: bool) -> Res<Value> {
+    core.writer()
+        .submit(Priority::User, move |con| {
+            con.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+                [ON_BATTERY_KEY, if yes { "1" } else { "0" }],
+            )?;
+            Ok(())
+        })
+        .wait()
+        .map_err(err)?;
+    state(core)
 }
 
 #[cfg(windows)]

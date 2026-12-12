@@ -155,7 +155,9 @@ the rest through Скриня. In code the traveller may be called a thin client
 - **Only what the user needs.** Free space on the device is no reason to download everything. What the user
   opens is fetched; files the user never opens are not fetched in advance, even when there is room.
 - **Previews up front: not now** (the user said to skip them for the time being).
-- Limits on battery during transfer were not discussed. For heavy recognition on phones see 1.15.
+- Limits on battery during transfer were not discussed. For heavy recognition on phones see 1.15. Decided
+  2026-12-12 for background work in general: only on mains power unless a setting allows battery; voice notes
+  always run (see decisions.md, "Voice story of an import batch").
 
 ### 1.13 "Keep offline" for a folder
 

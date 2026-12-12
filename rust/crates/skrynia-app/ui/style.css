@@ -79,3 +79,23 @@ input.mid { width: 130px; flex: none; }
 .label-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 4px 0 8px; }
 .more { margin: 4px 0; }
 .more summary { cursor: pointer; color: var(--muted); }
+#story.on { display: flex; flex-direction: column; }
+#story .slice-main { overflow: auto; }
+button.big { font-size: 18px; padding: 14px 22px; border-radius: 10px; margin: 8px 0; }
+button.big.on { background: var(--error); border-color: var(--error); }
+textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+.story-text { white-space: pre-wrap; margin: 8px 0; }
+.story-heard { font-size: 13px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.card h4 { margin: 0 0 4px; font-size: 15px; }
+.card ul { margin: 4px 0 6px 18px; padding: 0; color: var(--muted); font-size: 13px; }
+.card .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; margin: 6px 0; }
+.card .ph { position: relative; height: 80px; border-radius: 5px; overflow: hidden; background: var(--accent-soft); display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 12px; cursor: pointer; }
+.card .ph img { width: 100%; height: 100%; object-fit: cover; }
+.card .ph input { position: absolute; top: 4px; left: 4px; flex: none; width: 18px; height: 18px; }
+.card .ph.off img { opacity: .3; }
+.card .old { opacity: .85; }
+.card .old .ph { height: 56px; cursor: default; }
+.card .row input { max-width: 340px; }
+.card button.no { background: none; color: var(--accent); }
+#story .slice-main > * { flex-shrink: 0; }

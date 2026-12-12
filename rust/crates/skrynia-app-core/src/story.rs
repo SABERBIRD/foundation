@@ -420,6 +420,7 @@ fn read(core: &Core, story: &note::Story) -> Res<Reading> {
         .collect();
     let mut known: Vec<Known> = Vec::new();
     let mut labelled: BTreeSet<String> = BTreeSet::new();
+    let mut event_ids: BTreeSet<String> = BTreeSet::new();
     let events: Vec<(String, String)> = {
         let mut st = con
             .prepare("SELECT id, name FROM label_details WHERE type='event'")
@@ -432,6 +433,7 @@ fn read(core: &Core, story: &note::Story) -> Res<Reading> {
         rows
     };
     for (id, name) in events {
+        event_ids.insert(id.clone());
         let files = members(&con, &id)?;
         if files.is_empty() {
             continue;
@@ -518,7 +520,7 @@ fn read(core: &Core, story: &note::Story) -> Res<Reading> {
     }
 
     let declined = note::declined(&core.data, story);
-    let proposals = propose::proposals(&Input {
+    let mut proposals = propose::proposals(&Input {
         batch: &batch,
         groups: &groups,
         known: &known,
@@ -526,6 +528,28 @@ fn read(core: &Core, story: &note::Story) -> Res<Reading> {
         places: &places,
         declined: &declined,
     });
+    // photos he unticked on a «так» for an event are not offered to that event again
+    for p in &mut proposals {
+        if let Offer::Join { label: Some(l), .. } = &p.offer {
+            let l = l.clone();
+            p.files.retain(|f| !declined.contains(&left_out(&l, f)));
+        }
+    }
+    // photos already in an event are not offered as a new one
+    let in_event: BTreeSet<&str> = batch
+        .iter()
+        .filter(|p| p.labels.iter().any(|l| event_ids.contains(l)))
+        .map(|p| p.id.as_str())
+        .collect();
+    for p in &mut proposals {
+        if let Offer::Together { .. } = p.offer {
+            p.files.retain(|f| !in_event.contains(f.as_str()));
+            if p.files.len() < 2 {
+                p.files.clear();
+            }
+        }
+    }
+    proposals.retain(|p| !p.files.is_empty());
     Ok(Reading {
         cues,
         batch,
@@ -568,6 +592,11 @@ pub fn proposals(core: &Core, name: &str) -> Res<Value> {
     }
     Ok(json!({"story": story.to_json(), "cues": r.cues.to_json(), "batch_files": r.batch.len(),
               "proposals": list}))
+}
+
+/// What is remembered of a photo the user unticked on a «так» for `label`.
+fn left_out(label: &str, file: &str) -> String {
+    format!("out:{label}:{file}")
 }
 
 /// Mark these files with `label` as the user's own statement (as naming faces does).
@@ -675,6 +704,9 @@ pub fn accept(
             .map_err(err)?
     };
     note::add_event(&story, &title)?;
+    for f in p.files.iter().filter(|f| !chosen.contains(f)) {
+        note::decline(&core.data, &story, &left_out(&label, f))?;
+    }
     let mut out = proposals(core, name)?;
     out["accepted"] = json!({"label": label, "name": title, "files": files_n});
     Ok(out)

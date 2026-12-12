@@ -573,6 +573,7 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
 - **Built and seen.** Built and run on Linux under a virtual screen: the archive, search, one file, people
   (with a hand-made group) and the dictation tab's message without a model. Windows is where it is meant to
   run (WebView2 comes with Windows 10 and 11).
+- **Stories.** The «Розповіді» tab and the power setting: see "The voice story of an import batch".
 - **Not yet.** Label suggestions and their reasons, duplicates and the trash in the window; the setup step
   (installing models and ffmpeg) in the window; the dictated recording as an archive file with its text as
   its `speech` result; the full port of the Python pages.
@@ -635,6 +636,50 @@ schema 8 was checked against Codex's Python migration on the same archive: every
 - **Mentions of people.** In a note the user can @-mention a person who shares a space with him (not a full
   contact list). He can also attach his own private label to such a person; that label is his alone, like his
   other private labels. Mentioning a space in a note is not needed (the user's view).
+
+## The voice story of an import batch (`skrynia-story`, decided on the call of 2026-12-12)
+
+After a batch of photos is imported, the user can tell in a few words what the event was. What was said
+becomes hints for the graphs: which photos of the batch are one event, and which older event they belong to.
+Nothing is applied by itself: every hint is a card the user says yes or no to.
+
+- **The story is a note of its own.** `<data>/Розповіді/<date> <batch>.md`: a small frontmatter (batch,
+  when recorded, the recording, the events the user joined it to, the cards he said no to) and a body with
+  `![[<recording>.wav]]` and the tidy text. The window shows a player in place of the link and the text;
+  «Редагувати» shows the body as it is in the file. The original recording lies next to the note.
+- **Only the tidy text is kept** (his word: no raw transcript). The tidy pass (`clean::tidy`) is a fixed set
+  of rules, not a model: sounds of thinking («е», «мм») and «ну» go, a word said as a pause between commas
+  goes, a word or two said again at once is kept once, words cut off half-way go; punctuation and capitals
+  are set right. No word is replaced or moved, no paragraph is joined or split. The tests check that the
+  tidy text keeps the same words in the same order, only fewer of the dropped kinds.
+- **Cues** (`cues`, `dates`): dates («у суботу», «12 грудня», «позавчора», relative to when the story was
+  recorded), names of known events, people and places and their aliases, and the words left over as a
+  suggested name for a new event.
+- **Cards** (`propose`, `app-core/story.rs`):
+  - "these N photos fit event X": an existing event named in the story or with photos near the batch in
+    time (up to 30 days) or place (2 km), with its reasons and the event's own photos to compare;
+  - "these N photos look like one event": an outing of the batch (from the graphs' fusion, or by time with
+    a three-hour pause where the fusion has too little to go on), with photos taken nearby in the days
+    around it that belong to no event yet; it needs a name (typed, or the one heard in the story).
+  Every photo on a card has a tick. «Так» writes only the ticked photos, as the user's statements, first in
+  the writer's line; the unticked ones are remembered and not offered for that event again. «Ні» is
+  remembered in the note and the card does not come back.
+- **The window.** After an import the window offers «🎙 Розкажи, що це за подія». The «Розповіді» tab:
+  the batches with their stories, a big microphone button with the drafts and phrases as they are said,
+  a field to type the story instead, the note, and the cards. Speaking uses the dictation core; with no
+  speech model the recording is saved and the note waits for its text.
+- **Voice notes go first** (his words: «нотатки легкі … нафіга користувачу чекати, поки пройде там ціле
+  відео»). The background work runs the light steps before every heavy one: stories waiting for their text,
+  then voice notes in the parse and speech queues. Audio files are queued at priority 5 (other files 10 for
+  reading, 50 for speech), so a voice message imported after a video is read before it.
+- **Heavy work waits for mains power** (decided 2026-12-12). Text on photos, faces, the speech of videos and
+  video copies run only while the device is plugged in, unless «Працювати й від батареї» is ticked on the
+  archive tab (kept in the archive's `meta` table as `work_on_battery`). Stories and voice notes always run,
+  on battery too (his words: «голосовий буде працювати постійно»). Power is read from Windows
+  (`GetSystemPowerStatus`) or Linux (`/sys/class/power_supply`); a computer with no battery counts as on
+  mains.
+- **Planned, not built.** Matching the story's words to the pictures themselves (CLIP text to image): the
+  cards are built from dates, names, times and places only.
 
 ## Later milestones (proposal)
 

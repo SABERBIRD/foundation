@@ -112,6 +112,14 @@ fn a_story_proposes_and_only_a_yes_changes_the_archive() {
     assert!(!now.contains(&id(5)));
     let s = story::get(&core, &name).unwrap();
     assert_eq!(s["events"], json!(["Похід на Говерлу"]), "{s}");
+    // the photo he unticked is not offered to that event again
+    let again = story::proposals(&core, &name).unwrap();
+    assert!(
+        !again["proposals"].as_array().unwrap().iter().any(|c| c["kind"] == "join"
+            && c["event"]["label"] == json!(event)
+            && c["files"].as_array().unwrap().contains(&json!(id(5)))),
+        "{again}"
+    );
 
     // a «ні» is remembered: the card is not offered again
     let p = story::proposals(&core, &name).unwrap();

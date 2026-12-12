@@ -673,3 +673,23 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
   into it together with Codex's schema 9.
 - **Rust upgrades an archive only when asked.** It opens schema 9 only; a schema 8 archive is upgraded by
   `skrynia-rs upgrade` or the window's «Оновити архів» button, after a copy of the database is written next to it.
+
+## Voice story of an import batch (2026-12-12)
+
+Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
+
+- **After an import the user can tell what the event was.** The story is its own note in `Розповіді`, linked to
+  the import batch; the original recording lies beside it and the note links it as `![[….wav]]`.
+- **Only the tidied text is kept**, no raw transcript.
+- **Tidying is punctuation and readability only**: commas and full stops, sounds of thinking («е», «ну») and
+  words said twice go. Meaning, words, word order and paragraphs never change, and there is no rewriting for
+  style («нам не треба стилістично текст прикрашати»). It is done by fixed rules, and tests check that the
+  words stay in their order.
+- **What was said only proposes.** Dates, places, people, events and aliases heard in the story make cards
+  ("these photos are one event", "these fit event X"); nothing is joined until the user says yes, and only the
+  photos he ticks. A no and the unticked photos are remembered.
+- **Voice notes go first in the background queue**, before photos and videos («нотатки легкі»).
+- **Battery.** By default background work (downloads, recognition) runs only on mains power; a setting allows it
+  on battery. Voice notes are the exception and always run, on battery too («голосовий буде працювати
+  постійно»).
+- **Matching words to pictures (CLIP)** stays in the plan.

@@ -128,7 +128,7 @@ impl Core {
         })
         .map_err(err)?;
         Ok(serde_json::json!({
-            "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
+            "batch": s.batch, "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
             "errors": s.errors, "error_list": s.error_list.iter().take(20).collect::<Vec<_>>(),
         }))
     }
