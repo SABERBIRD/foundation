@@ -3650,6 +3650,7 @@ dependencies = [
  "cpal",
  "rusqlite",
  "serde_json",
+ "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
  "skrynia-import",
@@ -3669,6 +3670,7 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "serde_json",
+ "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
  "skrynia-import",
@@ -3677,6 +3679,20 @@ dependencies = [
  "skrynia-parse",
  "skrynia-speech",
  "skrynia-store",
+ "tempfile",
+]
+
+[[package]]
+name = "skrynia-device"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "ort",
+ "serde_json",
+ "sha2 0.10.9",
+ "skrynia-ocr",
+ "skrynia-parse",
  "tempfile",
 ]
 

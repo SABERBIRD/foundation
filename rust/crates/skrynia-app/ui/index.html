@@ -16,6 +16,7 @@
       <button data-tab="slices">Зрізи</button>
       <button data-tab="people">Люди</button>
       <button data-tab="dictate">Диктування</button>
+      <button data-tab="device">Пристрій</button>
     </nav>
     <span id="work-line" class="muted"></span>
   </header>
@@ -158,7 +159,37 @@
       <p id="draft" class="draft"></p>
       <p id="saved" class="muted"></p>
     </section>
+
+    <section id="device" class="tab">
+      <p class="muted">Що це за пристрій і які моделі тут підходять. Перевірка лише пропонує: де працюють моделі, змінюється тільки після «Прийняти» або твого вибору. Нічого не завантажується.</p>
+      <p id="device-banner" class="banner" hidden></p>
+      <p id="device-error" class="error"></p>
+      <div class="cols">
+        <div>
+          <h3>Цей пристрій</h3>
+          <ul id="device-lines" class="lines"></ul>
+          <div id="device-then"></div>
+        </div>
+        <div>
+          <h3>Перевірка швидкості</h3>
+          <p id="device-tested" class="muted"></p>
+          <ul id="device-bench" class="lines"></ul>
+          <div class="row">
+            <button id="device-test" class="quiet">Перевірити</button>
+            <span id="device-step" class="muted"></span>
+          </div>
+        </div>
+      </div>
+      <ul id="device-notes" class="lines muted"></ul>
+      <div class="row">
+        <h3>Що де працює</h3>
+        <button id="device-accept-all">Прийняти всю пропозицію</button>
+      </div>
+      <div id="device-picks"></div>
+      <div id="device-later"></div>
+    </section>
   </main>
   <script src="app.js"></script>
+  <script src="device.js"></script>
 </body>
 </html>

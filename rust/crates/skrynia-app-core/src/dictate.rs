@@ -230,6 +230,10 @@ impl Session {
         })?;
         let mut opt = Options::default();
         opt.decode.language = language.filter(|l| !l.is_empty());
+        // how often drafts come, as confirmed after the device check
+        if let Some(d) = crate::device::setting(data, skrynia_device::Job::Dictation, "draft_every") {
+            opt.draft_every = d;
+        }
         let report = Arc::new(report);
         let r = Arc::clone(&report);
         let mut session = Session::start(Box::new(engine), None, tk, opt, move |v| r(v));

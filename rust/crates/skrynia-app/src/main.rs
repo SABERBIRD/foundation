@@ -3,6 +3,7 @@
 //!
 //! - `work`: the background work's progress (reading files, text, faces, speech, video copies);
 //! - `import`: how far an import got, then its result;
+//! - `device`: the step of the device speed test in hand;
 //! - `dictation`: drafts and finished phrases while the user speaks (also while telling a story about an
 //!   import batch, which `story_stop` keeps as its own note).
 //!
@@ -11,12 +12,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, people, power, slices, story, Core};
+use skrynia_app_core::{browse, device, people, power, slices, story, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -390,6 +392,67 @@ async fn power_set(state: State<'_, App>, on_battery: bool) -> Res<Value> {
     Ok(r)
 }
 
+/// The device check: what this device is, the last speed test, the proposal of models for each job and
+/// what the user confirmed. Looking changes nothing.
+#[tauri::command]
+async fn device_status(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || device::status(&core)).await
+}
+
+/// Run the speed test (a few seconds; `device` events name each step). The background work pauses for
+/// it, so the numbers are this device's and not the queue's, and goes on afterwards as it was. Only the
+/// proposal changes.
+#[tauri::command]
+async fn device_test(app: AppHandle, state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    let paused_here = {
+        let opened = state.opened.lock().unwrap();
+        match opened.as_ref() {
+            Some(o) if !o.work.paused() => {
+                o.work.pause();
+                true
+            }
+            _ => false,
+        }
+    };
+    let r = off(move || {
+        let stop = AtomicBool::new(false);
+        device::test(&core, &stop, |step| {
+            let _ = app.emit("device", json!({ "step": step }));
+        })
+    })
+    .await;
+    if paused_here {
+        if let Some(o) = state.opened.lock().unwrap().as_ref() {
+            o.work.resume();
+        }
+    }
+    r
+}
+
+/// The user accepts the proposal (for these jobs, or all); the background work reloads its models.
+#[tauri::command]
+async fn device_accept(state: State<'_, App>, jobs: Vec<String>) -> Res<Value> {
+    let core = state.core()?;
+    let r = off(move || device::accept(&core, &jobs)).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.reload_models();
+    }
+    Ok(r)
+}
+
+/// The user's own choice for one job; the background work reloads its models.
+#[tauri::command]
+async fn device_choose(state: State<'_, App>, job: String, id: String) -> Res<Value> {
+    let core = state.core()?;
+    let r = off(move || device::choose(&core, &job, &id)).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.reload_models();
+    }
+    Ok(r)
+}
+
 // ---- the label filter and slices (labels picked by name or alias; aliases live in the label notes)
 
 #[tauri::command]
@@ -496,7 +559,11 @@ fn main() {
             story_accept,
             story_decline,
             power_state,
-            power_set
+            power_set,
+            device_status,
+            device_test,
+            device_accept,
+            device_choose
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

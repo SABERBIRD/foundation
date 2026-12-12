@@ -708,3 +708,31 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
 - **A setting allows it on battery** (relayed from the same call).
 - **Voice notes are the exception**: they are always transcribed, on battery too. The user: «Голосовий від буде
   працювати постійно нормально.»
+
+## Device check and the choice of models (2026-12-12)
+
+The user: «автоматичні тести нового пристрою, аби автоматично обирати підходящі ллм/ші/алгоритми для завантаження
+і подальшої обробки документів».
+
+- **Скриня checks each device itself**: what it has (processor and its features, memory, graphics card and its own
+  memory, free disk by the archive, battery) and a speed test of a few seconds on tiny inputs bundled in the
+  program (matrix work on one and all threads, decoding a photo, writing and reading the disk, and a tiny ONNX
+  model on the processor, CUDA and DirectML). No model is downloaded for it.
+- **From that it proposes, job by job**, which model size, precision and place (processor or card, how many
+  threads) and settings fit: speech, dictation, text on photos, faces, speakers, video frames; search by meaning
+  and a language model are shown only for reference until they are in the program.
+- **The test only proposes.** Where the models run changes only when the user presses «Прийняти» (all or one
+  job) or picks another option. Nothing switches silently; a re-test that proposes something else is again only
+  a proposal. This follows the project rule that nothing changes without the user («користувача вважаємо
+  розумнішим за алгоритм»).
+- **When it runs**: on the first opening on a device Скриня has not seen and when the hardware changes (the
+  device's fingerprint: system, processor, threads, memory, graphics cards), never on battery and never while
+  the window may not write to the archive yet; any time from the «Пристрій» tab or `skrynia-rs device test`.
+- **Per device, in the data folder**: `<data>/.skrynia/device/<machine>.json` holds the last check, the proposal
+  and what the user confirmed, so a laptop and a desktop on one archive each keep their own choice.
+- **Before anything is confirmed the models run as they did** (the card where there is one, the processor
+  otherwise). A confirmed place is strict: a model told to run on DirectML that cannot start there reports an
+  error rather than quietly falling back to the processor.
+- **On an NVIDIA card DirectML is the default** on Windows: it needs only the DirectML build of ONNX Runtime.
+  CUDA can be faster but needs CUDA 12 and cuDNN; the test measures it when they are installed. Pascal cards
+  (GTX 10xx) get full precision, since half precision is slow on them.

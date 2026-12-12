@@ -28,7 +28,9 @@ use skrynia_speech::speakers::VoiceEngine;
 use skrynia_speech::tokens::Tokenizer;
 use skrynia_speech::{job as speech, onnx as speech_onnx, voices};
 
-use crate::{browse, power, story, Core};
+use skrynia_device::{Job, State as DeviceState};
+
+use crate::{browse, device, power, story, Core};
 
 /// Files per batch: small, so a pause or the user's own work is never far off.
 const BATCH: usize = 10;
@@ -73,6 +75,8 @@ pub fn parse_options(data: &Path) -> parse::Options {
 }
 
 struct Signal {
+    /// The device's confirmed choice changed: drop the loaded models and read the choice again.
+    reload: AtomicBool,
     /// Paused by the user, or quitting: the queues stop after the file in hand.
     stop: AtomicBool,
     paused: AtomicBool,
@@ -116,6 +120,7 @@ impl Work {
     ) -> Work {
         let signal = Arc::new(Signal {
             stop: AtomicBool::new(paused),
+            reload: AtomicBool::new(false),
             paused: AtomicBool::new(paused),
             quit: AtomicBool::new(false),
             woken: Mutex::new(false),
@@ -152,6 +157,13 @@ impl Work {
 
     /// Look at the queues now (new files were imported, a model was installed).
     pub fn wake(&self) {
+        self.signal.ring();
+    }
+
+    /// The user confirmed another choice of models on this device: the work loads its models again
+    /// (after the file in hand) where the new choice says.
+    pub fn reload_models(&self) {
+        self.signal.reload.store(true, Ordering::SeqCst);
         self.signal.ring();
     }
 }
@@ -266,6 +278,8 @@ struct Worker {
     text: Slot<ocr_onnx::OnnxEngine>,
     faces: Slot<face_onnx::OnnxFaces>,
     speech: Slot<SpeechModels>,
+    /// What the user confirmed after the device check (frames, picture size; places are set globally).
+    device: Option<DeviceState>,
     /// Why a step stands still (a model that did not load or did not work).
     notes: BTreeMap<&'static str, String>,
     done: BTreeMap<&'static str, usize>,
@@ -277,6 +291,7 @@ struct Worker {
 
 impl Worker {
     fn new(core: Arc<Core>, signal: Arc<Signal>, report: Box<dyn Fn(Value) + Send>) -> Self {
+        let device = device::apply(&core.data);
         Worker {
             core,
             signal,
@@ -284,6 +299,7 @@ impl Worker {
             text: Slot::Empty,
             faces: Slot::Empty,
             speech: Slot::Empty,
+            device,
             notes: BTreeMap::new(),
             done: BTreeMap::new(),
             told: None,
@@ -335,6 +351,14 @@ impl Worker {
         loop {
             if self.signal.quit.load(Ordering::SeqCst) {
                 return;
+            }
+            if self.signal.reload.swap(false, Ordering::SeqCst) {
+                self.device = device::apply(&self.core.data);
+                self.text = Slot::Empty;
+                self.faces = Slot::Empty;
+                self.speech = Slot::Empty;
+                // queued again once the work runs (never while paused: then nothing is written)
+                self.queued = false;
             }
             if self.signal.paused.load(Ordering::SeqCst) {
                 self.tell("", true);
@@ -448,6 +472,29 @@ impl Worker {
         ok
     }
 
+    /// A confirmed number of the device check's choice.
+    fn setting(&self, job: Job, key: &str) -> Option<f64> {
+        self.device.as_ref()?.setting(job, key)
+    }
+
+    /// How frames are taken from videos: as confirmed after the device check, else the usual way.
+    fn videos(&self, data: &Path) -> ocr::Videos {
+        let mut v = ocr::Videos {
+            tools: Tools::locate(data),
+            ..Default::default()
+        };
+        if let Some(e) = self.setting(Job::Frames, "every") {
+            v.sampling.every = e;
+        }
+        if let Some(n) = self.setting(Job::Frames, "max_frames") {
+            v.sampling.max_frames = n as usize;
+        }
+        if let Some(s) = self.setting(Job::Frames, "max_side") {
+            v.sampling.max_side = s as u32;
+        }
+        v
+    }
+
     fn retry_broken(&mut self) {
         let again = matches!(self.text, Slot::Broken(_))
             || matches!(self.faces, Slot::Broken(_))
@@ -502,16 +549,17 @@ impl Worker {
                 if !pending(ocr::KIND) || ocr_onnx::Models::locate(data).is_err() {
                     return Ok(0);
                 }
+                let videos = self.videos(data);
+                let mut config = skrynia_ocr::pipeline::Config::default();
+                if let Some(side) = self.setting(Job::Ocr, "det_max_side") {
+                    config.det.max_side = side as usize;
+                }
                 let engine = self.text.get(|| ocr_onnx::OnnxEngine::load(data))?;
-                let videos = ocr::Videos {
-                    tools: Tools::locate(data),
-                    ..Default::default()
-                };
                 let c = ocr::run_queue_with(
                     writer,
                     &reader,
                     engine,
-                    &skrynia_ocr::pipeline::Config::default(),
+                    &config,
                     &videos,
                     Some(SLOW_BATCH),
                     stop,
@@ -528,11 +576,8 @@ impl Worker {
                 if !pending(faces::KIND) || face_onnx::Models::locate(data).is_err() {
                     return Ok(0);
                 }
+                let videos = self.videos(data);
                 let engine = self.faces.get(|| face_onnx::OnnxFaces::load(data))?;
-                let videos = ocr::Videos {
-                    tools: Tools::locate(data),
-                    ..Default::default()
-                };
                 let c = faces::run_queue_with(
                     writer,
                     &reader,

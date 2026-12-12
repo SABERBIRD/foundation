@@ -16,6 +16,9 @@
 //! and the runtime are never downloaded here: the explicit setup step places them in the data folder
 //! ([`onnx::Models::locate`]).
 //!
+//! Where the models run is [`place`]: by default the graphics card where it can, or exactly where the
+//! user confirmed after the device check.
+//!
 //! [`job`] is the background job: queue kind `ocr`, one picture at a time through the single writer, with
 //! the result in `results` (step `ocr`), the text added to search and checked for secrets, so a screenshot
 //! of a password or a 2FA code becomes «Чутливе» like a text file would. The same job reads the pictures inside
@@ -29,4 +32,5 @@ pub mod job;
 #[cfg(feature = "onnx")]
 pub mod onnx;
 pub mod pipeline;
+pub mod place;
 pub mod rec;

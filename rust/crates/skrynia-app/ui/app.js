@@ -61,6 +61,8 @@ async function openArchive(create) {
     const o = await invoke("open_archive", { data: $("data").value, create });
     showOverview(o);
     showWorkGate(o);
+    // device.js: a new or changed device gets its speed test (a proposal only), once the archive may be written to
+    if (typeof deviceOpened === "function") deviceOpened(o);
     $("hits").replaceChildren();
   } catch (e) {
     showError(e);
