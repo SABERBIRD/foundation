@@ -112,6 +112,28 @@ impl Core {
         folder: &Path,
         progress: impl FnMut(usize, usize),
     ) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let mut progress = progress;
+        let s = import::import_folder(&self.writer, &self.data, folder, |p| tell(&mut progress, p))
+            .map_err(err)?;
+        Ok(stats_json(&s))
+    }
+
+    /// Bring files and folders picked together (dropped on the window or chosen in its dialog) into the
+    /// archive as one batch, the same way as a folder.
+    pub fn import_paths(
+        &self,
+        paths: &[std::path::PathBuf],
+        progress: impl FnMut(usize, usize),
+    ) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let mut progress = progress;
+        let s = import::import_paths(&self.writer, &self.data, paths, |p| tell(&mut progress, p))
+            .map_err(err)?;
+        Ok(stats_json(&s))
+    }
+
+    fn check_volume(&self) -> Res<()> {
         let (_, volume) = import::volume_path(&self.reader()?, None).map_err(err)?;
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         if !real(&volume).starts_with(real(&self.data)) {
@@ -121,17 +143,7 @@ impl Core {
                 volume.display()
             ));
         }
-        let mut progress = progress;
-        let s = import::import_folder(&self.writer, &self.data, folder, |p| match p {
-            import::Progress::Found { files } => progress(0, files),
-            import::Progress::Files { done, total, .. } => progress(done, total),
-            _ => {}
-        })
-        .map_err(err)?;
-        Ok(serde_json::json!({
-            "batch": s.batch, "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
-            "errors": s.errors, "error_list": s.error_list.iter().take(20).collect::<Vec<_>>(),
-        }))
+        Ok(())
     }
 
     /// The single writer.
@@ -143,6 +155,21 @@ impl Core {
     pub fn reader(&self) -> Res<Connection> {
         Archive::reader(Self::db(&self.data)).map_err(err)
     }
+}
+
+fn tell(progress: &mut impl FnMut(usize, usize), p: import::Progress) {
+    match p {
+        import::Progress::Found { files } => progress(0, files),
+        import::Progress::Files { done, total, .. } => progress(done, total),
+        _ => {}
+    }
+}
+
+fn stats_json(s: &import::ImportStats) -> serde_json::Value {
+    serde_json::json!({
+        "batch": s.batch, "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
+        "errors": s.errors, "error_list": s.error_list.iter().take(20).collect::<Vec<_>>(),
+    })
 }
 
 /// Why an archive cannot be opened; «Оновити архів» in the text tells the window to offer the upgrade.

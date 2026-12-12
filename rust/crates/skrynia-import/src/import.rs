@@ -704,9 +704,8 @@ pub fn import_folder(
     writer: &Writer,
     data_dir: &Path,
     root: &Path,
-    mut progress: impl FnMut(Progress),
+    progress: impl FnMut(Progress),
 ) -> Result<ImportStats> {
-    let started = Instant::now();
     let root = dunce::canonicalize(root)
         .ok()
         .filter(|p| p.is_dir())
@@ -716,9 +715,62 @@ pub fn import_folder(
                 format!("Папки не знайдено: {}", root.display()),
             ))
         })?;
+    let text = root.to_string_lossy().into_owned();
+    import_sources(writer, data_dir, &text, &[root], progress)
+}
+
+/// Import files and folders picked together (dropped on the window or chosen in its file dialog) as one
+/// batch: each folder with everything under it, each file by itself (its path in the archive starts with
+/// the folder it lay in, as if that folder had been imported).
+pub fn import_paths(
+    writer: &Writer,
+    data_dir: &Path,
+    paths: &[PathBuf],
+    progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
+    let mut found = Vec::new();
+    for p in paths {
+        match dunce::canonicalize(p) {
+            Ok(c) if !found.contains(&c) => found.push(c),
+            Ok(_) => {}
+            Err(_) => {
+                return Err(Error::Io(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("Не знайдено: {}", p.display()),
+                )))
+            }
+        }
+    }
+    if found.is_empty() {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::NotFound,
+            "нічого не вибрано",
+        )));
+    }
+    // the batch's root: the one folder, or the folder the picked things lie in
+    let text = if found.len() == 1 && found[0].is_dir() {
+        found[0].to_string_lossy().into_owned()
+    } else {
+        found[0]
+            .parent()
+            .unwrap_or(&found[0])
+            .to_string_lossy()
+            .into_owned()
+    };
+    import_sources(writer, data_dir, &text, &found, progress)
+}
+
+fn import_sources(
+    writer: &Writer,
+    data_dir: &Path,
+    root_text: &str,
+    sources: &[PathBuf],
+    mut progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
+    let started = Instant::now();
     let data_dir = absolute(data_dir);
     let reader = Archive::reader(writer.path())?;
-    let root_text = root.to_string_lossy().into_owned();
+    let root_text = root_text.to_string();
     let batch = writer
         .submit(Priority::Background, move |con| {
             con.execute(
@@ -741,27 +793,40 @@ pub fn import_folder(
         })
         .wait()?;
 
-    let Walk {
-        mut files,
-        projects,
-        skipped,
-    } = walk(&root, &data_dir);
-    files.sort_by_cached_key(|p| path_key(p));
-    progress(Progress::Found { files: files.len() });
+    // each file with the folder its path in the archive is counted from
+    let mut work: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut projects = IndexMap::new();
+    let mut skipped = 0;
+    for src in sources {
+        if src.is_dir() {
+            let w = walk(src, &data_dir);
+            let mut files = w.files;
+            files.sort_by_cached_key(|p| path_key(p));
+            work.extend(files.into_iter().map(|f| (src.clone(), f)));
+            projects.extend(w.projects);
+            skipped += w.skipped;
+        } else if src.starts_with(&data_dir) {
+            // Скриня's own files are never imported into itself
+        } else {
+            let base = src.parent().map(Path::to_path_buf).unwrap_or_default();
+            work.push((base, src.clone()));
+        }
+    }
+    progress(Progress::Found { files: work.len() });
 
-    let root_name = root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let mut stats = ImportStats {
         batch,
-        files: files.len(),
+        files: work.len(),
         ..ImportStats::default()
     };
     let mut entries = Vec::new();
-    let total = files.len();
-    for (i, p) in files.iter().enumerate() {
-        match import_one(writer, &reader, &root, &root_name, p, batch, &mut entries) {
+    let total = work.len();
+    for (i, (root, p)) in work.iter().enumerate() {
+        let root_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match import_one(writer, &reader, root, &root_name, p, batch, &mut entries) {
             Ok(Outcome::Unchanged) => stats.unchanged += 1,
             Ok(Outcome::New(size)) => {
                 stats.new += 1;

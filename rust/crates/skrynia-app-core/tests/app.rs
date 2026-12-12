@@ -293,3 +293,38 @@ fn dictation_text_rewrite_only_in_its_own_folder() {
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "x");
     assert!(dictate::rewrite(&folder, &wav, "y").is_err());
 }
+
+/// Files and folders picked together become one import batch: each folder whole, each file by itself.
+#[test]
+fn picked_files_and_folders_become_one_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let trip = dir.path().join("Похід");
+    std::fs::create_dir_all(trip.join("день 2")).unwrap();
+    std::fs::write(trip.join("план.txt"), "Говерла\n").unwrap();
+    std::fs::write(trip.join("день 2").join("нотатка.txt"), "Спуск\n").unwrap();
+    let loose = dir.path().join("Інше");
+    std::fs::create_dir_all(&loose).unwrap();
+    std::fs::write(loose.join("квиток.txt"), "Потяг 7:15\n").unwrap();
+    std::fs::write(loose.join("не це.txt"), "x\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+
+    let s = core
+        .import_paths(&[trip.clone(), loose.join("квиток.txt")], |_, _| {})
+        .unwrap();
+    assert_eq!(s["files"], 3, "{s}");
+    assert_eq!(s["new"], 3, "{s}");
+    let names: Vec<String> = browse::search(&core, "", 10)
+        .unwrap()
+        .iter()
+        .map(|h| h["rel"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"Інше/квиток.txt".to_string()), "{names:?}");
+    assert!(names.iter().any(|n| n.starts_with("Похід/")), "{names:?}");
+    assert!(!names.iter().any(|n| n.ends_with("не це.txt")), "{names:?}");
+    // nothing picked, or a path that is not there: refused, nothing written
+    assert!(core.import_paths(&[], |_, _| {}).is_err());
+    assert!(core
+        .import_paths(&[dir.path().join("нема")], |_, _| {})
+        .is_err());
+}
