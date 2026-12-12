@@ -60,9 +60,9 @@ def slices(con, user_id=1):
     rows = con.execute("""
         WITH coverage AS (
             SELECT fl.label_id, COUNT(DISTINCT fl.file_id) AS n
-            FROM file_labels fl JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+            FROM applied_file_labels fl JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
             WHERE fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=?) AND NOT EXISTS (
-                SELECT 1 FROM file_labels no WHERE no.label_id=fl.label_id AND no.file_id=fl.file_id
+                SELECT 1 FROM applied_file_labels no WHERE no.label_id=fl.label_id AND no.file_id=fl.file_id
                 AND no.user_id=? AND no.source IN ('set','confirmed') AND no.value<0)
             GROUP BY fl.label_id
         ),
@@ -103,9 +103,9 @@ def ranked_slices(con, grouped, user_id=1):
     """Expected number of files distinguished by the children of a slice, weighted by opens."""
     files = defaultdict(set)
     for lid, fid in con.execute("""
-        SELECT f.label_id,f.file_id FROM file_labels f JOIN files x ON x.id=f.file_id
+        SELECT f.label_id,f.file_id FROM applied_file_labels f JOIN files x ON x.id=f.file_id
         WHERE f.value>0 AND (f.user_id IS NULL OR f.user_id=?) AND x.trashed_at IS NULL AND NOT EXISTS (
-            SELECT 1 FROM file_labels no WHERE no.label_id=f.label_id AND no.file_id=f.file_id
+            SELECT 1 FROM applied_file_labels no WHERE no.label_id=f.label_id AND no.file_id=f.file_id
             AND no.user_id=? AND no.source IN ('set','confirmed') AND no.value<0)""", (user_id, user_id)):
         files[lid].add(fid)
     opens = dict(con.execute("SELECT label_id,opens FROM label_use WHERE user_id=?", (user_id,)))
@@ -129,7 +129,7 @@ def file_places(con, fid):
     places = {}
     for row in con.execute("""
         SELECT p.id,p.branch,p.sub FROM label_placements p
-        WHERE p.id IN (SELECT label_id FROM file_labels WHERE file_id=? AND value>0)
+        WHERE p.id IN (SELECT label_id FROM applied_file_labels WHERE file_id=? AND value>0)
         ORDER BY p.confirmed DESC,p.strength DESC,(p.sub IS NOT NULL) DESC,p.branch,p.sub
         """, (fid,)):
         places.setdefault(row["id"], (row["branch"], row["sub"]))
@@ -144,7 +144,7 @@ def named_parents(con, fid):
         JOIN labels l ON l.id=link.to_id
         WHERE link.source='user' AND link.direction='from_to' AND link.strength>0
         AND link.to_id NOT IN (SELECT label_id FROM label_slices)
-        AND link.from_id IN (SELECT label_id FROM file_labels WHERE file_id=? AND value>0)
+        AND link.from_id IN (SELECT label_id FROM applied_file_labels WHERE file_id=? AND value>0)
         ORDER BY link.confirmed DESC,link.strength DESC,l.name,l.id
         """, (fid,)):
         parents.setdefault(row["id"], row["name"])

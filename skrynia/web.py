@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import checks, clip, db, decisions, dups, label_schema, process
+from . import checks, clip, db, decisions, dups, label_links_text, label_schema, process
 from .importer import file_path
 
 SOURCE_UA = db.SOURCES
@@ -43,8 +43,17 @@ def stem(word: str) -> str:
     return w
 
 
-def md_links(text: str) -> str:
+def md_links(text: str, con=None) -> str:
     """Markdown-посилання з опису ([Андрій](/label/12)) → HTML; решта тексту екранується."""
+    if con is not None:
+        def wiki(match):
+            try:
+                target, alias = label_links_text.parse(match.group())
+                lid = find_label(con, target)
+            except label_links_text.InvalidLink:
+                return match.group()
+            return f"[{alias or target}](/label/{lid})" if lid else match.group()
+        text = re.sub(r"\[\[[^\[\]\n]+\]\]", wiki, text)
     out, pos = [], 0
     for m in re.finditer(r"\[([^\]]{1,120})\]\((/(?:label|file)/[0-9a-f-]+)\)", text):
         out.append(esc(text[pos:m.start()]))
@@ -52,6 +61,7 @@ def md_links(text: str) -> str:
         pos = m.end()
     out.append(esc(text[pos:]))
     return "".join(out)
+
 
 
 def valid_name(name: str) -> bool:
@@ -67,15 +77,12 @@ def valid_name(name: str) -> bool:
 
 def find_label(con, name: str, typ: str = "tag"):
     """Мітка за назвою або псевдонімом (після об'єднання «HML» → «Андрій»)."""
+    name, _ = label_links_text.parse(name)
     row = con.execute("""SELECT id FROM label_details WHERE name=? AND (level='shared' OR author IS NULL OR author=1) AND type IN ('event','tag','collection','entity')
                          ORDER BY CASE type WHEN ? THEN 0 ELSE 1 END, parent_id LIMIT 1""", (name, typ)).fetchone()
     if row:
         return row[0]
-    for r in con.execute("""SELECT id, extra FROM label_details WHERE (level='shared' OR author IS NULL OR author=1) AND type IN ('tag','collection','entity') AND extra LIKE ?""",
-                         (f'%{name}%',)):
-        if name in json.loads(r["extra"] or "{}").get("aliases", []):
-            return r["id"]
-    return None
+    return label_links_text.lookup(con, name)
 
 
 def chip(mine: bool) -> str:
@@ -351,7 +358,7 @@ class App:
         rows = con.execute("""WITH RECURSIVE h(id) AS (
                                 SELECT id FROM label_details WHERE json_extract(extra, '$.hidden') = 1
                                 UNION SELECT l.id FROM label_details l JOIN h ON l.parent_id = h.id)
-                              SELECT DISTINCT fl.file_id FROM label_statements fl JOIN h ON h.id = fl.label_id
+                              SELECT DISTINCT fl.file_id FROM applied_statements fl JOIN h ON h.id = fl.label_id
                               WHERE fl.sign = 1""").fetchall()
         self._tl.hidden = {r[0] for r in rows}           # once per request: tiles ask for every file
         return self._tl.hidden - getattr(self._tl, "allow", set())
@@ -426,11 +433,11 @@ class App:
             chunk = ids[i:i + 500]
             q = ",".join("?" * len(chunk))
             out |= {r[0] for r in con.execute(
-                f"SELECT file_id FROM label_statements WHERE label_id=? AND file_id IN ({q})", [lid[0], *chunk])}
+                f"SELECT file_id FROM applied_statements WHERE label_id=? AND file_id IN ({q})", [lid[0], *chunk])}
         return out
 
     def strip(self, con, label_id, n=10):
-        rows = con.execute("""SELECT f.id, f.ext FROM label_statements fl JOIN files f ON f.id=fl.file_id
+        rows = con.execute("""SELECT f.id, f.ext FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                               WHERE fl.label_id=? AND fl.sign=1 AND f.trashed_at IS NULL
                               GROUP BY f.id ORDER BY f.taken_at LIMIT ?""", (label_id, n * 3)).fetchall()
         keep = set(self.visible(con, [r["id"] for r in rows]))
@@ -451,10 +458,14 @@ class App:
         own = con is None
         con = con or self.con()
         try:
-            names_ = [r[0] for r in con.execute("""SELECT l.name FROM label_details l LEFT JOIN label_statements fl ON fl.label_id=l.id
+            names_ = [r[0] for r in con.execute("""SELECT l.name FROM label_details l LEFT JOIN applied_statements fl ON fl.label_id=l.id
                                                    AND fl.sign=1 WHERE l.type IN ('tag','entity','collection')
-                                                   OR (l.type='event' AND l.parent_id=0)
+                                                   OR (l.type='event' AND l.parent_id=0 AND fl.file_id IS NOT NULL)
                                                    GROUP BY l.id ORDER BY COUNT(fl.file_id) DESC LIMIT 800""")]
+            names_.extend(f"[[{r[0]}|{r[1]}]]" for r in con.execute("""
+                SELECT l.name,a.alias FROM label_aliases a JOIN label_details l ON l.id=a.label_id
+                WHERE a.user_id=1 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
+                ORDER BY l.name,a.alias LIMIT 800"""))
         finally:
             if own:
                 con.close()
@@ -466,7 +477,7 @@ class App:
         return f"""<div class="bar"><button type="button" class="pickbtn" onclick="skPick()" title="увімкнути галочки на плитках: потім виділи файли й зроби з ними щось одним махом">☑ Вибрати</button>
 <form id="bulk" class="when-pick" method="post" action="/mark">
 <input type="hidden" name="back" value="{esc(back)}">
-Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" list="labnames" placeholder="напр. «Мої аватарки»" ondrop="return false" maxlength="80">
+Виділеним: мітка <input type="text" name="label" value="{esc(preset)}" list="labnames" placeholder="Назва або [[Назва|Аліас]]" ondrop="return false" maxlength="165">
 <button class="yes" name="sign" value="1">+ мітка</button>
 <button class="no" formaction="/unlabel" title="прибрати цю мітку з виділених — система більше не ставитиме її на них">− мітка</button>
 {remove}<button formaction="/trash" title="прибрати з архіву (файл лишається в кошику, можна відновити)">🗑 У кошик</button></form></div>{self.label_names()}"""
@@ -483,9 +494,15 @@ class App:
                 return page("Знахідки", '<p>Склад цієї групи змінився.</p><a href="/">До останніх міток</a>')
             label = con.execute("SELECT id FROM label_details WHERE id=?", (selected,)).fetchone()
             adopt = ""
-            if not label:
+            if group.proposed_label:
+                adopt = (f'<form id="bulk" method="post" action="/review-label-finding"><input type="hidden" name="group" value="{selected}">'
+                         '<button name="act" value="all">Підтвердити всі</button> '
+                         '<button type="button" onclick="skPick()">Вибрати файли</button> '
+                         '<button class="when-pick" name="act" value="selected">Підтвердити вибрані</button> '
+                         '<button name="act" value="reject">Відхилити пропозицію</button></form>')
+            elif not label:
                 adopt = (f'<form action="/name-finding" method="post"><input name="group" type="hidden" value="{selected}">'
-                         '<label>Назва мітки <input required maxlength="80" name="label" list="labnames"></label> '
+                         '<label>Назва мітки <input required maxlength="165" name="label" list="labnames"></label> '
                          f'<button>Поставити на всі {len(group.members)} файлів</button></form>')
             rows = []
             for start in range(0, len(group.members), 500):
@@ -510,7 +527,7 @@ class App:
             return page(group.name, f'<p><a href="/">← До знахідок</a></p><h1>{esc(group.name)}</h1>'
                         f'<p>{esc(group.reason)} · Файлів: {len(rows)}{link}</p>'
                         + adopt + gallery
-                        + self.bulk_bar("/?group=" + selected, current_label=label[0] if label else None))
+                        + ("" if group.proposed_label else self.bulk_bar("/?group=" + selected, current_label=label[0] if label else None)))
 
         order = q.get("sort", ["recent"])[0]
         ranked = sorted(groups.values(), key=lambda g: (g.updated, g.key), reverse=True)
@@ -551,9 +568,9 @@ class App:
             ("Файлів", n("SELECT COUNT(*) FROM files"), "/search?q="),
             ("Обсяг, ГБ", f'{n("SELECT COALESCE(SUM(size),0) FROM files") / 1e9:.2f}', None),
             ("Подій", n("SELECT COUNT(*) FROM label_details WHERE type='event'"), "/events"),
-            (db.UNCERTAIN, n("""SELECT COUNT(DISTINCT file_id) FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+            (db.UNCERTAIN, n("""SELECT COUNT(DISTINCT file_id) FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                                WHERE l.type='service' AND l.name=?""", db.UNCERTAIN), f"/service/{quote(db.UNCERTAIN)}"),
-            (db.UNPARSED, n("""SELECT COUNT(DISTINCT file_id) FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+            (db.UNPARSED, n("""SELECT COUNT(DISTINCT file_id) FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                               WHERE l.type='service' AND l.name=?""", db.UNPARSED), f"/service/{quote(db.UNPARSED)}"),
             ("Дублікати (службове)", n("SELECT COUNT(*) FROM label_details WHERE type IN ('copies','similar')"), "/dups"),
             ("У черзі", n("SELECT COUNT(*) FROM tasks WHERE state='queued'"), None),
@@ -578,7 +595,7 @@ class App:
 
     def events_list(self, con, limit=None):
         rows = con.execute("SELECT * FROM label_details l WHERE type='event' AND parent_id=0 AND id IN "
-                           "(SELECT label_id FROM label_statements WHERE sign=1) ORDER BY json_extract(extra,'$.start') DESC"
+                           "(SELECT label_id FROM applied_statements WHERE sign=1) ORDER BY json_extract(extra,'$.start') DESC"
                            + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
         if not rows:
             return '<p class="muted">Подій ще нема.</p>'
@@ -586,7 +603,7 @@ class App:
         for r in rows:
             ex = json.loads(r["extra"] or "{}")
             conf = ex.get("confidence", 0)
-            kids = con.execute("SELECT COUNT(*) FROM label_details WHERE type='event' AND parent_id=? AND id IN (SELECT label_id FROM label_statements WHERE sign=1)", (r["id"],)).fetchone()[0]
+            kids = con.execute("SELECT COUNT(*) FROM label_details WHERE type='event' AND parent_id=? AND id IN (SELECT label_id FROM applied_statements WHERE sign=1)", (r["id"],)).fetchone()[0]
             out.append(f'<div class="event"><a href="/label/{r["id"]}"><b>{esc(r["name"])}</b></a>'
                        f'<span class="badge">{ex.get("size", "?")} файлів</span>'
                        + (f'<span class="badge">під-подій: {kids}</span>' if kids else "")
@@ -606,9 +623,9 @@ class App:
             return None
         parent = con.execute("SELECT name FROM label_details WHERE id=?", (lab["parent_id"],)).fetchone()
         title = (parent["name"] + " › " if parent else "") + lab["name"]
-        rows = con.execute("""SELECT f.*, MAX(fl.solid) AS solid, MIN(fl.confidence) AS conf FROM label_statements fl
+        rows = con.execute("""SELECT f.*, MAX(fl.solid) AS solid, MIN(fl.confidence) AS conf FROM applied_statements fl
                               JOIN files f ON f.id=fl.file_id WHERE fl.label_id=? AND fl.sign=1
-                              AND f.id NOT IN (SELECT file_id FROM label_statements WHERE label_id=? AND source='user' AND sign=-1)
+                              AND f.id NOT IN (SELECT file_id FROM applied_statements WHERE label_id=? AND source='user' AND sign=-1)
                               GROUP BY f.id ORDER BY f.taken_at, f.id LIMIT 2000""", (lab["id"], lab["id"])).fetchall()
         ex = json.loads(lab["extra"] or "{}")
         self._tl.allow = {r["id"] for r in rows}     # its own page shows its files even when hidden
@@ -635,6 +652,11 @@ class App:
         if lab["type"] in ("event", "tag", "collection", "entity"):
             rename = (f'<form class="inline" method="post" action="/rename"><input type="hidden" name="id" value="{lab["id"]}">'
                       f'<input name="name" value="{esc(lab["name"])}" style="width:280px"> <button>Перейменувати</button></form>')
+            aliases = [r[0] for r in con.execute("SELECT alias FROM label_aliases WHERE label_id=? AND user_id=1 ORDER BY folded", (lid,))]
+            rename += (f'<details><summary>Аліаси мітки ({len(aliases)})</summary>'
+                       + "".join(f'<p><code>{esc("[[" + lab["name"] + "|" + a + "]]")}</code></p>' for a in aliases)
+                       + f'<form method="post" action="/label-alias"><input type="hidden" name="id" value="{lid}">'
+                       + '<label>Інша назва <input required maxlength="80" name="alias"></label> <button>Додати аліас</button></form></details>')
         own = ""
         if lab["type"] == "facet" and parent is not None and parent["name"] == "Папка":
             # папка — зчитане з файлу; з неї можна зробити мітку, що сама шукатиме схожі файли
@@ -661,21 +683,21 @@ class App:
         near = ""
         if lab["type"] == "event" and ex.get("start"):
             nrows = con.execute("""SELECT * FROM files WHERE taken_at BETWEEN datetime(?, '-6 hours') AND datetime(?, '+6 hours')
-                                   AND id NOT IN (SELECT file_id FROM label_statements WHERE label_id=?) ORDER BY taken_at LIMIT 60""",
+                                   AND id NOT IN (SELECT file_id FROM applied_statements WHERE label_id=?) ORDER BY taken_at LIMIT 60""",
                                 (ex["start"], ex["end"], lab["id"])).fetchall()
             nrows = [r for r in nrows if json.loads(r["extra"] or "{}").get("date_reliability", 0) >= 0.4]
             if nrows:
                 near = ("<h2>Поруч у часі, але не в події</h2><p class='muted'>Познач і додай одним рухом.</p>"
                         + self.grid(con, nrows, check=True))
-        vetoed = con.execute("""SELECT f.* FROM label_statements fl JOIN files f ON f.id=fl.file_id
+        vetoed = con.execute("""SELECT f.* FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                                 WHERE fl.label_id=? AND fl.source='user' AND fl.sign=-1""", (lab["id"],)).fetchall()
         veto = ("<h2>Точно ні</h2>" + self.grid(con, vetoed)) if vetoed else ""
-        kids = con.execute("SELECT * FROM label_details WHERE type='event' AND parent_id=? AND id IN (SELECT label_id FROM label_statements WHERE sign=1) ORDER BY json_extract(extra,'$.start')",
+        kids = con.execute("SELECT * FROM label_details WHERE type='event' AND parent_id=? AND id IN (SELECT label_id FROM applied_statements WHERE sign=1) ORDER BY json_extract(extra,'$.start')",
                            (lab["id"],)).fetchall() if lab["type"] == "event" else []
         if kids:
             inside, sections = set(), []
             for k in kids:
-                krows = con.execute("""SELECT f.* FROM label_statements fl JOIN files f ON f.id=fl.file_id
+                krows = con.execute("""SELECT f.* FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                                        WHERE fl.label_id=? AND fl.sign=1 GROUP BY f.id ORDER BY f.taken_at""",
                                     (k["id"],)).fetchall()
                 inside |= {r["id"] for r in krows}
@@ -720,7 +742,7 @@ class App:
             if name == db.UNCERTAIN:
                 return self.uncertain(con, [])
             return page(name, f"<h1>{esc(name)}</h1><p class='muted'>Нічого нема.</p>")
-        rows = con.execute("""SELECT f.*, fl.value, fl.confidence AS proposal_confidence, fl.model AS reason_model FROM label_statements fl JOIN files f ON f.id=fl.file_id
+        rows = con.execute("""SELECT f.*, fl.value, fl.confidence AS proposal_confidence, fl.model AS reason_model FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                               WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at""", (lab["id"],)).fetchall()
         if name == db.UNCERTAIN:
             return self.uncertain(con, rows)
@@ -809,7 +831,7 @@ class App:
                              AND (level='shared' OR author IS NULL OR author=1)""", (lid,)).fetchone()
             if not lab:
                 continue
-            sure = con.execute(f"""SELECT f.id, f.ext FROM label_statements fl JOIN files f ON f.id=fl.file_id
+            sure = con.execute(f"""SELECT f.id, f.ext FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                                    WHERE fl.label_id=? AND fl.sign=1 AND f.trashed_at IS NULL AND f.id NOT IN ({",".join("?" * len(items))})
                                    GROUP BY f.id ORDER BY f.taken_at LIMIT 10""", (lid, *items)).fetchall()
             strip = "".join(f'<a href="/file/{r["id"]}"><img loading="lazy" src="/thumb/{r["id"]}"></a>'
@@ -912,7 +934,7 @@ class App:
         out.append(f"<h2>Групи: {len(rows)}</h2>")
         AS = {"копія": "та сама картинка", "версія": "можлива версія", "серія": "схожий кадр серії"}
         for r in rows:
-            fr = con.execute("""SELECT f.*, fl.value FROM label_statements fl JOIN files f ON f.id=fl.file_id
+            fr = con.execute("""SELECT f.*, fl.value FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                                 WHERE fl.label_id=? ORDER BY f.trashed_at IS NOT NULL, f.width*f.height DESC""",
                              (r["id"],)).fetchall()
             nm = self.names(con, [x["id"] for x in fr])
@@ -969,7 +991,7 @@ class App:
             text += "<h2>Знайдено в тексті</h2><table>" + "".join(
                 f"<tr><th>{esc(k)}</th><td>{esc(', '.join(v))}</td></tr>" for k, v in ents.items()) + "</table>"
         rows = con.execute("""SELECT fl.*, l.name, l.type, l.parent_id, l.extra AS lextra, p.name AS pname,
-                              p.type AS ptype FROM label_statements fl
+                              p.type AS ptype FROM applied_statements fl
                               JOIN label_details l ON l.id=fl.label_id LEFT JOIN label_details p ON p.id=l.parent_id
                               WHERE fl.file_id=? ORDER BY l.type, p.name, l.name""", (fid,)).fetchall()
         # сумніви — не окрема мітка, а стан тієї мітки, щодо якої сумнів
@@ -1124,8 +1146,8 @@ class App:
                 return ""
             return (f'<details{" open" if open_ else ""} class="near"><summary><b>{title}</b> '
                     f'<span class="badge">{len(rs)}</span></summary>{self.grid(con, rs)}</details>')
-        same_label = """SELECT DISTINCT f.* FROM label_statements a JOIN label_details l ON l.id=a.label_id AND l.type IN ({t})
-                        JOIN label_statements b ON b.label_id=a.label_id AND b.sign=1 JOIN files f ON f.id=b.file_id
+        same_label = """SELECT DISTINCT f.* FROM applied_statements a JOIN label_details l ON l.id=a.label_id AND l.type IN ({t})
+                        JOIN applied_statements b ON b.label_id=a.label_id AND b.sign=1 JOIN files f ON f.id=b.file_id
                         WHERE a.file_id=? AND a.sign=1 AND b.file_id<>? ORDER BY f.taken_at LIMIT {n}"""
         near = (section("Можливі дублікати цього файлу", same_label.format(t="'copies','similar'", n=60), (fid, fid))
                 + section("Та сама подія", same_label.format(t="'event'", n=120), (fid, fid))
@@ -1137,12 +1159,12 @@ class App:
         add = (f'<details class="addl"><summary>+ мітка</summary><form method="post" action="/mark">'
                f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="back" value="/file/{fid}">'
                f'<input name="label" list="labnames" placeholder="почни писати — підкажу наявні" autofocus '
-               f'style="width:240px" ondrop="return false" maxlength="80"> <button class="yes" name="sign" value="1">Додати</button>'
+               f'style="width:240px" ondrop="return false" maxlength="165"> <button class="yes" name="sign" value="1">Додати</button>'
                f'</form></details>{self.label_names(con)}')
         desc = db.get_result(con, fid, "describe")
         desch = ""
         if desc and desc.get("description"):
-            desch = (f'<h2>Опис</h2><p>{md_links(desc["description"])}</p>'
+            desch = (f'<h2>Опис</h2><p>{md_links(desc["description"], con)}</p>'
                      f'<p class="muted" style="font-size:12px">{esc(desc.get("model", ""))} — з урахуванням міток і події</p>')
         hid = f'<input type="hidden" name="f" value="{fid}"><input type="hidden" name="back" value="/file/{fid}">'
         if f["trashed_at"]:
@@ -1179,13 +1201,24 @@ class App:
         if not toks:
             return page("Пошук", "<h1>Пошук</h1><p>Порожній запит.</p>")
         labels = label_schema.search(con, query)
+        def result_name(r):
+            return esc(r["name"]) + (f' <small>({esc(r["alias"])})</small>' if r["alias"] else "")
         found_labels = ("<h2>Мітки</h2><p>" + " ".join(
-            f'<a class="lchip" href="/label/{r["id"]}">{esc(r["name"])}</a>' for r in labels) + "</p>"
+            f'<a class="lchip" href="/label/{r["id"]}">{result_name(r)}</a>' for r in labels) + "</p>"
                         if labels else "")
         fts = " ".join(f'"{stem(t)}"*' for t in toks)
         rows = con.execute("""SELECT f.*, snippet(search, 3, '[', ']', '…', 12) AS snip FROM search
                               JOIN files f ON f.id=search.file_id WHERE search MATCH ? ORDER BY rank LIMIT 300""",
                            (fts,)).fetchall()
+        matched_aliases = [r["id"] for r in labels if r["alias"]]
+        if matched_aliases:
+            seen = {r["id"] for r in rows}
+            rows.extend(r for r in con.execute("""SELECT DISTINCT f.*, '' AS snip FROM files f
+                JOIN applied_statements s ON s.file_id=f.id WHERE f.trashed_at IS NULL AND s.sign=1
+                AND s.label_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS
+                (SELECT 1 FROM label_statements veto WHERE veto.file_id=f.id AND veto.label_id=s.label_id
+                 AND veto.source='user' AND veto.sign=-1) ORDER BY f.taken_at DESC LIMIT 300""",
+                (db.dumps(matched_aliases),)) if r["id"] not in seen and r["id"] not in self.hidden(con))
         names = self.names(con, [r["id"] for r in rows])
         tiles = "".join(self.tile(con, r, names.get(r["id"], "?"), check=True,
                                   extra=f'<br><span class="muted" style="white-space:normal;font-size:11px">{esc(r["snip"] or "")}</span>'
@@ -1286,7 +1319,7 @@ class App:
                 if not con.execute("SELECT 1 FROM labels WHERE id=?", (lid,)).fetchone():
                     return
                 for f in d.get("files", []):
-                    later = con.execute("""SELECT 1 FROM label_statements WHERE file_id=? AND label_id=? AND source='user'
+                    later = con.execute("""SELECT 1 FROM applied_statements WHERE file_id=? AND label_id=? AND source='user'
                                            AND updated_at > ?""", (f, lid, row["at"])).fetchone()
                     if later:
                         skipped += 1
@@ -1332,6 +1365,7 @@ class App:
             typ = "tag"
         if not fids:
             return
+        name, alias = label_links_text.parse(name) if name else ("", None)
         if name and not valid_name(name):
             return
         with con:
@@ -1343,6 +1377,8 @@ class App:
                              AND (level='shared' OR author IS NULL OR author=1)""", (lid,)).fetchone()
             if not lab:
                 return
+            if alias:
+                label_links_text.add(con, lid, alias)
             capture = self.decision(con)
             review_old = (form.get("review_old") or [""])[0] == "1"
             weight = checks.statement_weight(con, lid)
@@ -1429,7 +1465,7 @@ class App:
             ids = [lab["id"]] + [r[0] for r in con.execute("SELECT id FROM label_details WHERE parent_id=? AND type='event'",
                                                              (lab["id"],))]
             fids = [r[0] for r in con.execute(
-                f"SELECT DISTINCT file_id FROM label_statements WHERE label_id IN ({','.join('?' * len(ids))})", ids)]
+                f"SELECT DISTINCT file_id FROM applied_statements WHERE label_id IN ({','.join('?' * len(ids))})", ids)]
             self.decision(con).record("remove", labels=ids, details={"files": fids})
             if lab["type"] == "event" and lab["parent_id"] == 0:
                 row = con.execute("SELECT value FROM meta WHERE key='dismissed_events'").fetchone()
@@ -1468,7 +1504,7 @@ class App:
             capture = self.decision(con)
             for fid in dict.fromkeys(fids):
                 capture.record("reject", files=[fid], labels=[lid], proposal_kind="membership")
-                prev = con.execute("SELECT sign FROM label_statements WHERE file_id=? AND label_id=? AND source='user'",
+                prev = con.execute("SELECT sign FROM applied_statements WHERE file_id=? AND label_id=? AND source='user'",
                                    (fid, lid)).fetchone()
                 was = 1 if prev and prev[0] == 1 else 0
                 if lab["type"] in ("tag", "entity", "collection"):
@@ -2212,7 +2248,7 @@ class App:
             row = con.execute("SELECT id FROM label_details WHERE type='tag' AND parent_id=0 AND name=?", (lab["name"],)).fetchone()
             new = row[0] if row else db.label_id(con, "tag", lab["name"], author=1)
             fids = [r[0] for r in con.execute(
-                "SELECT DISTINCT file_id FROM label_statements WHERE label_id=? AND sign=1", (lab["id"],))]
+                "SELECT DISTINCT file_id FROM applied_statements WHERE label_id=? AND sign=1", (lab["id"],))]
             capture = self.decision(con)
             for fid in fids:
                 capture.record("set", files=[fid], labels=[new], details={"adopted_from": lab["id"]})
@@ -2245,11 +2281,16 @@ class App:
         name = (form.get("name") or [""])[0].strip()
         if not (label_schema.uuid_text(lid) and name):
             return
+        name, alias = label_links_text.parse(name)
         with con:
             label = con.execute("SELECT * FROM label_details WHERE id=?", (lid,)).fetchone()
             if not label or con.execute("SELECT 1 FROM label_details WHERE type=? AND parent_id=? AND name=? AND id<>?",
                                         (label["type"], label["parent_id"], name[:200], lid)).fetchone():
                 return
+            if alias:
+                label_links_text.add(con, lid, alias)
+                if label["name"] == name:
+                    return
             self.decision(con).record("rename", labels=[lid], details={"name": name[:200]})
             if label["level"] == "shared":
                 label_schema.set_personal_name(con, lid, 1, name[:200])
@@ -2440,6 +2481,28 @@ def make_handler(app: App):
                 path = urlparse(self.path).path
                 if path == "/mark":
                     app.mark(con, form)
+                elif path == "/review-label-finding":
+                    from . import discoveries
+                    with con:
+                        con.execute("BEGIN IMMEDIATE")
+                        _, groups = discoveries.collect(con, app.hidden(con), app.exp_result(con))
+                        group = groups.get((form.get("group") or [""])[0])
+                        if not group or not group.proposed_label:
+                            return self.send_html(page("Знахідки", "<p>Склад пропозиції змінився.</p>"), 409)
+                        act = (form.get("act") or [""])[0]
+                        fids = form.get("f", []) if act == "selected" else group.members
+                        if act not in ("selected", "all", "reject") or not fids or not set(fids) <= set(group.members):
+                            return self.send_html(page("Знахідки", "<p>Вибери файли цієї пропозиції.</p>"), 400)
+                        app.mark(con, {"label_id": [group.proposed_label], "f": fids, "review_old": ["1"],
+                                       "sign": ["-1" if act == "reject" else "1"]})
+                elif path == "/label-alias":
+                    lid = (form.get("id") or [""])[0]
+                    alias, display = label_links_text.parse((form.get("alias") or [""])[0])
+                    with con:
+                        if not display and con.execute("""SELECT 1 FROM label_details WHERE id=? AND
+                            (level='shared' OR author IS NULL OR author=1) AND type IN ('tag','collection','entity','event')""", (lid,)).fetchone():
+                            label_links_text.add(con, lid, alias)
+                    form["back"] = ["/label/" + lid]
                 elif path == "/name-finding":
                     from . import discoveries
                     key = (form.get("group") or [""])[0]
@@ -2448,9 +2511,9 @@ def make_handler(app: App):
                         _, groups = discoveries.collect(con, app.hidden(con), app.exp_result(con))
                         group = groups.get(key)
                         name = (form.get("label") or [""])[0].strip()
-                        if not name or not valid_name(name):
+                        if not name or not valid_name(label_links_text.parse(name)[0]):
                             return self.send_html(page("Назва мітки", "<p>Введи коротку назву мітки.</p>"), 400)
-                        if group and not group.detail.startswith("/label/"):
+                        if group and not group.proposed_label and not group.detail.startswith("/label/"):
                             if group.visits:
                                 con.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", ("named_series:" + key, name))
                             app.mark(con, {"label": form["label"], "f": group.members})
@@ -2598,6 +2661,8 @@ def make_handler(app: App):
                 elif path == "/rename":
                     app.rename(con, form)
                     form.setdefault("back", [f"/label/{(form.get('id') or [''])[0]}"])
+            except label_links_text.InvalidLink as exc:
+                return self.send_html(page("Мітки", "<p>" + esc(str(exc)) + "</p>"), 400)
             finally:
                 con.close()
             back = (form.get("back") or ["/"])[0]

@@ -268,10 +268,10 @@ def preview_path(cfg, fid: str) -> Path:
 
 
 def index_search(con, fid, name_text, path_text, body):
-    labels = con.execute("""SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM label_statements fl
+    labels = con.execute("""SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM applied_statements fl
                             JOIN label_details l ON l.id=fl.label_id LEFT JOIN label_details p ON p.id=l.parent_id
                             WHERE fl.file_id=? AND fl.sign=1
-                            AND NOT EXISTS (SELECT 1 FROM label_statements no WHERE no.file_id=fl.file_id
+                            AND NOT EXISTS (SELECT 1 FROM applied_statements no WHERE no.file_id=fl.file_id
                                  AND no.label_id=fl.label_id AND no.source='user' AND no.sign=-1)""", (fid,)).fetchall()
     con.execute("DELETE FROM search WHERE file_id=?", (fid,))
     con.execute("INSERT INTO search(file_id, name, path, body, labels) VALUES(?,?,?,?,?)",

@@ -45,6 +45,11 @@
 
 ## Наступні завдання
 
+**Before stage 7 (2026-12-12).** Schema 9 separates unconfirmed event proposals from applied
+memberships and supports Obsidian-style aliases. Existing schema 8 archives upgrade on open.
+Stop the previous server and worker before updating. The file parser has not changed.
+See the latest entry in `docs/decisions.md` for legacy decisions and Markdown examples.
+
 **Stage 6 implemented (2026-12-11).** «Знахідки» shows proposed series with separate visits,
 dates, previews and counts. Giving one a name applies an ordinary UUID label. The worker refreshes
 series automatically. The 7,010-file synthetic benchmark recovered all five café visits (90 files)

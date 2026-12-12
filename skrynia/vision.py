@@ -117,10 +117,13 @@ def _chat(prompt: str, images: list[str], timeout=900, keep=()) -> dict:
 def _known_labels(con) -> dict:
     """Назва (і псевдоніми) → id для твоїх міток і подій: для посилань в описі."""
     out = {}
-    for r in con.execute("SELECT id, name, type, extra FROM label_details WHERE type IN ('tag','entity','collection','event')"):
+    for r in con.execute("""SELECT id,name FROM label_details WHERE type IN ('tag','entity','collection','event')
+                            AND (level='shared' OR author IS NULL OR author=1)"""):
         out.setdefault(r["name"], r["id"])
-        for a in json.loads(r["extra"] or "{}").get("aliases", []):
-            out.setdefault(a, r["id"])
+    for alias,lid in con.execute("""SELECT a.alias,min(a.label_id) FROM label_aliases a JOIN labels l ON l.id=a.label_id
+            WHERE a.user_id=1 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
+            GROUP BY a.folded HAVING count(*)=1"""):
+        out.setdefault(alias, lid)
     return out
 
 
@@ -139,7 +142,7 @@ def _user_labels(con, fids) -> list[tuple[str, int]]:
         return []
     q = ",".join("?" * len(fids))
     rows = con.execute(f"""SELECT l.name, COUNT(DISTINCT fl.file_id) n, json_extract(l.extra,'$.kind') k
-                           FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+                           FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                            WHERE fl.file_id IN ({q}) AND fl.sign=1 AND l.type IN ('tag','entity','collection')
                            GROUP BY l.id ORDER BY n DESC LIMIT 12""", fids).fetchall()
     return [(r[0], r[1], r[2] if r[2] and r[2] != "мітка" else "") for r in rows]
@@ -161,7 +164,7 @@ def _folders(con, fids) -> list[str]:
 
 
 def _total(con, name) -> int:
-    r = con.execute("""SELECT COUNT(DISTINCT fl.file_id) FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+    r = con.execute("""SELECT COUNT(DISTINCT fl.file_id) FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                        WHERE l.name=? AND fl.sign=1""", (name,)).fetchone()
     return r[0] if r else 0
 
@@ -189,10 +192,10 @@ def describe_file(con, cfg, fid: str) -> dict | None:
     if mine:
         ctx.append("Мітки власника на цьому фото: " + ", ".join(
             f"{_fmt(n, k)} — усього {_total(con, n)} файлів в архіві" for n, _c, k in mine))
-    ev = con.execute("""SELECT l.id, l.name, l.extra FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+    ev = con.execute("""SELECT l.id, l.name, l.extra FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                         WHERE fl.file_id=? AND l.type='event' AND l.parent_id=0 AND fl.sign=1 LIMIT 1""", (fid,)).fetchone()
     if ev:
-        members = [r[0] for r in con.execute("SELECT file_id FROM label_statements WHERE label_id=? AND sign=1", (ev["id"],))]
+        members = [r[0] for r in con.execute("SELECT file_id FROM applied_statements WHERE label_id=? AND sign=1", (ev["id"],))]
         ex = json.loads(ev["extra"] or "{}")
         ctx.append(f"Це кадр із зйомки [{ev['name']}] ({len(members)} файлів)"
                    + (f": {ex['ai_summary']}" if ex.get("ai_summary") else ""))

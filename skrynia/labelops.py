@@ -37,7 +37,7 @@ def _is_mine(row) -> bool:
 
 
 def _files(con, lid) -> set:
-    return {r[0] for r in con.execute("SELECT file_id FROM label_statements WHERE label_id=? AND sign=1", (lid,))}
+    return {r[0] for r in con.execute("SELECT file_id FROM applied_statements WHERE label_id=? AND sign=1", (lid,))}
 
 
 def _dismiss(con, fids):
@@ -60,7 +60,7 @@ def _move(con, src_id, tgt_id) -> list[str]:
     """Move memberships without upgrading their attribution."""
     fids = sorted(_files(con, src_id))
     statements = {r["file_id"]: r for r in con.execute(
-        """SELECT file_id,sign,confidence,statement_source,attribution FROM label_statements
+        """SELECT file_id,sign,confidence,statement_source,attribution FROM applied_statements
            WHERE label_id=? AND source='user' AND model=''""",
         (src_id,))}
     verified_targets = {r[0] for r in con.execute(
@@ -132,6 +132,8 @@ def merge(con, src_id: str, tgt_id: str, name: str | None = None) -> tuple[str, 
     for k, v in gex.get("learn", {}).items():
         learn[k] = learn.get(k, 0) + v
     con.execute("UPDATE label_details SET extra=? WHERE id=?", (db.dumps(lex), keep["id"]))
+    con.execute("""INSERT OR IGNORE INTO label_aliases SELECT ?,user_id,alias,folded,name_key
+                   FROM label_aliases WHERE label_id=?""", (keep["id"], gone["id"]))
     _drop(con, gone["id"])
     _set_name(con, keep["id"], new_name, keep["type"])
     db.log(con, "merge", "label", keep["id"], {"from": [src["name"], tgt["name"]], "name": new_name, "files": len(fids)})
@@ -163,6 +165,8 @@ def to_tag(con, ev_id: str) -> str | None:
     name = ev["name"].split(" · ")[0] if not _is_mine(ev) else ev["name"]
     fids = _files(con, ev_id)
     _dismiss(con, fids)
+    con.execute("DELETE FROM file_labels WHERE rowid IN "
+                "(SELECT statement_row FROM event_candidates WHERE label_id=?)", (ev_id,))
     extra = json.loads(ev["extra"])
     if extra.get("kind") == "подія":
         extra.pop("kind")
@@ -192,7 +196,7 @@ def group_of(kind: str | None) -> str:
 
 def period_from_files(con, lid) -> dict | None:
     """Приблизні часові рамки з дат файлів мітки (спершу надійні дати; немає — будь-які)."""
-    rows = con.execute("""SELECT f.taken_at, f.date_source FROM label_statements fl JOIN files f ON f.id=fl.file_id
+    rows = con.execute("""SELECT f.taken_at, f.date_source FROM applied_statements fl JOIN files f ON f.id=fl.file_id
                           WHERE fl.label_id=? AND fl.sign=1 AND f.taken_at IS NOT NULL""", (lid,)).fetchall()
     good = [r[0] for r in rows if r[1] in ("exif", "video", "filename", "email", "document")] or [r[0] for r in rows]
     if not good:
@@ -237,7 +241,7 @@ def similar_pairs(con, limit: int = 30) -> list[tuple]:
                           AND l.parent_id=0""").fetchall()
     byid = {r["id"]: r for r in rows}
     files = {}
-    for lid, fid in con.execute("""SELECT fl.label_id, fl.file_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+    for lid, fid in con.execute("""SELECT fl.label_id, fl.file_id FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                                    WHERE fl.sign=1 AND l.parent_id=0
                                    AND l.type IN ('tag','entity','collection','event')"""):
         files.setdefault(lid, set()).add(fid)
@@ -294,7 +298,7 @@ def _user_sets(con) -> dict:
     rows = {r["id"]: r for r in con.execute(
         f"SELECT * FROM label_details WHERE type IN ({','.join('?' * len(USER_TYPES))})", USER_TYPES)}
     sets = {}
-    for lid, fid in con.execute(f"""SELECT fl.label_id, fl.file_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
+    for lid, fid in con.execute(f"""SELECT fl.label_id, fl.file_id FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
                                    JOIN files f ON f.id=fl.file_id WHERE fl.sign=1 AND f.trashed_at IS NULL
                                    AND (fl.source='user' OR fl.model='spread')
                                    AND l.type IN ({','.join('?' * len(USER_TYPES))})""", USER_TYPES):
