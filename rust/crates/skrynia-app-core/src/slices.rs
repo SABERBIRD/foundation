@@ -50,6 +50,31 @@ pub fn suggest(core: &Core, text: &str, branch: Option<&str>, limit: usize) -> R
     Ok(found.into_iter().take(limit).map(|(_, v)| v).collect())
 }
 
+/// Every label, for the «Ще…» panel and the most-used chips: the ones with the most files first, then by name.
+/// Labels with no files and no proposals go to the end; nothing is hidden.
+pub fn all(core: &Core) -> Res<Vec<Value>> {
+    let con = core.reader()?;
+    let index = index(core, &con)?;
+    let mut found = Vec::with_capacity(index.labels.len());
+    for l in &index.labels {
+        let (files, proposed) = counts(&con, &l.id)?;
+        found.push((
+            files,
+            proposed,
+            fold(&l.name),
+            shown(l, None, files, proposed),
+        ));
+    }
+    found.sort_by(|a, b| {
+        let empty = |x: &(i64, i64, String, Value)| x.0 == 0 && x.1 == 0;
+        empty(a)
+            .cmp(&empty(b))
+            .then(b.0.cmp(&a.0))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    Ok(found.into_iter().map(|(.., v)| v).collect())
+}
+
 /// Labels with the same name that the user sees (left from the old typed labels, such as two «Я»), each
 /// group with its labels' files and the label each is most linked to. Groups the user called different
 /// are left out. Only a proposal: [`merge`] runs when the user presses it.

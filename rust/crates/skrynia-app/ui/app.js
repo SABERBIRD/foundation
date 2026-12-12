@@ -456,7 +456,7 @@ function render() {
   const ff = $("ff");
   ff.querySelectorAll(".tok, .ff-mark").forEach((c) => c.remove());
   toks.forEach((tk, i) => ff.insertBefore(tokEl(tk, i), $("ff-input")));
-  $("slice-chips").firstElementChild?.classList.toggle("on", !openSlice && !toks.length && !complex);
+  markChips();
   const warn = $("ff-warn");
   if (complex) {
     warn.textContent = "Цей зріз складніший, ніж показує поле (тип, дата чи місце стоять у дужках): він працює як є, а змінити його можна в його файлі або почати новий фільтр.";
@@ -561,6 +561,7 @@ async function accept(i) {
   const x = ffItems[i];
   if (!x || x.sec) return;
   toks.push({ ...x.tok });
+  if (x.tok.t === "label") bump(`l:${x.tok.id}`);
   $("ff-input").value = "";
   $("ff-input").placeholder = "почни писати мітку або «і», «або», «не»…";
   closeList();
@@ -807,23 +808,38 @@ async function showLabel(id) {
   }
 }
 
+// How often each slice is opened and each label picked, so the row above the field shows the most used.
+// Kept in this window for now (not in the archive).
+const USED_KEY = "skrynia.used";
+let used = {};
+try { used = JSON.parse(localStorage.getItem(USED_KEY)) || {}; } catch { used = {}; }
+function bump(k) {
+  used[k] = (used[k] || 0) + 1;
+  try { localStorage.setItem(USED_KEY, JSON.stringify(used)); } catch { /* the count is only a hint */ }
+}
+
+let allSlices = [];
+let allLabels = [];
+const TOP_ROWS = 2;
+
 async function loadSlices() {
   if (!$("kinds").childElementCount) {
     $("kinds").replaceChildren(...Object.entries(KINDS).map(([k, name]) =>
       el("label", { class: "muted" }, el("input", { type: "checkbox", value: k, onchange: changed }), ` ${name}`)));
   }
   try {
-    const list = await invoke("slices_list");
-    // «Усі файли» first, then the saved slices; a press puts the slice's formula into the field
-    $("slice-chips").replaceChildren(
-      el("span", { class: "slice-chip", text: "Усі файли", onclick: allFiles }),
-      ...list.map((s) => s.error
-        ? el("span", { class: "error small", text: s.error })
-        : sliceChip(s)));
-    markChips();
+    const [list, labels] = await Promise.all([invoke("slices_list"), invoke("labels_all").catch(() => allLabels)]);
+    allSlices = list;
+    allLabels = labels;
+    drawTop();
+    if (!$("more").hidden) drawMore();
     showTwins();
     const w = await invoke("slices_warnings");
-    $("slice-notes").textContent = w.warnings.length ? `Нотатки міток, які не вдалося застосувати: ${w.warnings.join("; ")}` : "";
+    const bad = list.filter((s) => s.error).map((s) => s.error);
+    $("slice-notes").textContent = [
+      ...bad,
+      w.warnings.length ? `Нотатки міток, які не вдалося застосувати: ${w.warnings.join("; ")}` : "",
+    ].filter(Boolean).join(" · ");
     $("slice-notes").title = `Нотатки міток: ${w.notes}\nЗрізи: ${w.slices}`;
   } catch (e) {
     sliceError(e);
@@ -831,9 +847,99 @@ async function loadSlices() {
   await runFilter();
 }
 
+// The row above the field: «Усі файли», then the most used slices and labels, as many as fit in two lines,
+// and «Ще…» at the end, which opens all of them.
+function drawTop() {
+  const items = [
+    ...allSlices.filter((s) => !s.error).map((s, i) => ({ use: used[`s:${s.file}`] || 0, kind: 0, i, make: () => sliceChip(s) })),
+    ...allLabels.filter((l) => l.files || l.proposed).map((l, i) => ({ use: used[`l:${l.id}`] || 0, kind: 1, i, make: () => labelPick(l) })),
+  ].sort((a, b) => b.use - a.use || a.i - b.i || a.kind - b.kind);
+  $("slice-chips").replaceChildren(
+    el("span", { class: "slice-chip", text: "Усі файли", onclick: allFiles }),
+    ...items.slice(0, 40).map((x) => x.make()),
+    el("span", { class: "more-chip", id: "more-chip", text: "Ще…", onclick: toggleMore }));
+  fitTop();
+  markChips();
+}
+
+function fitTop() {
+  const kids = [...$("slice-chips").children];
+  if (!kids.length) return;
+  for (const k of kids) k.hidden = false;
+  if (!kids[0].offsetHeight) return; // the tab is not shown
+  const more = kids[kids.length - 1];
+  const limit = kids[0].offsetTop + (kids[0].offsetHeight + 6) * (TOP_ROWS - 1) + 2;
+  const middle = kids.slice(1, -1);
+  for (const k of middle) if (k.offsetTop > limit) k.hidden = true;
+  const shown = middle.filter((k) => !k.hidden);
+  while (more.offsetTop > limit && shown.length) shown.pop().hidden = true;
+}
+window.addEventListener("resize", () => (fitTimer = later(fitTop, 100, fitTimer)));
+let fitTimer = null;
+
+// A label chip above the field or in «Ще…»: a press puts the label into the formula.
+function labelPick(l) {
+  const chip = el("span", {
+    class: "tok label pick", text: l.hint ? `${l.name} (${l.hint})` : l.name,
+    title: countText(l) + (l.twins && !l.hint ? " · є ще мітка з такою назвою" : ""),
+  });
+  chip.dataset.label = l.id;
+  chip.addEventListener("click", () => addLabel(l));
+  return chip;
+}
+
+function addLabel(l) {
+  closeMore();
+  if (toks.some((t) => t.t === "label" && t.id === l.id)) return;
+  toks.push({ t: "label", id: l.id, name: l.name, hint: l.hint });
+  bump(`l:${l.id}`);
+  complex = null;
+  changed();
+  markChips();
+}
+
+// «Ще…»: every slice and label in two parts, with a search of its own. Under the chips on a computer,
+// a sheet from the bottom on a phone.
+function toggleMore() {
+  if ($("more").hidden) openMore();
+  else closeMore();
+}
+function openMore() {
+  $("more").hidden = false;
+  $("more-chip")?.classList.add("on");
+  $("more-q").value = "";
+  drawMore();
+  $("more-q").focus();
+}
+function closeMore() {
+  $("more").hidden = true;
+  $("more-chip")?.classList.remove("on");
+}
+function drawMore() {
+  const q = $("more-q").value.trim().replace(/^#/, "").toLowerCase();
+  const fits = (name) => !q || name.toLowerCase().includes(q);
+  const slices = allSlices.filter((s) => !s.error && fits(s.name));
+  const labels = allLabels.filter((l) => fits(l.name) || (l.hint && fits(l.hint)));
+  $("more-slices").replaceChildren(...(slices.length ? slices.map(sliceChip) : [el("span", { class: "muted small", text: q ? "Немає таких зрізів" : "Зрізів ще немає" })]));
+  $("more-labels").replaceChildren(...(labels.length ? labels.slice(0, 300).map(labelPick) : [el("span", { class: "muted small", text: "Немає таких міток" })]));
+  if (labels.length > 300) $("more-labels").append(el("span", { class: "muted small", text: `і ще ${labels.length - 300}: уточни пошук` }));
+  markChips();
+}
+$("more-q").addEventListener("input", drawMore);
+$("more-q").addEventListener("keydown", (e) => { if (e.key === "Escape") closeMore(); });
+// a press anywhere outside the panel closes it, as menus do
+document.addEventListener("pointerdown", (e) => {
+  if ($("more").hidden || e.target.closest("#more, #more-chip")) return;
+  closeMore();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("more").hidden) closeMore(); });
+
 // Light up the chip of the slice shown. The chips are not rebuilt, so a double-click still reaches the same chip.
 function markChips() {
-  for (const c of $("slice-chips").querySelectorAll(".slice-chip")) {
+  for (const c of document.querySelectorAll("#slice-chips .tok.pick, #more .tok.pick")) {
+    c.classList.toggle("on", toks.some((t) => t.t === "label" && t.id === c.dataset.label));
+  }
+  for (const c of document.querySelectorAll("#slice-chips .slice-chip, #more .slice-chip")) {
     c.classList.toggle("on", openSlice ? c.dataset.file === openSlice.file : !c.dataset.file && !toks.length && !complex);
   }
 }
@@ -842,6 +948,7 @@ async function loadSlice(file) {
   try {
     const s = await invoke("slice_open", { file });
     openSlice = { file: s.file, name: s.name };
+    bump(`s:${s.file}`);
     fromQuery(s);
     $("slice-name").value = s.name;
     $("slice-name").hidden = true;
@@ -916,6 +1023,11 @@ function renameChip(chip, s) {
     if (save && name && name !== s.name) {
       try {
         const r = await invoke("slice_rename", { file: s.file, name });
+        if (r.file !== s.file && used[`s:${s.file}`]) {
+          used[`s:${r.file}`] = used[`s:${s.file}`];
+          delete used[`s:${s.file}`];
+          try { localStorage.setItem(USED_KEY, JSON.stringify(used)); } catch { /* only a hint */ }
+        }
         if (openSlice && openSlice.file === s.file) openSlice = r;
         sliceError(null);
       } catch (e) {
@@ -937,8 +1049,13 @@ function renameChip(chip, s) {
 function sliceChip(s) {
   const chip = el("span", { class: "slice-chip", text: s.name, title: s.description || "" });
   chip.dataset.file = s.file;
-  chip.addEventListener("click", () => loadSlice(s.file));
-  chip.addEventListener("dblclick", () => renameChip(chip, s));
+  // in «Ще…» the panel closes a moment later, so a double-click can still rename
+  let closing = null;
+  chip.addEventListener("click", () => {
+    loadSlice(s.file);
+    if (chip.closest("#more")) closing = setTimeout(closeMore, 300);
+  });
+  chip.addEventListener("dblclick", () => { clearTimeout(closing); renameChip(chip, s); });
   let hold = null;
   chip.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") hold = setTimeout(() => renameChip(chip, s), 600);

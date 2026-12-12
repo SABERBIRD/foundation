@@ -729,5 +729,9 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
   tabs. The user: «не як вкладки в тому ж Google Chrome… а швидше як чіпи». The first chip is «Усі файли».
 - A label chip starts with «#», a slice chip with a magnifier. The user: «якщо у мітки на початку чіпу стоїть
   решітка, то у пошукового запиту у зрізу буде на початку стояти лупа».
+- Only the most used slices and labels sit above the field; a «Ще…» chip at the end opens all of them in a panel
+  with its own search, under the chips on a computer and as a sheet from the bottom on a phone, with no separate
+  window. The user: «в кінці списку цих найвикористовуваніших міток і пошукових запитів. Далі буде чіп, типу, з
+  трьома крапками».
 - A new slice gets a short name from its first labels, which the user can change before saving; renaming later is
   a double-click on the chip.

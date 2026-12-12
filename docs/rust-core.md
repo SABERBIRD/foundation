@@ -650,6 +650,12 @@ picked by its name or one of its aliases.
   runs as it is and is changed in its file. Words typed into the field and kept as «слово всередині файлів»
   replace the old search box; results are sorted by the sort choice, not by how well they match. Built and run on
   Linux under a virtual screen.
+- **Most used first, then «Ще…» (the user's ask, 2026-12-12).** The row above the field shows the most used slices
+  and labels, as many as fit in two lines, then a «Ще…» chip. How often a slice is opened or a label picked is
+  counted in the window for now (not in the archive); with no count yet, slices and labels with the most files
+  take turns. «Ще…» opens a panel with every slice and every label in two parts and a search of its own: right
+  under the chips on a computer, a sheet from the bottom on a narrow screen. A press on a label there or in the
+  row puts it into the field; a press on a slice opens it. A label already in the field is shown filled.
 - **Where the folders are.** For now the data folder is the user's one private space, so notes and slices live in
   `<data>/.skrynia/`. Obsidian does not show dot-folders, so these notes do not appear in an Obsidian vault opened
   on the same folder; whether Скриня should keep them in a visible folder is open.

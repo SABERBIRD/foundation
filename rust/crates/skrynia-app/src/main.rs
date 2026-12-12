@@ -416,6 +416,12 @@ async fn label_suggest(
 }
 
 #[tauri::command]
+async fn labels_all(state: State<'_, App>) -> Res<Vec<Value>> {
+    let core = state.core()?;
+    off(move || slices::all(&core)).await
+}
+
+#[tauri::command]
 async fn label_info(state: State<'_, App>, id: String) -> Res<Value> {
     let core = state.core()?;
     off(move || slices::label(&core, &id)).await
@@ -516,6 +522,7 @@ fn main() {
             dictate_start,
             dictate_stop,
             label_suggest,
+            labels_all,
             label_info,
             label_alias_add,
             label_alias_remove,
