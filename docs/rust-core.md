@@ -585,6 +585,18 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   is removed at once, so no empty «Нова нотатка» stays behind; the core only ever writes or removes a
   `Нотатка ….txt` in that folder. A voice note's edits are written over its recording's text the same way.
   Looking at another tab does not stop a recording; starting a new note does.
+- **Folders at the left (the user's wish of 2026-12-12, like Obsidian).** The archive's folders as they
+  lie on disk (the originals' folder), not hidden any more: folders open in place with their files, a
+  folder's files also show at the right as a gallery, a file opens its page. Always shown on a wide window;
+  under 900 px it slides out with ☰. Read from the archive's own list of files (`browse::folder`), so a
+  file in the bin is not shown.
+- **Where new files go («Налаштування» → «Куди класти нові файли»).** The archive's top by default, or a
+  folder the user picks (kept per archive in the window's settings). Files added with «+», dropped on the
+  window or imported as a folder go there under their own names, a folder with its own name and
+  everything under it; a name already taken by other bytes gets ` (2)`, the same bytes are not copied
+  again (`import_paths`/`import_folder_into` with `into`). Files already in the archive are never moved
+  or renamed: the old year/month folders with date names stay as they are and show in the tree as such.
+  Without `into` (the CLI, the Python-compatible path) the old layout is kept.
 - **Full screen (the user's wish of 2026-12-12).** F11 or Alt+Enter puts the window over the whole screen with no title
   bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 or Alt+Enter again, or Esc,
   brings it back as it was. Esc first closes an open «+». Alt+Enter is caught before any field, so it puts no new line in a note (Shift+Enter and Ctrl+Enter stay the note's own).

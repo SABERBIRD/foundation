@@ -8,6 +8,7 @@
 </head>
 <body>
   <header>
+    <button id="tree-toggle" class="tree-toggle" aria-label="Файли архіву" title="Файли архіву"><svg viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg></button>
     <strong class="brand">Скриня</strong>
     <nav>
       <button data-tab="archive" class="on">Архів</button>
@@ -30,6 +31,13 @@
     <span id="work-line" class="muted go-setup" title="Налаштування фонової роботи"></span>
   </header>
 
+  <div class="body-row">
+  <!-- the archive's folders as they lie on disk, like a notes app: always shown on a wide window,
+       slid out with ☰ on a narrow one -->
+  <aside id="tree" class="tree" aria-label="Файли архіву">
+    <div id="tree-root" class="tree-list"><p class="muted small">Архів не відкрито.</p></div>
+  </aside>
+  <div id="tree-backdrop" class="tree-backdrop"></div>
   <main>
     <section id="archive" class="tab on">
       <div id="no-archive">
@@ -86,6 +94,15 @@
         </div>
         <div id="recent" class="chips"></div>
         <p id="archive-error" class="error"></p>
+      </div>
+      <div id="settings-place" class="setup-part" hidden>
+        <h2>Куди класти нові файли</h2>
+        <p class="muted">Файли, додані через «+» чи перетягуванням, лягають сюди під своїми іменами, папка разом з усім, що в ній. Уже наявні файли лишаються, де лежать.</p>
+        <div class="row">
+          <input id="new-place" list="new-place-list" placeholder="корінь архіву" spellcheck="false">
+          <datalist id="new-place-list"></datalist>
+        </div>
+        <p id="new-place-line" class="muted small"></p>
       </div>
       <div id="settings-work" class="setup-part" hidden>
         <h2>Фонова робота</h2>
@@ -205,6 +222,7 @@
       <p id="saved" class="muted"></p>
     </section>
   </main>
+  </div>
 
   <!-- «+»: add files, a voice note, a typed note, a space (later). A click anywhere else closes it. -->
   <div id="fab-backdrop" class="fab-backdrop"></div>

@@ -15,7 +15,8 @@ nav { display: flex; gap: 4px; }
 nav button { background: none; border: none; padding: 6px 12px; border-radius: 6px; color: var(--text); cursor: pointer; }
 nav button.on { background: var(--accent-soft); color: var(--accent); }
 #work-line { margin-left: auto; font-size: 13px; }
-main { flex: 1; overflow: hidden; }
+.body-row { flex: 1; display: flex; min-height: 0; }
+main { flex: 1; overflow: hidden; min-width: 0; }
 .tab { display: none; height: 100%; overflow: auto; padding: 16px 20px; }
 .tab.on { display: block; }
 #search.on { display: flex; flex-direction: column; }
@@ -236,3 +237,24 @@ body.fab-open .fab-action:nth-child(4) { transition-delay: .09s; }
   border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; box-shadow: 0 3px 12px rgba(0,0,0,.25); z-index: 27; }
 .toast-bar button { margin-left: 8px; }
 .drop-veil[hidden], .toast-bar[hidden] { display: none; }
+
+/* the archive's folders at the left */
+.tree { width: 260px; flex-shrink: 0; overflow: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 8px 4px; font-size: 14px; }
+.tree-list { display: flex; flex-direction: column; }
+.tree-item { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-item:hover { background: var(--accent-soft); }
+.tree-item.on { background: var(--accent-soft); color: var(--accent); }
+.tree-item .arrow { width: 14px; flex-shrink: 0; color: var(--muted); transition: transform .15s; }
+.tree-item.open .arrow { transform: rotate(90deg); }
+.tree-item .count { margin-left: auto; color: var(--muted); font-size: 12px; }
+.tree-item .nm { overflow: hidden; text-overflow: ellipsis; }
+.tree-kids { padding-left: 14px; }
+.tree-toggle { display: none; background: none; border: none; padding: 4px; cursor: pointer; color: var(--text); }
+.tree-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.tree-backdrop { display: none; }
+@media (max-width: 900px) {
+  .tree-toggle { display: inline-flex; }
+  .tree { position: fixed; top: 0; bottom: 0; left: 0; z-index: 36; width: min(300px, 85vw); transform: translateX(-100%); transition: transform .2s ease; box-shadow: 2px 0 12px rgba(0,0,0,.2); }
+  body.tree-open .tree { transform: none; }
+  body.tree-open .tree-backdrop { display: block; position: fixed; inset: 0; z-index: 35; background: rgba(0,0,0,.28); }
+}

@@ -78,6 +78,9 @@ async function openArchive(create) {
     showOverview(o);
     showWorkGate(o);
     $("hits").replaceChildren();
+    treeOpen.clear();
+    loadTree();
+    loadPlace();
     // the models' part of «Налаштування» belongs to this archive's folder
     if ($("setup").classList.contains("on") && window.onPage) window.onPage("setup");
   } catch (e) {
@@ -229,6 +232,7 @@ listen("import", ({ payload: p }) => {
     fill($("import-line"), done, tell());
     toast(done, tell());
     invoke("overview").then(showOverview).catch(() => {});
+    loadTree();
   } else {
     $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
     toast(`Додаю в архів: ${p.done} з ${p.total}`);
@@ -1249,4 +1253,89 @@ document.addEventListener("keydown", (e) => {
 }, true);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && fullScreen && !e.defaultPrevented) setFullScreen(false);
+});
+
+// ---------------------------------------------------------------- the archive's folders at the left
+
+// Folders open in place (their files and folders under them); a folder's files also show at the right.
+const treeOpen = new Set();
+
+function treeShown(open) {
+  document.body.classList.toggle("tree-open", open);
+}
+$("tree-toggle").addEventListener("click", () => treeShown(!document.body.classList.contains("tree-open")));
+$("tree-backdrop").addEventListener("click", () => treeShown(false));
+
+async function treeList(dir, box) {
+  let r;
+  try {
+    r = await invoke("folder_list", { dir });
+  } catch (e) {
+    return fill(box, el("p", { class: "error small", text: String(e) }));
+  }
+  const rows = [];
+  for (const f of r.folders) {
+    const kids = el("div", { class: "tree-kids" });
+    kids.hidden = !treeOpen.has(f.path);
+    const row = el("div", { class: `tree-item folder${treeOpen.has(f.path) ? " open" : ""}`, title: f.path },
+      el("span", { class: "arrow", text: "▸" }), el("span", { class: "nm", text: f.name }), el("span", { class: "count", text: String(f.files) }));
+    row.addEventListener("click", () => {
+      const open = !treeOpen.has(f.path);
+      if (open) treeOpen.add(f.path); else treeOpen.delete(f.path);
+      row.classList.toggle("open", open);
+      kids.hidden = !open;
+      if (open) treeList(f.path, kids);
+      openFolder(f.path);
+    });
+    if (treeOpen.has(f.path)) treeList(f.path, kids);
+    rows.push(row, kids);
+  }
+  for (const h of r.files) {
+    rows.push(el("div", { class: "tree-item file", title: h.disk_name, onclick: () => {
+      treeShown(false);
+      window.openFileView(h.id);
+    } }, el("span", { class: "arrow" }), el("span", { class: "nm", text: h.disk_name })));
+  }
+  if (!rows.length && !dir) rows.push(el("p", { class: "muted small", text: "В архіві ще немає файлів. Додай їх через «+» або перетягни у вікно." }));
+  fill(box, ...rows);
+}
+
+function loadTree() {
+  treeList("", $("tree-root"));
+}
+
+// a folder's own files at the right, as a gallery
+function openFolder(path) {
+  openView(async (v) => {
+    try {
+      const r = await invoke("folder_list", { dir: path });
+      const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
+      fill(v, backLink("← Назад"), el("h2", { text: path.split("/").pop() || "Архів" }),
+        el("p", { class: "muted", text: `${path} · файлів тут: ${files.length}, папок: ${r.folders.length}` }),
+        files.length ? gallery(files, false) : null);
+    } catch (e) {
+      fill(v, el("p", { class: "error", text: String(e) }));
+    }
+  }, { tab: currentTab() === "view" ? "archive" : currentTab() });
+}
+
+// «Куди класти нові файли»: kept as soon as it is typed or picked
+async function loadPlace() {
+  try {
+    $("new-place").value = await invoke("new_files_folder", { folder: null });
+    const r = await invoke("folder_list", { dir: "" });
+    fill($("new-place-list"), ...r.folders.map((f) => el("option", { value: f.path })));
+    $("settings-place").hidden = false;
+  } catch (e) {
+    $("settings-place").hidden = true;
+  }
+}
+$("new-place").addEventListener("change", async () => {
+  try {
+    const kept = await invoke("new_files_folder", { folder: $("new-place").value });
+    $("new-place").value = kept;
+    $("new-place-line").textContent = kept ? `Нові файли лягатимуть у «${kept}».` : "Нові файли лягатимуть у корінь архіву.";
+  } catch (e) {
+    $("new-place-line").textContent = String(e);
+  }
 });

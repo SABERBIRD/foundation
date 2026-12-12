@@ -936,6 +936,7 @@ fn store_attachments(
             batch_id: first.batch_id.unwrap_or(0),
             parent_file_id: Some(fid),
             volume_id: None,
+            place: None,
         };
         let (aid, _) = import::store(writer, reader, Source::Bytes(data), &origin)
             .map_err(|e| e.to_string())?;

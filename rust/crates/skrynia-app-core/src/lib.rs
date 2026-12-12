@@ -112,10 +112,24 @@ impl Core {
         folder: &Path,
         progress: impl FnMut(usize, usize),
     ) -> Res<serde_json::Value> {
+        self.import_into(folder, None, progress)
+    }
+
+    /// [`Core::import`], with new files put in the archive's folder `into` (`""`: its top) under their own
+    /// names, the folder itself by its name with everything under it as it was. `None`: the old layout
+    /// by year and month.
+    pub fn import_into(
+        &self,
+        folder: &Path,
+        into: Option<&str>,
+        progress: impl FnMut(usize, usize),
+    ) -> Res<serde_json::Value> {
         self.check_volume()?;
         let mut progress = progress;
-        let s = import::import_folder(&self.writer, &self.data, folder, |p| tell(&mut progress, p))
-            .map_err(err)?;
+        let s = import::import_folder_into(&self.writer, &self.data, folder, into, |p| {
+            tell(&mut progress, p)
+        })
+        .map_err(err)?;
         Ok(stats_json(&s))
     }
 
@@ -124,12 +138,15 @@ impl Core {
     pub fn import_paths(
         &self,
         paths: &[std::path::PathBuf],
+        into: Option<&str>,
         progress: impl FnMut(usize, usize),
     ) -> Res<serde_json::Value> {
         self.check_volume()?;
         let mut progress = progress;
-        let s = import::import_paths(&self.writer, &self.data, paths, |p| tell(&mut progress, p))
-            .map_err(err)?;
+        let s = import::import_paths(&self.writer, &self.data, paths, into, |p| {
+            tell(&mut progress, p)
+        })
+        .map_err(err)?;
         Ok(stats_json(&s))
     }
 

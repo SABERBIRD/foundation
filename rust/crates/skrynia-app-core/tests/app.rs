@@ -310,7 +310,7 @@ fn picked_files_and_folders_become_one_batch() {
     let core = Arc::new(Core::open_or_create(&data).unwrap());
 
     let s = core
-        .import_paths(&[trip.clone(), loose.join("квиток.txt")], |_, _| {})
+        .import_paths(&[trip.clone(), loose.join("квиток.txt")], None, |_, _| {})
         .unwrap();
     assert_eq!(s["files"], 3, "{s}");
     assert_eq!(s["new"], 3, "{s}");
@@ -323,10 +323,97 @@ fn picked_files_and_folders_become_one_batch() {
     assert!(names.iter().any(|n| n.starts_with("Похід/")), "{names:?}");
     assert!(!names.iter().any(|n| n.ends_with("не це.txt")), "{names:?}");
     // nothing picked, or a path that is not there: refused, nothing written
-    assert!(core.import_paths(&[], |_, _| {}).is_err());
+    assert!(core.import_paths(&[], None, |_, _| {}).is_err());
     assert!(core
-        .import_paths(&[dir.path().join("нема")], |_, _| {})
+        .import_paths(&[dir.path().join("нема")], None, |_, _| {})
         .is_err());
+}
+
+/// New files go where the user chose, by their own names, a dropped folder with its own name and
+/// everything under it; the tree at the left shows the archive's folders as they lie on disk.
+#[test]
+fn new_files_go_where_chosen_by_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let trip = dir.path().join("Похід");
+    std::fs::create_dir_all(trip.join("день 2")).unwrap();
+    std::fs::write(trip.join("план.txt"), "Говерла\n").unwrap();
+    std::fs::write(trip.join("день 2").join("нотатка.txt"), "Спуск\n").unwrap();
+    let loose = dir.path().join("Інше");
+    std::fs::create_dir_all(&loose).unwrap();
+    std::fs::write(loose.join("план.txt"), "Інший план\n").unwrap();
+    std::fs::write(loose.join("копія.txt"), "Говерла\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    let originals = data.join("Оригінали");
+
+    // to the top: the folder by its name, the loose file by its own name
+    let s = core
+        .import_paths(&[trip.clone(), loose.join("план.txt")], Some(""), |_, _| {})
+        .unwrap();
+    assert_eq!(s["new"], 3, "{s}");
+    assert!(originals.join("Похід/план.txt").is_file());
+    assert!(originals.join("Похід/день 2/нотатка.txt").is_file());
+    assert!(originals.join("план.txt").is_file());
+    // the same bytes under another name are not copied again
+    let s = core
+        .import_paths(&[loose.join("копія.txt")], Some(""), |_, _| {})
+        .unwrap();
+    assert_eq!(s["new"], 0, "{s}");
+    assert!(!originals.join("копія.txt").exists());
+    // a name already taken by other bytes gets (2); nothing already there is moved or written over
+    std::fs::write(loose.join("план.txt"), "Ще один план\n").unwrap();
+    core.import_paths(&[loose.join("план.txt")], Some(""), |_, _| {})
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(originals.join("план.txt")).unwrap(),
+        "Інший план\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(originals.join("план (2).txt")).unwrap(),
+        "Ще один план\n"
+    );
+    // into a chosen folder
+    std::fs::write(loose.join("чек.txt"), "120 грн\n").unwrap();
+    core.import_paths(&[loose.join("чек.txt")], Some("Покупки/2026"), |_, _| {})
+        .unwrap();
+    assert!(originals.join("Покупки/2026/чек.txt").is_file());
+    // a folder that would lead out of the archive is refused
+    assert!(core
+        .import_paths(&[loose.join("чек.txt")], Some("../поза"), |_, _| {})
+        .is_err());
+
+    // the tree: the top's folders with their counts and its own files by their names on disk
+    let top = browse::folder(&core, "").unwrap();
+    let folders: Vec<(String, u64)> = top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["name"].as_str().unwrap().to_string(), f["files"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(
+        folders,
+        vec![("Покупки".to_string(), 1), ("Похід".to_string(), 2)]
+    );
+    let names: Vec<&str> = top["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["disk_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["план (2).txt", "план.txt"]);
+    let inner = browse::folder(&core, "Похід").unwrap();
+    assert_eq!(inner["folders"][0]["path"], "Похід/день 2");
+    assert_eq!(inner["files"][0]["disk_name"], "план.txt");
+    // the old layout (no place given) still files by year and month
+    std::fs::write(loose.join("старе.txt"), "по даті\n").unwrap();
+    core.import_paths(&[loose.join("старе.txt")], None, |_, _| {})
+        .unwrap();
+    let top = browse::folder(&core, "").unwrap();
+    assert!(top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["name"].as_str().unwrap().len() == 4));
 }
 
 /// A typed note is saved in its own folder and can be rewritten there; an empty one is not saved.

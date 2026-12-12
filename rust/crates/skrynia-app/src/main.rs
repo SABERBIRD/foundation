@@ -225,8 +225,9 @@ async fn not_person(state: State<'_, App>, number: usize, position: usize) -> Re
 async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
     let core = state.core()?;
     let folder = PathBuf::from(folder.trim());
+    let into = new_files_into(&app, &core);
     start_import(app, core, move |core, progress| {
-        core.import(&folder, progress)
+        core.import_into(&folder, Some(&into), progress)
     });
     Ok(())
 }
@@ -237,10 +238,47 @@ async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) ->
 async fn import_paths(app: AppHandle, state: State<'_, App>, paths: Vec<String>) -> Res<()> {
     let core = state.core()?;
     let paths: Vec<PathBuf> = paths.iter().map(|p| PathBuf::from(p.trim())).collect();
+    let into = new_files_into(&app, &core);
     start_import(app, core, move |core, progress| {
-        core.import_paths(&paths, progress)
+        core.import_paths(&paths, Some(&into), progress)
     });
     Ok(())
+}
+
+/// The archive's folder new files go to (the user's choice in «Налаштування», kept per archive); its top
+/// unless he chose another.
+fn new_files_into(app: &AppHandle, core: &Core) -> String {
+    read_settings(app)["new_files"][core.data.display().to_string()]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Where new files go in this archive: read it, or (with `folder`) set it. `""` is the archive's top.
+#[tauri::command]
+async fn new_files_folder(
+    app: AppHandle,
+    state: State<'_, App>,
+    folder: Option<String>,
+) -> Res<String> {
+    let core = state.core()?;
+    if let Some(folder) = folder {
+        let folder = browse::clean_folder(&folder)?;
+        let mut s = read_settings(&app);
+        if !s["new_files"].is_object() {
+            s["new_files"] = json!({});
+        }
+        s["new_files"][core.data.display().to_string()] = json!(folder);
+        write_settings(&app, &s)?;
+    }
+    Ok(new_files_into(&app, &core))
+}
+
+/// One folder of the archive as it lies on disk, for the tree at the left.
+#[tauri::command]
+async fn folder_list(state: State<'_, App>, dir: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || browse::folder(&core, &dir)).await
 }
 
 /// Run an import on its own thread; `import` events tell how far it got and then the result.
@@ -576,6 +614,8 @@ fn main() {
             not_person,
             import_folder,
             import_paths,
+            new_files_folder,
+            folder_list,
             note_save,
             note_put,
             work_pause,
