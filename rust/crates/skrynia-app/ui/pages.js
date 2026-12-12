@@ -411,7 +411,8 @@ async function loadUnsure() {
     line,
     questions.length ? [el("h3", { text: "Уточнити мітки" }), questions] : null,
     dups.length ? [el("h3", { text: `Можливі дублікати (${dups.length})` }),
-      el("p", { class: "muted small", text: "Можливо, якийсь кадр зайвий? Відкрий фото, щоб порівняти деталі. Можна лишити всі або перемістити окремий кадр у кошик." }), dups] : null,
+      el("p", { class: "muted small", text: "Можливо, якийсь кадр зайвий? Відкрий фото, щоб порівняти деталі. Можна лишити всі або перемістити окремий кадр у кошик." }),
+      el("p", {}, el("a", { text: "Усі групи дублікатів і що пішло в кошик", onclick: () => openView(showDups, { tab: "unsure" }) })), dups] : null,
     labels,
     u.other.length ? el("div", { class: "group" }, el("strong", { text: "Дати не збігаються" }),
       el("p", { class: "muted small", text: "У файлі кілька різних дат (наприклад, у метаданих і в назві). Архів узяв найнадійнішу. Якщо правильна інша, відкрий файл і зміни дату." }),
@@ -522,9 +523,70 @@ async function loadFolders(path = folderPath) {
         r.subs.map((x) => el("tr", {}, el("td", {}, Object.assign(go(x.path), { textContent: x.name })), el("td", { text: String(x.count) }))))] : null);
 }
 
+// ---------------------------------------------------------------- «Кошик» and duplicates
+
+let trashSource = "";
+
+async function loadTrash(source = trashSource) {
+  trashSource = source;
+  const box = $("trash");
+  let r;
+  try {
+    r = await page("trash", { source });
+  } catch (e) {
+    return note(box, String(e), "error");
+  }
+  const line = el("p", { class: "muted" });
+  const g = gallery(r.files, true);
+  g.picking(true);
+  for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) t.append(el("div", { class: "why small", text: r.files[i].why }));
+  const tab = (text, src) => el("button", { class: src === source ? "on" : "", text, onclick: () => loadTrash(src) });
+  fill(box,
+    el("h2", { text: `Кошик (${r.total})` }),
+    el("nav", { class: "sub" }, tab("Усі файли", ""), tab("Раніше прибрані автоматично", "auto"),
+      el("button", { text: "Дублікати", onclick: () => openView(showDups, { tab: "trash" }) })),
+    el("p", { class: "muted", text: "Архів кошик сам не очищує. Відкрий кадр, щоб переглянути його, або вибери кілька й віднови." }),
+    r.files.length ? el("div", { class: "row bar" }, el("button", { text: "Відновити вибрані", onclick: () => {
+      const f = [...g.picked];
+      if (!f.length) { line.className = "error"; line.textContent = "Спершу вибери файли галочками."; return; }
+      change("restore", { files: f }, line).then(() => loadTrash()).catch(() => {});
+    } })) : null,
+    line,
+    r.files.length ? g : el("p", { class: "muted", text: "Кошик порожній." }));
+}
+
+async function showDups(v) {
+  let r;
+  try {
+    r = await page("dups");
+  } catch (e) {
+    return fill(v, backLink("← Назад"), el("p", { class: "error", text: String(e) }));
+  }
+  const line = el("p", { class: "muted" });
+  const groups = r.groups.map((g) => el("div", { class: "group" }, el("div", { class: "hits" }, g.files.map((h) => {
+    const t = tile(h,
+      el("div", { class: "why small", text: [h.how, h.width ? `${h.width}×${h.height}` : ""].filter(Boolean).join(" · ") }),
+      el("div", { class: `small ${h.trashed ? "error" : "muted"}`, text: h.trashed ? `у кошику: ${h.why}` : "в архіві" }),
+      h.trashed ? el("button", { class: "quiet", text: "Відновити", onclick: () => change("restore", { files: [h.id] }, line).then(() => showDups(v)).catch(() => {}) })
+        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id] }, line).then(() => showDups(v)).catch(() => {}) }));
+    if (h.trashed) t.classList.add("gone");
+    return t;
+  }))));
+  fill(v,
+    backLink("← Назад"),
+    el("h2", { text: "Можливі дублікати" }),
+    el("p", { class: "muted", text: "Порівняй схожі знімки. Вибрати окремий кадр для кошика або лишити всі можна й на сторінці «Невпевнено»." }),
+    line,
+    el("h3", { text: `Групи: ${r.total}${r.total > r.groups.length ? ` (показано ${r.groups.length})` : ""}` }),
+    groups,
+    el("h3", { text: `Один файл у кількох місцях: ${r.places.length}` }),
+    el("p", { class: "muted small", text: "Той самий вміст байт у байт зберігається один раз; архів пам'ятає кожне місце." }),
+    r.places.map((p) => el("div", { class: "group placed" }, tile(p.file), el("pre", { class: "muted small", text: p.places.join("\n") }))));
+}
+
 // ---------------------------------------------------------------- which page to fill when its tab opens
 
-const loaders = { findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders() };
+const loaders = { findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash() };
 
 window.onPage = (tab) => {
   if (loaders[tab]) loaders[tab]();

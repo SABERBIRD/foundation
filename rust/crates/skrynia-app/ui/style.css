@@ -142,3 +142,6 @@ th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line
 th { color: var(--muted); font-weight: 500; }
 td a, p a { color: var(--accent); cursor: pointer; }
 input.tick-inline { flex: none; width: auto; }
+.hit.gone { opacity: .55; }
+.group.placed { display: flex; gap: 12px; align-items: flex-start; }
+.group.placed .hit { width: 150px; flex: none; }

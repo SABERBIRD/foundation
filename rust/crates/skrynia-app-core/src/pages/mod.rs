@@ -171,6 +171,8 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "service" => records::service(core, args),
         "journal" => records::journal(core),
         "folder" => records::folder(core, args),
+        "trash" => records::trash(core, args),
+        "dups" => records::dups(core),
         _ => Err(format!("невідома сторінка: {name}")),
     }
 }
@@ -473,5 +475,20 @@ pub(crate) mod tests {
         assert!(forgot["journal"].as_i64().is_some());
         let s = page(&core, "service", &json!({})).unwrap();
         assert_eq!(s["total"], 0);
+    }
+
+    #[test]
+    fn trash_and_duplicates() {
+        let (_d, core, ids) = archive(3);
+        act(&core, "trash", &json!({"files": [ids[1]]})).unwrap();
+        let t = page(&core, "trash", &json!({})).unwrap();
+        assert_eq!(t["total"], 1);
+        assert_eq!(t["files"][0]["why"], "у кошику");
+        assert_eq!(
+            page(&core, "trash", &json!({"source": "auto"})).unwrap()["total"],
+            0
+        );
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert!(d["groups"].is_array() && d["places"].is_array(), "{d}");
     }
 }
