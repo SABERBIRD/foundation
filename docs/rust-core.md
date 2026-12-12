@@ -29,9 +29,10 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-import` | Import (hashing while copying, originals by date, origins, real file type, project folders), the duplicate groups for review, and the codec probe that decides how a video is played. | Milestone 2 |
 | `skrynia-graphs` | The graphs and their fusion, events and outings, the same-thing question, series, label suggestions with their reasons. | Milestone 3 |
 | `skrynia-parse` | Reading what is inside files (EXIF date, place and camera, colours and quality, document text and metadata, e-mail and attachments, video length), identifiers and secrets in text, and the parse queue that turns it all into signal labels. | Milestone 4 |
+| `skrynia-media` | Videos that open: which play as they are, and playback copies made by ffmpeg in a background job. | Milestone 5 |
+| `skrynia-ocr` | Text on photos with the box of every line and word, so it can be selected and copied; searched and checked for secrets (see below). Scans inside PDFs come later. | Milestone 5 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
-| `skrynia-ocr` | Text on photos and scans with the position of every line and word, so it can be selected and copied (see below). | Later |
 | `skrynia-app` | The Tauri shell and the HTML interface. Talks only to the crates above. | Later |
 
 The order of the later crates is not decided; it follows what the Python side changes least at that moment.
@@ -226,40 +227,82 @@ parse part of `process.py` (`parse_file`, `index_search`, the parse queue, `requ
   is skipped instead of failing; multi-page TIFF counts as one frame, MPO is not counted as an animation; the
   wording of a reader's error differs.
 
-## Videos that open: MOV and others (partly built)
+## Milestone 5 (this branch): videos that open, and text on photos
+
+### Videos that open: MOV and others (`skrynia-media`)
 
 The user's requirement of 2026-12-12: .mov files must open in Скриня. No own decoder is written; the web view
 plays what it can and a playback copy covers the rest.
 
-- **Probe (built, `skrynia-import::media`).** Reading the container's atoms, without decoding, gives the codec
-  of each track. H.264 video with AAC sound (most camera and older phone MOV files) plays in the web view when
-  served as `video/mp4`; today the Python app sends MOV as `video/quicktime`, which Chromium does not play.
-- **Playback copy (later).** HEVC (iPhone), ProRes and other codecs the web view cannot play get an H.264 copy
-  in the preview cache, made by a low-priority background job after import. Where only the container is the
-  problem, the copy is a remux to MP4 without re-encoding, which is fast and loses nothing. The original file is
-  never changed; the copy can be rebuilt and is not backed up.
-- **Tool.** ffmpeg, shipped with Скриня and fetched only in the explicit setup step, never during normal work.
-- **Room in import.** Import needs nothing new: the reader queues a `playback` job for a video whose probe says
-  it needs a copy, through the same task queue and writer as everything else.
+- **What a video needs** (`playback::decide`), from its tracks read from the container's atoms without
+  decoding (`skrynia-import::media`):
+  - H.264 video with AAC (or MP3) sound, in MP4, MOV or 3GP: plays as it is, served as `video/mp4` (most
+    camera and older phone MOV files; today the Python app sends them as `video/quicktime`, which Chromium
+    does not play). WebM plays as it is too.
+  - H.264 video with other sound (PCM from cameras, AC-3 …): a *remux*, which copies the picture bit for bit
+    and only turns the sound into AAC. Fast.
+  - Anything else (HEVC from iPhones, ProRes, H.263 and AMR from old phones, MJPEG, AVI, MKV, a container the
+    atoms reader cannot follow): a *transcode* to H.264, the longer side at most 1920 (never enlarged).
+- **The job.** Queue kind `playback` (priority 60, behind reading and recognition). Reading a file queues
+  each video when `parse::Options::enqueue_playback` is on (off for the Python comparison, on in the app);
+  `playback::queue_all` queues an archive the Python app filled. One video at a time; the result goes
+  through the single writer. A video the user opens moves to the front (`playback::hurry`, a user write).
+- **The copy.** `<data>/кеш/відео/<2 letters>/<file id>.mp4`, written to a `.part` file and renamed when
+  finished, so a half-made copy is never played. The original is never changed; the copy can be rebuilt
+  and is not backed up (a cleared cache makes it again on demand).
+- **Encoders.** The graphics card's own H.264 encoder first (NVENC on his GTX 1070, AMF, Quick Sync), then
+  software (libx264, Media Foundation, OpenH264); one that fails is not tried again in that run. ffmpeg
+  runs below normal priority with no window, on half the processor's cores, and stops at once when the
+  user stops the background work (the task goes back to the queue).
+- **Result** (step `playback`): `action`, the tracks, `mime`, and for a copy its path, encoder, size and
+  time taken. A copy that fails (for example a file cut off before its picture data) is kept as a result
+  with status `error` and the reason, so the interface says why instead of waiting for ever, and the task
+  is not retried in a loop.
+- **What the interface asks** (`playback::serve`): play this file with this type, wait (the copy is being
+  made), or the reason it cannot play.
+- **ffmpeg** is never downloaded by the core. The explicit setup step places it in `<data>/інструменти`
+  (`tools::Tools::locate`); without it the copies wait in the queue and videos that play as they are still
+  play.
+- **Known limit.** HDR video from iPhones (HLG, Dolby Vision) is converted to ordinary 8-bit colour without
+  tone mapping, so its copy can look paler than the original. The original is untouched.
 
-## Text on photos and documents (planned)
+### Text on photos (`skrynia-ocr`)
 
 The user's wish of 2026-12-12: like Google Lens, open a photo or a scan and every piece of text on it is
-highlighted, so he can select it and copy it. Not built yet; this is where it fits.
+highlighted, so he can select it and copy it.
 
-- **Model.** A text detector and recogniser through ONNX (`ort`), run on the device, for the scripts in his
-  archive: Ukrainian, Russian and English first, others later. It returns each line and word with its box on
-  the image and a confidence. The model is fetched only in the explicit setup step, like every other model.
-- **When it runs.** As a background job in the task queue, after import and reading, for images and for PDFs
-  without a text layer. It goes through the same writer as everything else, so it never holds up the
-  interface. The queue already takes any job kind, so import needs nothing new: the reader queues an `ocr`
-  job when it sees an image or a scan.
-- **What is kept.** One result per file and model in `results` (step `ocr`): the text and, for each line and
-  word, its box in image coordinates and its confidence. Like other derived data it can be rebuilt and is not
-  backed up.
-- **What it gives.** The interface draws selectable text over the photo from the boxes. Search finds photos and
-  scans by the words on them. The sensitive-text check (keys, passwords, 2FA codes) also runs on this text, so
-  screenshots of codes become «Чутливе» and are never passed to other models.
+- **Models.** The usual two-model pipeline (PP-OCR style): a text detector (DB) and a line recogniser
+  (CTC), as ONNX files, run by ONNX Runtime on the device: on the graphics card through CUDA or DirectML
+  where the runtime can, else on the processor (feature `onnx`). For his archive the recogniser has to read
+  Ukrainian, Russian and English (an East Slavic + Latin alphabet). The runtime library and the models are
+  never downloaded by the core or at build time: the setup step places the library in
+  `<data>/інструменти` and `det.onnx`, `rec.onnx`, `dict.txt` and `model.json` in `<data>/моделі/ocr`
+  (`onnx::Models::locate`).
+- **What is read** (`pipeline::recognize`). The picture upright (EXIF orientation applied, transparency on
+  white) is scaled for the detector (longer side at most 1280, a multiple of 32), the detector's map
+  becomes the boxes of the lines (tilted lines too), each line is straightened and read, vertical lines
+  are read top to bottom, lines read with less than 0.5 confidence are dropped. The positions of the
+  characters along the line give the box of every word.
+- **What is kept** (`results`, step `ocr`, model = the model's name): the picture's size, the text (lines on
+  one row joined by a space, rows by a new line) and, for each line and word, its text, confidence and box
+  (four corners, in pixels of the upright picture). Derived data: can be rebuilt, not backed up.
+- **What it gives.** The interface can draw selectable text over the photo from the boxes. In the same
+  write, the recognised text is added to the file's search text, so the photo is found by the words on it,
+  and the secrets check runs on it, so a screenshot of a password or a 2FA code becomes «Чутливе» like a
+  text file would (the user's own decision about a file is never changed). Reading the file again keeps
+  both (`parse` adds the newest `ocr` result to the text it searches and checks); reading the picture again
+  replaces the old recognised text instead of adding it twice.
+- **The job.** Queue kind `ocr` (priority 40). Reading a picture queues it when
+  `parse::Options::enqueue_ocr` is on (once the models are installed); `job::queue_all` queues the whole
+  archive after the setup step. A picture the user opens goes first (`job::hurry`). A picture that cannot
+  be opened fails alone; a model that fails stops the run and leaves the pictures queued, so a broken
+  install does not mark the whole archive as failed.
+- **Tested** with a stand-in engine (the models cannot be fetched in the test environment): boxes, words,
+  search, the secrets check, reading again, a broken model. The first run with the real models will be on
+  his computer after the setup step; any tuning of the sizes and thresholds then follows his archive.
+- **Not yet.** Scans inside PDFs without a text layer (they need a PDF renderer; they keep the «Скан без
+  тексту» label for now), a classifier for text upside down, and the setup step itself (with the Tauri
+  shell).
 
 ## Faces and the same-person graph (planned)
 
@@ -286,7 +329,7 @@ The user's wish of 2026-12-12: voice messages and the sound of videos become tex
 structured, not a heap of words without punctuation or speakers ("таке місиво, що слабо допоможе").
 
 - **Model.** A Whisper-class speech recogniser through ONNX, multilingual, so Ukrainian works (with Russian
-  and English); fetched only in the explicit setup step. ffmpeg (the same one used for playback copies)
+  and English); fetched only in the explicit setup step. ffmpeg (the same one used for playback copies, `skrynia-media`)
   extracts the audio track of videos and decodes voice-message formats (OGG/Opus, M4A, AMR) to 16 kHz mono.
 - **Structure kept.**
   - *Punctuation and capitals*: Whisper-class models produce them; no word dump.
@@ -326,7 +369,7 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 
 3. Graphs, fusion, events and series, and label suggestions spread through the graphs: built, see above.
 4. Reading files: EXIF date and place, document text: built, see above.
-5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes.
+5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes: built, see above.
 6. Faces and the same-person graph; structured speech to text from voice messages and videos.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.

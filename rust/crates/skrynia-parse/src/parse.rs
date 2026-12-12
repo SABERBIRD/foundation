@@ -56,6 +56,38 @@ pub const DATE_PRIORITY: [&str; 8] = [
 
 /// `images.READABLE`.
 pub const IMAGE_READABLE: [&str; 6] = ["jpeg", "png", "gif", "bmp", "tiff", "webp"];
+/// Text recognition waits behind reading (10) and before playback copies.
+pub const OCR_PRIORITY: i64 = 40;
+/// The same number as `skrynia_media::playback::PRIORITY`.
+pub const PLAYBACK_PRIORITY: i64 = 60;
+
+/// The text of the newest good text-recognition result of a file.
+pub fn ocr_text(con: &Connection, fid: &str) -> Result<Option<String>> {
+    let data: Option<String> = con
+        .query_row(
+            "SELECT data FROM results WHERE file_id=? AND step='ocr' AND status='ok'
+             ORDER BY created_at DESC LIMIT 1",
+            [fid],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match data {
+        Some(d) => serde_json::from_str::<Value>(&d)?["text"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_string),
+        None => None,
+    })
+}
+
+/// A file's searchable text with the text recognised on its picture after it.
+pub fn with_ocr(body: &str, ocr: &str) -> String {
+    match (body.is_empty(), ocr.trim().is_empty()) {
+        (_, true) => body.to_string(),
+        (true, false) => ocr.to_string(),
+        (false, false) => format!("{body}\n\n{ocr}"),
+    }
+}
 
 /// Where parsing puts what it makes, and what else is installed.
 #[derive(Debug, Clone)]
@@ -64,6 +96,11 @@ pub struct Options {
     pub previews: PathBuf,
     /// Queue each picture for CLIP, as Python does once the CLIP model is installed.
     pub enqueue_clip: bool,
+    /// Queue each video for its playback check and copy (`skrynia-media`). The Python app has no such
+    /// job, so this is off in [`Options::for_archive`]; the Rust app turns it on.
+    pub enqueue_playback: bool,
+    /// Queue each picture for text recognition (`skrynia-ocr`), once its model is installed.
+    pub enqueue_ocr: bool,
 }
 
 impl Options {
@@ -73,6 +110,8 @@ impl Options {
         Self {
             previews: data.join("кеш").join("прев'ю"),
             enqueue_clip: false,
+            enqueue_playback: false,
+            enqueue_ocr: false,
         }
     }
 
@@ -139,6 +178,7 @@ enum Step {
         version: i64,
     },
     EnqueueClip,
+    Enqueue(&'static str, i64),
     ScanLabel,
     Letter {
         name: String,
@@ -184,6 +224,8 @@ struct Facts {
     origins: Vec<OriginRow>,
     projects: IndexMap<String, String>,
     unreliable: Vec<String>,
+    /// The text recognised on the picture (`skrynia-ocr`), when there is one.
+    ocr: Option<String>,
 }
 
 fn batch_stats(con: &Connection, origins: &[OriginRow]) -> Result<Vec<Map<String, Value>>> {
@@ -249,6 +291,7 @@ fn facts(con: &Connection, fid: &str) -> Result<Facts> {
         origins,
         projects,
         unreliable,
+        ocr: ocr_text(con, fid)?,
     })
 }
 
@@ -392,6 +435,9 @@ fn image_branch(
     write_preview(&p, &opt.preview_path(fid));
     if opt.enqueue_clip {
         steps.push(Step::EnqueueClip);
+    }
+    if opt.enqueue_ocr {
+        steps.push(Step::Enqueue("ocr", OCR_PRIORITY));
     }
     Ok(())
 }
@@ -654,6 +700,13 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     } else {
         state = "no_reader";
     }
+    if row.kind == "video" && opt.enqueue_playback {
+        steps.push(Step::Enqueue("playback", PLAYBACK_PRIORITY));
+    }
+    // text recognised on the picture is searched and checked for secrets with the rest
+    if let Some(ocr) = &f.ocr {
+        body = with_ocr(&body, ocr);
+    }
 
     // the date: the best of the candidates; the user's own date above all
     let date_user = extra
@@ -720,9 +773,7 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     } else {
         entities::scan_secrets(&body)
     };
-    let sensitive_user = extra
-        .contains_key("sensitive_user")
-        .then(|| truthy(extra.get("sensitive_user")));
+    let sensitive_user = sensitive_user(&extra);
     Ok(Plan {
         extra_text: row.extra_text.clone(),
         steps,
@@ -881,6 +932,7 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
                 )?;
             }
             Step::EnqueueClip => enqueue(con, "clip", fid, None, 30)?,
+            Step::Enqueue(kind, priority) => enqueue(con, kind, fid, None, *priority)?,
             Step::ScanLabel => {
                 let label = service_label(con, "Скан без тексту")?;
                 assign_signal(con, fid, &label, "signal", 1.0, None)?;
@@ -899,12 +951,58 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
         db::mark_uncertain(con, fid, "dates", reason, 0.4, None)?;
     }
 
-    // sensitive: keys, tokens, passwords (the user's decision comes first)
+    apply_sensitive(con, fid, &p.secrets, p.sensitive_user)?;
+
+    let unparsed = service_label(con, UNPARSED)?;
+    if p.state == "ok" {
+        db::unassign(con, fid, &unparsed, "signal", "")?;
+    } else {
+        let why = p.flags.last().map(|f| json!({"чому": f}));
+        assign_signal(con, fid, &unparsed, "", 1.0, why)?;
+    }
+    let mut extra = p.extra.clone();
+    extra.insert("flags".into(), json!(p.flags));
+    con.execute(
+        "UPDATE files SET taken_at=?, date_source=?, parse_state=?, reader=?, reader_version=?, extra=? WHERE id=?",
+        params![
+            py_iso(&p.taken),
+            p.date_source,
+            p.state,
+            p.reader.map(|r| r.0),
+            p.reader.map(|r| r.1),
+            dumps(&Value::Object(extra)),
+            fid
+        ],
+    )?;
+    index_search(con, fid, &p.search.0, &p.search.1, &p.search.2)?;
+    if let Some(id) = task {
+        con.execute(
+            "UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
+            params![now(), id],
+        )?;
+    }
+    Ok(Some(p.state))
+}
+
+/// The user's own word on whether a file is sensitive (`extra.sensitive_user`), when they gave one.
+pub fn sensitive_user(extra: &Map<String, Value>) -> Option<bool> {
+    extra
+        .contains_key("sensitive_user")
+        .then(|| truthy(extra.get("sensitive_user")))
+}
+
+/// The «Чутливе» mark from the secrets found in a file's text (keys, tokens, passwords); the user's own
+/// decision comes first and is never changed.
+pub fn apply_sensitive(
+    con: &Connection,
+    fid: &str,
+    found: &entities::Secrets,
+    sensitive_user: Option<bool>,
+) -> Result<()> {
     let sens = service_label(con, SENSITIVE)?;
     db::unassign(con, fid, &sens, "signal", "signal")?;
     db::clear_uncertain(con, fid, "secrets")?;
-    let found = &p.secrets;
-    let sensitive = match p.sensitive_user {
+    let sensitive = match sensitive_user {
         Some(user) => user,
         None if !found.strong.is_empty() || !found.weak.is_empty() => {
             let kinds = if found.strong.is_empty() {
@@ -940,36 +1038,7 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
         "UPDATE files SET sensitive=? WHERE id=?",
         params![sensitive as i64, fid],
     )?;
-
-    let unparsed = service_label(con, UNPARSED)?;
-    if p.state == "ok" {
-        db::unassign(con, fid, &unparsed, "signal", "")?;
-    } else {
-        let why = p.flags.last().map(|f| json!({"чому": f}));
-        assign_signal(con, fid, &unparsed, "", 1.0, why)?;
-    }
-    let mut extra = p.extra.clone();
-    extra.insert("flags".into(), json!(p.flags));
-    con.execute(
-        "UPDATE files SET taken_at=?, date_source=?, parse_state=?, reader=?, reader_version=?, extra=? WHERE id=?",
-        params![
-            py_iso(&p.taken),
-            p.date_source,
-            p.state,
-            p.reader.map(|r| r.0),
-            p.reader.map(|r| r.1),
-            dumps(&Value::Object(extra)),
-            fid
-        ],
-    )?;
-    index_search(con, fid, &p.search.0, &p.search.1, &p.search.2)?;
-    if let Some(id) = task {
-        con.execute(
-            "UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
-            params![now(), id],
-        )?;
-    }
-    Ok(Some(p.state))
+    Ok(())
 }
 
 /// `process.index_search`: the file's row in the full-text index, with the names of its labels.

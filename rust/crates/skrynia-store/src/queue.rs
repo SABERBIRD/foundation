@@ -78,3 +78,76 @@ pub fn get_result(con: &Connection, file_id: &str, step: &str) -> Result<Option<
         None => None,
     })
 }
+
+/// A task of the queue, as the background jobs see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub id: i64,
+    pub file_id: String,
+}
+
+/// The queued tasks of one kind, most urgent first (read only; any connection).
+pub fn queued(con: &Connection, kind: &str) -> Result<Vec<Task>> {
+    let mut st = con.prepare(
+        "SELECT id, file_id FROM tasks WHERE state='queued' AND kind=? ORDER BY priority, id",
+    )?;
+    let rows = st
+        .query_map([kind], |r| {
+            Ok(Task {
+                id: r.get(0)?,
+                file_id: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Tasks left running for more than ten minutes (a job that died) go back to the queue, as the Python
+/// queue does.
+pub fn requeue_stale(con: &Connection) -> Result<usize> {
+    require_write(con)?;
+    Ok(con.execute(
+        "UPDATE tasks SET state='queued' WHERE state='running'
+         AND julianday(started_at) < julianday('now') - 10.0/1440",
+        [],
+    )?)
+}
+
+/// Take a queued task to work on it; false when another worker took it first or it is gone.
+pub fn start(con: &Connection, id: i64) -> Result<bool> {
+    require_write(con)?;
+    Ok(con.execute(
+        "UPDATE tasks SET state='running', started_at=? WHERE id=? AND state='queued'",
+        params![now(), id],
+    )? == 1)
+}
+
+/// The task is done.
+pub fn finish(con: &Connection, id: i64) -> Result<()> {
+    require_write(con)?;
+    con.execute(
+        "UPDATE tasks SET state='done', done_at=?, attempts=attempts+1 WHERE id=?",
+        params![now(), id],
+    )?;
+    Ok(())
+}
+
+/// The task failed; the error is kept for the user to see.
+pub fn fail(con: &Connection, id: i64, error: &str) -> Result<()> {
+    require_write(con)?;
+    con.execute(
+        "UPDATE tasks SET state='error', error=?, attempts=attempts+1 WHERE id=?",
+        params![error, id],
+    )?;
+    Ok(())
+}
+
+/// Put a task back in the queue untouched (it was stopped, or what it needs is not installed yet).
+pub fn release(con: &Connection, id: i64) -> Result<()> {
+    require_write(con)?;
+    con.execute(
+        "UPDATE tasks SET state='queued' WHERE id=? AND state='running'",
+        [id],
+    )?;
+    Ok(())
+}

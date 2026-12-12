@@ -1,0 +1,18 @@
+[package]
+name = "skrynia-media"
+version = "0.1.0"
+description = "Videos that open in Скриня: which ones play as they are, and playback copies made with ffmpeg in the background."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-store.workspace = true
+skrynia-import = { path = "../skrynia-import" }
+rusqlite.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+skrynia-parse = { path = "../skrynia-parse" }
+

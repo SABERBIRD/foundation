@@ -10,6 +10,8 @@ module boundaries and how both share one archive are in [docs/rust-core.md](../d
 | `crates/skrynia-import` | Import of a folder into the archive (hashing while copying, originals by date, origins, real file type, project folders, the archive check), duplicate groups for review, and the video codec probe. |
 | `crates/skrynia-graphs` | Graphs between files and their fusion: events and outings, the same-thing question, series of visits, and label suggestions spread through the graphs, each with its reasons. |
 | `crates/skrynia-parse` | Reading what is inside files: EXIF date, place and camera, colours and quality, the text of documents and e-mails, identifiers and secrets in text, video length; and the parse queue that turns it into signal labels. |
+| `crates/skrynia-media` | Videos that open: which play as they are, and H.264 playback copies made by ffmpeg in a background job. |
+| `crates/skrynia-ocr` | Text on photos with the box of every line and word: the detector and recogniser pipeline, the ONNX engine (feature `onnx`), and the background job that adds the text to search and the secrets check. |
 
 ## Running the tests
 
@@ -23,6 +25,11 @@ SQLite and the image and document readers are built in, so nothing else has to b
 Pillow, as the Python app does; the graphs comparison, `tools/graphs_reference.py`, needs numpy; the parse comparison,
 `tools/parse_reference.py`, needs Pillow); set `SKRYNIA_REQUIRE_PYTHON=1`
 to make a missing Python an error, or `SKRYNIA_PYTHON` to pick the interpreter.
+
+The playback-copy tests make their test videos with the `ffmpeg` found on PATH and are skipped without it
+(`SKRYNIA_REQUIRE_FFMPEG=1` makes that an error). Скриня itself never looks on PATH: it uses only the
+ffmpeg the setup step puts in `<data>/інструменти`. `cargo test --all-features` also builds the ONNX engine;
+it needs no ONNX Runtime at build time (the library is loaded at run time from the same folder).
 
 ## When the Python schema changes
 
