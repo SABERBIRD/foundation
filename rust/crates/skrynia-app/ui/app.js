@@ -156,8 +156,12 @@ function showWaiting(left) {
 }
 
 let paused = false;
+let lastWork = {};
 listen("work", ({ payload: w }) => {
   paused = w.paused;
+  lastWork = w;
+  // the people tab follows the faces as they are found and grouped
+  if ((w.step === "faces" || w.step === "groups" || w.idle) && $("people").classList.contains("on")) loadPeoplePaced();
   $("pause").textContent = paused ? "Продовжити" : "Призупинити";
   const left = w.left || {};
   const waiting = Object.values(left).reduce((a, b) => a + b, 0);
@@ -603,13 +607,51 @@ function faceCrop(f) {
 async function loadPeople() {
   try {
     const g = await invoke("people_groups", { faces: 12 });
-    $("people-line").textContent = g.groups.length
-      ? `Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`
-      : "Груп облич ще немає: їх складає фонова робота, коли встановлено модель облич.";
+    if (g.groups.length) {
+      $("people-line").replaceChildren(`Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`);
+    } else {
+      $("people-line").replaceChildren(...whyNoPeople(g));
+    }
     $("groups").replaceChildren(...g.groups.slice(0, 100).map(groupCard));
   } catch (e) {
     $("people-line").textContent = String(e);
   }
+}
+
+// No groups yet: say what is missing and what to press, from what the core and the work last said.
+let peopleTimer = null;
+function loadPeoplePaced() {
+  if (peopleTimer) return;
+  peopleTimer = setTimeout(() => { peopleTimer = null; loadPeople(); }, 3000);
+}
+
+function whyNoPeople(g) {
+  const note = (lastWork.notes || {}).faces;
+  if (!g.pictures) return [el("p", { text: "В архіві ще немає фото, тож і облич шукати ніде." })];
+  if (!g.model)
+    return [
+      el("p", { text: `Груп облич ще немає, бо не встановлено модель облич. Без неї Скриня не бачить облич на ${g.pictures} фото.` }),
+      el("button", { text: "Встановити в «Налаштуваннях»", onclick: () => document.querySelector('header nav button[data-tab="setup"]').click() }),
+    ];
+  if (note) return [el("p", { class: "error", text: `Модель облич не спрацювала: ${note}` })];
+  if (paused)
+    return [
+      el("p", { text: `Модель облич є, але фонова робота на паузі, тож обличчя ще не шукаються (чекають ${g.waiting} фото).` }),
+      el("button", { text: "Почати фонову роботу", onclick: async () => {
+        try {
+          paused = await invoke("work_pause", { pause: false });
+          $("pause").textContent = paused ? "Продовжити" : "Призупинити";
+          fill($("work-gate"));
+          loadPeople();
+        } catch (e) { showError(e); }
+      } }),
+    ];
+  if ((lastWork.notes || {}).battery && g.waiting)
+    return [el("p", { text: `Шукати обличчя почну, коли комп'ютер буде від мережі (чекають ${g.waiting} фото). Або дозволь роботу від батареї в «Огляді».` })];
+  if (g.waiting)
+    return [el("p", { text: `Шукаю обличчя: лишилось ${g.waiting} фото. Групи з'являться тут самі, щойно перші обличчя знайдуться.` })];
+  if (g.faces) return [el("p", { text: `Облич знайдено ${g.faces}, групи складаються. Вкладка оновиться сама.` })];
+  return [el("p", { text: `На ${g.pictures} фото облич не знайшлося.` })];
 }
 
 function groupCard(grp) {
