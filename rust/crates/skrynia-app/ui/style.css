@@ -136,3 +136,9 @@ textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border
 .hit .row button { font-size: 12px; padding: 2px 8px; }
 button.danger { color: var(--error); border-color: var(--error); }
 .group .hits { overflow: visible; }
+/* «Журнал», «Папки» */
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+td a, p a { color: var(--accent); cursor: pointer; }
+input.tick-inline { flex: none; width: auto; }

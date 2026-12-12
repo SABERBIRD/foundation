@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use skrynia_review::{actions, findings, job, labelops};
 
 mod labels;
+mod records;
 use skrynia_store::Priority;
 
 use crate::browse::{hit, HIT};
@@ -167,6 +168,9 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "labels" => labels::labels(core),
         "label" => labels::label(core, args),
         "unsure" => labels::unsure_page(core),
+        "service" => records::service(core, args),
+        "journal" => records::journal(core),
+        "folder" => records::folder(core, args),
         _ => Err(format!("невідома сторінка: {name}")),
     }
 }
@@ -293,6 +297,20 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 actions::trash(con, &strings(&a, "files"), restore)
             })?;
             Ok(json!({"files": n}))
+        }
+        "undo" => {
+            let id = a
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or("немає такого запису")?;
+            let skipped = write(core, move |con| actions::undo(con, Some(session), id))?;
+            Ok(json!({"skipped": skipped}))
+        }
+        "forget_folder" => {
+            let jid = write(core, move |con| {
+                skrynia_review::folders::forget(con, s(&a, "path"))
+            })?;
+            Ok(json!({"journal": jid}))
         }
         _ => Err(format!("невідома дія: {name}")),
     }
@@ -421,5 +439,39 @@ pub(crate) mod tests {
         assert!(u["questions"].is_array() && u["labels"].is_array(), "{u}");
         act(&core, "trash", &json!({"files": [ids[3]]})).unwrap();
         act(&core, "restore", &json!({"files": [ids[3]]})).unwrap();
+    }
+
+    #[test]
+    fn journal_undo_and_folders() {
+        let (_d, core, ids) = archive(3);
+        let root = page(&core, "folder", &json!({})).unwrap();
+        assert_eq!(root["subs"][0]["name"], "Фото", "{root}");
+        let f = page(&core, "folder", &json!({"path": "Фото/Похід"})).unwrap();
+        assert_eq!(f["summary"]["only_here"], 3);
+        assert_eq!(f["crumbs"].as_array().unwrap().len(), 2);
+        act(&core, "trash", &json!({"files": [ids[0]]})).unwrap();
+        let j = page(&core, "journal", &json!({})).unwrap();
+        let row = j["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["action"] == "у кошик")
+            .cloned()
+            .unwrap();
+        assert_eq!(row["can_undo"], true, "{j}");
+        act(&core, "undo", &json!({"id": row["id"]})).unwrap();
+        let j = page(&core, "journal", &json!({})).unwrap();
+        let again = j["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == row["id"])
+            .cloned()
+            .unwrap();
+        assert_eq!(again["undone"], true);
+        let forgot = act(&core, "forget_folder", &json!({"path": "Фото/Похід"})).unwrap();
+        assert!(forgot["journal"].as_i64().is_some());
+        let s = page(&core, "service", &json!({})).unwrap();
+        assert_eq!(s["total"], 0);
     }
 }

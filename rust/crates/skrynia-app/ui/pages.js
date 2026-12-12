@@ -419,9 +419,112 @@ async function loadUnsure() {
     !questions.length && !dups.length && !labels.length && !u.other.length ? el("p", { class: "muted", text: "Сумнівів немає." }) : null);
 }
 
+// ---------------------------------------------------------------- «Вміст не розібрано»
+
+async function loadUnread() {
+  const box = $("unread");
+  if (!box.childElementCount) note(box, "Збираю файли…");
+  let r;
+  try {
+    r = await page("service", { name: "Вміст не розібрано" });
+  } catch (e) {
+    return note(box, String(e), "error");
+  }
+  const g = gallery(r.files, true);
+  g.picking(true);
+  const line = el("p", { class: "muted" });
+  const name = el("input", { placeholder: "мітка для вибраних", spellcheck: "false" });
+  const picked = () => { const p = [...g.picked]; if (!p.length) { line.className = "error"; line.textContent = "Спершу вибери файли галочками."; } return p; };
+  fill(box,
+    el("h2", { text: `${r.name} (${r.total})` }),
+    el("p", { class: "muted", text: r.intro }),
+    r.files.length ? el("div", { class: "row bar" }, el("span", { class: "muted", text: "Вибрані:" }), name,
+      el("button", { text: "+ мітка", onclick: () => { const f = picked(); if (f.length && name.value.trim()) change("mark", { files: f, name: name.value, sign: 1 }, line).then(loadUnread).catch(() => {}); } }),
+      el("button", { class: "quiet", text: "У кошик", onclick: () => { const f = picked(); if (f.length) change("trash", { files: f }, line).then(loadUnread).catch(() => {}); } })) : null,
+    line,
+    r.files.length ? g : el("p", { class: "muted", text: "Таких файлів немає." }));
+}
+
+// ---------------------------------------------------------------- «Журнал»
+
+async function loadJournal() {
+  const box = $("journal");
+  if (!box.childElementCount) note(box, "Читаю журнал…");
+  let r;
+  try {
+    r = await page("journal");
+  } catch (e) {
+    return note(box, String(e), "error");
+  }
+  const line = el("p", { class: "muted" });
+  const rows = r.rows.map((x) => {
+    const cell = el("td", {});
+    if (x.undone) fill(cell, el("span", { class: "label", text: "повернуто" }),
+      x.skipped ? el("span", { class: "muted small", text: ` ${x.skipped} файлів ти вже змінював після, їх не чіпав` }) : null);
+    else if (x.can_undo) cell.append(el("button", { class: "quiet", text: "↩ Повернути", onclick: (e) => {
+      e.target.disabled = true;
+      change("undo", { id: x.id }, line).then(loadJournal).catch(() => (e.target.disabled = false));
+    } }));
+    return el("tr", {},
+      el("td", { class: "muted small", text: x.at }),
+      el("td", { text: x.action }),
+      el("td", { class: "small", text: x.what_of }),
+      el("td", { class: "small" }, x.label ? el("a", { text: x.text, onclick: () => openLabel(x.label, { tab: "journal" }) }) : x.text),
+      cell);
+  });
+  fill(box,
+    el("h2", { text: "Журнал змін" }),
+    el("p", { class: "muted", text: "«Повернути» відкочує лише саму цю дію. Те, що ти змінював пізніше на тих самих файлах, лишається, як ти вирішив." }),
+    line,
+    el("table", { class: "journal" },
+      el("tr", {}, ["Коли", "Дія", "Що", "Дані", ""].map((h) => el("th", { text: h }))), rows));
+}
+
+// ---------------------------------------------------------------- «Папки»
+
+let folderPath = "";
+
+async function loadFolders(path = folderPath) {
+  folderPath = path;
+  const box = $("folders");
+  let r;
+  try {
+    r = await page("folder", { path });
+  } catch (e) {
+    return note(box, String(e), "error");
+  }
+  const line = el("p", { class: "muted" });
+  const go = (p) => el("a", { onclick: () => loadFolders(p) });
+  const crumbs = r.path ? el("p", {}, go(""), r.crumbs.map((c) => [" / ", Object.assign(go(c.path), { textContent: c.name })])) : null;
+  if (crumbs) crumbs.firstChild.textContent = "Усі папки";
+  let forget = null;
+  if (r.summary) {
+    const sure = el("input", { type: "checkbox", class: "tick-inline" });
+    const btn = el("button", { class: "quiet danger", text: `Забути «${r.name}»`, onclick: () => {
+      if (!sure.checked) { line.className = "error"; line.textContent = "Постав галочку, що це тестова чи зайва папка."; return; }
+      btn.disabled = true;
+      change("forget_folder", { path: r.path }, line).then(() => loadFolders(r.path)).catch(() => (btn.disabled = false));
+    } });
+    forget = el("details", { class: "lcat", open: "" }, el("summary", { text: "Забути цю папку" }),
+      el("p", { class: "small", text: `Архів прибере лише те, що ці файли лежали в цій папці (і в її підпапках): папка перестане впливати на події, дати й мітки. Самі файли й інші їхні місця лишаються. ${r.summary.only_here} файлів, які лежали лише тут, підуть у кошик, як завжди. Скасувати можна в журналі («↩ Повернути»).` }),
+      el("label", { class: "row" }, sure, el("span", { text: "так, це тестова чи зайва папка" })), btn);
+  }
+  fill(box,
+    crumbs,
+    el("h2", { text: r.path ? r.name : "Папки, звідки взято файли" }),
+    r.summary && !r.summary.placements ? el("p", { class: "muted", text: "У цій папці архів не має жодного файлу (можливо, її вже забуто)." }) : null,
+    r.summary && r.summary.placements ? [
+      el("p", {}, `Файлів у цій папці й нижче: ${r.summary.files} (місць: ${r.summary.placements}). З них лежать ще й деінде: ${r.summary.keep}, лише тут: ${r.summary.only_here}.`),
+      forget, line,
+      r.only_here.length ? [el("h3", { text: `Лежать лише тут (${r.summary.only_here})` }), strip(r.only_here)] : null] : null,
+    r.subs.length ? [el("h3", { text: `Підпапки (${r.subs.length})` }),
+      el("table", {}, el("tr", {}, el("th", { text: "Папка" }), el("th", { text: "Місць файлів" })),
+        r.subs.map((x) => el("tr", {}, el("td", {}, Object.assign(go(x.path), { textContent: x.name })), el("td", { text: String(x.count) }))))] : null);
+}
+
 // ---------------------------------------------------------------- which page to fill when its tab opens
 
-const loaders = { findings: loadFindings, labels: loadLabels, unsure: loadUnsure };
+const loaders = { findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders() };
 
 window.onPage = (tab) => {
   if (loaders[tab]) loaders[tab]();
