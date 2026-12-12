@@ -169,7 +169,7 @@
     function card(id) {
       const n = S.nodes[S.indices.get(id)];
       const preview = el("div", { class: "map-preview" });
-      page("graph_map", { action: "preview", file: id }).then((h) => h && preview.replaceChildren(thumbOf(h))).catch(() => {});
+      page("graph_map", { action: "preview", file: id }).then((h) => h && preview.replaceChildren(thumbOf(h, true))).catch(() => {});
       const box = el("div", {},
         el("h3", { text: n.name }),
         el("p", { class: "muted", text: [n.date.replace("T", " "), (n.ext || "").toUpperCase()].filter(Boolean).join(" · ") }),

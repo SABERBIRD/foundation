@@ -9,9 +9,11 @@ function when(t) {
   return t ? t.slice(0, 16).replace("T", " ") : "";
 }
 
-function thumbOf(h) {
-  const src = h.thumb || h.path;
-  return src ? el("img", { src: convertFileSrc(src), loading: "lazy", alt: "" }) : el("span", { text: h.ext || KINDS[h.kind] || "файл" });
+// Only the small preview (or a small original, as the core decides), so a long list never makes the
+// window decode full photos; `big` shows the original of one file on its own.
+function thumbOf(h, big) {
+  const src = h.thumb || (big ? h.path : null);
+  return src ? el("img", { src: convertFileSrc(src), loading: "lazy", decoding: "async", alt: "" }) : el("span", { text: h.ext || KINDS[h.kind] || "файл" });
 }
 
 function note(target, text, cls = "muted") {
