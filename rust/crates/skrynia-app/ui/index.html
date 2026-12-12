@@ -23,7 +23,7 @@
       <button data-tab="search">Пошук</button>
       <button data-tab="slices">Зрізи</button>
       <button data-tab="people">Люди</button>
-      <button data-tab="dictate">Диктування</button>
+      <button data-tab="dictate">Нотатки</button>
       <button data-tab="overview">Огляд</button>
       <button data-tab="setup">Налаштування</button>
     </nav>
@@ -202,9 +202,21 @@
       </div>
       <p id="dictate-line" class="muted">Текст з'являється, поки говориш, а після паузи замінюється точнішим. Клацни в текст і правь одразу: виправлене тобою модель уже не чіпає.</p>
       <div id="phrases" class="phrases"></div>
-      <div class="row"><p id="saved" class="muted"></p><button id="save-edits" class="quiet" hidden>Зберегти виправлення</button></div>
+      <p id="saved" class="muted"></p>
     </section>
   </main>
+
+  <!-- «+»: add files, a voice note, a typed note, a space (later). A click anywhere else closes it. -->
+  <div id="fab-backdrop" class="fab-backdrop"></div>
+  <div id="fab-actions" class="fab-actions" aria-hidden="true">
+    <button class="fab-action" data-act="files"><span class="fab-label">Додати файли</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M6 2h8l6 6v14H6z M14 2v6h6"/></svg></span></button>
+    <button class="fab-action" data-act="voice"><span class="fab-label">Записати голосову нотатку</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M5 11a7 7 0 0 0 14 0 M12 18v3"/></svg></span></button>
+    <button class="fab-action" data-act="text"><span class="fab-label">Написати текстову нотатку</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z M13 7l4 4"/></svg></span></button>
+    <button class="fab-action" data-act="space"><span class="fab-label">Створити новий простір</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3z"/></svg></span></button>
+  </div>
+  <button id="fab" class="fab" aria-label="Додати"><svg viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg></button>
+  <div id="drop-veil" class="drop-veil" hidden>Відпусти, щоб додати в архів</div>
+  <div id="toast" class="toast-bar" hidden></div>
   <script src="app.js"></script>
   <script src="pages.js"></script>
   <script src="graphmap.js"></script>

@@ -572,6 +572,19 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   of that phrase is only offered beside it («Взяти» / «Лишити моє»); a phrase with the cursor in it is not
   changed until the cursor leaves. His edits are written over the saved text (`dictate_rewrite`, only a
   `.txt` in `<data>/Диктування`); the recording stays as it was.
+- **«+» (bottom right).** The familiar speed dial: «+» turns into «×», the screen dims and four actions
+  slide out: «Додати файли» (the system dialog, one file or many; a folder, or files, can also be dropped
+  anywhere on the window, and either way all of it becomes one import batch with «🎙 Розкажи, що це за
+  подія» after it), «Записати голосову нотатку» (a new note with the recording already on; the text comes
+  into it as it is heard), «Написати текстову нотатку» (a new note open at once with the cursor in it,
+  like Obsidian) and «Створити новий простір» (only says that spaces come later). A click anywhere else,
+  or Esc, closes it.
+- **Notes keep themselves (the user's rule of 2026-12-12).** No save button. A typed note's file
+  (`Нотатка <date time>.txt` in `<data>/Нотатки`) is made with its first words and written 0.7 s after
+  each change and when the note is left (another tab, a new note, the window closing). A note left empty
+  is removed at once, so no empty «Нова нотатка» stays behind; the core only ever writes or removes a
+  `Нотатка ….txt` in that folder. A voice note's edits are written over its recording's text the same way.
+  Looking at another tab does not stop a recording; starting a new note does.
 - **Files shown.** Only the data folder and the archive's originals are open to the window (Tauri's asset
   scope); the page's content rules allow nothing else.
 - **Built and seen.** Built and run on Linux under a virtual screen: the archive, search, one file, people

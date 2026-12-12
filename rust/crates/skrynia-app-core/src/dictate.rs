@@ -359,18 +359,64 @@ impl Feeder {
     }
 }
 
-/// Write the user's own text (his edits of what was recognised) over a dictation's saved text. Only a
-/// `.txt` that dictation saved in `folder` is written; the recording stays as it was.
-pub fn rewrite(folder: &Path, txt: &Path, text: &str) -> Res<()> {
+/// Write the user's own text (his edits of what was recognised, or of a note he typed) over a saved
+/// note's text. Only a `.txt` saved in one of `folders` (dictation's and typed notes') is written; a
+/// recording stays as it was.
+pub fn rewrite(folders: &[&Path], txt: &Path, text: &str) -> Res<()> {
     let inside = |p: &Path| p.canonicalize().ok();
+    let parent = txt.parent().and_then(inside);
     let ok = txt.extension().is_some_and(|e| e == "txt")
         && txt.is_file()
-        && txt.parent().and_then(inside).is_some()
-        && txt.parent().and_then(inside) == inside(folder);
+        && parent.is_some()
+        && folders.iter().any(|f| inside(f) == parent);
     if !ok {
-        return Err("цей текст не з диктування в цьому архіві".into());
+        return Err("цей текст не з нотаток цього архіву".into());
     }
     std::fs::write(txt, text).map_err(err)
+}
+
+/// Where typed notes go (`<data>/Нотатки`).
+pub const NOTES: &str = "Нотатки";
+
+/// Save a note the user typed as `Нотатка <date time>.txt` in `folder`; returns its path.
+pub fn save_note(folder: &Path, text: &str) -> Res<PathBuf> {
+    if text.trim().is_empty() {
+        return Err("нотатка порожня".into());
+    }
+    std::fs::create_dir_all(folder).map_err(err)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
+    let mut path = folder.join(format!("Нотатка {stamp}.txt"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("Нотатка {stamp} ({n}).txt"));
+        n += 1;
+    }
+    std::fs::write(&path, text).map_err(err)?;
+    Ok(path)
+}
+
+/// Keep a typed note as the user leaves it, like a notes app: its text is written, and a note left
+/// empty is removed at once, so no empty «Нотатка …» file stays behind. Only a `Нотатка ….txt` in
+/// `folder` is touched (written again under the same name if it was removed while empty). Returns
+/// whether the file is there now.
+pub fn put_note(folder: &Path, txt: &Path, text: &str) -> Res<bool> {
+    let named = txt.extension().is_some_and(|e| e == "txt")
+        && txt
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("Нотатка "));
+    let inside = |p: &Path| p.canonicalize().ok();
+    let parent = txt.parent().and_then(inside);
+    if !named || parent.is_none() || parent != inside(folder) {
+        return Err("цей текст не з нотаток цього архіву".into());
+    }
+    if text.trim().is_empty() {
+        if txt.exists() {
+            std::fs::remove_file(txt).map_err(err)?;
+        }
+        return Ok(false);
+    }
+    std::fs::write(txt, text).map_err(err)?;
+    Ok(true)
 }
 
 /// Save a session's recording and text under a name of its time; returns both paths.

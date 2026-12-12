@@ -283,15 +283,15 @@ fn dictation_text_rewrite_only_in_its_own_folder() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join(dictate::FOLDER);
     let (wav, txt) = dictate::save(&folder, &[0.0; 1600], "привіт світ").unwrap();
-    dictate::rewrite(&folder, &txt, "Привіт, світе!").unwrap();
+    dictate::rewrite(&[&folder], &txt, "Привіт, світе!").unwrap();
     assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Привіт, світе!");
     assert!(wav.is_file(), "the recording stays");
     // not a dictation's text: refused
     let other = dir.path().join("інше.txt");
     std::fs::write(&other, "x").unwrap();
-    assert!(dictate::rewrite(&folder, &other, "y").is_err());
+    assert!(dictate::rewrite(&[&folder], &other, "y").is_err());
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "x");
-    assert!(dictate::rewrite(&folder, &wav, "y").is_err());
+    assert!(dictate::rewrite(&[&folder], &wav, "y").is_err());
 }
 
 /// Files and folders picked together become one import batch: each folder whole, each file by itself.
@@ -327,4 +327,45 @@ fn picked_files_and_folders_become_one_batch() {
     assert!(core
         .import_paths(&[dir.path().join("нема")], |_, _| {})
         .is_err());
+}
+
+/// A typed note is saved in its own folder and can be rewritten there; an empty one is not saved.
+#[test]
+fn typed_note_saved_and_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join(dictate::NOTES);
+    let voice = dir.path().join(dictate::FOLDER);
+    assert!(dictate::save_note(&notes, "  ").is_err());
+    let txt = dictate::save_note(&notes, "Купити шкіру").unwrap();
+    assert!(txt
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("Нотатка "));
+    dictate::rewrite(&[&voice, &notes], &txt, "Купити шкіру й нитки").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&txt).unwrap(),
+        "Купити шкіру й нитки"
+    );
+    // a note's folder that is not named is refused
+    assert!(dictate::rewrite(&[&voice], &txt, "x").is_err());
+
+    // left empty, the note is removed at once; typed into again, it comes back under its name
+    assert!(dictate::put_note(&notes, &txt, "Купити нитки").unwrap());
+    assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Купити нитки");
+    assert!(!dictate::put_note(&notes, &txt, " \n ").unwrap());
+    assert!(!txt.exists());
+    assert!(std::fs::read_dir(&notes).unwrap().next().is_none());
+    assert!(dictate::put_note(&notes, &txt, "Знову").unwrap());
+    assert!(txt.exists());
+    // nothing outside the notes folder, and no other file there, is written or removed
+    std::fs::create_dir_all(&voice).unwrap();
+    let other = voice.join("Нотатка x.txt");
+    std::fs::write(&other, "a").unwrap();
+    assert!(dictate::put_note(&notes, &other, "").is_err());
+    assert!(other.exists());
+    let plain = notes.join("список.txt");
+    std::fs::write(&plain, "a").unwrap();
+    assert!(dictate::put_note(&notes, &plain, "").is_err());
+    assert!(plain.exists());
 }

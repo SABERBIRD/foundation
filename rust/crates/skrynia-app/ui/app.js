@@ -44,6 +44,8 @@ function showError(e) {
 
 // Show a tab (also the «view» tab, which has no button of its own).
 function showTab(name) {
+  // leaving a note writes it (and a note left empty goes at once)
+  if (name !== "dictate" && $("dictate").classList.contains("on") && typeof leaveNote === "function") leaveNote();
   document.querySelectorAll("header nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
 }
@@ -217,14 +219,20 @@ $("import").addEventListener("click", async () => {
 });
 
 listen("import", ({ payload: p }) => {
-  if (p.error) $("import-line").textContent = `Не вдалося: ${p.error}`;
-  else if (p.finished) {
+  if (p.error) {
+    $("import-line").textContent = `Не вдалося: ${p.error}`;
+    toast(`Не вдалося додати: ${p.error}`);
+  } else if (p.finished) {
     const r = p.finished;
-    fill($("import-line"),
-      `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `,
-      r.batch ? el("button", { text: "🎙 Розкажи, що це за подія", onclick: () => tellAbout(r.batch) }) : null);
+    const done = `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `;
+    const tell = () => (r.batch ? el("button", { text: "🎙 Розкажи, що це за подія", onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }) : null);
+    fill($("import-line"), done, tell());
+    toast(done, tell());
     invoke("overview").then(showOverview).catch(() => {});
-  } else $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
+  } else {
+    $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
+    toast(`Додаю в архів: ${p.done} з ${p.total}`);
+  }
 });
 
 // ---------------------------------------------------------------- search and one file
@@ -723,9 +731,11 @@ function phraseRow(start, end, text, cls) {
   p.dataset.start = start;
   p.dataset.end = end ?? start;
   p.addEventListener("input", () => {
-    p.classList.add("mine");
-    p.classList.remove("tail");
-    p.title = "Виправлено тобою: модель цю фразу не змінює";
+    if (!noteMode) {
+      p.classList.add("mine");
+      p.classList.remove("tail");
+      p.title = "Виправлено тобою: модель цю фразу не змінює";
+    }
     edited();
   });
   // a phrase being clicked into keeps still; what was heard meanwhile is put in when the cursor leaves
@@ -777,48 +787,90 @@ function dictationText() {
   return out;
 }
 
+// The note in the tab is kept as it is typed, like a notes app: no save button. A typed note's file is
+// made with its first words and removed as soon as it is left empty; a voice note's text is written
+// over its recording's text once the recording is saved.
+let noteMode = false;
+let keepTimer = null;
+let keeping = Promise.resolve();
+
 function edited() {
-  if (savedTxt) $("save-edits").hidden = false;
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(keep, 700);
 }
 
-async function saveEdits() {
-  if (!savedTxt) return;
+function keep() {
+  clearTimeout(keepTimer);
+  keepTimer = null;
+  keeping = keeping.then(keepNow, keepNow);
+  return keeping;
+}
+
+async function keepNow() {
+  const text = dictationText();
   try {
-    await invoke("dictate_rewrite", { txt: savedTxt, text: dictationText() });
-    $("save-edits").hidden = true;
-    $("saved").textContent = `Збережено з твоїми виправленнями: ${savedTxt}`;
+    if (noteMode) {
+      if (!savedTxt) {
+        if (!text.trim()) return;
+        savedTxt = await invoke("note_save", { text });
+        $("saved").textContent = `Збережено: ${savedTxt}`;
+      } else {
+        const there = await invoke("note_put", { txt: savedTxt, text });
+        $("saved").textContent = there ? `Збережено: ${savedTxt}` : "Нотатка порожня, тож її файлу немає.";
+      }
+    } else if (savedTxt) {
+      await invoke("dictate_rewrite", { txt: savedTxt, text });
+      $("saved").textContent = `Збережено: ${savedTxt}`;
+    }
   } catch (e) {
     $("saved").textContent = String(e);
   }
 }
-$("save-edits").addEventListener("click", saveEdits);
+
+// leaving the note (another tab, a new note, the window closing): what is typed is written now. Only a
+// new note stops a recording; looking at another tab does not.
+async function leaveNote(stop = false) {
+  if (stop && dictating) await stopVoice();
+  if (keepTimer || noteMode) await keep();
+}
+addEventListener("beforeunload", () => { if (keepTimer) keep(); });
+
+function clearNote() {
+  $("phrases").replaceChildren();
+  tail = null;
+  savedTxt = null;
+  $("saved").textContent = "";
+}
+
+async function startVoice() {
+  await leaveNote();
+  noteMode = false;
+  clearNote();
+  $("dictate-line").textContent = "Завантажую модель…";
+  await invoke("dictate_start", { language: $("language").value.trim() || null });
+  dictating = true;
+  $("mic").textContent = "Зупинити";
+}
+
+async function stopVoice() {
+  $("dictate-line").textContent = "Дочитую останню фразу…";
+  const r = await invoke("dictate_stop");
+  dictating = false;
+  $("mic").textContent = "Почати диктування";
+  $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}. Текст і далі можна правити, він зберігається сам.`;
+  if (r.wav) {
+    savedTxt = r.txt;
+    $("saved").textContent = `Збережено: ${r.txt}`;
+    // the last phrase's event may come just after: then keep the user's edits in the saved text
+    setTimeout(() => { if ($("phrases").querySelector(".seg.mine")) keep(); }, 500);
+  } else $("saved").textContent = "Нічого не сказано, нічого не збережено.";
+}
 
 $("mic").addEventListener("click", async () => {
   $("mic").disabled = true;
   try {
-    if (!dictating) {
-      $("phrases").replaceChildren();
-      tail = null;
-      savedTxt = null;
-      $("save-edits").hidden = true;
-      $("saved").textContent = "";
-      $("dictate-line").textContent = "Завантажую модель…";
-      await invoke("dictate_start", { language: $("language").value.trim() || null });
-      dictating = true;
-      $("mic").textContent = "Зупинити";
-    } else {
-      $("dictate-line").textContent = "Дочитую останню фразу…";
-      const r = await invoke("dictate_stop");
-      dictating = false;
-      $("mic").textContent = "Почати диктування";
-      $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}. Текст і далі можна правити.`;
-      if (r.wav) {
-        savedTxt = r.txt;
-        $("saved").textContent = `Збережено: ${r.txt}`;
-        // the last phrase's event may come just after: then keep the user's edits in the saved text
-        setTimeout(() => { if ($("phrases").querySelector(".seg.mine")) saveEdits(); }, 500);
-      } else $("saved").textContent = "Нічого не сказано, нічого не збережено.";
-    }
+    if (!dictating) await startVoice();
+    else await stopVoice();
   } catch (e) {
     $("dictate-line").textContent = String(e);
   }
@@ -1082,3 +1134,91 @@ function showCards(r, done) {
   // no archive yet: the folder is chosen in «Налаштування»
   else openSettings();
 })();
+
+// ---------------------------------------------------------------- «+»: add files, notes, a space
+
+function fabOpen(open) {
+  document.body.classList.toggle("fab-open", open);
+  $("fab").setAttribute("aria-label", open ? "Закрити" : "Додати");
+  $("fab-actions").setAttribute("aria-hidden", String(!open));
+}
+$("fab").addEventListener("click", () => fabOpen(!document.body.classList.contains("fab-open")));
+$("fab-backdrop").addEventListener("click", () => fabOpen(false));
+document.addEventListener("keydown", (e) => e.key === "Escape" && fabOpen(false));
+
+let toastTimer = null;
+function toast(...kids) {
+  clearTimeout(toastTimer);
+  fill($("toast"), ...kids);
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 15000);
+}
+
+async function addPaths(paths) {
+  if (!paths || !paths.length) return;
+  toast("Додаю в архів…");
+  try {
+    await invoke("import_paths", { paths });
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+// a typed note: opens at once, empty, with the cursor in it; it keeps itself as it is typed
+async function newTextNote() {
+  await leaveNote(true);
+  showTab("dictate");
+  noteMode = true;
+  clearNote();
+  $("dictate-line").textContent = "Нова нотатка. Пиши: вона зберігається сама в папку «Нотатки» архіву, а порожня не лишається.";
+  const p = phraseRow(0, 0, "", "");
+  p.previousSibling.remove(); // a typed note has no time in a recording
+  p.dataset.placeholder = "Пиши тут…";
+  p.focus();
+}
+
+const fabActions = {
+  files: async () => {
+    // the system dialog: one file or many (a whole folder can also be dropped on the window)
+    const picked = await window.__TAURI__.dialog.open({ multiple: true, title: "Додати файли в архів" });
+    addPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
+  },
+  // a voice note: a new note with the recording already on; the text comes into it as it is heard
+  voice: async () => {
+    showTab("dictate");
+    if (dictating) return;
+    $("mic").disabled = true;
+    try {
+      await startVoice();
+    } catch (e) {
+      $("dictate-line").textContent = String(e);
+    }
+    $("mic").disabled = false;
+  },
+  text: newTextNote,
+  space: () => toast("Простори будуть пізніше: поки що все лежить в одному архіві."),
+};
+for (const b of document.querySelectorAll(".fab-action")) {
+  b.addEventListener("click", async () => {
+    fabOpen(false);
+    try {
+      await fabActions[b.dataset.act]();
+    } catch (e) {
+      toast(String(e));
+    }
+  });
+}
+
+// files and folders dropped anywhere on the window are added the same way
+try {
+  window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload: d }) => {
+    if (d.type === "enter" || d.type === "over") $("drop-veil").hidden = false;
+    else if (d.type === "leave") $("drop-veil").hidden = true;
+    else if (d.type === "drop") {
+      $("drop-veil").hidden = true;
+      addPaths(d.paths);
+    }
+  });
+} catch (e) {
+  console.warn("drag and drop:", e);
+}
