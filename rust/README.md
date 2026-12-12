@@ -17,6 +17,7 @@ module boundaries and how both share one archive are in [docs/rust-core.md](../d
 | `crates/skrynia-app-core` | What the window asks of the core, tested without a window: the archive at a glance, search, one file with all that is known of it, the face groups and naming, the background work on its own thread with pause and progress, import, and the dictation session (microphone resampled to 16 kHz, saved as WAV and text), the voice story of an import batch with its cards, and the power check (heavy work only on mains unless allowed; voice notes always). |
 | `crates/skrynia-story` | The voice story of an import batch, with no database: the tidy pass (punctuation and readability only, no word changed or moved), dates and other cues heard in the story, the proposal cards, and the story note with its linked recording. |
 | `crates/skrynia-app` | `skrynia`, the window: Tauri 2 with a plain HTML interface (`ui/`) in Ukrainian, a thin layer of commands and events over `skrynia-app-core`. |
+| `crates/skrynia-device` | The device check: what the device has (processor, memory, graphics card, disk, battery), a speed test of a few seconds on tiny bundled inputs, and the proposal of a model, precision and place for each job, which changes nothing until the user accepts it; kept per device in the data folder. |
 | `crates/skrynia-faces` | Faces on photos: the detector and embedding engine (YuNet and SFace through ONNX, feature `onnx`), the background job, groups of faces that may be one person, and the user's naming, "not this person" and "two different people". Nothing is named or joined without the user. |
 
 ## Running the tests
@@ -79,3 +80,11 @@ Then run `cargo test`: it shows what the Rust core has to follow.
 4. Подивись нотатку: плеєр і підчищений текст, «Редагувати» показує файл як він є (`![[….wav]]` і текст). Файли лежать у `<папка даних>\Розповіді`.
 5. Картки нижче: «ці фото схожі на одну подію» або «пасують до події …». Зніми галочку з фото, яке не пасує, і натисни «Так» або «Ні». Без «Так» в архіві нічого не змінюється.
 6. На вкладці «Архів» є «працювати й від батареї». Без галочки на ноутбуці від батареї важка фонова робота чекає на мережу, а голосові нотатки й розповіді розбираються завжди.
+
+## Як перевірити вкладку «Пристрій» на Windows
+
+1. Онови гілку й збери: `cargo test` і `cargo build --release` у папці `rust` (або `Запустити Скриню.cmd`).
+2. Відкрий **тестову** папку даних, де фонову роботу вже дозволено. На новому пристрої перевірка швидкості почнеться сама (кілька секунд, від мережі, не від батареї); інакше вкладка «Пристрій» → «Перевірити».
+3. Подивись, що Скриня знайшла (процесор, пам'ять, GTX 1070 і її 8 ГБ, вільне місце) і що заміряла: пробна модель на процесорі, CUDA і DirectML. Якщо ONNX Runtime ще не встановлено, буде сказано, що модель не заміряна.
+4. Нижче для кожної роботи пропозиція з причиною. Поки не натиснеш «Прийняти» або не обереш інший варіант у списку, моделі працюють як раніше.
+5. Те саме в терміналі: `skrynia-rs --data <папка> device`, `device test`, `device accept`, `device options speech`, `device choose speech 3`.

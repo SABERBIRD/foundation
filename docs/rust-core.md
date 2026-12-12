@@ -681,6 +681,39 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
 - **Planned, not built.** Matching the story's words to the pictures themselves (CLIP text to image): the
   cards are built from dates, names, times and places only.
 
+## The device check and the choice of models (`skrynia-device`)
+
+Decided 2026-12-12 (see `decisions.md`, "Device check and the choice of models").
+
+- `probe`: what the device has. Windows: the registry (processor name, display adapters with their own memory),
+  `nvidia-smi` for NVIDIA cards (memory, driver, compute capability), `GlobalMemoryStatusEx`,
+  `GetSystemPowerStatus`, `GetDiskFreeSpaceExW`; Linux: `/proc`, `/sys/class/drm`, `statvfs`,
+  `/sys/class/power_supply`. All commands run hidden (no console window). A fingerprint of the hardware (not of
+  free memory or disk) tells when to propose a new check.
+- `bench`: a few seconds, on inputs bundled in the program: `assets/bench.onnx` (225 KB, a small convolution and
+  matrix network made by `assets/make_bench.py`) and `assets/bench.jpg`. Matrix work on one and all threads,
+  photo decoding, disk write (with flush) and read under the data folder, and the tiny model on the processor,
+  CUDA and DirectML (feature `onnx`; each place in its own thread, median of several runs). Without ONNX Runtime
+  the model part is skipped and the proposal says so. It can be stopped between steps.
+- `profile`: the catalogue of models per job (Whisper tiny to large-v3-turbo, PP-OCR mobile and server, YuNet and
+  SFace, the speaker model, multilingual-e5, language models by size) and `choose`, a pure function from the
+  probe and the test to one `Pick` per job: model, precision, place, threads, settings and a reason in Ukrainian.
+  `options` lists what the user can pick instead. Tests cover his desktop (GTX 1070 8 GB) and the Zenbook 14
+  (no card of its own), measured and not.
+- `state`: the per-device file `<data>/.skrynia/device/<machine>.json` with the last test, the proposal and the
+  confirmed picks; `accept`, `choose`, `differs`, and `apply`, which sets the process-wide place plan.
+- `skrynia-ocr::place`: the place plan (job → processor, CUDA, DirectML or as before, and threads) that every
+  ONNX loader (`session_for`) reads: text, faces, speech, speakers. An explicit place uses that provider only
+  and fails loudly.
+
+What a confirmed pick changes now: where each model runs and with how many threads, the text detector's photo
+size, how often and how many frames are taken from videos, and how often dictation drafts. The background work
+reloads its models after «Прийняти» (queuing nothing while paused). The model size and precision are a proposal
+for the setup step, which installs the model files; until then the installed files are used.
+
+In the window: the «Пристрій» tab (`ui/device.js`). On the command line: `skrynia-rs --data … device`,
+`device test`, `device accept [jobs]`, `device options JOB`, `device choose JOB N`.
+
 ## Later milestones (proposal)
 
 The user's queue of 2026-12-12, after milestone 3, in the order that is easiest to build:
