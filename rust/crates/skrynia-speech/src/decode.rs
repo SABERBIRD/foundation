@@ -55,6 +55,8 @@ pub struct Segment {
     pub text: String,
     /// The average log-probability of its tokens (0 is sure; under −1 is doubtful).
     pub logprob: f32,
+    /// Who said it: an index into [`Transcript::speakers`], once voices were told apart.
+    pub speaker: Option<usize>,
 }
 
 /// What was said in a recording.
@@ -66,6 +68,8 @@ pub struct Transcript {
     pub segments: Vec<Segment>,
     /// Indices into `segments`, one list for each paragraph.
     pub paragraphs: Vec<Vec<usize>>,
+    /// The voices told apart ([`crate::speakers`]), in the order they first speak; empty when not done.
+    pub speakers: Vec<crate::speakers::Speaker>,
 }
 
 /// Why reading stopped.
@@ -367,6 +371,7 @@ pub fn transcribe(
                     end: (offset + end).min(duration).max(offset + start),
                     text,
                     logprob: avg(lps),
+                    speaker: None,
                 });
             }
         };
@@ -419,10 +424,12 @@ pub fn transcribe(
         duration,
         segments,
         paragraphs,
+        speakers: Vec::new(),
     })
 }
 
-/// Paragraphs: a new one after a long pause, or at the end of a sentence once the paragraph is long.
+/// Paragraphs: a new one when another voice speaks, after a long pause, or at the end of a sentence once
+/// the paragraph is long.
 pub fn paragraphs(segments: &[Segment], opt: &Options) -> Vec<Vec<usize>> {
     let mut out: Vec<Vec<usize>> = Vec::new();
     let mut chars = 0;
@@ -430,7 +437,8 @@ pub fn paragraphs(segments: &[Segment], opt: &Options) -> Vec<Vec<usize>> {
         let new = match i.checked_sub(1).map(|p| &segments[p]) {
             None => true,
             Some(prev) => {
-                seg.start - prev.end >= opt.paragraph_pause
+                (seg.speaker.is_some() && prev.speaker.is_some() && seg.speaker != prev.speaker)
+                    || seg.start - prev.end >= opt.paragraph_pause
                     || (chars >= opt.paragraph_chars && prev.text.ends_with(['.', '!', '?', '…']))
             }
         };
@@ -475,9 +483,10 @@ impl Transcript {
                 "end": round(s.end, 2),
                 "text": s.text,
                 "logprob": round(f64::from(s.logprob), 3),
-                "speaker": Value::Null,
+                "speaker": s.speaker,
             })).collect::<Vec<_>>(),
             "paragraphs": self.paragraphs,
+            "speakers": self.speakers.iter().map(|v| v.to_json()).collect::<Vec<_>>(),
             "text": self.text(),
         })
     }
@@ -636,6 +645,7 @@ mod tests {
             end: start + 1.0,
             text: text.into(),
             logprob: 0.0,
+            speaker: None,
         };
         let opt = Options {
             paragraph_chars: 10,

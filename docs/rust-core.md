@@ -427,8 +427,8 @@ faces; speech follows in the next section.
 - **Structure kept.** Phrases with their start and end (to play from any sentence), their text with the
   model's punctuation and capitals, how sure the model was; paragraphs at a pause of 2 seconds or more, or at
   the end of a sentence once a paragraph is long. Result (step `speech`): `{"language",
-  "language_probability", "duration", "segments": [{"start", "end", "text", "logprob", "speaker": null}],
-  "paragraphs": [[0, 1], [2]], "text", "sound"}`.
+  "language_probability", "duration", "segments": [{"start", "end", "text", "logprob", "speaker"}],
+  "paragraphs": [[0, 1], [2]], "speakers": [{"label", "seconds", "voice"}], "text", "sound"}`.
 - **Search.** All recognised text of a file (on its pictures, then what is said in it) goes into search after
   its own text, each part replaced by its newer reading (`parse::recognised_text`,
   `parse::update_recognised`, shared with the text job), and the secrets check runs on it. Reading the file
@@ -441,9 +441,31 @@ faces; speech follows in the next section.
 - **Differences from Whisper.** No conditioning on the previous window's text (it makes loops worse and
   each window is read on its own); one sample per temperature instead of five; a phrase with only one time at
   its start begins at that time, not at the window's start.
-- **Not yet.** Speakers (diarization) and "who is speaking", words with their own times, and the dictation
-  window below. The real models are not run here (huggingface.co is closed to this sandbox); the first real
-  run is on the user's PC, after the setup step.
+- **Not yet.** "Who is speaking" (proposing a known person for a voice), words with their own times, and
+  the dictation window below. The real models are not run here (huggingface.co is closed to this sandbox);
+  the first real run is on the user's PC, after the setup step.
+
+### Built: speakers, «Мовець 1», «Мовець 2» (`speakers`, `fbank`, `voices`)
+
+- **Voice prints.** A speaker model through ONNX (`voices`, feature `onnx`): the WeSpeaker and 3D-Speaker
+  models that sherpa-onnx publishes on GitHub (for example `wespeaker_en_voxceleb_resnet34.onnx`, 26 MB; a
+  voice print does not depend much on the language). They read Kaldi filter-bank features (`fbank`: 25 ms
+  frames every 10 ms, Povey window, 80 bands from 20 Hz, the mean taken away); how the sound is scaled and the
+  features normalised is read from the notes in the model file (`normalize_samples`,
+  `feature_normalize_type`; checked on the two published files). NeMo models want other features and are
+  refused with a reason. Installed by `setup --voice FILE` into `<data>/моделі/voices`.
+- **Telling voices apart** (`speakers::assign`). Each phrase of a second or more gets a print (long phrases in
+  pieces of up to 10 s, averaged); prints are grouped by average linkage on cosine similarity, merged while
+  they are at least 0.5 alike (`--voice-same` at setup changes it); a voice heard under 3 seconds in all joins
+  the most alike longer voice; a phrase too short to judge takes the voice of the phrase nearest in time.
+  Voices are numbered in the order they first speak, and a new paragraph starts where the voice changes. The
+  grouping is a nearest-neighbour chain (n² time), so a 3-hour recording with thousands of phrases is fine.
+- **Kept.** Each phrase's `speaker`, and per voice its label, seconds and print (`speakers`), so a later step
+  can *propose* that a voice is a person the user named elsewhere. Nothing names anyone or joins recordings
+  on its own. The CLI's `text` shows the speaker where the voice changes.
+- **Optional.** Without the speaker model, or if it fails to load or run, the text is read anyway, without
+  speakers (`voices_error` says why when it failed on a recording). Recordings read before the speaker model
+  was installed keep no speakers for now; telling them apart later without reading the text again is planned.
 
 ### Planned
 
@@ -493,7 +515,8 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 4. Reading files: EXIF date and place, document text: built, see above.
 5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes: built, see above.
 6. Faces and the same-person groups, and faces and text in video frames: built, see above.
-6a. Speech to text with times, punctuation and paragraphs: built, see above. Next: speakers, then the dictation window's core.
+6a. Speech to text with times, punctuation and paragraphs: built, see above.
+6b. Speakers («Мовець 1», «Мовець 2»): built, see above. Next: the dictation window's core.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
 

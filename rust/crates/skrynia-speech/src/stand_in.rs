@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 
 use crate::engine::SpeechEngine;
+use crate::fbank::Fbank;
+use crate::speakers::VoiceEngine;
 use crate::tokens::byte_decoder;
 
 /// A tiny `tokenizer.json` in Whisper's layout: tokens 0–7 are the words "Привіт", " світ", ".", " Як",
@@ -142,5 +144,50 @@ impl SpeechEngine for Scripted {
         }
         self.seen = tokens.to_vec();
         Ok((from..tokens.len()).map(|p| self.row(p)).collect())
+    }
+}
+
+/// A pure tone of `hz` for `seconds` at 16 kHz: a "voice" for the speaker tests.
+pub fn tone(hz: f32, seconds: f64) -> Vec<f32> {
+    let n = (seconds * crate::mel::RATE as f64).round() as usize;
+    (0..n)
+        .map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / crate::mel::RATE as f32).sin() * 0.3)
+        .collect()
+}
+
+/// A stand-in speaker model: the print is the shape of the sound's average filter-bank spectrum, so
+/// tones of different pitch are different "voices". Counts its calls.
+pub struct Voices {
+    fbank: Fbank,
+    pub calls: usize,
+}
+
+impl Default for Voices {
+    fn default() -> Self {
+        Self {
+            fbank: Fbank::new(24),
+            calls: 0,
+        }
+    }
+}
+
+impl VoiceEngine for Voices {
+    fn name(&self) -> &str {
+        "voices-stand-in"
+    }
+
+    fn embed(&mut self, samples: &[f32]) -> Result<Vec<f32>, String> {
+        self.calls += 1;
+        let f = self.fbank.compute(samples, 32768.0, false);
+        let frames = f.len() / self.fbank.bins;
+        if frames == 0 {
+            return Ok(vec![0.0; self.fbank.bins]);
+        }
+        let mut avg: Vec<f32> = (0..self.fbank.bins)
+            .map(|b| (0..frames).map(|t| f[t * self.fbank.bins + b]).sum::<f32>() / frames as f32)
+            .collect();
+        let mean = avg.iter().sum::<f32>() / avg.len() as f32;
+        avg.iter_mut().for_each(|v| *v -= mean);
+        Ok(avg)
     }
 }

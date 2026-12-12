@@ -4,7 +4,11 @@
 //! - The sound comes through the ffmpeg of the setup step ([`audio::samples`]); without it, recordings
 //!   wait in the queue. A video with no sound gets an empty result and is not read again.
 //! - `results` (step `speech`, model = the engine's name): [`crate::decode::Transcript::to_json`] — the language, the
-//!   phrases with their times (start, end, text, how sure), the paragraphs and the whole text.
+//!   phrases with their times (start, end, text, how sure, who said it), the paragraphs, the voices and
+//!   the whole text.
+//! - With a speaker model ([`crate::speakers`]), the voices are told apart: each phrase gets its speaker
+//!   («Мовець 1», «Мовець 2»), a paragraph starts where the voice changes, and `voices_model` names the
+//!   model. If the speaker model fails, the text is kept without speakers and `voices_error` says why.
 //! - The text goes into search with the rest of the file's recognised text
 //!   ([`parse::update_recognised`]), and the secrets check runs on it, so a voice message with a card
 //!   number is marked «Чутливе» like a text would be. The user's own decision is never changed.
@@ -23,6 +27,7 @@ use skrynia_store::{Pending, Priority, Result, Writer};
 
 use crate::decode::{self, transcribe, Options};
 use crate::engine::SpeechEngine;
+use crate::speakers::{self, VoiceEngine};
 use crate::tokens::Tokenizer;
 
 /// The queue kind and result step.
@@ -38,6 +43,8 @@ pub struct Sound {
     /// Longer recordings are read up to here (seconds).
     pub max_seconds: Option<f64>,
     pub options: Options,
+    /// How voices are told apart (when there is a speaker model).
+    pub voices: speakers::Options,
 }
 
 impl Default for Sound {
@@ -46,6 +53,7 @@ impl Default for Sound {
             tools: Tools::default(),
             max_seconds: Some(3.0 * 3600.0),
             options: Options::default(),
+            voices: speakers::Options::default(),
         }
     }
 }
@@ -146,11 +154,13 @@ enum Outcome {
     Waiting,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_one(
     reader: &Connection,
     fid: &str,
     engine: &mut dyn SpeechEngine,
     tk: &Tokenizer,
+    voices: Option<&mut dyn VoiceEngine>,
     sound: &Sound,
     stop: &AtomicBool,
     progress: &mut dyn FnMut(f64),
@@ -179,9 +189,21 @@ fn read_one(
         .filter(|m| samples.len() as f64 >= m * audio::RATE as f64 - 1.0);
     Ok(
         match transcribe(engine, tk, &samples, &sound.options, stop, progress) {
-            Ok(t) => {
+            Ok(mut t) => {
                 let spoken = !t.segments.is_empty();
+                let mut told: Option<std::result::Result<String, String>> = None;
+                if let (true, Some(v)) = (spoken, voices) {
+                    told = Some(
+                        speakers::assign(&mut t, &samples, v, &sound.voices, &sound.options)
+                            .map(|()| v.name().to_string()),
+                    );
+                }
                 let mut data = t.to_json();
+                match told {
+                    Some(Ok(name)) => data["voices_model"] = json!(name),
+                    Some(Err(e)) => data["voices_error"] = json!(e),
+                    None => {}
+                }
                 data["sound"] = json!(true);
                 if let Some(m) = cut {
                     data["cut_at"] = json!(m);
@@ -195,7 +217,7 @@ fn read_one(
 }
 
 /// Read the recordings in the queue, one at a time, until the queue is empty, `limit` are done or `stop`
-/// is set. `progress` hears of each file as it is done; `seconds` of each reading as it goes (seconds of
+/// is set; with a speaker model, voices are told apart too. `progress` hears of each file as it is done; `seconds` of each reading as it goes (seconds of
 /// the recording read so far). A recording stopped half way goes back to the queue.
 #[allow(clippy::too_many_arguments)]
 pub fn run_queue(
@@ -203,6 +225,7 @@ pub fn run_queue(
     reader: &Connection,
     engine: &mut dyn SpeechEngine,
     tk: &Tokenizer,
+    mut voices: Option<&mut dyn VoiceEngine>,
     sound: &Sound,
     limit: Option<usize>,
     stop: &AtomicBool,
@@ -230,7 +253,16 @@ pub fn run_queue(
             continue;
         }
         let mut each = |s: f64| seconds(&file_id, s);
-        match read_one(reader, &file_id, engine, tk, sound, stop, &mut each)? {
+        match read_one(
+            reader,
+            &file_id,
+            engine,
+            tk,
+            voices.as_mut().map(|v| &mut **v as &mut dyn VoiceEngine),
+            sound,
+            stop,
+            &mut each,
+        )? {
             Outcome::Read { data, spoken } => {
                 if spoken {
                     counts.spoken += 1;
@@ -282,9 +314,17 @@ pub fn run_queue(
     Ok(counts)
 }
 
-/// A reading as text with times, one phrase a line (`[0:05] Привіт.`), an empty line between paragraphs.
+/// A reading as text with times, one phrase a line (`[0:05] Привіт.`), an empty line between paragraphs;
+/// with two voices or more, the speaker where the voice changes (`[0:05] Мовець 1: Привіт.`).
 pub fn timed_text(data: &Value) -> String {
     let segs = data["segments"].as_array().cloned().unwrap_or_default();
+    let labels: Vec<String> = data["speakers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s["label"].as_str().unwrap_or_default().to_string())
+        .collect();
+    let mut last: Option<u64> = None;
     let mut out = Vec::new();
     for p in data["paragraphs"].as_array().into_iter().flatten() {
         let lines: Vec<String> = p
@@ -299,10 +339,42 @@ pub fn timed_text(data: &Value) -> String {
                 } else {
                     format!("{}:{:02}", t / 60, t % 60)
                 };
-                format!("[{when}] {}", s["text"].as_str().unwrap_or_default())
+                let who = s["speaker"].as_u64();
+                let label = match who {
+                    Some(k) if labels.len() >= 2 && who != last => labels
+                        .get(k as usize)
+                        .map(|l| format!("{l}: "))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                last = who;
+                format!("[{when}] {label}{}", s["text"].as_str().unwrap_or_default())
             })
             .collect();
         out.push(lines.join("\n"));
     }
     out.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timed_text_names_the_voice_where_it_changes() {
+        let data = json!({
+            "segments": [
+                {"start": 0.0, "text": "Привіт.", "speaker": 0},
+                {"start": 2.0, "text": "Як справи?", "speaker": 0},
+                {"start": 4.0, "text": "Добре.", "speaker": 1},
+                {"start": 3700.0, "text": "А ти?", "speaker": 0},
+            ],
+            "paragraphs": [[0, 1], [2], [3]],
+            "speakers": [{"label": "Мовець 1"}, {"label": "Мовець 2"}],
+        });
+        assert_eq!(
+            timed_text(&data),
+            "[0:00] Мовець 1: Привіт.\n[0:02] Як справи?\n\n[0:04] Мовець 2: Добре.\n\n[1:01:40] Мовець 1: А ти?"
+        );
+    }
 }

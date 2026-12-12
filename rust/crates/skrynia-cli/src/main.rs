@@ -17,7 +17,8 @@ use skrynia_import::import;
 use skrynia_media::{playback, tools::Tools};
 use skrynia_ocr::{job as ocr, onnx, pipeline::Config};
 use skrynia_parse::parse::{self, Options};
-use skrynia_speech::{job as speech, onnx as speech_onnx};
+use skrynia_speech::speakers::VoiceEngine;
+use skrynia_speech::{job as speech, onnx as speech_onnx, voices as voice_onnx};
 use skrynia_store::{Archive, Priority, Writer};
 
 const HELP: &str = "\
@@ -33,11 +34,13 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
                          [--ocr-det ФАЙЛ --ocr-rec ФАЙЛ --ocr-dict ФАЙЛ [--ocr-name НАЗВА]]
                          [--face-det ФАЙЛ --face-rec ФАЙЛ [--face-name НАЗВА]]
                          [--speech ПАПКА_МОДЕЛІ [--speech-variant quantized] [--speech-name НАЗВА]]
+                         [--voice ФАЙЛ [--voice-name НАЗВА] [--voice-same 0.5]]
                                                  покласти інструменти й моделі в папку даних
   skrynia-rs --data ПАПКА playback [--limit N]   зробити копії відео, які браузер не відкриє
   skrynia-rs --data ПАПКА ocr [--limit N]        розпізнати текст на фото, сканах, у документах і кадрах відео
   skrynia-rs --data ПАПКА speech [--limit N] [--language uk]
                                                  голос у текст: голосові, аудіо і звук відео
+                                                 (з моделлю голосів ще й хто говорить)
   skrynia-rs --data ПАПКА text ЧАСТИНА_НАЗВИ     показати прочитаний, розпізнаний і почутий текст файла
   skrynia-rs --data ПАПКА faces [--limit N]      знайти обличчя на фото й у відео, запропонувати групи
   skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
@@ -234,6 +237,13 @@ fn status(data: &Path) -> Res<()> {
                 m.encoder.parent().unwrap_or(Path::new("")).display()
             ),
             Err(_) => "не встановлено (setup --speech …)".to_string(),
+        }
+    );
+    println!(
+        "Модель голосів: {}",
+        match voice_onnx::VoiceModel::locate(data) {
+            Ok(m) => format!("{} ({})", m.name, m.path.display()),
+            Err(_) => "не встановлено (setup --voice …)".to_string(),
         }
     );
     println!(
@@ -487,9 +497,34 @@ fn setup(data: &Path, args: &Args) -> Res<()> {
         );
         did = true;
     }
+    if let Some(file) = args.opt("--voice") {
+        let dir = voice_onnx::voices_dir(data);
+        copy_into(file, &dir, "voice.onnx")?;
+        let name = args.opt("--voice-name").map_or_else(
+            || {
+                Path::new(file)
+                    .file_stem()
+                    .map_or("voices".to_string(), |n| n.to_string_lossy().to_string())
+            },
+            str::to_string,
+        );
+        let mut json = serde_json::json!({ "name": name, "model": "voice.onnx" });
+        if let Some(v) = args.opt("--voice-same") {
+            let same: f64 = v
+                .replace(',', ".")
+                .parse()
+                .ok()
+                .filter(|x: &f64| (-1.0..=1.0).contains(x))
+                .ok_or("--voice-same: число від -1 до 1, наприклад 0.5")?;
+            json["same"] = same.into();
+        }
+        std::fs::write(dir.join("model.json"), json.to_string()).map_err(err)?;
+        println!("Модель голосів ({name}) → {}", dir.display());
+        did = true;
+    }
     if !did {
         return Err(
-            "нічого не вказано: --ffmpeg, --onnxruntime, --ocr-det/--ocr-rec/--ocr-dict, --face-det/--face-rec або --speech"
+            "нічого не вказано: --ffmpeg, --onnxruntime, --ocr-det/--ocr-rec/--ocr-dict, --face-det/--face-rec, --speech або --voice"
                 .into(),
         );
     }
@@ -670,6 +705,25 @@ fn speech_cmd(data: &Path, args: &Args) -> Res<()> {
         ..Default::default()
     };
     sound.options.language = args.opt("--language").map(str::to_string);
+    // telling voices apart is a bonus: without the model, or if it does not load, the text is read anyway
+    let mut voices = match voice_onnx::VoiceModel::locate(data) {
+        Err(_) => {
+            println!("Модель голосів не встановлено: текст буде без мовців (setup --voice …)");
+            None
+        }
+        Ok(_) => match voice_onnx::OnnxVoices::load(data) {
+            Ok((v, same)) => {
+                if let Some(same) = same {
+                    sound.voices.same = same;
+                }
+                Some(v)
+            }
+            Err(e) => {
+                println!("Модель голосів не завантажилась: {e}. Текст буде без мовців.");
+                None
+            }
+        },
+    };
     let stop = AtomicBool::new(false);
     let started = Instant::now();
     let c = speech::run_queue(
@@ -677,6 +731,7 @@ fn speech_cmd(data: &Path, args: &Args) -> Res<()> {
         &reader,
         &mut engine,
         &tk,
+        voices.as_mut().map(|v| v as &mut dyn VoiceEngine),
         &sound,
         args.limit()?,
         &stop,
@@ -760,11 +815,20 @@ fn text_cmd(data: &Path, args: &Args) -> Res<()> {
                 println!("--- мовлення не почуто");
             } else {
                 let t = speech::timed_text(&sp);
+                let voices = sp["speakers"].as_array().map_or(0, Vec::len);
                 println!(
-                    "--- почутий текст (мова: {})\n{}",
+                    "--- почутий текст (мова: {}{})\n{}",
                     sp["language"].as_str().unwrap_or("?"),
+                    if voices > 0 {
+                        format!(", голосів: {voices}")
+                    } else {
+                        String::new()
+                    },
                     head(&t, 3000)
                 );
+                if let Some(e) = sp["voices_error"].as_str() {
+                    println!("    мовців не розрізнено: {e}");
+                }
             }
         }
     }

@@ -12,7 +12,7 @@ use skrynia_import::import::import_folder;
 use skrynia_media::tools::Tools;
 use skrynia_parse::parse::{self, Options};
 use skrynia_speech::job::{self, Counts, Sound};
-use skrynia_speech::stand_in::{tokenizer_json, ts, Said, Scripted};
+use skrynia_speech::stand_in::{tokenizer_json, ts, Said, Scripted, Voices};
 use skrynia_speech::tokens::Tokenizer;
 use skrynia_store::{Archive, Priority, Writer};
 
@@ -148,6 +148,7 @@ fn voice_and_video_sound_become_searchable_text_with_times() {
         &reader,
         &mut engine,
         &tk,
+        None,
         &Sound::default(),
         None,
         &stop,
@@ -169,11 +170,13 @@ fn voice_and_video_sound_become_searchable_text_with_times() {
         ..Sound::default()
     };
     let mut heard = Vec::new();
+    let mut voices = Voices::default();
     let c = job::run_queue(
         &writer,
         &reader,
         &mut engine,
         &tk,
+        Some(&mut voices),
         &sound,
         None,
         &stop,
@@ -194,6 +197,11 @@ fn voice_and_video_sound_become_searchable_text_with_times() {
     assert_eq!(r["segments"][0]["end"], 1.5);
     assert_eq!(r["text"], "Привіт світ.");
     assert!((r["duration"].as_f64().unwrap() - 3.0).abs() < 0.1);
+    // one voice: told apart, but not shown on every line
+    assert_eq!(r["segments"][0]["speaker"], 0);
+    assert_eq!(r["speakers"][0]["label"], "Мовець 1");
+    assert_eq!(r["voices_model"], "voices-stand-in");
+    assert_eq!(voices.calls, 2, "one phrase in each of the two sounds");
     assert_eq!(job::timed_text(&r), "[0:00] Привіт світ.");
     let model: String = one(
         &reader,

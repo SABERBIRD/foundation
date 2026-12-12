@@ -140,6 +140,34 @@ fn import_status_search_and_text() {
         ok && out.contains("Модель мовлення: whisper-large-v3-turbo_quantized"),
         "{out}"
     );
+
+    // the speaker model: one file, its name and how alike voices must be
+    let (ok, out) = run(&data, &["status"]);
+    assert!(
+        ok && out.contains("Модель голосів: не встановлено"),
+        "{out}"
+    );
+    let voice = dir.path().join("wespeaker_en_voxceleb_resnet34.onnx");
+    std::fs::write(&voice, b"onnx").unwrap();
+    let v = voice.to_str().unwrap();
+    let (ok, out) = run(&data, &["setup", "--voice", v, "--voice-same", "2"]);
+    assert!(!ok && out.contains("--voice-same"), "{out}");
+    let (ok, out) = run(&data, &["setup", "--voice", v, "--voice-same", "0,6"]);
+    assert!(
+        ok && out.contains("wespeaker_en_voxceleb_resnet34"),
+        "{out}"
+    );
+    let voices_dir = data.join("моделі").join("voices");
+    assert!(voices_dir.join("voice.onnx").is_file());
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(voices_dir.join("model.json")).unwrap())
+            .unwrap();
+    assert_eq!(json["same"], 0.6);
+    let (ok, out) = run(&data, &["status"]);
+    assert!(
+        ok && out.contains("Модель голосів: wespeaker_en_voxceleb_resnet34"),
+        "{out}"
+    );
 }
 
 #[test]
