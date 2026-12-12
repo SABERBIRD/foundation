@@ -598,16 +598,17 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   or renamed: the old year/month folders with date names stay as they are and show in the tree as such.
   Without `into` (the CLI, the Python-compatible path) the old layout is kept.
 - **«Перекласти все в корінь» (the user's word of 2026-12-12: «можна зразу злити все в одну кореневу
-  теку»).** A one-time action he runs himself in «Налаштування» (CLI: `skrynia-rs --data ПАПКА to-root`,
-  `--apply` to do it), never on its own. The preview (`arrange::plan_to_root`) lists how many files move,
+  теку»; later «потрібно одноразово… потім мені ця функція взагалі не потрібна»).** Not in the window: a
+  one-time file next to the launcher, `Перекласти в корінь (один раз).cmd`, asks for the archive folder,
+  shows the preview and moves only after he types «так» (CLI: `skrynia-rs --data ПАПКА to-root`, `--apply`
+  to do it). Never runs on its own. The preview (`arrange::plan_to_root`) lists how many files move,
   from which year/month folders, and which get ` (2)` because the name is taken (big and small letters
   count as the same, as on Windows). Only `YYYY/MM/name` files of the originals' folder move, each to the
   top under the name it was first found with; the user's own folders and Скриня's service folders are not
   touched. `arrange::apply` moves the files, then changes every path in one database transaction (with a
   `move` line in the journal for each); if a file cannot move, a name turned up since the preview, or the
   database does not match, every file goes back and the database stays as it was. Old folders are removed
-  only when empty. The window checks that the count is still the one previewed and pauses the background
-  work while the files move. Refused for a copy whose originals lie outside its data folder.
+  only when empty. The window must be closed while it runs. Refused for a copy whose originals lie outside its data folder.
 - **Full screen (the user's wish of 2026-12-12).** F11 or Alt+Enter puts the window over the whole screen with no title
   bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 or Alt+Enter again, or Esc,
   brings it back as it was. Esc first closes an open «+». Alt+Enter is caught before any field, so it puts no new line in a note (Shift+Enter and Ctrl+Enter stay the note's own).

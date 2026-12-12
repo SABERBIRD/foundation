@@ -274,33 +274,6 @@ async fn new_files_folder(
     Ok(new_files_into(&app, &core))
 }
 
-/// The preview of «Перекласти все в корінь»: changes nothing.
-#[tauri::command]
-async fn to_root_preview(state: State<'_, App>) -> Res<Value> {
-    let core = state.core()?;
-    off(move || core.to_root_preview()).await
-}
-
-/// «Перекласти все в корінь», after the preview and the user's confirmation. The background work waits
-/// while the files move, and goes on afterwards if it was going.
-#[tauri::command]
-async fn to_root_apply(state: State<'_, App>, expected: usize) -> Res<Value> {
-    let (core, was_running) = {
-        let opened = state.opened.lock().unwrap();
-        let o = opened.as_ref().ok_or("спершу відкрий архів")?;
-        let running = !o.work.paused();
-        o.work.pause();
-        (Arc::clone(&o.core), running)
-    };
-    let result = off(move || core.to_root_apply(expected)).await;
-    if was_running {
-        if let Some(o) = state.opened.lock().unwrap().as_ref() {
-            o.work.resume();
-        }
-    }
-    result
-}
-
 /// One folder of the archive as it lies on disk, for the tree at the left.
 #[tauri::command]
 async fn folder_list(state: State<'_, App>, dir: String) -> Res<Value> {
@@ -643,8 +616,6 @@ fn main() {
             import_paths,
             new_files_folder,
             folder_list,
-            to_root_preview,
-            to_root_apply,
             note_save,
             note_put,
             work_pause,
