@@ -1326,10 +1326,14 @@ async function loadPlace() {
     const r = await invoke("folder_list", { dir: "" });
     fill($("new-place-list"), ...r.folders.map((f) => el("option", { value: f.path })));
     $("settings-place").hidden = false;
+    $("settings-bin").hidden = false;
   } catch (e) {
     $("settings-place").hidden = true;
+    $("settings-bin").hidden = true;
   }
 }
+// the bin is a tab of its own; Settings only leads there
+$("open-bin").addEventListener("click", () => { showTab("trash"); window.onPage("trash"); });
 $("new-place").addEventListener("change", async () => {
   try {
     const kept = await invoke("new_files_folder", { folder: $("new-place").value });

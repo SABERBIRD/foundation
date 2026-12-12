@@ -225,7 +225,8 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
     let mut st = con
         .prepare(
             "SELECT l.rel_path, f.id FROM locations l JOIN files f ON f.id=l.file_id
-             WHERE l.volume_id=?1 AND f.trashed_at IS NULL AND substr(l.rel_path, 1, length(?2))=?2",
+             WHERE l.volume_id=?1 AND f.trashed_at IS NULL AND substr(l.rel_path, 1, 1)<>'.'
+               AND substr(l.rel_path, 1, length(?2))=?2",
         )
         .map_err(err)?;
     let rows = st

@@ -609,6 +609,14 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   `move` line in the journal for each); if a file cannot move, a name turned up since the preview, or the
   database does not match, every file goes back and the database stays as it was. Old folders are removed
   only when empty. The window must be closed while it runs. Refused for a copy whose originals lie outside its data folder.
+- **The bin is a hidden folder in the space (the user's word of 2026-12-12, like Obsidian's `.trash`).** A file
+  put in the bin moves into `.trash` at the top of the originals' folder (`name (2)` when taken) and its
+  path in the database changes in the same writer job; where it lay is kept in the file's `extra`
+  (`trash_from`). Restoring moves it back there (`name (2)` if that name is taken now); undo from the
+  journal does the same. If the action fails, every file that moved goes back. A file not on disk is only
+  marked, and files trashed before this stay where they are. The tree at the left never shows `.trash`
+  (nor any dot-folder). The bin is never emptied on its own. «Налаштування» has a part «Кошик» that leads to
+  the bin's tab, which says where each file was.
 - **Full screen (the user's wish of 2026-12-12).** F11 or Alt+Enter puts the window over the whole screen with no title
   bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 or Alt+Enter again, or Esc,
   brings it back as it was. Esc first closes an open «+». Alt+Enter is caught before any field, so it puts no new line in a note (Shift+Enter and Ctrl+Enter stay the note's own).

@@ -277,10 +277,13 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
         .map_err(err)?;
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let mut files = hits(&con, &ids)?;
-    for (f, (_, extra)) in files.iter_mut().zip(rows) {
+    for (f, (id, extra)) in files.iter_mut().zip(rows) {
         f["why"] = json!(dedupe_why(extra));
+        let (now, before) = skrynia_import::trash::whereabouts(&con, &id).map_err(err)?;
+        f["lies"] = json!(now);
+        f["was"] = json!(before);
     }
-    Ok(json!({"auto": auto, "total": files.len(), "files": files}))
+    Ok(json!({"auto": auto, "total": files.len(), "files": files, "folder": skrynia_import::trash::TRASH}))
 }
 
 const DUP_GROUPS: usize = 300;

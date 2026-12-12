@@ -689,13 +689,17 @@ async function loadTrash(source = trashSource) {
   const line = el("p", { class: "muted" });
   const g = gallery(r.files, true);
   g.picking(true);
-  for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) t.append(el("div", { class: "why small", text: r.files[i].why }));
+  for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) {
+    const f = r.files[i];
+    t.append(el("div", { class: "why small", text: f.why }));
+    if (f.was) t.append(el("div", { class: "muted small", text: `було: ${f.was}` }));
+  }
   const tab = (text, src) => el("button", { class: src === source ? "on" : "", text, onclick: () => loadTrash(src) });
   fill(box,
     el("h2", { text: `Кошик (${r.total})` }),
     el("nav", { class: "sub" }, tab("Усі файли", ""), tab("Раніше прибрані автоматично", "auto"),
       el("button", { text: "Дублікати", onclick: () => openView(showDups, { tab: "trash" }) })),
-    el("p", { class: "muted", text: "Архів кошик сам не очищує. Відкрий кадр, щоб переглянути його, або вибери кілька й віднови." }),
+    el("p", { class: "muted", text: `Файли лежать у схованій папці ${r.folder} в архіві; відновлений файл повертається туди, де був. Архів кошик сам не очищує.` }),
     r.files.length ? el("div", { class: "row bar" }, el("button", { text: "Відновити вибрані", onclick: () => {
       const f = [...g.picked];
       if (!f.length) { line.className = "error"; line.textContent = "Спершу вибери файли галочками."; return; }

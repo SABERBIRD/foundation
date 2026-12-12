@@ -418,17 +418,47 @@ pub fn undrop(
 }
 
 /// Files into the bin or back (`web.trash`). Nothing is deleted: the bin is never emptied on its own.
-/// A file brought back is kept (no longer offered as a duplicate to remove).
+/// A file in the bin moves into the hidden `.trash` folder of the space and back to where it lay when
+/// restored; if the action fails, every file that moved goes back. A file brought back is kept (no
+/// longer offered as a duplicate to remove). A file the user puts in the bin from a group of duplicates
+/// stays in that group (marked «ти обрав інший кадр»), so the group shows it under «Видалені».
 pub fn trash(con: &Connection, files: &[String], restore: bool) -> Result<usize> {
+    let mut moved = skrynia_import::trash::Moved::new();
+    let r = trash_moving(con, files, restore, &mut moved);
+    if r.is_err() {
+        moved.undo();
+    }
+    r
+}
+
+fn trash_moving(
+    con: &Connection,
+    files: &[String],
+    restore: bool,
+    moved: &mut skrynia_import::trash::Moved,
+) -> Result<usize> {
     let fids = file_ids(files);
     let now = skrynia_store::now();
     for fid in &fids {
-        con.execute(
-            "UPDATE files SET trashed_at=? WHERE id=?",
-            params![if restore { None } else { Some(&now) }, fid],
-        )?;
+        let was: Option<Option<String>> = con
+            .query_row("SELECT trashed_at FROM files WHERE id=?", [fid], |r| r.get(0))
+            .optional()?;
+        let Some(was) = was else { continue };
         if restore {
+            if was.is_some() {
+                skrynia_import::trash::take_out(con, fid, moved)?;
+            }
+            con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [fid])?;
             skrynia_import::dups::keep_flag(con, fid)?;
+        } else {
+            if was.is_none() {
+                skrynia_import::trash::put_in(con, fid, moved)?;
+                in_group_by_choice(con, fid, &now)?;
+            }
+            con.execute(
+                "UPDATE files SET trashed_at=coalesce(trashed_at, ?) WHERE id=?",
+                params![now, fid],
+            )?;
         }
         log(
             con,
@@ -442,6 +472,34 @@ pub fn trash(con: &Connection, files: &[String], restore: bool) -> Result<usize>
         regroup_later(con)?;
     }
     Ok(fids.len())
+}
+
+/// A member of a group of duplicates the user puts in the bin himself stays in the group, as one he
+/// chose against (the same mark the Python app gives it).
+fn in_group_by_choice(con: &Connection, fid: &str, now: &str) -> Result<()> {
+    let grouped = con
+        .query_row(
+            "SELECT 1 FROM label_statements s JOIN label_details d ON d.id=s.label_id
+             WHERE s.file_id=? AND d.type IN ('copies','similar') LIMIT 1",
+            [fid],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if grouped {
+        let mut ex = file_extra(con, fid)?;
+        if !ex.contains_key("dedupe") {
+            ex.insert(
+                "dedupe".into(),
+                json!({"чому": "ти обрав інший кадр", "коли": now}),
+            );
+            con.execute(
+                "UPDATE files SET extra=? WHERE id=?",
+                params![skrynia_store::dumps(&Value::Object(ex)), fid],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The user's date of a file, above EXIF and the name (`web.set_date`): `use_` is `exif`, `filename`
@@ -794,6 +852,11 @@ pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
                 })
                 .optional()?;
             if trashed.flatten().is_some() {
+                let mut moved = skrynia_import::trash::Moved::new();
+                if let Err(e) = skrynia_import::trash::take_out(con, &entity, &mut moved) {
+                    moved.undo();
+                    return Err(e.into());
+                }
                 con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [&entity])?;
                 skrynia_import::dups::keep_flag(con, &entity)?;
                 regroup_later(con)?;

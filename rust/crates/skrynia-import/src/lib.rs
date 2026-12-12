@@ -17,5 +17,6 @@ pub mod media;
 pub mod names;
 pub mod pytime;
 pub mod sniff;
+pub mod trash;
 
 pub use import::{import_folder, store, ImportStats, Origin, Progress, Source};

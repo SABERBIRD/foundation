@@ -473,3 +473,74 @@ fn typed_note_saved_and_rewritten() {
     assert!(dictate::put_note(&notes, &plain, "").is_err());
     assert!(plain.exists());
 }
+
+/// A file put in the bin moves into the hidden `.trash` folder of the space, which the tree never shows;
+/// restoring it moves it back to where it lay.
+#[test]
+fn bin_is_a_hidden_folder_in_the_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("джерело");
+    std::fs::create_dir_all(src.join("а")).unwrap();
+    std::fs::create_dir_all(src.join("б")).unwrap();
+    std::fs::write(src.join("а").join("лист.txt"), "перший\n").unwrap();
+    std::fs::write(src.join("б").join("лист.txt"), "другий\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    let originals = data.join("Оригінали");
+    core.import_paths(&[src.join("а"), src.join("б")], Some(""), |_, _| {})
+        .unwrap();
+    let id_of = |dir: &str| -> String {
+        browse::folder(&core, dir).unwrap()["files"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (a, b) = (id_of("а"), id_of("б"));
+    let act = |name: &str, id: &str| {
+        skrynia_app_core::pages::act(&core, name, &serde_json::json!({"files": [id]})).unwrap();
+    };
+    act("trash", &a);
+    act("trash", &b);
+    assert!(!originals.join("а/лист.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(originals.join(".trash/лист.txt")).unwrap(),
+        "перший\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(originals.join(".trash/лист (2).txt")).unwrap(),
+        "другий\n"
+    );
+    // the tree never shows the bin
+    let top = browse::folder(&core, "").unwrap();
+    assert!(!top.to_string().contains(".trash"), "{top}");
+    // the bin's page says where each file lies and where it lay
+    let t = skrynia_app_core::pages::page(&core, "trash", &serde_json::json!({})).unwrap();
+    assert_eq!(t["total"], 2);
+    let lies: Vec<&str> = t["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["was"].as_str().unwrap())
+        .collect();
+    assert!(lies.contains(&"а/лист.txt") && lies.contains(&"б/лист.txt"), "{t}");
+    // back to where it lay; a second trash of a file already there changes nothing
+    act("trash", &b);
+    act("restore", &b);
+    assert_eq!(
+        std::fs::read_to_string(originals.join("б/лист.txt")).unwrap(),
+        "другий\n"
+    );
+    assert!(!originals.join(".trash/лист (2).txt").exists());
+    assert!(originals.join(".trash/лист.txt").is_file());
+    // a name taken meanwhile gets (2) on the way back
+    std::fs::write(originals.join("а/лист.txt"), "новий\n").unwrap();
+    act("restore", &a);
+    assert_eq!(
+        std::fs::read_to_string(originals.join("а/лист (2).txt")).unwrap(),
+        "перший\n"
+    );
+    assert_eq!(
+        browse::folder(&core, "а").unwrap()["files"][0]["disk_name"],
+        "лист (2).txt"
+    );
+}
