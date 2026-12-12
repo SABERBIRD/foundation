@@ -177,6 +177,18 @@ async fn search(state: State<'_, App>, words: String, limit: Option<usize>) -> R
     off(move || browse::search(&core, &words, limit.unwrap_or(200))).await
 }
 
+/// One page of a search over the whole archive, with the number of all matching files.
+#[tauri::command]
+async fn search_page(
+    state: State<'_, App>,
+    words: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Res<Value> {
+    let core = state.core()?;
+    off(move || browse::search_page(&core, &words, offset.unwrap_or(0), limit.unwrap_or(60))).await
+}
+
 #[tauri::command]
 async fn file(state: State<'_, App>, id: String) -> Res<Value> {
     let core = state.core()?;
@@ -470,6 +482,7 @@ fn main() {
             upgrade_archive,
             overview,
             search,
+            search_page,
             file,
             people_groups,
             name_group,
