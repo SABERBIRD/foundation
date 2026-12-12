@@ -3659,6 +3659,7 @@ dependencies = [
  "skrynia-ocr",
  "skrynia-parse",
  "skrynia-review",
+ "skrynia-setup",
  "skrynia-slices",
  "skrynia-speech",
  "skrynia-store",
@@ -3678,6 +3679,7 @@ dependencies = [
  "skrynia-media",
  "skrynia-ocr",
  "skrynia-parse",
+ "skrynia-setup",
  "skrynia-speech",
  "skrynia-store",
  "tempfile",
@@ -3816,6 +3818,18 @@ dependencies = [
  "skrynia-import",
  "skrynia-labels",
  "skrynia-store",
+ "tempfile",
+]
+
+[[package]]
+name = "skrynia-setup"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "skrynia-faces",
+ "skrynia-media",
+ "skrynia-ocr",
+ "skrynia-speech",
  "tempfile",
 ]
 

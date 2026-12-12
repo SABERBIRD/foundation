@@ -159,6 +159,20 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
     }))
 }
 
+// ---------------------------------------------------------------- the setup step
+
+/// Install one part of the setup step from the files the user downloaded (`values`: field → path). The
+/// caller tells the background work, so files read before it get the new step.
+pub fn setup_install(core: &Core, part: &str, values: &Value) -> Res<String> {
+    let values: HashMap<String, String> = values
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+        .collect();
+    skrynia_setup::install(&core.data, part, &values)
+}
+
 // ---------------------------------------------------------------- the two commands
 
 /// Read one page.
@@ -176,6 +190,9 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "dups" => records::dups(core),
         "file_card" => file::card(core, args),
         "similar" => file::similar(core, args),
+        "setup" => Ok(
+            json!({"parts": skrynia_setup::parts_json(&core.data), "data": core.data.display().to_string()}),
+        ),
         _ => Err(format!("невідома сторінка: {name}")),
     }
 }
@@ -618,5 +635,28 @@ pub(crate) mod tests {
             page(&core, "file_card", &json!({"id": ids[0]})).unwrap()["similar"],
             true
         );
+    }
+
+    #[test]
+    fn setup_page_and_install() {
+        let (dir, core, _) = archive(1);
+        let r = page(&core, "setup", &json!({})).unwrap();
+        assert_eq!(r["parts"].as_array().unwrap().len(), 6);
+        assert!(r["parts"][0]["installed"].is_null());
+        let f = dir.path().join("завантажене.onnx");
+        std::fs::write(&f, b"x").unwrap();
+        assert!(setup_install(&core, "faces", &json!({"det": f.display().to_string()})).is_err());
+        let said =
+            setup_install(&core, "voice", &json!({"file": f.display().to_string()})).unwrap();
+        assert!(said.contains("завантажене"), "{said}");
+        let r = page(&core, "setup", &json!({})).unwrap();
+        let voice = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["key"] == "voice")
+            .cloned()
+            .unwrap();
+        assert!(voice["installed"].is_string(), "{voice}");
     }
 }

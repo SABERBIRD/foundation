@@ -77,6 +77,8 @@ struct Signal {
     stop: AtomicBool,
     paused: AtomicBool,
     quit: AtomicBool,
+    /// The setup step installed a tool or a model: queue what was read before it.
+    installed: AtomicBool,
     woken: Mutex<bool>,
     bell: Condvar,
 }
@@ -107,6 +109,7 @@ impl Work {
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             quit: AtomicBool::new(false),
+            installed: AtomicBool::new(false),
             woken: Mutex::new(false),
             bell: Condvar::new(),
         });
@@ -141,6 +144,13 @@ impl Work {
 
     /// Look at the queues now (new files were imported, a model was installed).
     pub fn wake(&self) {
+        self.signal.ring();
+    }
+
+    /// The setup step installed a tool or a model: queue the files read before it, and try again the
+    /// steps whose model failed.
+    pub fn installed(&self) {
+        self.signal.installed.store(true, Ordering::SeqCst);
         self.signal.ring();
     }
 }
@@ -322,6 +332,10 @@ impl Worker {
         loop {
             if self.signal.quit.load(Ordering::SeqCst) {
                 return;
+            }
+            if self.signal.installed.swap(false, Ordering::SeqCst) {
+                self.queue_all();
+                self.retry_broken();
             }
             if self.signal.paused.load(Ordering::SeqCst) {
                 self.tell("", true);
@@ -579,7 +593,7 @@ impl Worker {
                     return Ok(0);
                 }
                 speech_onnx::Models::locate(data).map_err(|e| {
-                    format!("розповідь чекає на модель мовлення (встановлюється кроком setup --speech), бракує: {}", e.join(", "))
+                    format!("розповідь чекає на модель мовлення (встанови її на вкладці «Налаштування»), бракує: {}", e.join(", "))
                 })?;
                 let mut voice_note = None;
                 let tools = Tools::locate(data);

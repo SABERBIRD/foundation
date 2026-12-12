@@ -162,3 +162,9 @@ details.near > summary { cursor: pointer; }
 .addl { margin: 8px 0; }
 .date-row { margin: 8px 0; }
 .file-card .why { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+
+/* «Налаштування» */
+.setup-part { border-top: 1px solid var(--line); padding: 8px 0; }
+.setup-part label.field { display: block; margin: 6px 0; }
+.setup-part label.field input { width: 100%; max-width: 640px; }
+.badge.off { background: none; border: 1px solid var(--line); color: var(--muted); }

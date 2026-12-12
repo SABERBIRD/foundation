@@ -734,7 +734,54 @@ async function showDups(v) {
 
 // ---------------------------------------------------------------- which page to fill when its tab opens
 
-const loaders = { findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash() };
+// ---------------------------------------------------------------- «Налаштування»: tools and models
+
+// The one place that puts tools and models in: the user downloads them and points at the files here.
+// Nothing is fetched when the program starts.
+async function loadSetup() {
+  const box = $("setup");
+  if (!box.childElementCount) note(box, "Дивлюся, що встановлено…");
+  let r;
+  try {
+    r = await page("setup");
+  } catch (e) {
+    note(box, String(e), "error");
+    return;
+  }
+  const part = (p) => {
+    const inputs = {};
+    const line = el("p", { class: "muted" });
+    const fields = p.fields.map((f) => {
+      inputs[f.key] = el("input", { placeholder: f.folder ? "C:\\шлях\\до\\папки" : f.optional ? "" : "C:\\шлях\\до\\файлу", spellcheck: "false" });
+      return el("label", { class: "field" }, el("span", { class: "muted small", text: f.label }), inputs[f.key]);
+    });
+    const go = el("button", { text: p.installed ? "Замінити" : "Встановити", onclick: async () => {
+      const values = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+      go.disabled = true;
+      line.className = "muted";
+      line.textContent = "Копіюю файли…";
+      try {
+        line.textContent = await invoke("setup_install", { part: p.key, values });
+        loadSetup();
+      } catch (e) {
+        line.className = "error";
+        line.textContent = String(e);
+        go.disabled = false;
+      }
+    } });
+    return el("div", { class: "setup-part" },
+      el("h3", {}, p.name, " ", el("span", { class: p.installed ? "badge" : "badge off", text: p.installed ? "встановлено" : "не встановлено" })),
+      el("p", { class: "muted", text: p.gives }),
+      p.installed ? el("p", { class: "small", text: p.installed }) : null,
+      el("details", { open: p.installed ? null : "" }, el("summary", { text: p.installed ? "Замінити іншим файлом" : "Встановити з завантажених файлів" }), fields, go, line));
+  };
+  fill(box,
+    el("h2", { text: "Інструменти й моделі" }),
+    el("p", { class: "muted", text: "Скриня нічого не завантажує сама. Завантаж файли, вкажи тут, де вони лежать, і вона скопіює їх у папку даних. Після встановлення фонова робота сама візьметься за вже додані файли." }),
+    r.parts.map(part));
+}
+
+const loaders = { setup: loadSetup, findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash() };
 
 window.onPage = (tab) => {
   if (loaders[tab]) loaders[tab]();

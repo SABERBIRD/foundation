@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/skrynia-labels", "crates/skrynia-store", "crates/skrynia-import", "crates/skrynia-graphs", "crates/skrynia-parse", "crates/skrynia-media", "crates/skrynia-ocr", "crates/skrynia-faces", "crates/skrynia-speech", "crates/skrynia-cli", "crates/skrynia-app-core", "crates/skrynia-app", "crates/skrynia-slices", "crates/skrynia-story", "crates/skrynia-review"]
+members = ["crates/skrynia-labels", "crates/skrynia-store", "crates/skrynia-import", "crates/skrynia-graphs", "crates/skrynia-parse", "crates/skrynia-media", "crates/skrynia-ocr", "crates/skrynia-faces", "crates/skrynia-speech", "crates/skrynia-cli", "crates/skrynia-app-core", "crates/skrynia-app", "crates/skrynia-slices", "crates/skrynia-story", "crates/skrynia-review", "crates/skrynia-setup"]
 
 [workspace.package]
 edition = "2021"

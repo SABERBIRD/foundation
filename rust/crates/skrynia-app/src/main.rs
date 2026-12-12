@@ -296,6 +296,19 @@ async fn act(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Va
     Ok(out)
 }
 
+/// The setup step: copy a tool or a model the user downloaded into the data folder; the background work
+/// then queues the files read before it. Nothing is fetched from the network.
+#[tauri::command]
+async fn setup_install(state: State<'_, App>, part: String, values: Option<Value>) -> Res<String> {
+    let core = state.core()?;
+    let out =
+        off(move || pages::setup_install(&core, &part, &values.unwrap_or(Value::Null))).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.installed();
+    }
+    Ok(out)
+}
+
 // ---- stories: a spoken or typed story about an import batch, and the proposal cards it guides
 
 #[tauri::command]
@@ -496,7 +509,8 @@ fn main() {
             power_state,
             power_set,
             page,
-            act
+            act,
+            setup_install
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

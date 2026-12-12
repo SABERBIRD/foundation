@@ -146,7 +146,7 @@ listen("work", ({ payload: w }) => {
   const waiting = Object.values(left).reduce((a, b) => a + b, 0);
   let line;
   if (w.paused) line = "Робота призупинена";
-  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg)` : "Усе прочитано";
+  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg: вкладка «Налаштування»)` : "Усе прочитано";
   else line = `${w.step_ua}… ще ${waiting}`;
   $("work-line").textContent = line;
   showWaiting(left);
