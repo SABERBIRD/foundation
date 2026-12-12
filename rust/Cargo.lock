@@ -3797,6 +3797,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "skrynia-review"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "chrono",
+ "indexmap 2.14.2",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.10.9",
+ "skrynia-graphs",
+ "skrynia-import",
+ "skrynia-labels",
+ "skrynia-store",
+ "tempfile",
+]
+
+[[package]]
 name = "skrynia-slices"
 version = "0.1.0"
 dependencies = [
