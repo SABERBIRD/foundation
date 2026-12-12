@@ -781,7 +781,135 @@ async function loadSetup() {
     r.parts.map(part));
 }
 
-const loaders = { setup: loadSetup, findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash() };
+// ---------------------------------------------------------------- «Огляд»: statistics, graph votes, the map
+
+let overviewPart = "stats";
+
+function overviewNav(part) {
+  const b = (text, key) => el("button", { class: key === part ? "on" : "", text, onclick: () => loadOverview(key) });
+  return el("nav", { class: "sub" }, b("Статистика та імпорти", "stats"), b("Голоси графів", "votes"), b("Карта зв'язків", "map"));
+}
+
+async function loadOverview(part = overviewPart) {
+  overviewPart = part;
+  const box = $("overview");
+  if (part === "votes") return loadVotes(box);
+  if (part === "map") return window.loadGraphMap ? window.loadGraphMap(box, overviewNav("map")) : null;
+  let r;
+  try {
+    r = await page("stats");
+  } catch (e) {
+    return fill(box, overviewNav(part), el("p", { class: "error", text: String(e) }));
+  }
+  const go = { search: () => showTab("search"), unsure: () => { showTab("unsure"); window.onPage("unsure"); },
+    unread: () => { showTab("unread"); window.onPage("unread"); }, dups: () => openView(showDups, { tab: "overview" }) };
+  fill(box, overviewNav(part),
+    el("div", { class: "cards" }, r.cards.map((c) => el("div", { class: "stat" }, el("b", { text: String(c.value) }),
+      c.go ? el("a", { text: c.name, onclick: go[c.go] }) : el("span", { text: c.name })))),
+    el("p", { class: "muted", text: r.kinds.map((k) => `${k.kind}: ${k.count}`).join(" · ") }),
+    el("h3", { text: "Імпорти" }),
+    r.batches.length ? el("table", {},
+      el("tr", {}, ["#", "Папка", "Коли", "Результат"].map((t) => el("th", { text: t }))),
+      r.batches.map((b) => el("tr", {}, el("td", { text: String(b.id) }), el("td", { text: b.root || "" }),
+        el("td", { text: when(b.started) }), el("td", { text: b.summary }))))
+      : el("p", { class: "muted", text: "Імпортів ще не було." }));
+}
+
+function voteBar(v) {
+  return el("span", { class: `vbar ${v > 0 ? "for" : "against"}`, style: `width:${Math.min(120, Math.abs(v) * 17).toFixed(0)}px` });
+}
+
+function voteWord(v) {
+  return v > 0.3 ? "за" : v < -0.3 ? "проти" : "не важить";
+}
+
+async function loadVotes(box, all = false) {
+  if (!box.childElementCount) note(box, "Збираю голоси графів…");
+  let r;
+  try {
+    r = await page("votes", { all });
+  } catch (e) {
+    return fill(box, overviewNav("votes"), el("p", { class: "error", text: String(e) }));
+  }
+  const line = el("span", { class: "muted" });
+  const again = el("button", { class: "quiet", text: "Перерахувати", onclick: async () => {
+    again.disabled = true;
+    try { await change("regroup", {}, line); line.textContent = "Фонове групування перерахує події, коли дійде черга."; } catch { again.disabled = false; }
+  } });
+  if (r.empty) {
+    return fill(box, overviewNav("votes"), el("p", { class: "muted", text: r.asked ? "Події ще будуються у фоні." : "Подій із графів ще немає." }), el("div", { class: "row" }, again, line));
+  }
+  const pause = r.pause ? (r.pause >= 3600 ? `${(r.pause / 3600).toFixed(1)} год` : `${Math.round(r.pause / 60)} хв`) : "—";
+  let last = null;
+  const weights = r.weights.map((w) => {
+    const name = w.graph === last ? "" : w.graph + (w.graph === "вигляд" || w.graph === "що це" ? " (CLIP)" : "");
+    last = w.graph;
+    return el("tr", {}, el("td", {}, el("b", { text: name })), el("td", { text: w.level }),
+      el("td", { class: "num", text: `${voteWord(w.vote)} ${w.vote > 0 ? "+" : ""}${w.vote.toFixed(1)}` }), el("td", {}, voteBar(w.vote)));
+  });
+  const cmp = r.compare || {};
+  const partRow = (p, from) => el("div", { class: "sub-part" },
+    el("a", { text: `частина · ${p.count} файлів`, onclick: () => openView((v) => showVotesPart(v, p.index), { tab: "overview" }) }),
+    " ", el("span", { class: "muted small", text: p.span }),
+    strip(p.sample));
+  fill(box, overviewNav("votes"),
+    el("p", { class: "muted", text: "Так фонове групування будує «Події». Зйомка: усе, що знято за один вихід; кадри з годинником ідуть підряд без паузи, довшої за " + pause + " (цю паузу система вивчила з твого архіву). Частини всередині: що саме знято; кожен граф голосує за пару файлів, а вагу голосу система теж вивчила сама. Жоден голос не певний на всі сто." }),
+    el("div", { class: "row" }, again, el("span", { class: "muted small", text: `пораховано ${when(r.computed)}` }), line),
+    el("p", { text: `Файлів: ${r.files ?? "?"}. Пар для порівняння: ${r.pairs ?? "?"}. Зйомок: ${r.total}, частин у них: ${r.parts}.` }),
+    cmp.pairs_new ? el("p", { class: "muted small", text: `З пар у зйомках ${cmp.pairs_both} з ${cmp.pairs_new} разом і в попередніх подіях; з попередніх пар нові події зберегли ${cmp.pairs_both} з ${cmp.pairs_old}.` }) : null,
+    el("details", { class: "lcat" }, el("summary", { text: "Чого навчилась система: голос кожного графа" }),
+      el("table", {}, el("tr", {}, ["Граф", "Що він бачить у парі", "Голос", ""].map((t) => el("th", { text: t }))), weights)),
+    el("h3", { text: `Зйомки (${r.total})` }),
+    r.sessions.map((s_) => el("div", { class: "event" },
+      el("b", { text: s_.span }), " ", el("span", { class: "badge", text: `${s_.count} файлів` }),
+      s_.parts.length > 1 ? [" ", el("span", { class: "badge", text: `частин: ${s_.parts.length}` })] : null,
+      s_.parts.map(partRow))),
+    r.sessions.length < r.total ? el("button", { class: "quiet", text: `Показати всі ${r.total}`, onclick: () => loadVotes(box, true) }) : null);
+}
+
+function whyTable(ex, apart) {
+  if (!ex.pairs) return el("p", { class: "muted", text: "Нема пар для порівняння." });
+  const rows = [...ex.graphs].sort((a, b) => (apart ? a.vote - b.vote : b.vote - a.vote)).map((g) => {
+    let seen = g.known ? `найчастіше «${g.level}» (${Math.round(g.share * 100)} % пар)` : "не знає";
+    if (g.known && g.known < 0.95) seen += `, знає для ${Math.round(g.known * 100)} % пар`;
+    const kinds = (k) => k.map(([n, c]) => `${n} ${c}`).join(", ");
+    const extra = g.graph === "що це" && ex.kinds_a.length ? el("div", { class: "muted small", text: `тут: ${kinds(ex.kinds_a)}${ex.kinds_b ? `; там: ${kinds(ex.kinds_b)}` : ""}` }) : null;
+    return el("tr", {}, el("td", { text: g.graph + (g.graph === "вигляд" || g.graph === "що це" ? " (CLIP)" : "") }),
+      el("td", {}, seen, extra),
+      el("td", { class: `num ${g.vote > 0.3 ? "for" : g.vote < -0.3 ? "against" : "muted"}`, text: `${g.vote > 0 ? "+" : ""}${g.vote.toFixed(1)}` }));
+  });
+  return [
+    el("p", {}, `Пар: ${ex.pairs}. У середньому ці пари «з однієї зйомки» на `, el("b", { text: `${Math.round(ex.p_avg * 100)} %` }),
+      ` (щоб бути однією подією, треба в середньому ≥ 50 %) → `, el("b", { text: ex.p_avg >= 0.5 ? "разом" : "окремо" }),
+      `. Найсильніша пара: ${Math.round(ex.p_max * 100)} %.`),
+    el("table", {}, el("tr", {}, ["Граф", "Що бачить між ними", "Голос у середньому"].map((t) => el("th", { text: t }))),
+      el("tr", {}, el("td", {}, el("b", { text: "будь-які два файли" })), el("td", { class: "muted", text: "вихідна точка: два випадкові файли архіву майже ніколи не з однієї зйомки" }), el("td", { class: "num", text: `${ex.start > 0 ? "+" : ""}${ex.start.toFixed(1)}` })),
+      rows),
+  ];
+}
+
+async function showVotesPart(v, index) {
+  note(v, "Рахую, чому ці файли разом…");
+  let r;
+  try {
+    r = await page("votes_part", { index });
+  } catch (e) {
+    return fill(v, backLink("← Голоси графів"), el("p", { class: "error", text: String(e) }));
+  }
+  fill(v, backLink("← Голоси графів"),
+    el("h2", {}, r.span, " ", el("span", { class: "badge", text: `${r.count} файлів` })),
+    r.siblings > 1 ? el("p", { class: "muted", text: `Частина зйомки, де всього ${r.siblings} частин(и).` }) : null,
+    gallery(r.files, false),
+    el("h3", { text: "Чому ці файли разом" }), whyTable(r.why, false),
+    el("h3", { text: "Сусідні частини (до доби від цієї): чому окремо" }),
+    r.near.length ? r.near.map((n_) => el("div", { class: "event" },
+      el("a", { text: n_.span, onclick: () => openView((x) => showVotesPart(x, n_.index), { open: (x) => showVotesPart(x, index) }) }),
+      " ", el("span", { class: "badge", text: `${n_.count} файлів` }), strip(n_.sample),
+      el("details", {}, el("summary", { text: "Чому окремо від цієї частини" }), whyTable(n_.why, true))))
+      : el("p", { class: "muted", text: "Поруч у часі інших частин нема." }));
+}
+
+const loaders = { overview: () => loadOverview(), setup: loadSetup, findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash() };
 
 window.onPage = (tab) => {
   if (loaders[tab]) loaders[tab]();

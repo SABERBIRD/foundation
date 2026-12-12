@@ -168,3 +168,18 @@ details.near > summary { cursor: pointer; }
 .setup-part label.field { display: block; margin: 6px 0; }
 .setup-part label.field input { width: 100%; max-width: 640px; }
 .badge.off { background: none; border: 1px solid var(--line); color: var(--muted); }
+
+/* «Огляд» */
+.cards { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-width: 120px; background: var(--panel); }
+.stat b { display: block; font-size: 22px; }
+.stat a { cursor: pointer; color: var(--accent); }
+.event { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; background: var(--panel); }
+.event .sub-part { margin: 6px 0 0 12px; }
+.event a, .sub-part a { cursor: pointer; color: var(--accent); }
+td.num { text-align: right; white-space: nowrap; }
+.for { color: #4f7f39; }
+.against { color: #b0573f; }
+.vbar { display: inline-block; height: 10px; border-radius: 2px; }
+.vbar.for { background: #6a8f4e; }
+.vbar.against { background: #b0573f; }

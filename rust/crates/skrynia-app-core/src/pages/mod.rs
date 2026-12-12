@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use skrynia_review::{actions, findings, job, labelops};
 
 mod file;
+mod graphs;
 mod labels;
 mod records;
 use skrynia_store::Priority;
@@ -190,6 +191,9 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "dups" => records::dups(core),
         "file_card" => file::card(core, args),
         "similar" => file::similar(core, args),
+        "stats" => graphs::stats(core),
+        "votes" => graphs::votes(core, args),
+        "votes_part" => graphs::votes_part(core, args),
         "setup" => Ok(
             json!({"parts": skrynia_setup::parts_json(&core.data), "data": core.data.display().to_string()}),
         ),
@@ -357,6 +361,11 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 actions::set_date(con, s(&a, "id"), s(&a, "use"), s(&a, "date"))
             })?;
             Ok(json!({"date": date}))
+        }
+        "regroup" => {
+            // «Перерахувати»: the background grouping looks again (it only proposes)
+            skrynia_review::background::ask(core.writer()).map_err(err)?;
+            Ok(json!({}))
         }
         "forget_folder" => {
             let jid = write(core, move |con| {
@@ -658,5 +667,51 @@ pub(crate) mod tests {
             .cloned()
             .unwrap();
         assert!(voice["installed"].is_string(), "{voice}");
+    }
+
+    #[test]
+    fn stats_and_graph_votes() {
+        let (_d, core, ids) = archive(6);
+        let st = page(&core, "stats", &json!({})).unwrap();
+        assert_eq!(st["cards"][0]["value"], 6, "{st}");
+        assert_eq!(page(&core, "votes", &json!({})).unwrap()["empty"], true);
+        act(&core, "regroup", &json!({})).unwrap();
+        assert_eq!(page(&core, "votes", &json!({})).unwrap()["asked"], true);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        skrynia_review::background::run(core.writer(), &stop).unwrap();
+        let v = page(&core, "votes", &json!({})).unwrap();
+        assert!(v["weights"].as_array().unwrap().len() > 3, "{v}");
+        assert!(v["weights"].as_array().unwrap().len() > 3, "{v}");
+        // these photos have no camera, so the votes keep them apart; put two parts in by hand
+        let ids2 = ids.clone();
+        core.writer()
+            .submit(Priority::User, move |con| {
+                let raw: String = con.query_row(
+                    "SELECT value FROM meta WHERE key='fusion_events'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let mut res: Value = serde_json::from_str(&raw).unwrap();
+                res["groups"] = json!([[ids2[0], ids2[1], ids2[2]], [ids2[3], ids2[4]]]);
+                res["sessions"] = json!([[0, 1]]);
+                con.execute(
+                    "UPDATE meta SET value=? WHERE key='fusion_events'",
+                    [skrynia_store::dumps(&res)],
+                )?;
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        let v = page(&core, "votes", &json!({})).unwrap();
+        let parts = v["sessions"][0]["parts"].as_array().unwrap().clone();
+        assert_eq!(parts.len(), 2, "{v}");
+        assert_eq!(v["sessions"][0]["count"], 5);
+        let one = page(&core, "votes_part", &json!({"index": parts[0]["index"]})).unwrap();
+        assert!(one["why"]["pairs"].as_u64().unwrap() > 0, "{one}");
+        assert!(one["why"]["graphs"].as_array().unwrap().len() > 3);
+        assert_eq!(one["why"]["pairs"], 3);
+        assert_eq!(one["near"][0]["why"]["pairs"], 6, "{one}");
+        assert_eq!(one["siblings"], 2);
+        assert!(page(&core, "votes_part", &json!({"index": 999})).is_err());
     }
 }
