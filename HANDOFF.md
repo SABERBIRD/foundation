@@ -45,6 +45,11 @@
 
 ## Наступні завдання
 
+**One branch (2026-12-12).** The Rust core (`rust/`, plan in `docs/rust-core.md`) is merged into
+`docs/initial-design` and follows schema 9. Rust never upgrades on open: `skrynia-rs --data FOLDER upgrade`
+or the window's «Оновити архів» button moves a schema 8 archive to 9 after copying the database next to it.
+Pull `docs/initial-design` before further work; new work goes into Rust (see `docs/decisions.md`).
+
 **Before stage 7 (2026-12-12).** Schema 9 separates unconfirmed event proposals from applied
 memberships and supports Obsidian-style aliases. Existing schema 8 archives upgrade on open.
 Stop the previous server and worker before updating. The file parser has not changed.

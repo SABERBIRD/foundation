@@ -1,0 +1,19 @@
+[package]
+name = "skrynia-slices"
+version = "0.1.0"
+description = "Label notes (aliases in Markdown frontmatter), the label filter (and / or / not, kind, date, people, place) and saved slices of Скриня."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-labels.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+caseless.workspace = true
+unicode-normalization.workspace = true
+yaml-rust2 = "0.13"
+
+[dev-dependencies]
+skrynia-store.workspace = true
+tempfile.workspace = true

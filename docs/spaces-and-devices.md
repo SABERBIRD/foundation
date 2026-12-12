@@ -5,7 +5,7 @@ It answers part of the questions in [archive-spaces-review.md](archive-spaces-re
 changes how Скриня keeps a space on several devices.
 
 Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
-2026-12-11.
+2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -266,6 +266,33 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
 - **An invited guest** (a distant relative, for example) is a separate mechanism: a user with reader rights who
   sees the full interface of the space, labels and captions included, and may save files for himself with the
   shared labels and captions. This refines 1.10, where someone who opens a document by link was counted as a viewer.
+
+### 1.21 Label notes and aliases stay private; sharing a label makes a clean copy (calls of 2026-12-12)
+
+- **Each label has its own note** (an MD file) with its aliases in the frontmatter and a free description below
+  (the user: «в нотаці мітки зберігати еліаси»).
+- **The user's label notes live in the service folder of his private space**, which never syncs; so do the links
+  he draws between his labels.
+- **Aliases stay private** and are never carried over (the user: «аліаси чисто свої залишаться»).
+- **Sharing a label into a shared space writes a new, clean label file there.** Only links among labels that are
+  shared together go along. Sharing will likely be done by dragging files into the shared space with a checklist
+  of their labels.
+
+### 1.22 Dragging a slice into another space (call of 2026-12-12)
+
+- **A whole slice can be dragged into another space**, not only one label: for example a new space made for one
+  person outside the user's spaces, with «Карпати, де є ця людина», and those photos go to him.
+- **It is a one-time copy, not a live link** (the user: «це одноразова акція»): the files that match at that
+  moment are copied. Dragging it again copies only what is new, using the duplicate check Скриня already has, so
+  the same file is never copied twice.
+- Built so far: the filter gives the list of files a slice matches. The drag itself comes with the window work.
+
+### 1.23 Mentioning people in notes (call of 2026-12-12)
+
+- **In a note the user can mention a person** who shares a space with him: not a full contact list, only people
+  he sees in shared spaces (his example: as one marks «тут Вася» on a photo, but inside text).
+- **He can attach his own label to such a person.** The label is his private one, like his other private labels.
+- Mentioning a space in a note is not needed (the user's view).
 
 ## 2. Proposals and open questions
 

@@ -1,0 +1,33 @@
+[package]
+name = "skrynia-parse"
+version = "0.1.0"
+description = "Reading files for the Скриня archive: dates, places, cameras, colours and document text, as signals."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-labels.workspace = true
+skrynia-store.workspace = true
+skrynia-import = { path = "../skrynia-import" }
+rusqlite.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+regex.workspace = true
+fancy-regex.workspace = true
+zip.workspace = true
+sha2.workspace = true
+indexmap.workspace = true
+# JPEG through libjpeg-turbo's decoder (as mozjpeg), so the pixels are exactly the ones Pillow reads
+mozjpeg = { version = "0.10", default-features = false }
+mozjpeg-sys = { version = "2", default-features = false, features = ["unwinding"] }
+png = "0.17"
+gif = "0.13"
+image = { version = "0.25", default-features = false, features = ["bmp", "tiff", "webp"] }
+quick-xml = "0.37"
+encoding_rs = "0.8"
+mail-parser = "0.9"
+pdf-extract = "0.7"
+
+[dev-dependencies]
+tempfile.workspace = true

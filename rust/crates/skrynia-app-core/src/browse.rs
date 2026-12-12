@@ -1,0 +1,235 @@
+//! The archive at a glance, search, and one file with all that is known of it. Read only, on a reading
+//! connection, so nothing here waits on the writer.
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use skrynia_import::import;
+use skrynia_media::playback::{self, Serve};
+use skrynia_media::tools::Tools;
+use skrynia_store::queue;
+
+use crate::{err, Core, Res};
+
+fn count(con: &Connection, sql: &str) -> i64 {
+    con.query_row(sql, [], |r| r.get(0)).unwrap_or(0)
+}
+
+/// What is installed in the data folder: a name for each model, or null.
+pub fn installed(data: &std::path::Path) -> Value {
+    use skrynia_faces::onnx as faces;
+    use skrynia_ocr::onnx as ocr;
+    use skrynia_speech::{onnx as speech, voices};
+    json!({
+        "ffmpeg": Tools::locate(data).ffmpeg.is_some(),
+        "onnxruntime": ocr::runtime_path(data).is_file(),
+        "text": ocr::Models::locate(data).ok().map(|m| m.name),
+        "faces": faces::Models::locate(data).ok().map(|m| m.name),
+        "speech": speech::Models::locate(data).ok().map(|m| m.name),
+        "voices": voices::VoiceModel::locate(data).ok().map(|m| m.name),
+    })
+}
+
+/// The archive at a glance: files by kind, what waits in each queue, what is installed.
+pub fn overview(core: &Core) -> Res<Value> {
+    let con = core.reader()?;
+    let mut kinds = Map::new();
+    let mut st = con
+        .prepare("SELECT kind, COUNT(*) FROM files WHERE trashed_at IS NULL GROUP BY kind ORDER BY 2 DESC")
+        .map_err(err)?;
+    for row in st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .map_err(err)?
+        .flatten()
+    {
+        kinds.insert(row.0, row.1.into());
+    }
+    Ok(json!({
+        "data": core.data.display().to_string(),
+        "files": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL"),
+        "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"),
+        "kinds": kinds,
+        "waiting": waiting(&con),
+        "suggestions": count(&con, "SELECT COUNT(*) FROM label_suggestions"),
+        "installed": installed(&core.data),
+    }))
+}
+
+/// Tasks waiting in each queue.
+pub fn waiting(con: &Connection) -> Value {
+    let mut out = Map::new();
+    if let Ok(mut st) = con.prepare(
+        "SELECT kind, COUNT(*) FROM tasks WHERE state IN ('queued','running') GROUP BY kind",
+    ) {
+        if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+            for (k, n) in rows.flatten() {
+                out.insert(k, n.into());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// The search words as a full-text query: every word must be there (words are quoted, so nothing in
+/// them is taken as query syntax).
+fn fts_query(words: &str) -> String {
+    words
+        .split_whitespace()
+        .map(|w| format!("\"{}\"", w.replace('"', "")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) const HIT: &str =
+    "SELECT f.id, (SELECT rel FROM origins o WHERE o.file_id=f.id ORDER BY o.id LIMIT 1),
+    f.kind, f.taken_at, f.width, f.height, f.sensitive FROM files f";
+
+pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Value> {
+    let id: String = row.get(0)?;
+    let rel: Option<String> = row.get(1)?;
+    let rel = rel.unwrap_or_default();
+    let kind: String = row.get(2)?;
+    // pictures show as themselves; the path is the file in the archive
+    let path = if kind == "image" {
+        import::file_path(con, &id)
+            .ok()
+            .flatten()
+            .map(|p| p.display().to_string())
+    } else {
+        None
+    };
+    Ok(json!({
+        "id": id,
+        "name": rel.rsplit(['/', '\\']).next().unwrap_or(&rel),
+        "rel": rel,
+        "kind": kind,
+        "taken_at": row.get::<_, Option<String>>(3)?,
+        "width": row.get::<_, Option<i64>>(4)?,
+        "height": row.get::<_, Option<i64>>(5)?,
+        "sensitive": row.get::<_, i64>(6)? != 0,
+        "path": path,
+    }))
+}
+
+/// Files whose names, text, recognised text or speech have all the words, best first; with no words,
+/// the newest files.
+pub fn search(core: &Core, words: &str, limit: usize) -> Res<Vec<Value>> {
+    let con = core.reader()?;
+    let query = fts_query(words);
+    let sql = if query.is_empty() {
+        // no words: the newest files (?1 is then unused but bound, so both cases bind the same)
+        format!(
+            "{HIT} WHERE f.trashed_at IS NULL AND ?1='' ORDER BY coalesce(f.taken_at,'') DESC, f.id LIMIT ?2"
+        )
+    } else {
+        format!(
+            "{HIT} JOIN (SELECT file_id, min(rank) AS r FROM search WHERE search MATCH ?1 GROUP BY file_id) s
+             ON s.file_id=f.id WHERE f.trashed_at IS NULL ORDER BY s.r LIMIT ?2"
+        )
+    };
+    let mut st = con.prepare(&sql).map_err(err)?;
+    let rows = st
+        .query_map(params![query, limit as i64], |r| hit(&con, r))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<Value>>>()
+        .map_err(err)?;
+    Ok(rows)
+}
+
+fn step(con: &Connection, fid: &str, step: &str) -> Option<Value> {
+    queue::get_result(con, fid, step).ok().flatten()
+}
+
+/// One file with all that is known of it: where it came from, its date, labels, how to show or play it,
+/// its text, the text on its pictures, what is said in it, its faces.
+pub fn file(core: &Core, fid: &str) -> Res<Value> {
+    let con = core.reader()?;
+    type Row = (
+        String,
+        String,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+    );
+    let row: Option<Row> = con.query_row(
+            "SELECT kind, ext, size, taken_at, date_source, width, height, sensitive FROM files WHERE id=?",
+            [fid],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((kind, ext, size, taken_at, date_source, width, height, sensitive)) = row else {
+        return Err("такого файла в архіві немає".into());
+    };
+    let origins = import::origins_of(&con, fid).map_err(err)?;
+    let path = import::file_path(&con, fid)
+        .map_err(err)?
+        .map(|p| p.display().to_string());
+    let play = match playback::serve(&con, &core.data, fid).map_err(err)? {
+        Serve::Play { path, mime } => json!({"path": path.display().to_string(), "mime": mime}),
+        Serve::Waiting => json!({"waiting": true}),
+        Serve::Failed(why) => json!({"failed": why}),
+        Serve::NotVideo => Value::Null,
+    };
+    let mut labels = Vec::new();
+    let mut st = con
+        .prepare(
+            "SELECT DISTINCT d.name, d.type FROM applied_statements s JOIN label_details d ON d.id=s.label_id
+             WHERE s.file_id=? AND s.sign>0 ORDER BY d.name",
+        )
+        .map_err(err)?;
+    for r in st
+        .query_map([fid], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(err)?
+        .flatten()
+    {
+        labels.push(json!({"name": r.0, "type": r.1}));
+    }
+    let text = step(&con, fid, "text").and_then(|t| t["text"].as_str().map(str::to_string));
+    let ocr = step(&con, fid, "ocr").map(|o| o["text"].clone());
+    let speech = step(&con, fid, skrynia_speech::job::KIND);
+    let faces = step(&con, fid, skrynia_faces::job::KIND)
+        .map(|f| f["faces"].clone())
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "id": fid,
+        "name": origins.first().map(|r| r.rsplit(['/', '\\']).next().unwrap_or(r).to_string()),
+        "origins": origins,
+        "kind": kind,
+        "ext": ext,
+        "size": size,
+        "taken_at": taken_at,
+        "date_source": date_source,
+        "width": width,
+        "height": height,
+        "sensitive": sensitive != 0,
+        "path": path,
+        "play": play,
+        "labels": labels,
+        "text": text,
+        "ocr": ocr,
+        "speech": speech,
+        "faces": faces,
+    }))
+}
+
+/// The user opened a video whose copy is not made yet: it goes to the front of the queue.
+pub fn hurry_playback(core: &Core, fid: &str) {
+    // not waited on: the window goes on, the copy comes when the background work gets to it
+    let _ = playback::hurry(core.writer(), fid);
+}

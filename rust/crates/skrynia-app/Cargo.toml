@@ -1,0 +1,19 @@
+[package]
+name = "skrynia-app"
+version = "0.1.0"
+description = "Скриня: the window (Tauri 2, a plain HTML interface) over the Rust core."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "skrynia"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+skrynia-app-core = { path = "../skrynia-app-core" }
+tauri = { version = "2", features = ["protocol-asset"] }
+serde_json.workspace = true

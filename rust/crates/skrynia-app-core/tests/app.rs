@@ -1,0 +1,167 @@
+//! What the window asks of the core, on a new archive: import, the background work reading the files,
+//! search and one file, the (empty) people, and a dictation session saved to disk.
+
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use skrynia_app_core::dictate::{self, Session};
+use skrynia_app_core::work::Work;
+use skrynia_app_core::{browse, people, Core};
+use skrynia_speech::dictation::Options;
+use skrynia_speech::stand_in::{tokenizer_json, tone, ts, Said, Scripted};
+use skrynia_speech::tokens::Tokenizer;
+
+#[test]
+fn import_work_search_and_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("файли");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("нотатка.txt"),
+        "Поїздка до Львова, вокзал о 7:15.\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("список.txt"), "Купити хліб і молоко.\n").unwrap();
+    let data = dir.path().join("дані");
+
+    assert!(Core::open(&data).err().unwrap().contains("немає архіву"));
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    let mut seen = Vec::new();
+    let s = core
+        .import(&src, |done, total| seen.push((done, total)))
+        .unwrap();
+    assert_eq!(s["new"], 2, "{s}");
+    assert!(seen.contains(&(0, 2)), "{seen:?}");
+
+    // the work reads both files and then rests
+    let (tx, rx) = mpsc::channel::<Value>();
+    let work = Work::start(Arc::clone(&core), move |v| {
+        let _ = tx.send(v);
+    });
+    let mut read = 0;
+    loop {
+        let v = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("work reports");
+        if v["step"] == "parse" {
+            read = v["done"]["parse"].as_u64().unwrap();
+        }
+        if v["idle"] == true && read == 2 {
+            assert_eq!(v["left"].get("parse"), None, "{v}");
+            break;
+        }
+    }
+    work.pause();
+    assert!(work.paused());
+    work.resume();
+    drop(work);
+
+    let o = browse::overview(&core).unwrap();
+    assert_eq!(o["files"], 2, "{o}");
+    assert_eq!(o["kinds"]["document"], 2, "{o}");
+    assert_eq!(o["installed"]["ffmpeg"], false, "{o}");
+    assert_eq!(o["installed"]["speech"], Value::Null, "{o}");
+
+    let hits = browse::search(&core, "львова", 10).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0]["name"], "нотатка.txt");
+    // quotes and query words are only words
+    assert!(browse::search(&core, "\" OR NEAR(", 10).unwrap().is_empty());
+    // no words: the newest files
+    assert_eq!(browse::search(&core, " ", 10).unwrap().len(), 2);
+
+    let f = browse::file(&core, hits[0]["id"].as_str().unwrap()).unwrap();
+    assert!(f["text"].as_str().unwrap().contains("вокзал о 7:15"), "{f}");
+    assert_eq!(f["play"], Value::Null);
+    assert!(
+        std::path::Path::new(f["path"].as_str().unwrap()).is_file(),
+        "{f}"
+    );
+    assert!(browse::file(&core, "немає").is_err());
+
+    // no faces yet: no groups, and naming a group that is not there is refused
+    let g = people::groups(&core, 8).unwrap();
+    assert_eq!(g["groups"].as_array().unwrap().len(), 0, "{g}");
+    assert!(people::name_group(&core, 1, "Оля").is_err());
+    assert!(people::name_group(&core, 1, "  ").is_err());
+}
+
+#[test]
+fn a_copy_of_the_real_archive_takes_no_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("дані");
+    let core = Core::open_or_create(&data).unwrap();
+    // its originals are elsewhere, as in a copy of the real archive
+    let elsewhere = dir.path().join("справжні оригінали");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let path = elsewhere.display().to_string();
+    core.writer()
+        .submit(skrynia_store::Priority::User, move |con| {
+            con.execute("UPDATE volumes SET path=?", [path])?;
+            Ok(())
+        })
+        .wait()
+        .unwrap();
+    let e = core.import(dir.path(), |_, _| {}).unwrap_err();
+    assert!(e.contains("поза папкою даних"), "{e}");
+}
+
+fn says(tokens: &[u32]) -> Said {
+    Said {
+        tries: vec![tokens.to_vec()],
+        silent: false,
+    }
+}
+
+#[test]
+fn dictation_session_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let tk = Tokenizer::from_json(&tokenizer_json()).unwrap();
+    // every window reads «Привіт світ.»: drafts while speaking, one final after the pause
+    let fast = Scripted::new(
+        (0..20)
+            .map(|_| says(&[ts(0.0), 0, 1, 2, ts(1.5)]))
+            .collect(),
+    );
+    let (tx, rx) = mpsc::channel::<Value>();
+    let session = Session::start(Box::new(fast), None, tk, Options::default(), move |v| {
+        let _ = tx.send(v);
+    });
+    let feeder = session.feeder();
+    let mut sound = tone(300.0, 1.5);
+    sound.extend(vec![0.0; 16_000]);
+    for chunk in sound.chunks(4000) {
+        feeder.feed(chunk);
+    }
+    // sound fed faster than real time may reach the core in one piece: a final, perhaps without drafts
+    let first = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(
+        first["event"] == "draft" || first["event"] == "final",
+        "{first}"
+    );
+    let folder = dir.path().join(dictate::FOLDER);
+    let saved = session.stop(Some(&folder)).unwrap();
+    assert_eq!(saved["text"], "Привіт світ.\n", "{saved}");
+    assert_eq!(saved["seconds"], 2.5);
+    let wav = std::fs::read(saved["wav"].as_str().unwrap()).unwrap();
+    assert_eq!(wav.len(), 44 + 2 * 40_000);
+    let txt = std::fs::read_to_string(saved["txt"].as_str().unwrap()).unwrap();
+    assert_eq!(txt, "Привіт світ.\n");
+    let events: Vec<Value> = std::iter::once(first).chain(rx.try_iter()).collect();
+    assert!(events.iter().any(|e| e["event"] == "final"), "{events:?}");
+
+    // nothing said: nothing saved
+    let tk = Tokenizer::from_json(&tokenizer_json()).unwrap();
+    let quiet = Session::start(
+        Box::new(Scripted::new(vec![])),
+        None,
+        tk,
+        Options::default(),
+        |_| {},
+    );
+    let out = quiet.stop(Some(&folder)).unwrap();
+    assert_eq!(out["wav"], Value::Null);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+}
