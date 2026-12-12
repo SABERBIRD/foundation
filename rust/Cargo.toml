@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/skrynia-labels", "crates/skrynia-store", "crates/skrynia-import"]
+members = ["crates/skrynia-labels", "crates/skrynia-store", "crates/skrynia-import", "crates/skrynia-graphs"]
 
 [workspace.package]
 edition = "2021"

@@ -129,6 +129,58 @@ Not in milestone 1: import, readers, graphs, learning, models, the interface. Th
 Known difference: none in the archive. The Rust import reads EXIF directly, so a JPEG that Pillow cannot open
 but whose EXIF is intact gets its EXIF date in Rust and its file date in Python; the tests use real JPEGs.
 
+## Milestone 3 (this branch): graphs, events, series and label suggestions
+
+Crate `skrynia-graphs`, a port of `facts.py`, `graphs.py`, `fusion.py`, `series.py` and the suggestion part of
+`checks.py`. The user's requirement of 2026-12-12: every label suggestion rests on the graphs (which neighbours,
+which links), never on a lone heuristic, and carries its reasons so the interface can show why.
+
+- **What is ported.** The facts of a file; the 13 graphs between files with their levels; candidate pairs per
+  blocking rule; Fellegi–Sunter learning with co-training seeds, sessions per rule, the monotone order and the
+  archive prior; groups without chains (union by the cutoff, then average linkage inside each component);
+  the learned pause between outings and the outing question; outings over parts; the same-thing question with
+  its own look levels and cutoff; series of visits; label suggestions spread through the same-thing graph.
+- **Same results as Python.** `tests/python_reference.rs` has the Python code write a synthetic archive (24
+  products shot on two dates, copies, places, the user's own marks and rejections) and run everything on it;
+  Rust must find the same candidates and random pairs, learn the same weights (to 1e-6) and scores (to 1e-9),
+  and form the same event parts, outings, same-thing groups, suggestions and series. The random generators are
+  bit-exact ports of Python's `random` and numpy's `default_rng`; sums follow numpy's pairwise order.
+- **Reasons for each suggestion.** `label_suggestions` keeps Python's columns (the interface reads `evidence` as
+  before). Rust also keeps, in meta `label_suggestion_reasons`, every anchor (the file the user marked and his
+  mark), its path of one or two links to the file, each link's weight, and what every graph said about each
+  link (level and vote). The shared-labels graph is listed but marked as not counted: a label never proves
+  itself. Suggestions stay proposals the user confirms (his rule of 2026-12-12); nothing is written as a label.
+- **Writes.** Publishing suggestions and the series review goes through the single writer at background
+  priority, and is refused if a decision or the outings changed meanwhile (as in Python).
+- **Same-person.** Python has no same-person question yet (only the presence probe). It comes with the faces
+  step below, as one more graph in the same fusion.
+
+### Where Rust deliberately differs, and the review of 2026-12-11
+
+- **Same-thing learned once per answer.** Python learned the same-thing question twice per answer (once for
+  suggestions, once for the review). Rust keeps one learned question per archive revision (`SameThing`) and
+  scores it with and without the shared-labels graph from the same levels.
+- **The hard 70 % rule for «Це не подія»** is already gone in the current Python code (`dismissal_outweighs`
+  replaced it); nothing to copy.
+- **× is absolute (solid=1).** By the user's own rule the user is smarter than the algorithm, so his × stays
+  final; files he marked are anchors and never get suggestions on that label. Kept, now stated on purpose.
+- **Constants in `checks.py`** (two steps of spreading, the strongest path per anchor, score/(1+mass), the
+  9-in-10 starting trust, the 1 % trust margin) are kept for identical results and listed as open: each
+  should later be learned from his answers or justified, not changed silently.
+- **Python's revisit of unchanged outings** (`revisit_outings`, fact hashes) is not ported: Rust recomputes
+  outings in full, which gives the same result and is fast enough on his archive size; incremental reuse can
+  come back with the job queue.
+- **`explain`'s sampled pairs** are replaced by exact per-pair reasons.
+
+### Not in this milestone
+
+- Writing events and outings as labels (`events.regroup_fused`, matching old and new groups, names) and the
+  derived labels along label links (`checks.derive`, needs `reindex_labels`) stay in Python for now.
+- **scipy.** The Python reference tool runs without scipy, which could not be installed in the sandbox where
+  this was written: it uses stand-ins for `linkage`/`fcluster` (the same nearest-neighbour chain as scipy) and
+  `cKDTree.query_pairs` (brute force), which give the same partitions and pairs. With scipy installed the real
+  functions are used. Rust itself needs neither.
+
 ## Videos that open: MOV and others (partly built)
 
 The user's requirement of 2026-12-12: .mov files must open in Скриня. No own decoder is written; the web view
@@ -164,12 +216,74 @@ highlighted, so he can select it and copy it. Not built yet; this is where it fi
   scans by the words on them. The sensitive-text check (keys, passwords, 2FA codes) also runs on this text, so
   screenshots of codes become «Чутливе» and are never passed to other models.
 
+## Faces and the same-person graph (planned)
+
+The user's wish of 2026-12-12. The Python app has no same-person question yet (only a presence probe that says
+whether a person is in the picture), so this is new work, not a port.
+
+- **Models.** A face detector and a face embedding model through ONNX (`ort`), run on the device; on his PC
+  (GTX 1070, Windows) through DirectML or CUDA, elsewhere on the CPU. Fetched only in the explicit setup step.
+- **When it runs.** A background job per image (and per sampled video frame) after reading, through the task
+  queue and the single writer, with the user's own actions first.
+- **What is kept.** Per file and model, in `results` (step `faces`): each face's box, landmarks, quality and
+  embedding. Derived data: can be rebuilt, not backed up, never leaves the device.
+- **Same-person graph.** Pairs of faces are scored by embedding similarity with levels calibrated on this
+  archive (as the look graph is), and the graph joins the fusion like every other graph. It feeds two things:
+  proposals of face groups ("these may be one person") and the label suggestions below, so «Мама» on a few
+  photos spreads only as proposals with the faces as their reasons.
+- **Never automatic.** No face group is named and no two groups are merged without the user's confirmation;
+  a group he splits stays split. His rule of 2026-12-12 applies as to labels: the user is smarter than the
+  algorithm.
+
+## Speech to text, structured (planned)
+
+The user's wish of 2026-12-12: voice messages and the sound of videos become text, and the text must be
+structured, not a heap of words without punctuation or speakers ("таке місиво, що слабо допоможе").
+
+- **Model.** A Whisper-class speech recogniser through ONNX, multilingual, so Ukrainian works (with Russian
+  and English); fetched only in the explicit setup step. ffmpeg (the same one used for playback copies)
+  extracts the audio track of videos and decodes voice-message formats (OGG/Opus, M4A, AMR) to 16 kHz mono.
+- **Structure kept.**
+  - *Punctuation and capitals*: Whisper-class models produce them; no word dump.
+  - *Segments with times*: every sentence or phrase keeps its start and end, so clicking it plays the video or
+    the voice message from that moment, and search results open at the right second.
+  - *Speakers*: speaker separation (diarization) by speaker embeddings from a small ONNX model, clustered per
+    recording into «Мовець 1», «Мовець 2»… Turns follow the speaker changes.
+  - *Paragraphs*: a new paragraph at a speaker change or a long pause.
+  - *Who is speaking*: a speaker can be proposed as a known person when the voice matches the same speaker in
+    other recordings or a face in the same video (the same-person graph). Only a proposal; the user confirms,
+    and only then the name replaces «Мовець 1» across that recording.
+- **What is kept.** One result per file and model in `results` (step `speech`): language, then segments as
+  records (start, end, speaker, text, confidence), and the speaker embeddings for matching. The text also goes
+  into the search index, so a video is found by what is said in it.
+- **When it runs.** A background job after import, long files in chunks so a cancel or a user action never
+  waits; the heaviest jobs prefer the strongest device and charging phones at night, as agreed for spaces.
+- **Dictation window (the user's wish of 2026-12-12; decision 1.16 in docs/spaces-and-devices.md).** A window
+  for recording a voice message where the words appear on screen while he speaks, in two passes:
+  - *First pass, live*: a small quantised model on short overlapping chunks of the microphone stream shows
+    words within a second or so. This text is marked provisional (shown lighter) and is never the final record.
+  - *Second pass, accurate*: the full model, with punctuation, capitals and the structure above, runs a few
+    seconds behind on finished phrases (cut at pauses) and replaces the provisional words in place, phrase by
+    phrase, so text does not jump around elsewhere on the screen. If his computer cannot keep both passes up
+    in real time (the GTX 1070 is the reference), the second pass runs once he stops recording, and until then
+    only the first pass shows; the core measures this on the device and picks the mode, he can override it.
+  - *Core side* (speech step): a streaming API (`start`, audio frames in, `provisional` and `final` phrase
+    events out, `stop`), both passes as jobs of a new priority "recording" that sits above background work and
+    below his own clicks, so dictation never waits for indexing and the interface never waits for dictation.
+  - *Kept*: the recording itself as an audio file in the archive (an ordinary file like any other), with its
+    structured transcript as its `speech` result, so it is searchable and replayable from any sentence.
+  - *Window* (Tauri step): record and stop, live text, the provisional text swapped in place, edit before
+    saving.
+
 ## Later milestones (proposal)
 
-2. Import and duplicates: built, see above.
-3. Graphs, fusion, events and series (`graphs.py`, `fusion.py`, `events.py`, `series.py`) with their tests and
-   the synthetic benchmarks.
-4. CLIP through ONNX; then the other models, text recognition (OCR) among them.
-5. Learning from the user's statements.
-6. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
-7. Migrations move to Rust; the schema snapshot is retired.
+The user's queue of 2026-12-12, after milestone 3, in the order that is easiest to build:
+
+3. Graphs, fusion, events and series, and label suggestions spread through the graphs: built, see above.
+4. Reading files: EXIF date and place, document text.
+5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes.
+6. Faces and the same-person graph; structured speech to text from voice messages and videos.
+7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
+8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
+
+All models and ffmpeg are fetched only in the explicit setup step.
