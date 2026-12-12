@@ -162,7 +162,11 @@ the rest through Скриня. In code the traveller may be called a thin client
 - **Only what the user needs.** Free space on the device is no reason to download everything. What the user
   opens is fetched; files the user never opens are not fetched in advance, even when there is room.
 - **Previews up front: not now** (the user said to skip them for the time being).
-- Limits on battery during transfer were not discussed. For heavy recognition on phones see 1.15.
+- **Battery (decided 2026-12-12):** by default background work (downloads, recognition, indexing) runs only while
+  the device is plugged in to power. The user: «за стандартними налаштуваннями він завжди буде все це робити
+  тільки коли пристрій до мережі під'єднаний.» A setting allows it on battery too (relayed from the same call).
+  Open: whether transcribing a voice note is an exception and runs on battery by default. For heavy recognition on
+  phones see 1.15.
 
 ### 1.13 "Keep offline" for a folder
 
@@ -461,7 +465,7 @@ Proposal for Скриня:
 
 ## 3. Not discussed yet
 
-- Limits on battery during transfer.
+- Whether transcribing a voice note runs on battery by default (an exception to the battery rule in 1.12).
 
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
 (1.10), the first download and mobile data (1.12), "keep offline" (1.13), conflicts between offline changes

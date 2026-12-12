@@ -681,3 +681,11 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
   are; Скриня holds no keys to anyone's stored data. Protection at rest is the device's own (screen lock, disk
   encryption). The user: «коли файли лежать на чийомусь вже девайсі, сервері… шифрування не буде, бо фактично ми
   свій архів робимо чисто обгорткою навколо звичайної папки».
+
+## Background work and battery (2026-12-12)
+
+- **By default background work runs only while the device is plugged in to power**: downloads, recognition,
+  indexing. The user: «за стандартними налаштуваннями він завжди буде все це робити тільки коли пристрій до мережі
+  під'єднаний.»
+- **A setting allows it on battery** (relayed from the same call).
+- **Open:** whether transcribing a voice note is an exception and runs on battery by default.
