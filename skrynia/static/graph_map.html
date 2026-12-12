@@ -1,0 +1,75 @@
+<style>
+.map-page{max-width:1440px;margin:0 auto}
+.map-page h1{margin:0;font-size:clamp(26px,4vw,38px)}
+.map-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 18px}
+.map-controls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:0 0 14px}
+.map-controls label{display:grid;gap:4px;font-size:13px;font-weight:700}
+.map-controls select,.map-controls button,.map-tools button{padding:8px 10px;border:1px solid #d5c9bc;border-radius:7px;background:#fffdf9;color:#312923;font:inherit}
+.map-controls select{max-width:min(78vw,310px);font-weight:400}
+.map-controls button,.map-tools button{cursor:pointer}
+.map-controls button:disabled{cursor:default;opacity:.5}
+.map-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,310px);gap:12px}
+.map-stage,.map-panel{border:1px solid #d5c9bc;border-radius:11px;background:#fffdf9}
+.map-stage{position:relative;min-width:0;overflow:hidden;background:radial-gradient(ellipse at center,#fffdf7,#f2ebe2)}
+#map-canvas{width:100%;height:clamp(320px,64vh,820px);display:block;touch-action:none;cursor:grab}
+#map-canvas:active{cursor:grabbing}
+#map-canvas:focus-visible{outline:2px solid #8a5a2b;outline-offset:-3px}
+.map-tools{position:absolute;top:10px;right:10px;display:flex;gap:4px}
+.map-tools button{min-width:36px}
+.map-legend{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;font-size:12px;padding:9px 12px;border-top:1px solid #e6dcd0}
+.map-band{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.map-swatch{width:19px;height:8px;border-radius:3px}
+.map-unknown{width:8px;height:8px;background:#716b7c;border-radius:50%}
+.map-panel{padding:14px;overflow:auto;max-height:calc(clamp(320px,64vh,820px) + 36px);overflow-wrap:anywhere}
+.map-panel h2,.map-panel h3{margin:0 0 8px;line-height:1.25}
+.map-panel p{margin:6px 0 10px}
+.map-panel td,.map-panel th{padding:6px 4px;text-align:left}
+.map-panel td:last-child,.map-panel th:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.map-panel th:first-child{min-width:66px}
+.map-panel th:last-child{width:48px}
+.map-panel details{margin-top:10px}
+.map-panel summary{cursor:pointer;font-weight:700}
+.map-card img,.map-tooltip img{width:100%;max-height:180px;object-fit:contain;background:#ede4d8;border-radius:6px}
+.map-card blockquote,.map-tooltip blockquote{margin:7px 0;white-space:pre-wrap;font-size:13px}
+.map-card .map-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.map-card .map-actions a,.map-card .map-actions button{font-size:13px;padding:4px 6px}
+.map-tooltip{position:absolute;z-index:3;width:min(224px,55%);padding:8px;background:#2d261f;color:#fff9ee;border-radius:8px;box-shadow:0 6px 16px #37250f38;overflow-wrap:anywhere}
+.map-tooltip a{color:#ffdfb3}
+.map-tooltip img{max-height:110px}
+.map-status{margin:9px 0;color:#65564b;min-height:1.5em}
+.map-page [hidden]{display:none}
+@media(max-width:760px){.map-grid{grid-template-columns:1fr}.map-panel{max-height:none}#map-canvas{height:clamp(300px,53vh,580px)}}
+</style>
+<section class="map-page">
+  <div class="map-heading"><h1>Карта графів</h1><a href="/fusion">← Графи</a></div>
+  <div class="map-controls">
+    <label>Граф для перегляду<select id="map-view" disabled></select></label>
+    <label>Граф для розкладки<select id="map-layout" disabled></select></label>
+    <button id="map-clear" type="button" disabled>Зняти опорну точку</button>
+  </div>
+  <div class="map-grid">
+    <div class="map-stage">
+      <canvas id="map-canvas" tabindex="0" aria-label="Карта зв’язків файлів"></canvas>
+      <div class="map-tools">
+        <button type="button" id="map-zoom-in" aria-label="Збільшити">+</button>
+        <button type="button" id="map-zoom-out" aria-label="Зменшити">−</button>
+        <button type="button" id="map-reset">Уся карта</button>
+      </div>
+      <aside class="map-tooltip" id="map-tooltip" hidden></aside>
+      <div class="map-legend" aria-label="Шкала голосів">
+        <span class="map-band"><span class="map-swatch" data-map-band="-99,-60" aria-hidden="true"></span>−99…−60</span>
+        <span class="map-band"><span class="map-swatch" data-map-band="-59,-12" aria-hidden="true"></span>−59…−12</span>
+        <span class="map-band"><span class="map-swatch" data-map-band="-11,11" aria-hidden="true"></span>−11…+11</span>
+        <span class="map-band"><span class="map-swatch" data-map-band="12,59" aria-hidden="true"></span>+12…+59</span>
+        <span class="map-band"><span class="map-swatch" data-map-band="60,99" aria-hidden="true"></span>+60…+99</span>
+        <span class="map-band"><span class="map-unknown" aria-hidden="true"></span>Бракує даних</span>
+      </div>
+    </div>
+    <aside id="map-panel" class="map-panel" aria-label="Файл та пояснення">
+      <h2>Файл і зв’язки</h2>
+      <p>Натисни на файл, щоб порівняти з ним увесь архів. Натисни на інший файл або лінію, щоб побачити оцінку пари.</p>
+    </aside>
+  </div>
+  <p id="map-status" class="map-status" role="status">Завантажую карту…</p>
+</section>
+<script defer src="/graph-map.js"></script>
