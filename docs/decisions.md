@@ -688,4 +688,5 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
   indexing. The user: «за стандартними налаштуваннями він завжди буде все це робити тільки коли пристрій до мережі
   під'єднаний.»
 - **A setting allows it on battery** (relayed from the same call).
-- **Open:** whether transcribing a voice note is an exception and runs on battery by default.
+- **Voice notes are the exception**: they are always transcribed, on battery too. The user: «Голосовий від буде
+  працювати постійно нормально.»

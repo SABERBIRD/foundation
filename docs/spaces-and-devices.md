@@ -165,8 +165,8 @@ the rest through Скриня. In code the traveller may be called a thin client
 - **Battery (decided 2026-12-12):** by default background work (downloads, recognition, indexing) runs only while
   the device is plugged in to power. The user: «за стандартними налаштуваннями він завжди буде все це робити
   тільки коли пристрій до мережі під'єднаний.» A setting allows it on battery too (relayed from the same call).
-  Open: whether transcribing a voice note is an exception and runs on battery by default. For heavy recognition on
-  phones see 1.15.
+  **Voice notes are the exception:** they are always transcribed, on battery too. The user: «Голосовий від буде
+  працювати постійно нормально.» For heavy recognition on phones see 1.15.
 
 ### 1.13 "Keep offline" for a folder
 
@@ -465,7 +465,7 @@ Proposal for Скриня:
 
 ## 3. Not discussed yet
 
-- Whether transcribing a voice note runs on battery by default (an exception to the battery rule in 1.12).
+- Nothing open here at the moment.
 
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
 (1.10), the first download and mobile data (1.12), "keep offline" (1.13), conflicts between offline changes
