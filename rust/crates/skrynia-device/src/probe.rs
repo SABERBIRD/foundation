@@ -252,7 +252,8 @@ impl Probe {
     }
 }
 
-fn machine_name() -> String {
+/// This computer's name (the device file is named after it).
+pub fn machine_name() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()

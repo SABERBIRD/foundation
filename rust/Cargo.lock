@@ -3650,6 +3650,7 @@ dependencies = [
  "cpal",
  "rusqlite",
  "serde_json",
+ "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
  "skrynia-import",
@@ -3669,6 +3670,7 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "serde_json",
+ "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
  "skrynia-import",

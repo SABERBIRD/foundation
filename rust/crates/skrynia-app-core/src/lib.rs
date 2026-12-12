@@ -7,6 +7,7 @@
 //! - [`people`]: the face groups and naming one (the user's statement);
 //! - [`work`]: the background work (reading files, text, faces, speech, playback copies) on its own
 //!   thread, with pause and progress;
+//! - [`device`]: the device check, its proposal of models for each job, and what the user confirmed;
 //! - [`dictate`]: the dictation window's sound (the microphone, resampled to 16 kHz) and its session.
 //!
 //! The window never waits on any of it: the shell runs each call off its own thread, writes go through
@@ -19,6 +20,7 @@ use skrynia_import::import;
 use skrynia_store::{Archive, Writer};
 
 pub mod browse;
+pub mod device;
 pub mod dictate;
 pub mod people;
 pub mod power;

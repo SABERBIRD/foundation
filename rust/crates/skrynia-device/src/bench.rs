@@ -209,6 +209,7 @@ fn onnx(_: &Path, _: &Path, _: &AtomicBool, b: &mut Bench) {
 }
 
 /// The first line of an error, not too long for the window.
+#[cfg(feature = "onnx")]
 fn short(e: &str) -> String {
     let line = e.lines().next().unwrap_or(e).trim();
     // the model file's path is ours, not news for the user

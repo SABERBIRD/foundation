@@ -6,6 +6,9 @@
 //!
 //! Nothing is downloaded here: `setup` copies files the user downloaded himself into the data folder.
 
+use skrynia_device::probe::{machine_name, Probe};
+use skrynia_device::state::{State as DeviceState, Status as DeviceStatus};
+use skrynia_device::{options as device_options, Job};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -37,6 +40,13 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
                          [--speech ПАПКА_МОДЕЛІ [--speech-variant quantized] [--speech-name НАЗВА]]
                          [--voice ФАЙЛ [--voice-name НАЗВА] [--voice-same 0.5]]
                                                  покласти інструменти й моделі в папку даних
+  skrynia-rs --data ПАПКА device                 що це за пристрій, пропозиція моделей і що підтверджено
+  skrynia-rs --data ПАПКА device test            перевірити швидкість (кілька секунд) і запропонувати моделі
+  skrynia-rs --data ПАПКА device accept [РОБОТА…] прийняти пропозицію (усю або для цих робіт: speech,
+                                                 dictation, ocr, faces, voices, frames)
+  skrynia-rs --data ПАПКА device options РОБОТА  інші варіанти для роботи, з номерами
+  skrynia-rs --data ПАПКА device choose РОБОТА НОМЕР
+                                                 обрати свій варіант
   skrynia-rs --data ПАПКА playback [--limit N]   зробити копії відео, які браузер не відкриє
   skrynia-rs --data ПАПКА ocr [--limit N]        розпізнати текст на фото, сканах, у документах і кадрах відео
   skrynia-rs --data ПАПКА speech [--limit N] [--language uk]
@@ -1127,6 +1137,113 @@ fn name_cmd(data: &Path, args: &Args) -> Res<()> {
     Ok(())
 }
 
+fn show_device(data: &Path) {
+    let now = Probe::detect(data);
+    let st = DeviceStatus::of(data, now.clone());
+    let s = &st.state;
+    println!("Пристрій «{}»:", s.machine);
+    for l in now.lines_uk() {
+        println!("  {l}");
+    }
+    if st.hardware_changed {
+        println!("\nЗалізо змінилось від останньої перевірки (тоді було):");
+        for l in s.probe.lines_uk() {
+            println!("  {l}");
+        }
+    }
+    match (&s.tested_at, &s.bench) {
+        (Some(at), Some(b)) => {
+            println!("\nПеревірка швидкості {at}:");
+            for l in b.lines_uk() {
+                println!("  {l}");
+            }
+        }
+        _ => println!("\nШвидкість ще не перевірялась: skrynia-rs --data … device test"),
+    }
+    println!("\nПропозиція:");
+    for p in &s.suggested.picks {
+        let mark = match s.confirmed.get(p.job) {
+            Some(c) if c.same(p) => "✓",
+            Some(_) => "≠",
+            None => "·",
+        };
+        println!("  {mark} {} ({})", p.line_uk(), p.why);
+    }
+    for n in &s.suggested.notes {
+        println!("  {n}");
+    }
+    if s.confirmed.picks.is_empty() {
+        println!("\nНічого ще не підтверджено: моделі працюють як раніше (відеокарта, де можна).");
+        println!("Прийняти: skrynia-rs --data … device accept");
+    } else {
+        println!("\nПідтверджено{}:", s.confirmed_at.as_ref().map_or(String::new(), |a| format!(" {a}")));
+        for p in &s.confirmed.picks {
+            println!("  {}{}", p.line_uk(), if p.by_user { " (твій вибір)" } else { "" });
+        }
+    }
+}
+
+fn device_cmd(data: &Path, args: &Args) -> Res<()> {
+    let plain = args.plain();
+    let job = |k: Option<&&str>| -> Res<Job> {
+        let k = k.ok_or("вкажи роботу: speech, dictation, ocr, faces, voices, frames")?;
+        Job::from_key(k).ok_or_else(|| format!("невідома робота «{k}»"))
+    };
+    let load = || {
+        DeviceState::load(data, &machine_name()).unwrap_or_else(|| DeviceState::new(Probe::detect(data)))
+    };
+    match plain.first().copied() {
+        None | Some("show") => {}
+        Some("test") => {
+            let probe = Probe::detect(data);
+            let mut s = load();
+            let stop = AtomicBool::new(false);
+            let b = skrynia_device::bench::run(
+                data,
+                &skrynia_device::state::device_dir(data),
+                &stop,
+                |step| println!("перевіряю: {step}…"),
+            );
+            s.tested(probe, b);
+            s.save(data)?;
+            println!();
+        }
+        Some("accept") => {
+            let jobs = plain[1..].iter().map(|k| job(Some(k))).collect::<Res<Vec<_>>>()?;
+            let mut s = load();
+            s.accept(&jobs);
+            s.save(data)?;
+            println!("Прийнято.\n");
+        }
+        Some("options") => {
+            let j = job(plain.get(1))?;
+            let s = load();
+            for (i, o) in device_options(j, &s.probe).iter().enumerate() {
+                println!("{:>3}. {}", i + 1, o.what_uk());
+            }
+            return Ok(());
+        }
+        Some("choose") => {
+            let j = job(plain.get(1))?;
+            let n: usize = plain
+                .get(2)
+                .and_then(|n| n.parse().ok())
+                .ok_or("вкажи номер варіанта (device options РОБОТА)")?;
+            let mut s = load();
+            let id = device_options(j, &s.probe)
+                .get(n.wrapping_sub(1))
+                .map(|o| o.id())
+                .ok_or("немає варіанта з таким номером")?;
+            s.choose(j, &id)?;
+            s.save(data)?;
+            println!("Обрано.\n");
+        }
+        Some(other) => return Err(format!("device: невідома дія «{other}»")),
+    }
+    show_device(data);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args = match Args::parse() {
         Ok(a) => a,
@@ -1139,6 +1256,10 @@ fn main() -> ExitCode {
         }
     };
     let data = args.data.clone();
+    // the models run where the user confirmed after the device check (as before it when nothing is)
+    if let Some(s) = DeviceState::load(&data, &machine_name()) {
+        s.apply();
+    }
     let out = match args.command.as_str() {
         "status" => status(&data),
         "upgrade" => upgrade_cmd(&data),
@@ -1159,6 +1280,7 @@ fn main() -> ExitCode {
         "faces" => faces_cmd(&data, &args),
         "people" => people_cmd(&data, &args),
         "name" => name_cmd(&data, &args),
+        "device" => device_cmd(&data, &args),
         other => Err(format!("невідома команда: {other}\n\n{HELP}")),
     };
     match out {
