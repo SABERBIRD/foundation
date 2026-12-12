@@ -127,9 +127,16 @@ the rest through Скриня. In code the traveller may be called a thin client
   user turns on; without it, the oldest go first when space runs out, and the size watch of 1.4 counts them too.
 - A user who wants another backup tool on top of Скриня uses it separately; it makes its own copy elsewhere.
 
-### 1.9 Encryption later
+### 1.9 Encryption: in transit only (decided 2026-12-12)
 
-- Encryption and protection are discussed at the end, as a separate point.
+- **Transfers are encrypted**: whenever files move between devices, keepers or servers.
+- **Files at rest are not encrypted.** On any device or keeper they stay plain files in ordinary folders, because
+  Скриня is a wrapper around an ordinary folder and standard apps must open those folders freely. Скриня holds no
+  keys to anyone's stored data. The user: «Коли будуть файли переїздити з сервера на сервер, з пристрою на
+  пристрій… тоді шифрування буде. А коли файли лежать на чийомусь вже девайсі, сервері… шифрування не буде, бо
+  фактично ми свій архів робимо чисто обгорткою навколо звичайної папки… щоб до цих папок могли спокійно
+  достукатися стандартні застосунки.» Protecting a device at rest is left to the system (screen lock, disk
+  encryption) the user already has.
 
 ### 1.10 Roles in a shared space: equal first, roles later
 
@@ -155,9 +162,11 @@ the rest through Скриня. In code the traveller may be called a thin client
 - **Only what the user needs.** Free space on the device is no reason to download everything. What the user
   opens is fetched; files the user never opens are not fetched in advance, even when there is room.
 - **Previews up front: not now** (the user said to skip them for the time being).
-- Limits on battery during transfer were not discussed. For heavy recognition on phones see 1.15. Decided
-  2026-12-12 for background work in general: only on mains power unless a setting allows battery; voice notes
-  always run (see decisions.md, "Voice story of an import batch").
+- **Battery (decided 2026-12-12):** by default background work (downloads, recognition, indexing) runs only while
+  the device is plugged in to power. The user: «за стандартними налаштуваннями він завжди буде все це робити
+  тільки коли пристрій до мережі під'єднаний.» A setting allows it on battery too (relayed from the same call).
+  **Voice notes are the exception:** they are always transcribed, on battery too. The user: «Голосовий від буде
+  працювати постійно нормально.» For heavy recognition on phones see 1.15.
 
 ### 1.13 "Keep offline" for a folder
 
@@ -456,8 +465,7 @@ Proposal for Скриня:
 
 ## 3. Not discussed yet
 
-- Encryption and protection in general (deferred by the user to the end, 1.9). Next on the agenda.
-- Limits on battery during transfer.
+- Nothing open here at the moment.
 
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles
 (1.10), the first download and mobile data (1.12), "keep offline" (1.13), conflicts between offline changes

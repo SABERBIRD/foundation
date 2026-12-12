@@ -527,7 +527,7 @@ the trash and Google sign-in lines).
   In a shared space you invite a person, who then adds their own devices.
 - **Versions on keepers**, synced append-only to the second keeper by default. ~~Each keeper prunes old versions
   on its own timer.~~ *(Corrected on the evening call, 2026-12-11: old versions follow the trash rule below.)*
-- **Encryption** is discussed last, as its own point.
+- **Encryption** is discussed last, as its own point. *(Decided 2026-12-12, see "Encryption" below.)*
 
 ## Trash, roles and Скриня versions (2026-12-11, evening)
 
@@ -689,7 +689,22 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
   ("these photos are one event", "these fit event X"); nothing is joined until the user says yes, and only the
   photos he ticks. A no and the unticked photos are remembered.
 - **Voice notes go first in the background queue**, before photos and videos («нотатки легкі»).
-- **Battery.** By default background work (downloads, recognition) runs only on mains power; a setting allows it
-  on battery. Voice notes are the exception and always run, on battery too («голосовий буде працювати
-  постійно»).
+- **Battery**: as in "Background work and battery" below. The setting is «працювати й від батареї» on the
+  archive tab; stories and voice notes run on battery too.
 - **Matching words to pictures (CLIP)** stays in the plan.
+## Encryption (2026-12-12)
+
+- **Only transfers are encrypted**: files moving between devices, keepers or servers.
+- **Stored files stay plain** in ordinary folders on every device and keeper, so standard apps open them as they
+  are; Скриня holds no keys to anyone's stored data. Protection at rest is the device's own (screen lock, disk
+  encryption). The user: «коли файли лежать на чийомусь вже девайсі, сервері… шифрування не буде, бо фактично ми
+  свій архів робимо чисто обгорткою навколо звичайної папки».
+
+## Background work and battery (2026-12-12)
+
+- **By default background work runs only while the device is plugged in to power**: downloads, recognition,
+  indexing. The user: «за стандартними налаштуваннями він завжди буде все це робити тільки коли пристрій до мережі
+  під'єднаний.»
+- **A setting allows it on battery** (relayed from the same call).
+- **Voice notes are the exception**: they are always transcribed, on battery too. The user: «Голосовий від буде
+  працювати постійно нормально.»
