@@ -30,7 +30,8 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-graphs` | The graphs and their fusion, events and outings, the same-thing question, series, label suggestions with their reasons. | Milestone 3 |
 | `skrynia-parse` | Reading what is inside files (EXIF date, place and camera, colours and quality, document text and metadata, e-mail and attachments, video length), identifiers and secrets in text, and the parse queue that turns it all into signal labels. | Milestone 4 |
 | `skrynia-media` | Videos that open: which play as they are, and playback copies made by ffmpeg in a background job. | Milestone 5 |
-| `skrynia-ocr` | Text on photos with the box of every line and word, so it can be selected and copied; searched and checked for secrets (see below). Scans inside PDFs come later. | Milestone 5 |
+| `skrynia-ocr` | Text on photos, scanned PDF pages and pictures in documents, with the box of every line and word, so it can be selected and copied; searched and checked for secrets (see below). | Milestone 5 |
+| `skrynia-faces` | Faces on photos (YuNet and SFace through ONNX), groups of faces that may be one person, and the user's naming, "not this person" and "two different people". | Milestone 6 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
 | `skrynia-app` | The Tauri shell and the HTML interface. Talks only to the crates above. | Later |
@@ -326,24 +327,51 @@ highlighted, so he can select it and copy it.
   a classifier for text upside down, text in video frames (planned with faces, which samples the same
   frames), and the setup step itself (with the Tauri shell).
 
-## Faces and the same-person graph (planned)
+## Milestone 6 (this branch): faces and the same-person groups (`skrynia-faces`)
 
 The user's wish of 2026-12-12. The Python app has no same-person question yet (only a presence probe that says
 whether a person is in the picture), so this is new work, not a port.
 
-- **Models.** A face detector and a face embedding model through ONNX (`ort`), run on the device; on his PC
-  (GTX 1070, Windows) through DirectML or CUDA, elsewhere on the CPU. Fetched only in the explicit setup step.
-- **When it runs.** A background job per image (and per sampled video frame) after reading, through the task
-  queue and the single writer, with the user's own actions first.
-- **What is kept.** Per file and model, in `results` (step `faces`): each face's box, landmarks, quality and
-  embedding. Derived data: can be rebuilt, not backed up, never leaves the device.
-- **Same-person graph.** Pairs of faces are scored by embedding similarity with levels calibrated on this
-  archive (as the look graph is), and the graph joins the fusion like every other graph. It feeds two things:
-  proposals of face groups ("these may be one person") and the label suggestions below, so «Мама» on a few
-  photos spreads only as proposals with the faces as their reasons.
-- **Never automatic.** No face group is named and no two groups are merged without the user's confirmation;
-  a group he splits stays split. His rule of 2026-12-12 applies as to labels: the user is smarter than the
-  algorithm.
+- **Models.** YuNet finds faces and their five landmarks (OpenCV Zoo `face_detection_yunet`, MIT licence; the
+  `2023mar` file has a fixed 640×640 input, which the engine reads from the model). SFace turns each face,
+  aligned to 112×112 by the landmarks, into a 128-number embedding (`face_recognition_sface`, Apache 2.0).
+  Both run through ONNX (`ort`) on the device, behind the feature `onnx`; the setup step copies them to
+  `<data>/моделі/faces/det.onnx` and `rec.onnx`, with `model.json` for the name and the levels. Nothing is
+  downloaded by the program.
+- **When it runs.** Reading an image queues it for `faces` (priority 45, after text) when the models are set
+  up. The background job takes the queue through the single writer like text recognition does; if the model
+  itself fails, the file goes back to the queue and the job stops, so nothing is lost.
+- **What is kept.** Per file and model, in `results` (step `faces`, version 1): the picture's size, and for
+  each face its box, landmarks, detector score, sharpness, how turned it is, and the embedding. Faces smaller
+  than 20 pixels are only counted (`small`). Derived data: it can be rebuilt, is not backed up, and never leaves
+  the device.
+- **Levels.** SFace's published level for "the same person" is a cosine of 0.363; 0.5 is "almost certainly",
+  0.3 "maybe". With 50 faces or more the archive calibrates itself: 20,000 random pairs of faces from different
+  files, and the "same" and "maybe" levels are raised to the 99.9th and 99th percentiles of those (most random
+  pairs are different people), never lowered.
+- **Groups.** Faces are grouped by average linkage at the "same" level, with what the user said as hard rules:
+  faces he named one person start together, faces of different people, faces on one photo, a face he said is
+  not this person, and two faces he said are different people are never joined. Faces under 32 pixels are not
+  grouped. The groups go to meta `face_groups`: named groups first, each with its faces and their similarity,
+  proposals (an unnamed face in a named group: score, a level in words, up to three reasons) and, for an
+  unnamed group, hints at named people it is close to.
+- **What the user says.** Naming faces (`people::name_faces`) is an ordinary user statement on the file:
+  the person label (role `tag`, `{"kind":"людина"}`, found by name or made) with `solid=1` and `sign=1`, and
+  the face boxes in the statement's properties (`faces: [{file, index, box}]`, matched to faces again by box,
+  so a re-run of the model keeps them). "Not this person" (`not_person`) takes the face out of that statement
+  (the statement goes when no face is left) and keeps the decision in meta `face_decisions` (`not`); "two
+  different people" (`apart`) keeps the pair there too. Every one of these goes to the journal. Naming a face
+  again drops an old "not" for it.
+- **Never automatic.** No face is named, no group gets a name and no two groups are joined without the user;
+  the groups and proposals are only shown. His rule of 2026-12-12 applies as to labels: the user is smarter than
+  the algorithm.
+- **Command line.** `skrynia-rs setup --face-det … --face-rec …`, then `faces` (find faces and refresh the
+  groups), `people` (numbered groups with names, counts, proposals and hints), and `name N ІМ'Я` (name every
+  face of group N: his decision, written as his statement).
+- **Not yet.** Faces in video frames (sampled with ffmpeg, shared with text in video frames), the same-person
+  graph inside the fusion of milestone 3 (so «Мама» on a few photos spreads to events as proposals), a table
+  for the decisions instead of meta, and the real models on his PC: the test uses a stand-in engine, because
+  the model hosts are blocked here.
 
 ## Speech to text, structured (planned)
 
@@ -392,7 +420,7 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 3. Graphs, fusion, events and series, and label suggestions spread through the graphs: built, see above.
 4. Reading files: EXIF date and place, document text: built, see above.
 5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes: built, see above.
-6. Faces and the same-person graph; structured speech to text from voice messages and videos.
+6. Faces and the same-person groups: built, see above. Next: faces and text in video frames; structured speech to text from voice messages and videos.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
 

@@ -86,7 +86,8 @@ pub fn charset(dict: &str) -> Vec<String> {
 
 static RUNTIME: OnceLock<Result<(), String>> = OnceLock::new();
 
-fn runtime(data: &Path) -> Result<(), String> {
+/// Load ONNX Runtime from the data folder, once per process (the face models share it).
+pub fn runtime(data: &Path) -> Result<(), String> {
     RUNTIME
         .get_or_init(|| {
             let lib = runtime_path(data);
@@ -102,7 +103,8 @@ fn runtime(data: &Path) -> Result<(), String> {
         .clone()
 }
 
-fn session(path: &Path) -> Result<Session, String> {
+/// A model on the graphics card where it can run there (CUDA, then DirectML), else on the processor.
+pub fn session(path: &Path) -> Result<Session, String> {
     let gpu = [
         CUDAExecutionProvider::default().build(),
         DirectMLExecutionProvider::default().build(),

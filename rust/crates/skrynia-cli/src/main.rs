@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use rusqlite::Connection;
+use skrynia_faces::{job as faces, onnx as face_onnx, people};
 use skrynia_import::import;
 use skrynia_media::{playback, tools::Tools};
 use skrynia_ocr::{job as ocr, onnx, pipeline::Config};
@@ -29,10 +30,14 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
   skrynia-rs --data ПАПКА suggest                пропозиції міток через графи
   skrynia-rs --data ПАПКА setup [--ffmpeg ФАЙЛ] [--onnxruntime ФАЙЛ]
                          [--ocr-det ФАЙЛ --ocr-rec ФАЙЛ --ocr-dict ФАЙЛ [--ocr-name НАЗВА]]
+                         [--face-det ФАЙЛ --face-rec ФАЙЛ [--face-name НАЗВА]]
                                                  покласти інструменти й моделі в папку даних
   skrynia-rs --data ПАПКА playback [--limit N]   зробити копії відео, які браузер не відкриє
   skrynia-rs --data ПАПКА ocr [--limit N]        розпізнати текст на фото, сканах і в документах
   skrynia-rs --data ПАПКА text ЧАСТИНА_НАЗВИ     показати прочитаний і розпізнаний текст файла
+  skrynia-rs --data ПАПКА faces [--limit N]      знайти обличчя на фото й запропонувати групи
+  skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
+  skrynia-rs --data ПАПКА name НОМЕР ІМ'Я        назвати всі обличчя групи з цим номером (твоє рішення)
   skrynia-rs --data ПАПКА search СЛОВА           пошук
 
 Ctrl+C зупиняє роботу; незакінчений файл повернеться в чергу через 10 хвилин.";
@@ -206,6 +211,17 @@ fn status(data: &Path) -> Res<()> {
         }
     );
     println!(
+        "Моделі облич: {}",
+        match face_onnx::Models::locate(data) {
+            Ok(m) => format!(
+                "{} ({})",
+                m.name,
+                m.det.parent().unwrap_or(Path::new("")).display()
+            ),
+            Err(_) => "не встановлено (setup --face-det …)".to_string(),
+        }
+    );
+    println!(
         "ONNX Runtime: {}",
         if onnx::runtime_path(data).is_file() {
             onnx::runtime_path(data).display().to_string()
@@ -221,6 +237,7 @@ fn options(data: &Path) -> Options {
     let mut opt = Options::for_archive(&db(data));
     opt.enqueue_playback = Tools::locate(data).ffmpeg.is_some();
     opt.enqueue_ocr = onnx::Models::locate(data).is_ok();
+    opt.enqueue_faces = face_onnx::Models::locate(data).is_ok();
     opt
 }
 
@@ -414,9 +431,27 @@ fn setup(data: &Path, args: &Args) -> Res<()> {
         println!("Моделі тексту ({name}) → {}", dir.display());
         did = true;
     }
+    let face = [args.opt("--face-det"), args.opt("--face-rec")];
+    if face.iter().any(Option::is_some) {
+        let [Some(det), Some(rec)] = face else {
+            return Err("для моделей облич потрібні обидві: --face-det і --face-rec".into());
+        };
+        let dir = face_onnx::models_dir(data);
+        copy_into(det, &dir, "det.onnx")?;
+        copy_into(rec, &dir, "rec.onnx")?;
+        let name = args.opt("--face-name").unwrap_or("yunet+sface");
+        std::fs::write(
+            dir.join("model.json"),
+            serde_json::json!({ "name": name }).to_string(),
+        )
+        .map_err(err)?;
+        println!("Моделі облич ({name}) → {}", dir.display());
+        did = true;
+    }
     if !did {
         return Err(
-            "нічого не вказано: --ffmpeg, --onnxruntime або --ocr-det/--ocr-rec/--ocr-dict".into(),
+            "нічого не вказано: --ffmpeg, --onnxruntime, --ocr-det/--ocr-rec/--ocr-dict або --face-det/--face-rec"
+                .into(),
         );
     }
     Ok(())
@@ -578,6 +613,163 @@ fn search_cmd(data: &Path, args: &Args) -> Res<()> {
     Ok(())
 }
 
+fn faces_cmd(data: &Path, args: &Args) -> Res<()> {
+    let (writer, reader) = open(data)?;
+    let mut engine = face_onnx::OnnxFaces::load(data)?;
+    let queued = faces::queue_all(&writer).map_err(err)?;
+    println!("Фото в черзі на обличчя: {queued}");
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    let c = faces::run_queue(
+        &writer,
+        &reader,
+        &mut engine,
+        &faces::Config::default(),
+        args.limit()?,
+        &stop,
+        |n, _| {
+            if n % 20 == 0 {
+                eprintln!("  переглянуто {n}…");
+            }
+        },
+    )
+    .map_err(err)?;
+    println!(
+        "З обличчями: {}, без облич: {}, облич знайдено: {}, не відкрилися: {} ({:.1} с)",
+        c.with_faces,
+        c.without,
+        c.faces,
+        c.failed,
+        started.elapsed().as_secs_f64()
+    );
+    if let Some(e) = c.engine_error {
+        println!("Модель не спрацювала: {e}. Фото лишилися в черзі.");
+    }
+    use skrynia_faces::engine::FaceEngine;
+    let s = people::refresh(&writer, &reader, engine.levels()).map_err(err)?;
+    println!(
+        "Облич в архіві: {}, груп «можливо одна людина»: {} (з іменем: {}), пропозицій: {}",
+        s.faces, s.groups, s.named_groups, s.proposals
+    );
+    println!("Подивитися: skrynia-rs --data … people");
+    Ok(())
+}
+
+fn origin(con: &Connection, file: &str) -> String {
+    con.query_row(
+        "SELECT rel FROM origins WHERE file_id=? LIMIT 1",
+        [file],
+        |r| r.get::<_, String>(0),
+    )
+    .unwrap_or_else(|_| file.chars().take(12).collect())
+}
+
+fn label_name(con: &Connection, id: &str) -> String {
+    con.query_row("SELECT name FROM label_details WHERE id=?", [id], |r| {
+        r.get::<_, String>(0)
+    })
+    .unwrap_or_else(|_| "?".into())
+}
+
+fn people_cmd(data: &Path, args: &Args) -> Res<()> {
+    let (_w, con) = open(data)?;
+    let g = people::groups(&con).map_err(err)?;
+    let groups = g["groups"].as_array().cloned().unwrap_or_default();
+    if groups.is_empty() {
+        println!("Груп облич ще немає (спершу: faces).");
+        return Ok(());
+    }
+    println!(
+        "Облич: {}, замалих, щоб розрізнити: {}, груп: {}. Це лише пропозиції: нічого не назване без тебе.",
+        g["faces"], g["small"], groups.len()
+    );
+    let shown = args.limit()?.unwrap_or(30);
+    for (n, grp) in groups.iter().take(shown).enumerate() {
+        let faces = grp["faces"].as_array().map_or(0, Vec::len);
+        let who = grp["person"]
+            .as_str()
+            .map_or("без імені".to_string(), |p| label_name(&con, p));
+        let proposals = grp["proposals"].as_array().map_or(0, Vec::len);
+        let mut line = format!("{}. {who}: облич {faces}", n + 1);
+        if proposals > 0 {
+            line += &format!(", нових пропозицій {proposals}");
+        }
+        for h in grp["hints"].as_array().into_iter().flatten() {
+            line += &format!(
+                "; можливо, {} ({})",
+                label_name(&con, h["label"].as_str().unwrap_or("")),
+                h["similarity"]
+            );
+        }
+        println!("{line}");
+        for f in grp["faces"].as_array().into_iter().flatten().take(4) {
+            let file = f["file"].as_str().unwrap_or("");
+            println!(
+                "     {}{}",
+                origin(&con, file),
+                if f["named"].as_bool() == Some(true) {
+                    "  ✓"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+    if groups.len() > shown {
+        println!("… ще {} груп (--limit N)", groups.len() - shown);
+    }
+    Ok(())
+}
+
+fn name_cmd(data: &Path, args: &Args) -> Res<()> {
+    let words = args.plain();
+    let (Some(number), name) = (words.first(), words[1.min(words.len())..].join(" ")) else {
+        return Err("потрібно: name НОМЕР ІМ'Я".into());
+    };
+    if name.trim().is_empty() {
+        return Err("потрібно: name НОМЕР ІМ'Я".into());
+    }
+    let n: usize = number
+        .parse()
+        .map_err(|_| format!("номер групи — число з people: {number}"))?;
+    let (writer, reader) = open(data)?;
+    let g = people::groups(&reader).map_err(err)?;
+    let group = g["groups"]
+        .as_array()
+        .and_then(|a| a.get(n.wrapping_sub(1)))
+        .ok_or_else(|| format!("немає групи {n} (див. people)"))?;
+    let refs: Vec<people::FaceRef> = group["faces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(people::FaceRef::from_json)
+        .collect();
+    let files: std::collections::BTreeSet<&str> = refs.iter().map(|r| r.file.as_str()).collect();
+    let count = (refs.len(), files.len());
+    let label_owned = name.trim().to_string();
+    writer
+        .submit(Priority::User, move |con| {
+            people::name_faces(con, &refs, &label_owned)
+        })
+        .wait()
+        .map_err(err)?;
+    println!(
+        "Назвав «{}»: облич {}, файлів {}.",
+        name.trim(),
+        count.0,
+        count.1
+    );
+    let models = face_onnx::Models::locate(data)
+        .map(|m| m.levels)
+        .unwrap_or_default();
+    let s = people::refresh(&writer, &reader, models).map_err(err)?;
+    println!(
+        "Груп: {} (з іменем: {}), пропозицій: {}",
+        s.groups, s.named_groups, s.proposals
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args = match Args::parse() {
         Ok(a) => a,
@@ -604,6 +796,9 @@ fn main() -> ExitCode {
         "ocr" => ocr_cmd(&data, &args),
         "text" => text_cmd(&data, &args),
         "search" => search_cmd(&data, &args),
+        "faces" => faces_cmd(&data, &args),
+        "people" => people_cmd(&data, &args),
+        "name" => name_cmd(&data, &args),
         other => Err(format!("невідома команда: {other}\n\n{HELP}")),
     };
     match out {

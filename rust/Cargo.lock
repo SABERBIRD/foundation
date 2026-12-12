@@ -1068,9 +1068,26 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "serde_json",
+ "skrynia-faces",
  "skrynia-graphs",
  "skrynia-import",
  "skrynia-media",
+ "skrynia-ocr",
+ "skrynia-parse",
+ "skrynia-store",
+ "tempfile",
+]
+
+[[package]]
+name = "skrynia-faces"
+version = "0.1.0"
+dependencies = [
+ "ort",
+ "png",
+ "rusqlite",
+ "serde_json",
+ "skrynia-graphs",
+ "skrynia-import",
  "skrynia-ocr",
  "skrynia-parse",
  "skrynia-store",

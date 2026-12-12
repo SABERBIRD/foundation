@@ -61,6 +61,8 @@ pub const IMAGE_READABLE: [&str; 6] = ["jpeg", "png", "gif", "bmp", "tiff", "web
 pub const DOCUMENT_OCR: [&str; 7] = ["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp"];
 /// Text recognition waits behind reading (10) and before playback copies.
 pub const OCR_PRIORITY: i64 = 40;
+/// Priority of finding faces (`skrynia-faces`): after the text on pictures.
+pub const FACES_PRIORITY: i64 = 45;
 /// The same number as `skrynia_media::playback::PRIORITY`.
 pub const PLAYBACK_PRIORITY: i64 = 60;
 
@@ -104,6 +106,9 @@ pub struct Options {
     pub enqueue_playback: bool,
     /// Queue each picture for text recognition (`skrynia-ocr`), once its model is installed.
     pub enqueue_ocr: bool,
+    /// Queue each picture for finding faces (`skrynia-faces`), once its models are installed. Off for the
+    /// Python app, which has no such job.
+    pub enqueue_faces: bool,
 }
 
 impl Options {
@@ -115,6 +120,7 @@ impl Options {
             enqueue_clip: false,
             enqueue_playback: false,
             enqueue_ocr: false,
+            enqueue_faces: false,
         }
     }
 
@@ -441,6 +447,9 @@ fn image_branch(
     }
     if opt.enqueue_ocr {
         steps.push(Step::Enqueue("ocr", OCR_PRIORITY));
+    }
+    if opt.enqueue_faces {
+        steps.push(Step::Enqueue("faces", FACES_PRIORITY));
     }
     Ok(())
 }

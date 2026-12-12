@@ -68,6 +68,23 @@ fn import_status_search_and_text() {
     // text recognition needs the models: a clear message, nothing changed
     let (ok, out) = run(&data, &["ocr"]);
     assert!(!ok && out.contains("det.onnx"), "{out}");
+
+    // faces: the same, and nothing is named without groups to name
+    let (ok, out) = run(&data, &["faces"]);
+    assert!(
+        !ok && out.contains("faces") && out.contains("det.onnx"),
+        "{out}"
+    );
+    let (ok, out) = run(&data, &["setup", "--face-det", "немає.onnx"]);
+    assert!(!ok && out.contains("--face-rec"), "{out}");
+    let (ok, out) = run(&data, &["status"]);
+    assert!(ok && out.contains("Моделі облич: не встановлено"), "{out}");
+    let (ok, out) = run(&data, &["people"]);
+    assert!(ok && out.contains("Груп облич ще немає"), "{out}");
+    let (ok, out) = run(&data, &["name", "1", "Мама"]);
+    assert!(!ok && out.contains("немає групи 1"), "{out}");
+    let (ok, out) = run(&data, &["name", "1"]);
+    assert!(!ok && out.contains("НОМЕР ІМ'Я"), "{out}");
 }
 
 #[test]
