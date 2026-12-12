@@ -127,9 +127,16 @@ the rest through Скриня. In code the traveller may be called a thin client
   user turns on; without it, the oldest go first when space runs out, and the size watch of 1.4 counts them too.
 - A user who wants another backup tool on top of Скриня uses it separately; it makes its own copy elsewhere.
 
-### 1.9 Encryption later
+### 1.9 Encryption: in transit only (decided 2026-12-12)
 
-- Encryption and protection are discussed at the end, as a separate point.
+- **Transfers are encrypted**: whenever files move between devices, keepers or servers.
+- **Files at rest are not encrypted.** On any device or keeper they stay plain files in ordinary folders, because
+  Скриня is a wrapper around an ordinary folder and standard apps must open those folders freely. Скриня holds no
+  keys to anyone's stored data. The user: «Коли будуть файли переїздити з сервера на сервер, з пристрою на
+  пристрій… тоді шифрування буде. А коли файли лежать на чийомусь вже девайсі, сервері… шифрування не буде, бо
+  фактично ми свій архів робимо чисто обгорткою навколо звичайної папки… щоб до цих папок могли спокійно
+  достукатися стандартні застосунки.» Protecting a device at rest is left to the system (screen lock, disk
+  encryption) the user already has.
 
 ### 1.10 Roles in a shared space: equal first, roles later
 
@@ -454,7 +461,6 @@ Proposal for Скриня:
 
 ## 3. Not discussed yet
 
-- Encryption and protection in general (deferred by the user to the end, 1.9). Next on the agenda.
 - Limits on battery during transfer.
 
 Settled on the evening call of 2026-12-11: different versions of Скриня on devices (1.11), the start of roles

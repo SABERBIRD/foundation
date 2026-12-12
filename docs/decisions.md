@@ -527,7 +527,7 @@ the trash and Google sign-in lines).
   In a shared space you invite a person, who then adds their own devices.
 - **Versions on keepers**, synced append-only to the second keeper by default. ~~Each keeper prunes old versions
   on its own timer.~~ *(Corrected on the evening call, 2026-12-11: old versions follow the trash rule below.)*
-- **Encryption** is discussed last, as its own point.
+- **Encryption** is discussed last, as its own point. *(Decided 2026-12-12, see "Encryption" below.)*
 
 ## Trash, roles and Скриня versions (2026-12-11, evening)
 
@@ -673,3 +673,11 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
   into it together with Codex's schema 9.
 - **Rust upgrades an archive only when asked.** It opens schema 9 only; a schema 8 archive is upgraded by
   `skrynia-rs upgrade` or the window's «Оновити архів» button, after a copy of the database is written next to it.
+
+## Encryption (2026-12-12)
+
+- **Only transfers are encrypted**: files moving between devices, keepers or servers.
+- **Stored files stay plain** in ordinary folders on every device and keeper, so standard apps open them as they
+  are; Скриня holds no keys to anyone's stored data. Protection at rest is the device's own (screen lock, disk
+  encryption). The user: «коли файли лежать на чийомусь вже девайсі, сервері… шифрування не буде, бо фактично ми
+  свій архів робимо чисто обгорткою навколо звичайної папки».
