@@ -1,6 +1,8 @@
 //! The archive at a glance, search, and one file with all that is known of it. Read only, on a reading
 //! connection, so nothing here waits on the writer.
 
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_import::import;
@@ -45,6 +47,7 @@ pub fn overview(core: &Core) -> Res<Value> {
     }
     Ok(json!({
         "data": core.data.display().to_string(),
+        "schema": skrynia_store::SCHEMA_VERSION,
         "files": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL"),
         "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"),
         "kinds": kinds,
@@ -81,7 +84,22 @@ fn fts_query(words: &str) -> String {
 
 pub(crate) const HIT: &str =
     "SELECT f.id, (SELECT rel FROM origins o WHERE o.file_id=f.id ORDER BY o.id LIMIT 1),
-    f.kind, f.taken_at, f.width, f.height, f.sensitive FROM files f";
+    f.kind, f.taken_at, f.width, f.height, f.sensitive, f.size FROM files f";
+
+/// A picture this small is shown as itself in a grid; a larger one only by its small preview, so a page
+/// of results never makes the window decode hundreds of full photos.
+const SMALL_PICTURE: i64 = 1_500_000;
+
+/// The small preview the Python app made when it read the file (`<data>/кеш/прев'ю/ab/abcd….jpg`).
+pub fn thumb(con: &Connection, fid: &str) -> Option<String> {
+    let data = Path::new(con.path()?).parent()?;
+    let p = data
+        .join("кеш")
+        .join("прев'ю")
+        .join(fid.get(..2).unwrap_or(fid))
+        .join(format!("{fid}.jpg"));
+    p.is_file().then(|| p.display().to_string())
+}
 
 pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Value> {
     let id: String = row.get(0)?;
@@ -106,6 +124,14 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
         "width": row.get::<_, Option<i64>>(4)?,
         "height": row.get::<_, Option<i64>>(5)?,
         "sensitive": row.get::<_, i64>(6)? != 0,
+        "thumb": if kind == "image" {
+            thumb(con, &id).or_else(|| {
+                let size: Option<i64> = row.get(7).ok().flatten();
+                path.clone().filter(|_| size.is_some_and(|s| s <= SMALL_PICTURE))
+            })
+        } else {
+            None
+        },
         "path": path,
     }))
 }

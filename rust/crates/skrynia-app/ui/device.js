@@ -120,12 +120,13 @@ async function choose(job, id) {
 }
 
 // When an archive opens: a device Скриня has not seen, or whose hardware changed, gets its speed test
-// right away (a proposal only, nothing changes), unless it runs on battery now.
-async function deviceOpened() {
+// right away (a proposal only, nothing changes), unless it runs on battery now or the window may not
+// write to this archive yet (the test keeps its result in the data folder).
+async function deviceOpened(o) {
   try {
     const s = await invoke("device_status");
     showDevice(s);
-    if (s.needs_test && !s.on_battery) testDevice();
+    if (s.needs_test && !s.on_battery && !(o && o.work_ok === false)) testDevice();
   } catch (e) {
     deviceError(e);
   }

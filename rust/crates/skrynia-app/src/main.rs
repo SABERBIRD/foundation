@@ -94,14 +94,14 @@ fn allow_files(app: &AppHandle, core: &Core) {
 }
 
 #[tauri::command]
-fn settings(app: AppHandle, state: State<'_, App>) -> Value {
+async fn settings(app: AppHandle, state: State<'_, App>) -> Res<Value> {
     let mut s = read_settings(&app);
     s["open"] = json!(state.opened.lock().unwrap().as_ref().map(|o| o
         .core
         .data
         .display()
         .to_string()));
-    s
+    Ok(s)
 }
 
 /// Open the archive of a data folder (or make a new one there when `create`), remember the folder, and
@@ -128,8 +128,14 @@ async fn open_archive(
     .await?;
     let core = Arc::new(core);
     allow_files(&app, &core);
+    let shown = path.display().to_string();
+    // An archive this window has not worked on before: the background work waits for the user's go,
+    // so nothing is written to it until then.
+    let work_ok = read_settings(&app)["work_ok"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(&shown)));
     let emitter = app.clone();
-    let work = Work::start(Arc::clone(&core), move |v| {
+    let work = Work::start_with(Arc::clone(&core), !work_ok, move |v| {
         let _ = emitter.emit("work", v);
     });
     // the old archive's work stops after its file in hand (off the window's thread)
@@ -141,7 +147,6 @@ async fn open_archive(
         std::thread::spawn(move || drop(old));
     }
     let mut s = read_settings(&app);
-    let shown = path.display().to_string();
     let mut recent: Vec<Value> = s["recent"].as_array().cloned().unwrap_or_default();
     recent.retain(|r| r.as_str() != Some(&shown));
     recent.insert(0, json!(shown));
@@ -149,7 +154,9 @@ async fn open_archive(
     s["data"] = json!(shown);
     s["recent"] = json!(recent);
     write_settings(&app, &s)?;
-    off(move || browse::overview(&core)).await
+    let mut o = off(move || browse::overview(&core)).await?;
+    o["work_ok"] = json!(work_ok);
+    Ok(o)
 }
 
 /// Bring the archive of a data folder from schema 8 up to the current schema, when the user presses the
@@ -205,7 +212,7 @@ async fn not_person(state: State<'_, App>, number: usize, position: usize) -> Re
 
 /// Import a folder in the background; `import` events tell how far it got and then the result.
 #[tauri::command]
-fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
+async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
     let core = state.core()?;
     let folder = PathBuf::from(folder.trim());
     std::thread::spawn(move || {
@@ -232,16 +239,30 @@ fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<(
     Ok(())
 }
 
+/// Pause or go on. Going on also remembers that the user let the work write to this archive.
 #[tauri::command]
-fn work_pause(state: State<'_, App>, pause: bool) -> Res<bool> {
-    let opened = state.opened.lock().unwrap();
-    let o = opened.as_ref().ok_or("спершу відкрий архів")?;
-    if pause {
-        o.work.pause();
-    } else {
-        o.work.resume();
+async fn work_pause(app: AppHandle, state: State<'_, App>, pause: bool) -> Res<bool> {
+    let data = {
+        let opened = state.opened.lock().unwrap();
+        let o = opened.as_ref().ok_or("спершу відкрий архів")?;
+        if pause {
+            o.work.pause();
+        } else {
+            o.work.resume();
+        }
+        if o.work.paused() {
+            return Ok(true);
+        }
+        o.core.data.display().to_string()
+    };
+    let mut s = read_settings(&app);
+    let mut ok: Vec<Value> = s["work_ok"].as_array().cloned().unwrap_or_default();
+    if !ok.iter().any(|v| v.as_str() == Some(&data)) {
+        ok.push(json!(data));
+        s["work_ok"] = json!(ok);
+        write_settings(&app, &s)?;
     }
-    Ok(o.work.paused())
+    Ok(false)
 }
 
 /// Start dictating from the microphone; `dictation` events carry the drafts and phrases.
