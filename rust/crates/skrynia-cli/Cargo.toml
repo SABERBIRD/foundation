@@ -18,6 +18,7 @@ skrynia-graphs = { path = "../skrynia-graphs" }
 skrynia-media = { path = "../skrynia-media" }
 skrynia-ocr = { path = "../skrynia-ocr", features = ["onnx"] }
 skrynia-faces = { path = "../skrynia-faces", features = ["onnx"] }
+skrynia-speech = { path = "../skrynia-speech", features = ["onnx"] }
 rusqlite.workspace = true
 serde_json.workspace = true
 

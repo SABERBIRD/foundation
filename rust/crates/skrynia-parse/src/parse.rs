@@ -66,13 +66,18 @@ pub const FACES_PRIORITY: i64 = 45;
 /// The same number as `skrynia_media::playback::PRIORITY`.
 pub const PLAYBACK_PRIORITY: i64 = 60;
 
-/// The text of the newest good text-recognition result of a file.
-pub fn ocr_text(con: &Connection, fid: &str) -> Result<Option<String>> {
+/// Speech to text (`skrynia-speech`): after faces, before playback copies.
+pub const SPEECH_PRIORITY: i64 = 50;
+/// Extensions read for speech besides what is sniffed as audio or video (sounds with no clear signature).
+pub const SPEECH_EXT: [&str; 6] = [".mp3", ".aac", ".amr", ".wma", ".opus", ".m4a"];
+
+/// The text of the newest good result of one recognition step (`ocr`, `speech`) of a file.
+pub fn step_text(con: &Connection, fid: &str, step: &str) -> Result<Option<String>> {
     let data: Option<String> = con
         .query_row(
-            "SELECT data FROM results WHERE file_id=? AND step='ocr' AND status='ok'
+            "SELECT data FROM results WHERE file_id=? AND step=? AND status='ok'
              ORDER BY created_at DESC LIMIT 1",
-            [fid],
+            params![fid, step],
             |r| r.get(0),
         )
         .optional()?;
@@ -83,6 +88,59 @@ pub fn ocr_text(con: &Connection, fid: &str) -> Result<Option<String>> {
             .map(str::to_string),
         None => None,
     })
+}
+
+/// The text of the newest good text-recognition result of a file.
+pub fn ocr_text(con: &Connection, fid: &str) -> Result<Option<String>> {
+    step_text(con, fid, "ocr")
+}
+
+/// Everything recognised in a file, searched with its own text: the text on its pictures, then what is
+/// said in it.
+pub fn recognised_text(con: &Connection, fid: &str) -> Result<Option<String>> {
+    let parts: Vec<String> = [step_text(con, fid, "ocr")?, step_text(con, fid, "speech")?]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
+}
+
+/// After a recognition result was saved: the file's row in search gets the new recognised text in place
+/// of `old` (what [`recognised_text`] gave before the save), and the secrets check runs again on all of
+/// it. The user's own decision about «Чутливе» is never changed. A file not read yet gets this when it is.
+pub fn update_recognised(con: &Connection, fid: &str, old: Option<&str>) -> Result<()> {
+    let row: Option<(String, String, String)> = con
+        .query_row(
+            "SELECT name, path, body FROM search WHERE file_id=?",
+            [fid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((name, path, body)) = row else {
+        return Ok(());
+    };
+    let base = match old {
+        Some(o) if body == o => "",
+        Some(o) => body
+            .strip_suffix(o)
+            .and_then(|b| b.strip_suffix("\n\n"))
+            .unwrap_or(&body),
+        None => &body,
+    };
+    let new = recognised_text(con, fid)?.unwrap_or_default();
+    let body = with_ocr(base, &new);
+    index_search(con, fid, &name, &path, &body)?;
+    let extra: Option<String> =
+        con.query_row("SELECT extra FROM files WHERE id=?", [fid], |r| r.get(0))?;
+    let extra: Map<String, Value> = extra
+        .and_then(|e| serde_json::from_str(&e).ok())
+        .unwrap_or_default();
+    let secrets = if body.is_empty() {
+        entities::Secrets::default()
+    } else {
+        entities::scan_secrets(&body)
+    };
+    apply_sensitive(con, fid, &secrets, sensitive_user(&extra))
 }
 
 /// A file's searchable text with the text recognised on its picture after it.
@@ -112,6 +170,9 @@ pub struct Options {
     /// Also queue videos for text recognition and faces (their frames are taken by ffmpeg), when those
     /// are on. Off for the Python app.
     pub video_frames: bool,
+    /// Queue sound and videos for speech to text (`skrynia-speech`), once its model and ffmpeg are
+    /// installed. Off for the Python app, which has no such job.
+    pub enqueue_speech: bool,
 }
 
 impl Options {
@@ -125,6 +186,7 @@ impl Options {
             enqueue_ocr: false,
             enqueue_faces: false,
             video_frames: false,
+            enqueue_speech: false,
         }
     }
 
@@ -237,7 +299,7 @@ struct Facts {
     origins: Vec<OriginRow>,
     projects: IndexMap<String, String>,
     unreliable: Vec<String>,
-    /// The text recognised on the picture (`skrynia-ocr`), when there is one.
+    /// The text recognised in the file (`skrynia-ocr`, `skrynia-speech`), when there is some.
     ocr: Option<String>,
 }
 
@@ -304,7 +366,7 @@ fn facts(con: &Connection, fid: &str) -> Result<Facts> {
         origins,
         projects,
         unreliable,
-        ocr: ocr_text(con, fid)?,
+        ocr: recognised_text(con, fid)?,
     })
 }
 
@@ -730,7 +792,13 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
             steps.push(Step::Enqueue("faces", FACES_PRIORITY));
         }
     }
-    // text recognised on the picture is searched and checked for secrets with the rest
+    if opt.enqueue_speech
+        && (row.kind == "video" || row.kind == "audio" || SPEECH_EXT.contains(&row.ext.as_str()))
+    {
+        steps.push(Step::Enqueue("speech", SPEECH_PRIORITY));
+    }
+    // text recognised on the picture and what is said in the file are searched and checked for secrets
+    // with the rest
     if let Some(ocr) = &f.ocr {
         body = with_ocr(&body, ocr);
     }

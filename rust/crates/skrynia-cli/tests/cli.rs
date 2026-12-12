@@ -85,6 +85,61 @@ fn import_status_search_and_text() {
     assert!(!ok && out.contains("немає групи 1"), "{out}");
     let (ok, out) = run(&data, &["name", "1"]);
     assert!(!ok && out.contains("НОМЕР ІМ'Я"), "{out}");
+
+    // speech: ffmpeg first, then the model; setup copies a downloaded model folder
+    let (ok, out) = run(&data, &["speech"]);
+    assert!(!ok && out.contains("setup --ffmpeg"), "{out}");
+    let (ok, out) = run(&data, &["status"]);
+    assert!(
+        ok && out.contains("Модель мовлення: не встановлено"),
+        "{out}"
+    );
+    let model = dir.path().join("whisper-large-v3-turbo");
+    std::fs::create_dir_all(model.join("onnx")).unwrap();
+    std::fs::write(model.join("tokenizer.json"), "{}").unwrap();
+    let (ok, out) = run(&data, &["setup", "--speech", model.to_str().unwrap()]);
+    assert!(!ok && out.contains("немає encoder_model.onnx"), "{out}");
+    for f in [
+        "encoder_model_quantized.onnx",
+        "decoder_model_quantized.onnx",
+        "decoder_with_past_model_quantized.onnx",
+        "encoder_model.onnx",
+        "encoder_model.onnx_data",
+        "decoder_model.onnx",
+    ] {
+        std::fs::write(model.join("onnx").join(f), f).unwrap();
+    }
+    let (ok, out) = run(&data, &["setup", "--speech", model.to_str().unwrap()]);
+    assert!(ok && out.contains("whisper-large-v3-turbo"), "{out}");
+    let speech_dir = data.join("моделі").join("speech");
+    assert!(speech_dir.join("encoder_model.onnx_data").is_file());
+    assert!(!speech_dir.join("encoder_model_quantized.onnx").exists());
+    let (ok, out) = run(
+        &data,
+        &[
+            "setup",
+            "--speech",
+            model.to_str().unwrap(),
+            "--speech-variant",
+            "quantized",
+        ],
+    );
+    assert!(
+        ok && out.contains("whisper-large-v3-turbo_quantized"),
+        "{out}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(speech_dir.join("model.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        json["decoder_with_past"],
+        "decoder_with_past_model_quantized.onnx"
+    );
+    let (ok, out) = run(&data, &["status"]);
+    assert!(
+        ok && out.contains("Модель мовлення: whisper-large-v3-turbo_quantized"),
+        "{out}"
+    );
 }
 
 #[test]

@@ -4,8 +4,8 @@
 //! What a result changes, in one write:
 //!
 //! - `results` (step `ocr`, model = the engine's name): [`Page::to_json`];
-//! - the file's row in search: its text plus the recognised text (`parse::with_ocr`), so the photo is
-//!   found by the words on it; reading the file again keeps it (`parse` adds the newest `ocr` result);
+//! - the file's row in search: its text plus all the recognised text (`parse::update_recognised`), so the photo is
+//!   found by the words on it; reading the file again keeps it (`parse` adds the newest `ocr` and `speech` results);
 //! - videos: frames spread over the video ([`frames::sample`], through the ffmpeg of the setup step) are
 //!   read like pictures; a result is `{"kind": "video", "every", "frames": [{"at", "width", "height",
 //!   "text", "lines"}], "frames_read", "text"}`, keeping a frame only when its text differs from the frame
@@ -23,7 +23,6 @@ use skrynia_import::import;
 use skrynia_media::frames::{self, Sampling};
 use skrynia_media::tools::Tools;
 use skrynia_parse::decode;
-use skrynia_parse::entities;
 use skrynia_parse::parse::{self, IMAGE_READABLE, OCR_PRIORITY};
 use skrynia_parse::pillow::{self, Raster};
 use skrynia_store::queue::{self, ResultMeta, Task};
@@ -54,7 +53,7 @@ pub fn upright_rgb(data: &[u8]) -> std::result::Result<Raster, String> {
 
 /// Write one picture's result: the result itself, its text in search and the secrets check.
 pub fn save(con: &Connection, fid: &str, model: &str, page: &Value) -> Result<()> {
-    let old = parse::ocr_text(con, fid)?;
+    let old = parse::recognised_text(con, fid)?;
     queue::save_result(
         con,
         fid,
@@ -66,39 +65,7 @@ pub fn save(con: &Connection, fid: &str, model: &str, page: &Value) -> Result<()
             ..Default::default()
         },
     )?;
-    let new = page["text"].as_str().unwrap_or_default();
-    let row: Option<(String, String, String)> = con
-        .query_row(
-            "SELECT name, path, body FROM search WHERE file_id=?",
-            [fid],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    // a file not read yet gets all this when it is read
-    let Some((name, path, body)) = row else {
-        return Ok(());
-    };
-    let base = match old.as_deref() {
-        Some(o) if body == o => "",
-        Some(o) => body
-            .strip_suffix(o)
-            .and_then(|b| b.strip_suffix("\n\n"))
-            .unwrap_or(&body),
-        None => &body,
-    };
-    let body = parse::with_ocr(base, new);
-    parse::index_search(con, fid, &name, &path, &body)?;
-    let extra: Option<String> =
-        con.query_row("SELECT extra FROM files WHERE id=?", [fid], |r| r.get(0))?;
-    let extra: Map<String, Value> = extra
-        .and_then(|e| serde_json::from_str(&e).ok())
-        .unwrap_or_default();
-    let secrets = if body.is_empty() {
-        entities::Secrets::default()
-    } else {
-        entities::scan_secrets(&body)
-    };
-    parse::apply_sensitive(con, fid, &secrets, parse::sensitive_user(&extra))
+    parse::update_recognised(con, fid, old.as_deref())
 }
 
 /// Queue every picture, document and video that has no reading yet (after the setup step installed the models, or for an

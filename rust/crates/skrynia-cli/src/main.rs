@@ -17,6 +17,7 @@ use skrynia_import::import;
 use skrynia_media::{playback, tools::Tools};
 use skrynia_ocr::{job as ocr, onnx, pipeline::Config};
 use skrynia_parse::parse::{self, Options};
+use skrynia_speech::{job as speech, onnx as speech_onnx};
 use skrynia_store::{Archive, Priority, Writer};
 
 const HELP: &str = "\
@@ -31,10 +32,13 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
   skrynia-rs --data ПАПКА setup [--ffmpeg ФАЙЛ] [--onnxruntime ФАЙЛ]
                          [--ocr-det ФАЙЛ --ocr-rec ФАЙЛ --ocr-dict ФАЙЛ [--ocr-name НАЗВА]]
                          [--face-det ФАЙЛ --face-rec ФАЙЛ [--face-name НАЗВА]]
+                         [--speech ПАПКА_МОДЕЛІ [--speech-variant quantized] [--speech-name НАЗВА]]
                                                  покласти інструменти й моделі в папку даних
   skrynia-rs --data ПАПКА playback [--limit N]   зробити копії відео, які браузер не відкриє
   skrynia-rs --data ПАПКА ocr [--limit N]        розпізнати текст на фото, сканах, у документах і кадрах відео
-  skrynia-rs --data ПАПКА text ЧАСТИНА_НАЗВИ     показати прочитаний і розпізнаний текст файла
+  skrynia-rs --data ПАПКА speech [--limit N] [--language uk]
+                                                 голос у текст: голосові, аудіо і звук відео
+  skrynia-rs --data ПАПКА text ЧАСТИНА_НАЗВИ     показати прочитаний, розпізнаний і почутий текст файла
   skrynia-rs --data ПАПКА faces [--limit N]      знайти обличчя на фото й у відео, запропонувати групи
   skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
   skrynia-rs --data ПАПКА name НОМЕР ІМ'Я        назвати всі обличчя групи з цим номером (твоє рішення)
@@ -222,6 +226,17 @@ fn status(data: &Path) -> Res<()> {
         }
     );
     println!(
+        "Модель мовлення: {}",
+        match speech_onnx::Models::locate(data) {
+            Ok(m) => format!(
+                "{} ({})",
+                m.name,
+                m.encoder.parent().unwrap_or(Path::new("")).display()
+            ),
+            Err(_) => "не встановлено (setup --speech …)".to_string(),
+        }
+    );
+    println!(
         "ONNX Runtime: {}",
         if onnx::runtime_path(data).is_file() {
             onnx::runtime_path(data).display().to_string()
@@ -239,6 +254,7 @@ fn options(data: &Path) -> Options {
     opt.enqueue_ocr = onnx::Models::locate(data).is_ok();
     opt.enqueue_faces = face_onnx::Models::locate(data).is_ok();
     opt.video_frames = opt.enqueue_playback;
+    opt.enqueue_speech = opt.enqueue_playback && speech_onnx::Models::locate(data).is_ok();
     opt
 }
 
@@ -463,13 +479,111 @@ fn setup(data: &Path, args: &Args) -> Res<()> {
         println!("Моделі облич ({name}) → {}", dir.display());
         did = true;
     }
+    if let Some(folder) = args.opt("--speech") {
+        let name = setup_speech(data, Path::new(folder), args)?;
+        println!(
+            "Модель мовлення ({name}) → {}",
+            speech_onnx::models_dir(data).display()
+        );
+        did = true;
+    }
     if !did {
         return Err(
-            "нічого не вказано: --ffmpeg, --onnxruntime, --ocr-det/--ocr-rec/--ocr-dict або --face-det/--face-rec"
+            "нічого не вказано: --ffmpeg, --onnxruntime, --ocr-det/--ocr-rec/--ocr-dict, --face-det/--face-rec або --speech"
                 .into(),
         );
     }
     Ok(())
+}
+
+/// Copy a Whisper-type ONNX model from the folder the user downloaded (with its `onnx` subfolder and
+/// `tokenizer.json`): the encoder, the decoder and the decoder with past of one variant, each with its
+/// weights file beside it (`….onnx_data`), under their own names.
+fn setup_speech(data: &Path, folder: &Path, args: &Args) -> Res<String> {
+    if !folder.is_dir() {
+        return Err(format!("немає папки {}", folder.display()));
+    }
+    let onnx_dir = if folder.join("onnx").is_dir() {
+        folder.join("onnx")
+    } else {
+        folder.to_path_buf()
+    };
+    let tokenizer = [
+        folder.join("tokenizer.json"),
+        onnx_dir.join("tokenizer.json"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or_else(|| format!("у {} немає tokenizer.json", folder.display()))?;
+    let variants: Vec<String> = match args.opt("--speech-variant") {
+        Some(v) if v.is_empty() || v == "full" => vec![String::new()],
+        Some(v) => vec![format!("_{}", v.trim_start_matches('_'))],
+        // full precision suits a graphics card; the smaller int8 file the processor
+        None => vec![String::new(), "_quantized".into()],
+    };
+    let Some(suffix) = variants
+        .iter()
+        .find(|v| onnx_dir.join(format!("encoder_model{v}.onnx")).is_file())
+    else {
+        let mut found: Vec<String> = std::fs::read_dir(&onnx_dir)
+            .map_err(err)?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("encoder_model") && n.ends_with(".onnx"))
+            .collect();
+        found.sort();
+        return Err(format!(
+            "у {} немає encoder_model{}.onnx; є: {}",
+            onnx_dir.display(),
+            variants[0],
+            if found.is_empty() {
+                "нічого".to_string()
+            } else {
+                found.join(", ")
+            }
+        ));
+    };
+    let dir = speech_onnx::models_dir(data);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let mut names = serde_json::Map::new();
+    for (key, stem) in [
+        ("encoder", "encoder_model"),
+        ("decoder", "decoder_model"),
+        ("decoder_with_past", "decoder_with_past_model"),
+    ] {
+        let file = format!("{stem}{suffix}.onnx");
+        if !onnx_dir.join(&file).is_file() {
+            if key == "decoder_with_past" {
+                continue;
+            }
+            return Err(format!("у {} немає {file}", onnx_dir.display()));
+        }
+        for e in std::fs::read_dir(&onnx_dir).map_err(err)?.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n == file || n.starts_with(&format!("{file}_data")) {
+                eprintln!("  копіюю {n}…");
+                copy_into(&e.path().to_string_lossy(), &dir, &n)?;
+            }
+        }
+        names.insert(key.into(), file.into());
+    }
+    copy_into(&tokenizer.to_string_lossy(), &dir, "tokenizer.json")?;
+    let name = args.opt("--speech-name").map_or_else(
+        || {
+            let base = folder
+                .file_name()
+                .map_or("whisper".to_string(), |n| n.to_string_lossy().to_string());
+            format!("{base}{suffix}")
+        },
+        str::to_string,
+    );
+    names.insert("name".into(), name.clone().into());
+    std::fs::write(
+        dir.join("model.json"),
+        serde_json::Value::Object(names).to_string(),
+    )
+    .map_err(err)?;
+    Ok(name)
 }
 
 fn playback_cmd(data: &Path, args: &Args) -> Res<()> {
@@ -542,6 +656,48 @@ fn ocr_cmd(data: &Path, args: &Args) -> Res<()> {
     Ok(())
 }
 
+fn speech_cmd(data: &Path, args: &Args) -> Res<()> {
+    let (writer, reader) = open(data)?;
+    let tools = Tools::locate(data);
+    if tools.ffmpeg.is_none() {
+        return Err("звук береться через ffmpeg: setup --ffmpeg ШЛЯХ\\ffmpeg.exe".into());
+    }
+    let (mut engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
+    let queued = speech::queue_all(&writer).map_err(err)?;
+    println!("Записів і відео в черзі: {queued}");
+    let mut sound = speech::Sound {
+        tools,
+        ..Default::default()
+    };
+    sound.options.language = args.opt("--language").map(str::to_string);
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    let c = speech::run_queue(
+        &writer,
+        &reader,
+        &mut engine,
+        &tk,
+        &sound,
+        args.limit()?,
+        &stop,
+        |n, _| eprintln!("  файл {n} готовий"),
+        |_, s| eprintln!("    прочитано {:.0} с…", s),
+    )
+    .map_err(err)?;
+    println!(
+        "З мовленням: {}, без мовлення або без звуку: {}, не відкрилися: {} ({:.1} с)",
+        c.spoken,
+        c.silent,
+        c.failed,
+        started.elapsed().as_secs_f64()
+    );
+    if let Some(e) = c.engine_error {
+        println!("Модель не спрацювала: {e}. Записи лишилися в черзі.");
+    }
+    println!("Подивитися текст: skrynia-rs --data … text ЧАСТИНА_НАЗВИ");
+    Ok(())
+}
+
 fn text_cmd(data: &Path, args: &Args) -> Res<()> {
     let (_w, con) = open(data)?;
     let part = args.plain().join(" ");
@@ -596,6 +752,20 @@ fn text_cmd(data: &Path, args: &Args) -> Res<()> {
                 }
             }
             None => println!("--- розпізнаного тексту ще немає"),
+        }
+        if let Some(sp) = get("speech") {
+            if sp["sound"] == false {
+                println!("--- звуку немає");
+            } else if sp["segments"].as_array().is_some_and(Vec::is_empty) {
+                println!("--- мовлення не почуто");
+            } else {
+                let t = speech::timed_text(&sp);
+                println!(
+                    "--- почутий текст (мова: {})\n{}",
+                    sp["language"].as_str().unwrap_or("?"),
+                    head(&t, 3000)
+                );
+            }
         }
     }
     Ok(())
@@ -813,6 +983,7 @@ fn main() -> ExitCode {
         "setup" => setup(&data, &args),
         "playback" => playback_cmd(&data, &args),
         "ocr" => ocr_cmd(&data, &args),
+        "speech" => speech_cmd(&data, &args),
         "text" => text_cmd(&data, &args),
         "search" => search_cmd(&data, &args),
         "faces" => faces_cmd(&data, &args),

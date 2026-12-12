@@ -218,3 +218,102 @@ fn frames_are_spread_upright_and_small_enough() {
         Error::Stopped
     );
 }
+
+#[test]
+fn sound_comes_as_16_khz_mono_and_a_silent_video_has_none() {
+    let Some(ff) = ffmpeg() else {
+        eprintln!("ffmpeg not found: skipped");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let voice = dir.path().join("голосове.ogg");
+    run(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-ac",
+            "2",
+            "-c:a",
+            "libopus",
+            voice.to_str().unwrap(),
+        ],
+    );
+    let clip = dir.path().join("кліп.mp4");
+    run(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=10:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=3",
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            clip.to_str().unwrap(),
+        ],
+    );
+    let silent = dir.path().join("тиша.mp4");
+    run(
+        &ff,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=10:duration=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            silent.to_str().unwrap(),
+        ],
+    );
+    let tools = Tools::with_ffmpeg(Some(ff));
+    let stop = AtomicBool::new(false);
+    use skrynia_media::audio::{samples, RATE};
+
+    let s = samples(&tools, &voice, None, &stop).unwrap().unwrap();
+    assert!(
+        (s.len() as f64 / RATE as f64 - 2.0).abs() < 0.1,
+        "{}",
+        s.len()
+    );
+    let loud = s.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+    // the test tone is at an eighth of full loudness
+    assert!(loud > 0.1 && loud <= 1.01, "{loud}");
+    // 440 Hz: about 880 sign changes a second
+    let crossings = s
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count();
+    assert!((crossings as f64 / 2.0 - 880.0).abs() < 30.0, "{crossings}");
+
+    let s = samples(&tools, &clip, Some(1.5), &stop).unwrap().unwrap();
+    assert!(
+        (s.len() as f64 / RATE as f64 - 1.5).abs() < 0.1,
+        "{}",
+        s.len()
+    );
+    assert_eq!(samples(&tools, &silent, None, &stop).unwrap(), None);
+
+    let broken = dir.path().join("зламане.ogg");
+    std::fs::write(&broken, b"not sound").unwrap();
+    assert!(matches!(
+        samples(&tools, &broken, None, &stop),
+        Err(Error::Failed(_))
+    ));
+    assert_eq!(
+        samples(&Tools::default(), &voice, None, &stop).unwrap_err(),
+        Error::NoTools
+    );
+}

@@ -21,6 +21,7 @@
 //! [`frames::sample`] takes still frames from a video (through the same ffmpeg) for the jobs that look at
 //! pictures: faces and text in video frames.
 
+pub mod audio;
 pub mod frames;
 pub mod playback;
 pub mod tools;

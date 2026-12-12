@@ -32,6 +32,7 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-media` | Videos that open: which play as they are, and playback copies made by ffmpeg in a background job; still frames for the jobs that look at pictures. | Milestone 5 |
 | `skrynia-ocr` | Text on photos, scanned PDF pages and pictures in documents, with the box of every line and word, so it can be selected and copied; searched and checked for secrets (see below). | Milestone 5 |
 | `skrynia-faces` | Faces on photos (YuNet and SFace through ONNX), groups of faces that may be one person, and the user's naming, "not this person" and "two different people". | Milestone 6 |
+| `skrynia-speech` | Speech to text from voice messages, audio and the sound of videos (Whisper-type models through ONNX): phrases with times, punctuation, paragraphs, the language; searched and checked for secrets. | Milestone 7 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
 | `skrynia-app` | The Tauri shell and the HTML interface. Talks only to the crates above. | Later |
@@ -376,7 +377,7 @@ whether a person is in the picture), so this is new work, not a port.
 ## Faces and text in video frames
 
 The user asked on 2026-12-12 whether what works on photos also works in videos. It does now, for text and
-faces; speech is the next step.
+faces; speech follows in the next section.
 
 - **Frames** (`skrynia_media::frames`). ffmpeg (only the one the setup step puts in `<data>/інструменти`)
   decodes the video upright, as the player shows it, and sends frames as BMP pictures through a pipe; nothing
@@ -399,7 +400,52 @@ faces; speech is the next step.
   again from its start.
 
 
-## Speech to text, structured (planned)
+## Speech to text, structured
+
+### Built: phrases with times, punctuation and paragraphs (`skrynia-speech`)
+
+- **Sound.** `skrynia_media::audio::samples`: the first sound track of any file ffmpeg opens (voice messages
+  in OGG/Opus, M4A, MP3, AMR, WAV, FLAC, and the sound of videos), as 16 kHz mono samples through a pipe;
+  nothing is written to disk. A video with no sound is told apart from a broken file. Recordings over 3 hours
+  are read up to 3 hours (`cut_at` in the result).
+- **Spectrogram** (`mel`). Whisper's log-mel spectrogram, 80 or 128 rows as the model asks (large-v3 and
+  turbo read 128), the same as the Hugging Face feature extractor: checked against a NumPy copy of it, equal
+  to within 0.0001 on a test signal.
+- **Model** (`onnx`, feature `onnx`). Whisper-type ONNX exports (onnx-community `whisper-*` folders): the
+  encoder once per 30-second window, then the decoder token by token, reusing its past work through
+  `decoder_with_past` when the model has it. The tokenizer is read from the model's own `tokenizer.json`, so
+  its special tokens and languages always match the model. Full-precision files suit the graphics card (the
+  GTX 1070 is slow at half precision); the `_quantized` files are smaller and suit the processor. Half-precision
+  inputs (`_fp16`) and the merged decoder are refused with a clear reason. The engine sits behind a trait
+  (`SpeechEngine`), so whisper.cpp or another runtime can replace it without touching the rest.
+- **Reading** (`decode`). Whisper's own way of reading a long recording: window by window, greedy decoding
+  with its timestamp rules (times in pairs, never going back, the first within a second), the language found
+  once on the first window (or given: `--language uk`), windows the model calls silence skipped, and a window
+  that reads badly (repeats itself, compression over 2.4, or unsure, average log-probability under −1) read
+  again with a little chance (temperatures 0.2 … 1.0, a fixed seed, so a file always reads the same way). An
+  unfinished phrase at the end of a window is read again from its start in the next one.
+- **Structure kept.** Phrases with their start and end (to play from any sentence), their text with the
+  model's punctuation and capitals, how sure the model was; paragraphs at a pause of 2 seconds or more, or at
+  the end of a sentence once a paragraph is long. Result (step `speech`): `{"language",
+  "language_probability", "duration", "segments": [{"start", "end", "text", "logprob", "speaker": null}],
+  "paragraphs": [[0, 1], [2]], "text", "sound"}`.
+- **Search.** All recognised text of a file (on its pictures, then what is said in it) goes into search after
+  its own text, each part replaced by its newer reading (`parse::recognised_text`,
+  `parse::update_recognised`, shared with the text job), and the secrets check runs on it. Reading the file
+  again keeps it. For the Python app's archives nothing changes: they have no `speech` results.
+- **When it runs.** The `speech` queue (priority 50, after faces, before playback copies) gets every sound
+  and video when the model and ffmpeg are installed (`Options::enqueue_speech`), and files with sound
+  extensions the type sniffing does not recognise (`.mp3` without ID3, `.aac`, `.amr`, `.wma`, `.opus`,
+  `.m4a`). Without ffmpeg recordings wait in the queue. A stop takes effect within a token; a recording
+  stopped half way is read again.
+- **Differences from Whisper.** No conditioning on the previous window's text (it makes loops worse and
+  each window is read on its own); one sample per temperature instead of five; a phrase with only one time at
+  its start begins at that time, not at the window's start.
+- **Not yet.** Speakers (diarization) and "who is speaking", words with their own times, and the dictation
+  window below. The real models are not run here (huggingface.co is closed to this sandbox); the first real
+  run is on the user's PC, after the setup step.
+
+### Planned
 
 The user's wish of 2026-12-12: voice messages and the sound of videos become text, and the text must be
 structured, not a heap of words without punctuation or speakers ("таке місиво, що слабо допоможе").
@@ -446,7 +492,8 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 3. Graphs, fusion, events and series, and label suggestions spread through the graphs: built, see above.
 4. Reading files: EXIF date and place, document text: built, see above.
 5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes: built, see above.
-6. Faces and the same-person groups, and faces and text in video frames: built, see above. Next: structured speech to text from voice messages and videos.
+6. Faces and the same-person groups, and faces and text in video frames: built, see above.
+6a. Speech to text with times, punctuation and paragraphs: built, see above. Next: speakers, then the dictation window's core.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
 
