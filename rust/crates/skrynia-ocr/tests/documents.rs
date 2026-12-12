@@ -460,7 +460,8 @@ fn scanned_pages_and_pictures_in_documents_are_read_with_boxes_on_the_page() {
             text: 2,
             empty: 0,
             failed: 0,
-            engine_error: None
+            engine_error: None,
+            waiting: 0
         }
     );
     // the picture drawn on pages 1 and 4 was read once; the full-page picture under the text layer not at all

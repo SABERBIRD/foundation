@@ -212,7 +212,8 @@ fn text_on_a_picture_is_found_searched_and_checked() {
             text: 1,
             empty: 1,
             failed: 1,
-            engine_error: None
+            engine_error: None,
+            waiting: 0
         }
     );
 
@@ -370,5 +371,127 @@ fn a_broken_model_stops_the_run_and_keeps_the_pictures_queued() {
     )
     .unwrap();
     assert_eq!(c.text + c.empty, 2);
+    assert_eq!(job::queue_all(&writer).unwrap(), 0);
+}
+
+fn ffmpeg() -> Option<std::path::PathBuf> {
+    let found = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|p| {
+                p.join(if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                })
+            })
+            .find(|p| p.is_file())
+    });
+    if found.is_none() && std::env::var("SKRYNIA_REQUIRE_FFMPEG").as_deref() == Ok("1") {
+        panic!("ffmpeg is required (SKRYNIA_REQUIRE_FFMPEG=1) but not on PATH");
+    }
+    found
+}
+
+#[test]
+fn text_in_a_video_is_read_from_its_frames() {
+    let Some(ff) = ffmpeg() else {
+        eprintln!("ffmpeg not found: skipped");
+        return;
+    };
+    let src = tempfile::tempdir().unwrap();
+    let folder = src.path().join("відео");
+    std::fs::create_dir_all(&folder).unwrap();
+    // a sign for 4 seconds, nothing for 4, then the sign and a second line for 4
+    let status = std::process::Command::new(&ff)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg(
+            "color=c=white:s=320x240:r=10:d=12,\
+             drawbox=x=20:y=20:w=200:h=24:color=black:t=fill:enable='lt(t,4)+gte(t,8)',\
+             drawbox=x=20:y=120:w=150:h=20:color=black:t=fill:enable='gte(t,8)'",
+        )
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(folder.join("вокзал.mp4"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(folder.join("знак.bmp"), bmp(200, 80, &[(10, 10, 150, 30)])).unwrap();
+    let (_dir, writer, reader, db) = setup(&folder);
+    let stop = AtomicBool::new(false);
+
+    let mut opt = Options::for_archive(&db);
+    opt.enqueue_ocr = true;
+    opt.video_frames = true;
+    parse::run_queue(&writer, &reader, &opt, None, &stop, |_, _| {}).unwrap();
+    let id = fid(&reader, "вокзал.mp4");
+    let queued: i64 = one(
+        &reader,
+        "SELECT COUNT(*) FROM tasks WHERE kind='ocr' AND state='queued' AND file_id=?",
+        &id,
+    );
+    assert_eq!(queued, 1);
+
+    // without ffmpeg the video waits; the picture is read
+    let mut engine = StandIn::new(&["ВИХІД 3", "каса"]);
+    let c = job::run_queue(
+        &writer,
+        &reader,
+        &mut engine,
+        &Config::default(),
+        None,
+        &stop,
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!((c.text, c.waiting), (1, 1));
+    assert_eq!(
+        job::queue_all(&writer).unwrap(),
+        1,
+        "the video is still waiting"
+    );
+
+    let videos = job::Videos {
+        tools: skrynia_media::tools::Tools::with_ffmpeg(Some(ff)),
+        ..Default::default()
+    };
+    let c = job::run_queue_with(
+        &writer,
+        &reader,
+        &mut engine,
+        &Config::default(),
+        &videos,
+        None,
+        &stop,
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!((c.text, c.waiting, c.failed), (1, 0, 0));
+    let res: Value = serde_json::from_str(&one::<String>(
+        &reader,
+        "SELECT data FROM results WHERE file_id=? AND step='ocr'",
+        &id,
+    ))
+    .unwrap();
+    assert_eq!(res["kind"], "video");
+    assert_eq!(res["frames_read"], 6);
+    // a frame is kept only when its text changes: at 0 and at 8 seconds
+    let at: Vec<f64> = res["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["at"].as_f64().unwrap())
+        .collect();
+    assert_eq!(at, [0.0, 8.0]);
+    assert_eq!(res["text"], "ВИХІД 3\nкаса");
+    assert_eq!(res["frames"][1]["lines"].as_array().unwrap().len(), 2);
+    let body: String = one(&reader, "SELECT body FROM search WHERE file_id=?", &id);
+    assert!(body.contains("ВИХІД 3\nкаса"), "{body:?}");
     assert_eq!(job::queue_all(&writer).unwrap(), 0);
 }

@@ -15,6 +15,7 @@ skrynia-store.workspace = true
 skrynia-import = { path = "../skrynia-import" }
 skrynia-parse = { path = "../skrynia-parse" }
 skrynia-ocr = { path = "../skrynia-ocr" }
+skrynia-media = { path = "../skrynia-media" }
 skrynia-graphs = { path = "../skrynia-graphs" }
 rusqlite.workspace = true
 serde_json.workspace = true

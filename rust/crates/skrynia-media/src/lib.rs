@@ -17,6 +17,10 @@
 //! ffmpeg is never downloaded here. It is placed in `<data>/інструменти` by the explicit setup step
 //! ([`tools::Tools::locate`]); without it the copies wait in the queue, and videos that play as they are
 //! still play.
+//!
+//! [`frames::sample`] takes still frames from a video (through the same ffmpeg) for the jobs that look at
+//! pictures: faces and text in video frames.
 
+pub mod frames;
 pub mod playback;
 pub mod tools;

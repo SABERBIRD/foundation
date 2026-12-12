@@ -29,7 +29,7 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-import` | Import (hashing while copying, originals by date, origins, real file type, project folders), the duplicate groups for review, and the codec probe that decides how a video is played. | Milestone 2 |
 | `skrynia-graphs` | The graphs and their fusion, events and outings, the same-thing question, series, label suggestions with their reasons. | Milestone 3 |
 | `skrynia-parse` | Reading what is inside files (EXIF date, place and camera, colours and quality, document text and metadata, e-mail and attachments, video length), identifiers and secrets in text, and the parse queue that turns it all into signal labels. | Milestone 4 |
-| `skrynia-media` | Videos that open: which play as they are, and playback copies made by ffmpeg in a background job. | Milestone 5 |
+| `skrynia-media` | Videos that open: which play as they are, and playback copies made by ffmpeg in a background job; still frames for the jobs that look at pictures. | Milestone 5 |
 | `skrynia-ocr` | Text on photos, scanned PDF pages and pictures in documents, with the box of every line and word, so it can be selected and copied; searched and checked for secrets (see below). | Milestone 5 |
 | `skrynia-faces` | Faces on photos (YuNet and SFace through ONNX), groups of faces that may be one person, and the user's naming, "not this person" and "two different people". | Milestone 6 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
@@ -324,8 +324,8 @@ highlighted, so he can select it and copy it.
     and is read from its start next time. The recognised text joins search and the «Чутливе» check as for
     photos.
 - **Not yet.** JPEG 2000 and JBIG2 pictures in PDFs, inline pictures in page content (small, skipped),
-  a classifier for text upside down, text in video frames (planned with faces, which samples the same
-  frames), and the setup step itself (with the Tauri shell).
+  a classifier for text upside down, and the setup step itself (with the Tauri shell). Text in video
+  frames: see below.
 
 ## Milestone 6 (this branch): faces and the same-person groups (`skrynia-faces`)
 
@@ -368,10 +368,36 @@ whether a person is in the picture), so this is new work, not a port.
 - **Command line.** `skrynia-rs setup --face-det … --face-rec …`, then `faces` (find faces and refresh the
   groups), `people` (numbered groups with names, counts, proposals and hints), and `name N ІМ'Я` (name every
   face of group N: his decision, written as his statement).
-- **Not yet.** Faces in video frames (sampled with ffmpeg, shared with text in video frames), the same-person
-  graph inside the fusion of milestone 3 (so «Мама» on a few photos spreads to events as proposals), a table
-  for the decisions instead of meta, and the real models on his PC: the test uses a stand-in engine, because
-  the model hosts are blocked here.
+- **Not yet.** The same-person graph inside the fusion of milestone 3 (so «Мама» on a few photos spreads to
+  events as proposals), a table for the decisions instead of meta, "not this person" and "two different
+  people" in the command line, and the real models on his PC: the test uses a stand-in engine, because the
+  model hosts are blocked here.
+
+## Faces and text in video frames
+
+The user asked on 2026-12-12 whether what works on photos also works in videos. It does now, for text and
+faces; speech is the next step.
+
+- **Frames** (`skrynia_media::frames`). ffmpeg (only the one the setup step puts in `<data>/інструменти`)
+  decodes the video upright, as the player shows it, and sends frames as BMP pictures through a pipe; nothing
+  is written to disk. A frame every 2 seconds at least, 40 frames at most per video, spread over its whole
+  length (so a 20-minute film gives a frame every 30 seconds), the longer side at most 1280 pixels. Each
+  frame says when it is shown (from ffmpeg's `showinfo`). From 10 seconds between frames, only key frames are
+  decoded first, which is many times faster; if that gives fewer than three quarters of the frames wanted (a
+  screen recording with few key frames), every frame is decoded. Needs ffmpeg 5.1 or newer (`-fps_mode`).
+- **Text** (`ocr` job). Each frame is read like a picture. A frame is kept only when its text differs from the
+  frame before, so a sign filmed for ten seconds is one frame; the video's text holds each line once and goes
+  to search and the secrets check like a photo's. Result: `{"kind": "video", "every", "frames": [{"at",
+  "width", "height", "text", "lines"}], "frames_read", "text"}`.
+- **Faces** (`faces` job). Faces are followed from frame to frame: a face joins the track of the same person
+  (similarity at the "same" level, never two faces of one frame), and each track keeps its clearest face with
+  every second it was seen (`at`, `times`). So a person in a clip is one face in the groups, and the clip
+  joins the photos of that person as a proposal like any photo.
+- **When.** Reading a video queues it for both jobs when ffmpeg and the models are set up
+  (`Options::video_frames`); `queue_all` of both jobs includes videos. Without ffmpeg a video waits in the
+  queue and the run says how many wait. Both jobs stop at once when asked; a video stopped half way is read
+  again from its start.
+
 
 ## Speech to text, structured (planned)
 
@@ -420,7 +446,7 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 3. Graphs, fusion, events and series, and label suggestions spread through the graphs: built, see above.
 4. Reading files: EXIF date and place, document text: built, see above.
 5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes: built, see above.
-6. Faces and the same-person groups: built, see above. Next: faces and text in video frames; structured speech to text from voice messages and videos.
+6. Faces and the same-person groups, and faces and text in video frames: built, see above. Next: structured speech to text from voice messages and videos.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
 

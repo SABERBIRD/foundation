@@ -33,9 +33,9 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
                          [--face-det ФАЙЛ --face-rec ФАЙЛ [--face-name НАЗВА]]
                                                  покласти інструменти й моделі в папку даних
   skrynia-rs --data ПАПКА playback [--limit N]   зробити копії відео, які браузер не відкриє
-  skrynia-rs --data ПАПКА ocr [--limit N]        розпізнати текст на фото, сканах і в документах
+  skrynia-rs --data ПАПКА ocr [--limit N]        розпізнати текст на фото, сканах, у документах і кадрах відео
   skrynia-rs --data ПАПКА text ЧАСТИНА_НАЗВИ     показати прочитаний і розпізнаний текст файла
-  skrynia-rs --data ПАПКА faces [--limit N]      знайти обличчя на фото й запропонувати групи
+  skrynia-rs --data ПАПКА faces [--limit N]      знайти обличчя на фото й у відео, запропонувати групи
   skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
   skrynia-rs --data ПАПКА name НОМЕР ІМ'Я        назвати всі обличчя групи з цим номером (твоє рішення)
   skrynia-rs --data ПАПКА search СЛОВА           пошук
@@ -238,7 +238,22 @@ fn options(data: &Path) -> Options {
     opt.enqueue_playback = Tools::locate(data).ffmpeg.is_some();
     opt.enqueue_ocr = onnx::Models::locate(data).is_ok();
     opt.enqueue_faces = face_onnx::Models::locate(data).is_ok();
+    opt.video_frames = opt.enqueue_playback;
     opt
+}
+
+/// Frames of videos for text and faces, through the ffmpeg of the setup step.
+fn videos(data: &Path) -> ocr::Videos {
+    ocr::Videos {
+        tools: Tools::locate(data),
+        ..Default::default()
+    }
+}
+
+fn waiting_line(waiting: usize) {
+    if waiting > 0 {
+        println!("Відео чекають на ffmpeg (setup --ffmpeg): {waiting}");
+    }
 }
 
 fn run_parse(writer: &Writer, reader: &Connection, data: &Path, limit: Option<usize>) -> Res<()> {
@@ -498,11 +513,12 @@ fn ocr_cmd(data: &Path, args: &Args) -> Res<()> {
     println!("Файлів у черзі на розпізнавання: {queued}");
     let stop = AtomicBool::new(false);
     let started = Instant::now();
-    let c = ocr::run_queue(
+    let c = ocr::run_queue_with(
         &writer,
         &reader,
         &mut engine,
         &Config::default(),
+        &videos(data),
         args.limit()?,
         &stop,
         |n, _| {
@@ -519,6 +535,7 @@ fn ocr_cmd(data: &Path, args: &Args) -> Res<()> {
         c.failed,
         started.elapsed().as_secs_f64()
     );
+    waiting_line(c.waiting);
     if let Some(e) = c.engine_error {
         println!("Модель не спрацювала: {e}. Файли лишилися в черзі.");
     }
@@ -617,14 +634,15 @@ fn faces_cmd(data: &Path, args: &Args) -> Res<()> {
     let (writer, reader) = open(data)?;
     let mut engine = face_onnx::OnnxFaces::load(data)?;
     let queued = faces::queue_all(&writer).map_err(err)?;
-    println!("Фото в черзі на обличчя: {queued}");
+    println!("Фото й відео в черзі на обличчя: {queued}");
     let stop = AtomicBool::new(false);
     let started = Instant::now();
-    let c = faces::run_queue(
+    let c = faces::run_queue_with(
         &writer,
         &reader,
         &mut engine,
         &faces::Config::default(),
+        &videos(data),
         args.limit()?,
         &stop,
         |n, _| {
@@ -635,13 +653,14 @@ fn faces_cmd(data: &Path, args: &Args) -> Res<()> {
     )
     .map_err(err)?;
     println!(
-        "З обличчями: {}, без облич: {}, облич знайдено: {}, не відкрилися: {} ({:.1} с)",
+        "З обличчями: {}, без облич: {}, облич знайдено: {} (людина в одному відео рахується раз), не відкрилися: {} ({:.1} с)",
         c.with_faces,
         c.without,
         c.faces,
         c.failed,
         started.elapsed().as_secs_f64()
     );
+    waiting_line(c.waiting);
     if let Some(e) = c.engine_error {
         println!("Модель не спрацювала: {e}. Фото лишилися в черзі.");
     }

@@ -6,6 +6,10 @@
 //! - `results` (step `ocr`, model = the engine's name): [`Page::to_json`];
 //! - the file's row in search: its text plus the recognised text (`parse::with_ocr`), so the photo is
 //!   found by the words on it; reading the file again keeps it (`parse` adds the newest `ocr` result);
+//! - videos: frames spread over the video ([`frames::sample`], through the ffmpeg of the setup step) are
+//!   read like pictures; a result is `{"kind": "video", "every", "frames": [{"at", "width", "height",
+//!   "text", "lines"}], "frames_read", "text"}`, keeping a frame only when its text differs from the frame
+//!   before, and `text` holds each line once;
 //! - «Чутливе»: the secrets check runs on the text with the recognised part, so a screenshot of a password
 //!   or a code is marked like a text file would be. The user's own decision about a file is never changed.
 
@@ -16,6 +20,8 @@ use lopdf::ObjectId;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_import::import;
+use skrynia_media::frames::{self, Sampling};
+use skrynia_media::tools::Tools;
 use skrynia_parse::decode;
 use skrynia_parse::entities;
 use skrynia_parse::parse::{self, IMAGE_READABLE, OCR_PRIORITY};
@@ -95,7 +101,7 @@ pub fn save(con: &Connection, fid: &str, model: &str, page: &Value) -> Result<()
     parse::apply_sensitive(con, fid, &secrets, parse::sensitive_user(&extra))
 }
 
-/// Queue every picture and document that has no reading yet (after the setup step installed the models, or for an
+/// Queue every picture, document and video that has no reading yet (after the setup step installed the models, or for an
 /// archive the Python app filled). Returns how many were queued.
 pub fn queue_all(writer: &Writer) -> Result<usize> {
     writer
@@ -112,7 +118,7 @@ pub fn queue_all(writer: &Writer) -> Result<usize> {
                 .join(",");
             let ids: Vec<String> = {
                 let mut st = con.prepare(&format!(
-                    "SELECT id FROM files WHERE ((kind='image' AND sniffed IN ({kinds})) OR sniffed IN ({docs})) AND NOT EXISTS
+                    "SELECT id FROM files WHERE ((kind='image' AND sniffed IN ({kinds})) OR sniffed IN ({docs}) OR kind='video') AND NOT EXISTS
                      (SELECT 1 FROM results r WHERE r.file_id=files.id AND r.step=? AND r.version>=?)"
                 ))?;
                 let rows = st
@@ -148,14 +154,116 @@ pub struct Counts {
     /// The models themselves failed (not the picture): the run stopped and the picture went back to the
     /// queue. The reason, for the user.
     pub engine_error: Option<String>,
+    /// Videos left in the queue because ffmpeg is not set up yet.
+    pub waiting: usize,
 }
 
 /// What reading one file gave.
 enum Outcome {
-    Read { data: Value, text: bool },
+    Read {
+        data: Value,
+        text: bool,
+    },
     Failed(String),
     Engine(String),
     Stopped,
+    /// A video, and no ffmpeg to take its frames.
+    Waiting,
+}
+
+/// How frames are taken from videos: the ffmpeg of the setup step and how often.
+#[derive(Debug, Clone, Default)]
+pub struct Videos {
+    pub tools: Tools,
+    pub sampling: Sampling,
+}
+
+/// The video's length in seconds, as reading the file found it.
+pub fn video_duration(reader: &Connection, fid: &str) -> Result<Option<f64>> {
+    let extra: Option<String> = reader
+        .query_row("SELECT extra FROM files WHERE id=?", [fid], |r| r.get(0))
+        .optional()?
+        .flatten();
+    Ok(extra
+        .and_then(|e| serde_json::from_str::<Value>(&e).ok())
+        .and_then(|v| v["duration"].as_f64()))
+}
+
+/// Text for comparing two frames: case and spacing do not count.
+fn plain(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// A video: its frames, read like pictures.
+fn read_video(
+    path: &std::path::Path,
+    duration: Option<f64>,
+    engine: &mut dyn Engine,
+    cfg: &Config,
+    videos: &Videos,
+    stop: &AtomicBool,
+) -> Outcome {
+    let taken = match frames::sample(&videos.tools, path, duration, &videos.sampling, stop) {
+        Ok(f) => f,
+        Err(frames::Error::NoTools) => return Outcome::Waiting,
+        Err(frames::Error::Stopped) => return Outcome::Stopped,
+        Err(frames::Error::Failed(e)) => {
+            return Outcome::Failed(format!("не вдалося взяти кадри з відео: {e}"))
+        }
+    };
+    let (mut kept, mut lines, mut seen, mut last) = (
+        Vec::new(),
+        Vec::new(),
+        std::collections::HashSet::new(),
+        String::new(),
+    );
+    for frame in &taken {
+        if stop.load(Ordering::Relaxed) {
+            return Outcome::Stopped;
+        }
+        let Ok(rgb) = upright_rgb(&frame.bmp) else {
+            continue;
+        };
+        let page = match pipeline::recognize(engine, &rgb, cfg) {
+            Ok(p) => p,
+            Err(e) => return Outcome::Engine(e),
+        };
+        if page.lines.is_empty() {
+            last.clear();
+            continue;
+        }
+        let text = page.text();
+        let key = plain(&text);
+        if key == last {
+            continue;
+        }
+        for line in text.lines() {
+            if seen.insert(plain(line)) {
+                lines.push(line.to_string());
+            }
+        }
+        last = key;
+        kept.push(json!({
+            "at": frame.at,
+            "width": page.width,
+            "height": page.height,
+            "text": text,
+            "lines": pipeline::lines_json(&page.lines, |p| p),
+        }));
+    }
+    Outcome::Read {
+        text: !lines.is_empty(),
+        data: json!({
+            "kind": "video",
+            "every": videos.sampling.interval(duration),
+            "frames": kept,
+            "frames_read": taken.len(),
+            "text": lines.join("\n"),
+        }),
+    }
 }
 
 fn read_image(bytes: &[u8], engine: &mut dyn Engine, cfg: &Config) -> Outcome {
@@ -321,16 +429,28 @@ fn read_one(
     fid: &str,
     engine: &mut dyn Engine,
     cfg: &Config,
+    videos: &Videos,
     stop: &AtomicBool,
 ) -> Result<Outcome> {
-    let sniffed: Option<String> = reader
-        .query_row("SELECT sniffed FROM files WHERE id=?", [fid], |r| r.get(0))
-        .optional()?
-        .flatten();
-    let bytes = match import::file_path(reader, fid)?
-        .ok_or_else(|| "файла немає в архіві".to_string())
-        .and_then(|p| std::fs::read(p).map_err(|e| e.to_string()))
-    {
+    let row: Option<(String, Option<String>)> = reader
+        .query_row("SELECT kind, sniffed FROM files WHERE id=?", [fid], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let (kind, sniffed) = row.unwrap_or_default();
+    let path = match import::file_path(reader, fid)? {
+        Some(p) => p,
+        None => {
+            return Ok(Outcome::Failed(
+                "не вдалося відкрити файл: файла немає в архіві".into(),
+            ))
+        }
+    };
+    if kind == "video" {
+        let duration = video_duration(reader, fid)?;
+        return Ok(read_video(&path, duration, engine, cfg, videos, stop));
+    }
+    let bytes = match std::fs::read(&path) {
         Ok(b) => b,
         Err(e) => return Ok(Outcome::Failed(format!("не вдалося відкрити файл: {e}"))),
     };
@@ -343,12 +463,37 @@ fn read_one(
 
 /// Read the files in the queue (pictures, scanned PDFs, documents with pictures), one at a time, until
 /// the queue is empty, `limit` files are done or `stop` is set. A document stopped half way goes back to
-/// the queue and is read from its start next time.
+/// the queue and is read from its start next time. Videos wait in the queue: see [`run_queue_with`].
 pub fn run_queue(
     writer: &Writer,
     reader: &Connection,
     engine: &mut dyn Engine,
     cfg: &Config,
+    limit: Option<usize>,
+    stop: &AtomicBool,
+    progress: impl FnMut(usize, &str),
+) -> Result<Counts> {
+    run_queue_with(
+        writer,
+        reader,
+        engine,
+        cfg,
+        &Videos::default(),
+        limit,
+        stop,
+        progress,
+    )
+}
+
+/// [`run_queue`], with the frames of videos read too, taken as `videos` says. Without ffmpeg, videos wait
+/// in the queue and are counted in [`Counts::waiting`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_queue_with(
+    writer: &Writer,
+    reader: &Connection,
+    engine: &mut dyn Engine,
+    cfg: &Config,
+    videos: &Videos,
     limit: Option<usize>,
     stop: &AtomicBool,
     mut progress: impl FnMut(usize, &str),
@@ -373,7 +518,7 @@ pub fn run_queue(
             skipped.push(id);
             continue;
         }
-        match read_one(reader, &file_id, engine, cfg, stop)? {
+        match read_one(reader, &file_id, engine, cfg, videos, stop)? {
             Outcome::Read { data, text } => {
                 if text {
                     counts.text += 1;
@@ -406,6 +551,14 @@ pub fn run_queue(
                     .submit(Priority::Background, move |con| queue::release(con, id))
                     .wait()?;
                 break;
+            }
+            Outcome::Waiting => {
+                writer
+                    .submit(Priority::Background, move |con| queue::release(con, id))
+                    .wait()?;
+                counts.waiting += 1;
+                skipped.push(id);
+                continue;
             }
         }
         n += 1;

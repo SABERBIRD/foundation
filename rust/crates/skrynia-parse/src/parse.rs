@@ -109,6 +109,9 @@ pub struct Options {
     /// Queue each picture for finding faces (`skrynia-faces`), once its models are installed. Off for the
     /// Python app, which has no such job.
     pub enqueue_faces: bool,
+    /// Also queue videos for text recognition and faces (their frames are taken by ffmpeg), when those
+    /// are on. Off for the Python app.
+    pub video_frames: bool,
 }
 
 impl Options {
@@ -121,6 +124,7 @@ impl Options {
             enqueue_playback: false,
             enqueue_ocr: false,
             enqueue_faces: false,
+            video_frames: false,
         }
     }
 
@@ -717,6 +721,14 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     }
     if opt.enqueue_ocr && DOCUMENT_OCR.contains(&row.sniffed.as_str()) {
         steps.push(Step::Enqueue("ocr", OCR_PRIORITY));
+    }
+    if row.kind == "video" && opt.video_frames {
+        if opt.enqueue_ocr {
+            steps.push(Step::Enqueue("ocr", OCR_PRIORITY));
+        }
+        if opt.enqueue_faces {
+            steps.push(Step::Enqueue("faces", FACES_PRIORITY));
+        }
     }
     // text recognised on the picture is searched and checked for secrets with the rest
     if let Some(ocr) = &f.ocr {

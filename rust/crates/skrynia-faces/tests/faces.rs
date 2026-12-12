@@ -61,7 +61,9 @@ impl FaceEngine for StandIn {
             return Err("модель облич зламана".into());
         }
         let (w, h) = (rgb.width, rgb.height);
-        let coloured = |x: usize, y: usize| rgb.pixels[(y * w + x) * 3..][..3] != [255, 255, 255];
+        // not white (a video frame is never exactly white)
+        let coloured =
+            |x: usize, y: usize| rgb.pixels[(y * w + x) * 3..][..3].iter().any(|&c| c < 215);
         let mut seen = vec![false; w * h];
         let mut faces = Vec::new();
         for y in 0..h {
@@ -428,4 +430,132 @@ fn faces_are_found_grouped_and_named_only_by_the_user() {
         )
         .unwrap();
     assert_eq!(journal, 6);
+}
+
+fn ffmpeg() -> Option<std::path::PathBuf> {
+    let found = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|p| {
+                p.join(if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                })
+            })
+            .find(|p| p.is_file())
+    });
+    if found.is_none() && std::env::var("SKRYNIA_REQUIRE_FFMPEG").as_deref() == Ok("1") {
+        panic!("ffmpeg is required (SKRYNIA_REQUIRE_FFMPEG=1) but not on PATH");
+    }
+    found
+}
+
+#[test]
+fn a_person_in_a_video_is_one_face_followed_through_it() {
+    let Some(ff) = ffmpeg() else {
+        eprintln!("ffmpeg not found: skipped");
+        return;
+    };
+    let src = tempfile::tempdir().unwrap();
+    let folder = src.path().join("відео");
+    std::fs::create_dir_all(&folder).unwrap();
+    // a red "face" walking across the whole clip, a blue one from the 6th second
+    let status = std::process::Command::new(&ff)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-filter_complex",
+        ])
+        .arg(
+            "color=c=white:s=320x240:r=10:d=12[bg];color=c=0xC81E1E:s=64x64:r=10:d=12[red];\
+             [bg][red]overlay=x='20+10*t':y=40,\
+             drawbox=x=220:y=150:w=60:h=60:color=0x1E1EC8:t=fill:enable='gte(t,6)'",
+        )
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv444p", "-crf", "10"])
+        .arg(folder.join("прогулянка.mp4"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(folder.join("фото.bmp"), bmp(200, 120, &[(20, 20, 64, RED)])).unwrap();
+    let (_dir, writer, reader, db) = setup(&folder);
+    let stop = AtomicBool::new(false);
+
+    let mut opt = Options::for_archive(&db);
+    opt.enqueue_faces = true;
+    opt.video_frames = true;
+    parse::run_queue(&writer, &reader, &opt, None, &stop, |_, _| {}).unwrap();
+    let mut engine = StandIn { fail: false };
+
+    // without ffmpeg the video waits
+    let c = job::run_queue(
+        &writer,
+        &reader,
+        &mut engine,
+        &Config::default(),
+        None,
+        &stop,
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!((c.with_faces, c.waiting), (1, 1));
+
+    let videos = job::Videos {
+        tools: skrynia_media::tools::Tools::with_ffmpeg(Some(ff)),
+        ..Default::default()
+    };
+    let c = job::run_queue_with(
+        &writer,
+        &reader,
+        &mut engine,
+        &Config::default(),
+        &videos,
+        None,
+        &stop,
+        |_, _| {},
+    )
+    .unwrap();
+    let id = fid(&reader, "прогулянка.mp4");
+    assert_eq!((c.with_faces, c.faces, c.waiting, c.failed), (1, 2, 0, 0));
+    let data: String = reader
+        .query_row(
+            "SELECT data FROM results WHERE file_id=? AND step='faces'",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let v: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(v["kind"], "video");
+    assert_eq!(v["frames_read"], 6);
+    let times: Vec<Vec<f64>> = v["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            f["times"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t.as_f64().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        times,
+        [vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0], vec![6.0, 8.0, 10.0]]
+    );
+
+    // the red one in the video and on the photo: one proposed group, named by nobody (a face seen once is
+    // not a group)
+    let s = refresh(&writer, &reader);
+    assert_eq!((s.faces, s.groups, s.named_groups), (3, 1, 0));
+    let photo = fid(&reader, "фото.bmp");
+    let names = [(photo, "фото"), (id, "відео")];
+    let mut found = groups(&reader, &names);
+    found.iter_mut().for_each(|g| g.1.sort());
+    assert_eq!(
+        found,
+        [(None, vec!["відео".to_string(), "фото".to_string()])]
+    );
 }
