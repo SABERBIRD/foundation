@@ -1,0 +1,290 @@
+//! The Скриня window: a thin Tauri shell over `skrynia-app-core`. Every command runs off the window's
+//! thread (the interface never waits on the core), long work reports through events:
+//!
+//! - `work`: the background work's progress (reading files, text, faces, speech, video copies);
+//! - `import`: how far an import got, then its result;
+//! - `dictation`: drafts and finished phrases while the user speaks.
+//!
+//! The data folder is the user's choice, remembered in the app's own settings file.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use skrynia_app_core::dictate::{self, Session};
+use skrynia_app_core::work::Work;
+use skrynia_app_core::{browse, people, Core};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+type Res<T> = Result<T, String>;
+
+struct Opened {
+    core: Arc<Core>,
+    work: Work,
+}
+
+#[derive(Default)]
+struct App {
+    opened: Mutex<Option<Opened>>,
+    dictation: Mutex<Option<Session>>,
+}
+
+impl App {
+    fn core(&self) -> Res<Arc<Core>> {
+        self.opened
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|o| Arc::clone(&o.core))
+            .ok_or_else(|| "спершу відкрий архів".to_string())
+    }
+}
+
+/// Run a call off the window's thread.
+async fn off<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn settings_path(app: &AppHandle) -> Res<PathBuf> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("settings.json"))
+}
+
+fn read_settings(app: &AppHandle) -> Value {
+    settings_path(app)
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+fn write_settings(app: &AppHandle, v: &Value) -> Res<()> {
+    let p = settings_path(app)?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(p, serde_json::to_string_pretty(v).unwrap()).map_err(|e| e.to_string())
+}
+
+/// The window may show files of the data folder and of the originals (which a copy of the real archive
+/// keeps elsewhere), and nothing else.
+fn allow_files(app: &AppHandle, core: &Core) {
+    let scope = app.asset_protocol_scope();
+    let _ = scope.allow_directory(&core.data, true);
+    if let Ok(con) = core.reader() {
+        if let Ok(rows) = con.prepare("SELECT path FROM volumes").and_then(|mut st| {
+            st.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()
+        }) {
+            for p in rows {
+                let _ = scope.allow_directory(Path::new(&p), true);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn settings(app: AppHandle, state: State<'_, App>) -> Value {
+    let mut s = read_settings(&app);
+    s["open"] = json!(state.opened.lock().unwrap().as_ref().map(|o| o
+        .core
+        .data
+        .display()
+        .to_string()));
+    s
+}
+
+/// Open the archive of a data folder (or make a new one there when `create`), remember the folder, and
+/// start the background work.
+#[tauri::command]
+async fn open_archive(
+    app: AppHandle,
+    state: State<'_, App>,
+    data: String,
+    create: bool,
+) -> Res<Value> {
+    let path = PathBuf::from(data.trim());
+    if path.as_os_str().is_empty() {
+        return Err("вкажи папку даних".into());
+    }
+    let p = path.clone();
+    let core = off(move || {
+        if create {
+            Core::open_or_create(&p)
+        } else {
+            Core::open(&p)
+        }
+    })
+    .await?;
+    let core = Arc::new(core);
+    allow_files(&app, &core);
+    let emitter = app.clone();
+    let work = Work::start(Arc::clone(&core), move |v| {
+        let _ = emitter.emit("work", v);
+    });
+    // the old archive's work stops after its file in hand (off the window's thread)
+    let old = state.opened.lock().unwrap().replace(Opened {
+        core: Arc::clone(&core),
+        work,
+    });
+    if let Some(old) = old {
+        std::thread::spawn(move || drop(old));
+    }
+    let mut s = read_settings(&app);
+    let shown = path.display().to_string();
+    let mut recent: Vec<Value> = s["recent"].as_array().cloned().unwrap_or_default();
+    recent.retain(|r| r.as_str() != Some(&shown));
+    recent.insert(0, json!(shown));
+    recent.truncate(8);
+    s["data"] = json!(shown);
+    s["recent"] = json!(recent);
+    write_settings(&app, &s)?;
+    off(move || browse::overview(&core)).await
+}
+
+#[tauri::command]
+async fn overview(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || browse::overview(&core)).await
+}
+
+#[tauri::command]
+async fn search(state: State<'_, App>, words: String, limit: Option<usize>) -> Res<Vec<Value>> {
+    let core = state.core()?;
+    off(move || browse::search(&core, &words, limit.unwrap_or(200))).await
+}
+
+#[tauri::command]
+async fn file(state: State<'_, App>, id: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || {
+        let f = browse::file(&core, &id)?;
+        if f["play"]["waiting"] == true {
+            browse::hurry_playback(&core, &id);
+        }
+        Ok(f)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn people_groups(state: State<'_, App>, faces: Option<usize>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || people::groups(&core, faces.unwrap_or(12))).await
+}
+
+#[tauri::command]
+async fn name_group(state: State<'_, App>, number: usize, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || people::name_group(&core, number, &name)).await
+}
+
+#[tauri::command]
+async fn not_person(state: State<'_, App>, number: usize, position: usize) -> Res<Value> {
+    let core = state.core()?;
+    off(move || people::not_person(&core, number, position)).await
+}
+
+/// Import a folder in the background; `import` events tell how far it got and then the result.
+#[tauri::command]
+fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
+    let core = state.core()?;
+    let folder = PathBuf::from(folder.trim());
+    std::thread::spawn(move || {
+        let emitter = app.clone();
+        let mut last = std::time::Instant::now();
+        let result = core.import(&folder, |done, total| {
+            if done == 0 || done == total || last.elapsed().as_millis() > 300 {
+                last = std::time::Instant::now();
+                let _ = emitter.emit("import", json!({"done": done, "total": total}));
+            }
+        });
+        let _ = app.emit(
+            "import",
+            match result {
+                Ok(r) => json!({"finished": r}),
+                Err(e) => json!({"error": e}),
+            },
+        );
+        // new files: the work reads them now
+        if let Some(o) = app.state::<App>().opened.lock().unwrap().as_ref() {
+            o.work.wake();
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn work_pause(state: State<'_, App>, pause: bool) -> Res<bool> {
+    let opened = state.opened.lock().unwrap();
+    let o = opened.as_ref().ok_or("спершу відкрий архів")?;
+    if pause {
+        o.work.pause();
+    } else {
+        o.work.resume();
+    }
+    Ok(o.work.paused())
+}
+
+/// Start dictating from the microphone; `dictation` events carry the drafts and phrases.
+#[tauri::command]
+async fn dictate_start(
+    app: AppHandle,
+    state: State<'_, App>,
+    language: Option<String>,
+) -> Res<Value> {
+    let core = state.core()?;
+    if state.dictation.lock().unwrap().is_some() {
+        return Err("диктування вже йде".into());
+    }
+    let emitter = app.clone();
+    let session = off(move || {
+        Session::with_microphone(&core.data, language, move |v| {
+            let _ = emitter.emit("dictation", v);
+        })
+    })
+    .await?;
+    *state.dictation.lock().unwrap() = Some(session);
+    Ok(json!({"listening": true}))
+}
+
+/// Stop dictating: the last phrase is finished, the recording and its text are saved.
+#[tauri::command]
+async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    let session = state
+        .dictation
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("диктування не йде")?;
+    off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(App::default())
+        .invoke_handler(tauri::generate_handler![
+            settings,
+            open_archive,
+            overview,
+            search,
+            file,
+            people_groups,
+            name_group,
+            not_person,
+            import_folder,
+            work_pause,
+            dictate_start,
+            dictate_stop
+        ])
+        .run(tauri::generate_context!())
+        .expect("the window starts");
+}

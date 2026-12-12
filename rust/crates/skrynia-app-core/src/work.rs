@@ -1,0 +1,462 @@
+//! The background work on its own thread: reading new files, then the text on pictures, faces, speech and
+//! playback copies, a few files at a time, each step only once its model or tool is installed. The
+//! user's own writes always go first (the writer's user line), pausing stops it after the file in hand,
+//! and every batch reports how far it got.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use skrynia_faces::engine::FaceEngine;
+use skrynia_faces::{job as faces, onnx as face_onnx, people};
+use skrynia_media::playback;
+use skrynia_media::tools::Tools;
+use skrynia_ocr::{job as ocr, onnx as ocr_onnx};
+use skrynia_parse::parse;
+use skrynia_speech::speakers::VoiceEngine;
+use skrynia_speech::tokens::Tokenizer;
+use skrynia_speech::{job as speech, onnx as speech_onnx, voices};
+
+use crate::{browse, Core};
+
+/// Files per batch: small, so a pause or the user's own work is never far off.
+const BATCH: usize = 10;
+/// Recognition is slower: fewer files per batch.
+const SLOW_BATCH: usize = 3;
+/// With nothing to do, look again after this long (or at once when woken).
+const IDLE: Duration = Duration::from_secs(30);
+
+/// The steps, in the order the work takes them.
+pub const STEPS: [&str; 5] = ["parse", "ocr", "faces", "speech", "playback"];
+
+/// The step names as the window shows them.
+pub fn step_ua(step: &str) -> &'static str {
+    match step {
+        "parse" => "Читання файлів",
+        "ocr" => "Текст на фото",
+        "faces" => "Обличчя",
+        "speech" => "Мовлення",
+        "playback" => "Копії відео",
+        _ => "Робота",
+    }
+}
+
+/// Reading options: queue the later steps once their tools are installed (as the command line does).
+pub fn parse_options(data: &Path) -> parse::Options {
+    let mut opt = parse::Options::for_archive(&Core::db(data));
+    opt.enqueue_playback = Tools::locate(data).ffmpeg.is_some();
+    opt.enqueue_ocr = ocr_onnx::Models::locate(data).is_ok();
+    opt.enqueue_faces = face_onnx::Models::locate(data).is_ok();
+    opt.video_frames = opt.enqueue_playback;
+    opt.enqueue_speech = opt.enqueue_playback && speech_onnx::Models::locate(data).is_ok();
+    opt
+}
+
+struct Signal {
+    /// Paused by the user, or quitting: the queues stop after the file in hand.
+    stop: AtomicBool,
+    paused: AtomicBool,
+    quit: AtomicBool,
+    woken: Mutex<bool>,
+    bell: Condvar,
+}
+
+impl Signal {
+    fn ring(&self) {
+        *self.woken.lock().unwrap() = true;
+        self.bell.notify_all();
+    }
+    /// Wait until woken or `limit` passes; whether it was woken.
+    fn sleep(&self, limit: Duration) -> bool {
+        let guard = self.woken.lock().unwrap();
+        let (mut guard, _) = self.bell.wait_timeout_while(guard, limit, |w| !*w).unwrap();
+        std::mem::replace(&mut *guard, false)
+    }
+}
+
+/// The background work of one open archive. Dropping it stops the work after the file in hand.
+pub struct Work {
+    signal: Arc<Signal>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Work {
+    /// Start the work; `report` gets a JSON progress note after every batch and when the work rests.
+    pub fn start(core: Arc<Core>, report: impl Fn(Value) + Send + 'static) -> Work {
+        let signal = Arc::new(Signal {
+            stop: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            quit: AtomicBool::new(false),
+            woken: Mutex::new(false),
+            bell: Condvar::new(),
+        });
+        let s = Arc::clone(&signal);
+        let thread = std::thread::Builder::new()
+            .name("skrynia-work".into())
+            .spawn(move || Worker::new(core, s, Box::new(report)).run())
+            .expect("the work thread starts");
+        Work {
+            signal,
+            thread: Some(thread),
+        }
+    }
+
+    /// Pause after the file in hand.
+    pub fn pause(&self) {
+        self.signal.paused.store(true, Ordering::SeqCst);
+        self.signal.stop.store(true, Ordering::SeqCst);
+        self.signal.ring();
+    }
+
+    /// Go on; also tries again the steps whose model failed before (it may have been replaced).
+    pub fn resume(&self) {
+        self.signal.paused.store(false, Ordering::SeqCst);
+        self.signal.stop.store(false, Ordering::SeqCst);
+        self.signal.ring();
+    }
+
+    pub fn paused(&self) -> bool {
+        self.signal.paused.load(Ordering::SeqCst)
+    }
+
+    /// Look at the queues now (new files were imported, a model was installed).
+    pub fn wake(&self) {
+        self.signal.ring();
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.signal.quit.store(true, Ordering::SeqCst);
+        self.signal.stop.store(true, Ordering::SeqCst);
+        self.signal.ring();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A model loaded on first use, or why it could not be.
+enum Slot<T> {
+    Empty,
+    Ready(T),
+    Broken(String),
+}
+
+impl<T> Slot<T> {
+    fn get(&mut self, load: impl FnOnce() -> Result<T, String>) -> Result<&mut T, String> {
+        if let Slot::Empty = self {
+            *self = match load() {
+                Ok(t) => Slot::Ready(t),
+                Err(e) => Slot::Broken(e),
+            };
+        }
+        match self {
+            Slot::Ready(t) => Ok(t),
+            Slot::Broken(e) => Err(e.clone()),
+            Slot::Empty => unreachable!(),
+        }
+    }
+}
+
+struct SpeechModels {
+    engine: speech_onnx::OnnxSpeech,
+    tk: Tokenizer,
+    voices: Option<voices::OnnxVoices>,
+    sound: speech::Sound,
+}
+
+struct Worker {
+    core: Arc<Core>,
+    signal: Arc<Signal>,
+    report: Box<dyn Fn(Value) + Send>,
+    text: Slot<ocr_onnx::OnnxEngine>,
+    faces: Slot<face_onnx::OnnxFaces>,
+    speech: Slot<SpeechModels>,
+    /// Why a step stands still (a model that did not load or did not work).
+    notes: BTreeMap<&'static str, String>,
+    done: BTreeMap<&'static str, usize>,
+}
+
+impl Worker {
+    fn new(core: Arc<Core>, signal: Arc<Signal>, report: Box<dyn Fn(Value) + Send>) -> Self {
+        Worker {
+            core,
+            signal,
+            report,
+            text: Slot::Empty,
+            faces: Slot::Empty,
+            speech: Slot::Empty,
+            notes: BTreeMap::new(),
+            done: BTreeMap::new(),
+        }
+    }
+
+    fn tell(&self, step: &str, idle: bool) {
+        let left = self
+            .core
+            .reader()
+            .map(|con| browse::waiting(&con))
+            .unwrap_or(Value::Null);
+        (self.report)(json!({
+            "step": step,
+            "step_ua": step_ua(step),
+            "idle": idle,
+            "paused": self.signal.paused.load(Ordering::SeqCst),
+            "done": self.done,
+            "left": left,
+            "notes": self.notes,
+        }));
+    }
+
+    /// Put into the queues what was read before a model or a tool was installed.
+    fn queue_all(&mut self) {
+        let data = self.core.data.clone();
+        let w = self.core.writer();
+        let ffmpeg = Tools::locate(&data).ffmpeg.is_some();
+        if ocr_onnx::Models::locate(&data).is_ok() {
+            let _ = ocr::queue_all(w);
+        }
+        if face_onnx::Models::locate(&data).is_ok() {
+            let _ = faces::queue_all(w);
+        }
+        if ffmpeg && speech_onnx::Models::locate(&data).is_ok() {
+            let _ = speech::queue_all(w);
+        }
+        if ffmpeg {
+            let _ = playback::queue_all(w);
+        }
+    }
+
+    fn run(mut self) {
+        self.queue_all();
+        loop {
+            if self.signal.quit.load(Ordering::SeqCst) {
+                return;
+            }
+            if self.signal.paused.load(Ordering::SeqCst) {
+                self.tell("", true);
+                if self.signal.sleep(IDLE) {
+                    self.retry_broken();
+                }
+                continue;
+            }
+            let mut did = 0;
+            for step in STEPS {
+                if self.signal.stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let n = match self.batch(step) {
+                    Ok(n) => {
+                        if n > 0 {
+                            self.notes.remove(step);
+                        }
+                        n
+                    }
+                    Err(e) => {
+                        self.notes.insert(step, e);
+                        0
+                    }
+                };
+                if n > 0 {
+                    *self.done.entry(step).or_default() += n;
+                    self.tell(step, false);
+                }
+                did += n;
+            }
+            if did == 0 && !self.signal.stop.load(Ordering::SeqCst) {
+                self.tell("", true);
+                // woken by the user (go on, new files, a model installed): try the broken models again
+                if self.signal.sleep(IDLE) {
+                    self.retry_broken();
+                }
+            }
+        }
+    }
+
+    fn retry_broken(&mut self) {
+        let again = matches!(self.text, Slot::Broken(_))
+            || matches!(self.faces, Slot::Broken(_))
+            || matches!(self.speech, Slot::Broken(_));
+        if matches!(self.text, Slot::Broken(_)) {
+            self.text = Slot::Empty;
+        }
+        if matches!(self.faces, Slot::Broken(_)) {
+            self.faces = Slot::Empty;
+        }
+        if matches!(self.speech, Slot::Broken(_)) {
+            self.speech = Slot::Empty;
+        }
+        if again {
+            self.queue_all();
+        }
+    }
+
+    /// One batch of one step; the number of files it finished.
+    fn batch(&mut self, step: &str) -> Result<usize, String> {
+        let core = Arc::clone(&self.core);
+        let data = core.data.as_path();
+        let writer = core.writer();
+        let reader = core.reader()?;
+        let stop = &self.signal.stop;
+        let pending = |kind: &str| -> bool {
+            reader
+                .query_row(
+                    "SELECT 1 FROM tasks WHERE kind=? AND state='queued' LIMIT 1",
+                    [kind],
+                    |_| Ok(()),
+                )
+                .is_ok()
+        };
+        match step {
+            "parse" => {
+                if !pending("parse") {
+                    return Ok(0);
+                }
+                let c = parse::run_queue(
+                    writer,
+                    &reader,
+                    &parse_options(data),
+                    Some(BATCH),
+                    stop,
+                    |_, _| {},
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(c.ok + c.no_reader + c.error)
+            }
+            "ocr" => {
+                if !pending(ocr::KIND) || ocr_onnx::Models::locate(data).is_err() {
+                    return Ok(0);
+                }
+                let engine = self.text.get(|| ocr_onnx::OnnxEngine::load(data))?;
+                let videos = ocr::Videos {
+                    tools: Tools::locate(data),
+                    ..Default::default()
+                };
+                let c = ocr::run_queue_with(
+                    writer,
+                    &reader,
+                    engine,
+                    &skrynia_ocr::pipeline::Config::default(),
+                    &videos,
+                    Some(SLOW_BATCH),
+                    stop,
+                    |_, _| {},
+                )
+                .map_err(|e| e.to_string())?;
+                if let Some(e) = c.engine_error {
+                    self.text = Slot::Broken(e.clone());
+                    return Err(e);
+                }
+                Ok(c.text + c.empty + c.failed)
+            }
+            "faces" => {
+                if !pending(faces::KIND) || face_onnx::Models::locate(data).is_err() {
+                    return Ok(0);
+                }
+                let engine = self.faces.get(|| face_onnx::OnnxFaces::load(data))?;
+                let videos = ocr::Videos {
+                    tools: Tools::locate(data),
+                    ..Default::default()
+                };
+                let c = faces::run_queue_with(
+                    writer,
+                    &reader,
+                    engine,
+                    &faces::Config::default(),
+                    &videos,
+                    Some(SLOW_BATCH),
+                    stop,
+                    |_, _| {},
+                )
+                .map_err(|e| e.to_string())?;
+                let levels = engine.levels();
+                if let Some(e) = c.engine_error {
+                    self.faces = Slot::Broken(e.clone());
+                    return Err(e);
+                }
+                if c.with_faces > 0 {
+                    // new faces: the groups "may be one person" are rebuilt (still nothing named)
+                    people::refresh(writer, &reader, levels).map_err(|e| e.to_string())?;
+                }
+                Ok(c.with_faces + c.without + c.failed)
+            }
+            "speech" => {
+                let tools = Tools::locate(data);
+                if !pending(speech::KIND)
+                    || tools.ffmpeg.is_none()
+                    || speech_onnx::Models::locate(data).is_err()
+                {
+                    return Ok(0);
+                }
+                let mut voice_note = None;
+                let m = self.speech.get(|| {
+                    let (engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
+                    let mut sound = speech::Sound {
+                        tools,
+                        ..Default::default()
+                    };
+                    let voices = match voices::VoiceModel::locate(data) {
+                        Err(_) => None,
+                        Ok(_) => match voices::OnnxVoices::load(data) {
+                            Ok((v, same)) => {
+                                if let Some(same) = same {
+                                    sound.voices.same = same;
+                                }
+                                Some(v)
+                            }
+                            Err(e) => {
+                                voice_note = Some(format!(
+                                    "модель голосів не завантажилась ({e}): текст без мовців"
+                                ));
+                                None
+                            }
+                        },
+                    };
+                    Ok(SpeechModels {
+                        engine,
+                        tk,
+                        voices,
+                        sound,
+                    })
+                })?;
+                let c = speech::run_queue(
+                    writer,
+                    &reader,
+                    &mut m.engine,
+                    &m.tk,
+                    m.voices.as_mut().map(|v| v as &mut dyn VoiceEngine),
+                    &m.sound,
+                    Some(1),
+                    stop,
+                    |_, _| {},
+                    |_, _| {},
+                )
+                .map_err(|e| e.to_string())?;
+                if let Some(note) = voice_note {
+                    self.notes.insert("voices", note);
+                }
+                if let Some(e) = c.engine_error {
+                    self.speech = Slot::Broken(e.clone());
+                    return Err(e);
+                }
+                Ok(c.spoken + c.silent + c.failed)
+            }
+            "playback" => {
+                let tools = Tools::locate(data);
+                if !pending(playback::KIND) || tools.ffmpeg.is_none() {
+                    return Ok(0);
+                }
+                let c =
+                    playback::run_queue(writer, &reader, &tools, data, Some(1), stop, |_, _| {})
+                        .map_err(|e| e.to_string())?;
+                Ok(c.original + c.copied + c.failed)
+            }
+            _ => Ok(0),
+        }
+    }
+}

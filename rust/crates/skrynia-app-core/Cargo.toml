@@ -1,0 +1,28 @@
+[package]
+name = "skrynia-app-core"
+version = "0.1.0"
+description = "What the Скриня window asks of the Rust core: browsing, people, background work and dictation, never blocking the interface."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["mic"]
+# the microphone (cpal); without it dictation can still be fed samples
+mic = ["dep:cpal"]
+
+[dependencies]
+skrynia-store.workspace = true
+skrynia-import = { path = "../skrynia-import" }
+skrynia-parse = { path = "../skrynia-parse" }
+skrynia-media = { path = "../skrynia-media" }
+skrynia-ocr = { path = "../skrynia-ocr", features = ["onnx"] }
+skrynia-faces = { path = "../skrynia-faces", features = ["onnx"] }
+skrynia-speech = { path = "../skrynia-speech", features = ["onnx"] }
+rusqlite.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+cpal = { version = "0.15", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

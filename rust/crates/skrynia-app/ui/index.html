@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Скриня</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <strong class="brand">Скриня</strong>
+    <nav>
+      <button data-tab="archive" class="on">Архів</button>
+      <button data-tab="search">Пошук</button>
+      <button data-tab="people">Люди</button>
+      <button data-tab="dictate">Диктування</button>
+    </nav>
+    <span id="work-line" class="muted"></span>
+  </header>
+
+  <main>
+    <section id="archive" class="tab on">
+      <h2>Папка даних</h2>
+      <p class="muted">Папка, де лежить архів (skrynia.sqlite). Для перевірки краще копія справжньої папки.</p>
+      <div class="row">
+        <input id="data" placeholder="Наприклад: D:\Скриня-копія" spellcheck="false">
+        <button id="open">Відкрити</button>
+        <button id="create" class="quiet">Новий архів тут</button>
+      </div>
+      <div id="recent" class="chips"></div>
+      <p id="archive-error" class="error"></p>
+
+      <div id="overview" hidden>
+        <h2>Архів</h2>
+        <div id="counts" class="facts"></div>
+        <h3>Встановлено</h3>
+        <div id="installed" class="facts"></div>
+        <h3>Фонова робота</h3>
+        <div id="work" class="facts"></div>
+        <div class="row"><button id="pause">Призупинити</button></div>
+        <h3>Імпорт</h3>
+        <p class="muted">Файли з папки копіюються в архів; читає їх фонова робота.</p>
+        <div class="row">
+          <input id="import-folder" placeholder="Папка з файлами" spellcheck="false">
+          <button id="import">Імпортувати</button>
+        </div>
+        <p id="import-line" class="muted"></p>
+      </div>
+    </section>
+
+    <section id="search" class="tab">
+      <div class="row">
+        <input id="words" placeholder="Слова з назви, тексту, тексту на фото чи сказаного" spellcheck="false">
+        <button id="find">Знайти</button>
+      </div>
+      <div class="split">
+        <div id="hits" class="hits"></div>
+        <article id="detail" class="detail"><p class="muted">Вибери файл ліворуч.</p></article>
+      </div>
+    </section>
+
+    <section id="people" class="tab">
+      <p class="muted">Групи «можливо, одна людина». Нічого не назване без тебе: ім'я з'являється, лише коли ти його даєш.</p>
+      <p id="people-line" class="muted"></p>
+      <div id="groups"></div>
+    </section>
+
+    <section id="dictate" class="tab">
+      <div class="row">
+        <button id="mic">Почати диктування</button>
+        <label class="muted">Мова: <input id="language" class="short" placeholder="сама" spellcheck="false"></label>
+      </div>
+      <p id="dictate-line" class="muted">Текст з'являється, поки говориш, а після паузи замінюється точнішим.</p>
+      <div id="phrases" class="phrases"></div>
+      <p id="draft" class="draft"></p>
+      <p id="saved" class="muted"></p>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

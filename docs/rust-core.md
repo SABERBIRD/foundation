@@ -35,7 +35,8 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-speech` | Speech to text from voice messages, audio and the sound of videos (Whisper-type models through ONNX): phrases with times, punctuation, paragraphs, the language; searched and checked for secrets. | Milestone 7 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
-| `skrynia-app` | The Tauri shell and the HTML interface. Talks only to the crates above. | Later |
+| `skrynia-app-core` | What the window asks of the core: browsing and search, one file with all that is known of it, the face groups and naming, the background work with pause and progress, the dictation session with the microphone. Tested without a window. | Milestone 7 |
+| `skrynia-app` | The Tauri shell and its HTML interface. Talks only to `skrynia-app-core`. | Milestone 7 |
 
 The order of the later crates is not decided; it follows what the Python side changes least at that moment.
 
@@ -525,10 +526,51 @@ structured, not a heap of words without punctuation or speakers ("таке мі�
   than one reading. Dictation does not touch the archive while it listens.
 - **Trying it.** `skrynia-rs dictate ФАЙЛ` feeds a recording in quarter seconds as a microphone would (real
   time, or `--pace fast`) and prints the drafts on one line and the finished phrases below.
-- **Not yet.** The microphone and the window itself (Tauri step); keeping the recording as an archive file
+- **Not yet.** Keeping the recording as an archive file
   with its transcript as its `speech` result; a smaller quantised model for the drafts beside the full one
   (both engines are already separate, the setup step installs one model today); measuring the device and
   waiting with the accurate pass until the speaker stops when the computer cannot keep up.
+
+## Milestone 7 (this branch): the window (`skrynia-app`, `skrynia-app-core`)
+
+A first window over the Rust core, so everything built so far can be tried with a mouse rather than the
+command line. Tauri 2 shows a plain HTML interface (`crates/skrynia-app/ui`: no framework, no build step);
+the Rust side is a thin layer of commands over `skrynia-app-core`, which holds all the logic and its tests.
+
+- **Never waiting.** Every command runs off the window's thread (`spawn_blocking`); reading uses its own
+  connection; writes go through the single writer, the user's in its user line. Long work reports through
+  events: `work` (the background work), `import` (how far, then the result), `dictation` (drafts, phrases).
+- **Archive tab.** The data folder is typed in and remembered in the app's own settings (with the last
+  eight). The archive at a glance: files by kind, the trash, label suggestions, what is installed (ffmpeg,
+  onnxruntime, each model), what waits in each queue. Pause and go on. Import of a folder, refused for a
+  copy of the real archive whose originals lie elsewhere (as on the command line).
+- **The background work** (`work`): one thread reads new files, then text on pictures, faces (the groups
+  are rebuilt after new faces, nothing named), speech (with speakers when that model is installed) and video
+  copies, a few files at a time, each step only once its model or tool is installed; models load on first
+  use; a model that fails is left alone until the user goes on, imports or reopens. Pausing stops after
+  the file in hand.
+- **Search tab.** Words are searched in names, text, text on pictures and what is said (quoted, so nothing
+  is taken as query syntax); no words shows the newest files. Pictures show as themselves. One file: the
+  picture or the player (a video that needs a copy says so and goes to the front of the copy queue), kind,
+  date and where it came from, size, pixels, faces, «Чутливе», labels, every place it was imported from, its
+  text, the text on its pictures, and what is said, by paragraph and speaker, each phrase's time moving
+  the player there.
+- **People tab.** The groups "may be one person", faces cut out of their photos by their boxes, the hints
+  "maybe …", naming a group (the user's statement, first in the writer's line; the groups are rebuilt) and
+  "not this person" on a face of a named group.
+- **Dictation tab.** The default microphone (cpal) on its own thread, any rate and channels turned into
+  16 kHz mono (averaged over each sample's span, which also keeps out what 16 kHz cannot carry), the
+  dictation core on another; drafts in grey while speaking, the accurate phrase after each pause. Stop
+  finishes the last phrase and saves the recording (16-bit WAV) and its text into `<data>/Диктування`; an
+  hour at most per session. Nothing said, nothing saved.
+- **Files shown.** Only the data folder and the archive's originals are open to the window (Tauri's asset
+  scope); the page's content rules allow nothing else.
+- **Built and seen.** Built and run on Linux under a virtual screen: the archive, search, one file, people
+  (with a hand-made group) and the dictation tab's message without a model. Windows is where it is meant to
+  run (WebView2 comes with Windows 10 and 11).
+- **Not yet.** Label suggestions and their reasons, duplicates and the trash in the window; the setup step
+  (installing models and ffmpeg) in the window; the dictated recording as an archive file with its text as
+  its `speech` result; the full port of the Python pages.
 
 ## Later milestones (proposal)
 
@@ -540,8 +582,9 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 6. Faces and the same-person groups, and faces and text in video frames: built, see above.
 6a. Speech to text with times, punctuation and paragraphs: built, see above.
 6b. Speakers («Мовець 1», «Мовець 2»): built, see above.
-6c. The dictation window's core (drafts while speaking, the accurate text after a pause): built, see above. Next: the Tauri shell.
-7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
+6c. The dictation window's core (drafts while speaking, the accurate text after a pause): built, see above.
+7. The Tauri shell: a first window built, see above. Next: the rest of the current HTML pages, so the Python
+   web server is no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
 
 All models and ffmpeg are fetched only in the explicit setup step.
