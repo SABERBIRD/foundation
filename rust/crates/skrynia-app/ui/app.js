@@ -243,7 +243,8 @@ async function openFile(id, card, target = "detail") {
 
 // ---------------------------------------------------------------- slices: the label filter
 
-// The labels picked into the three groups: «і» (all), «або» (any), «без» (not). Each is {id, name, branch}.
+// The labels picked into the three groups: «і» (all), «або» (any), «без» (not). Each is {id, name, hint}.
+// Labels have no types, so none is shown; `hint` (the label it is most linked to) tells same-name labels apart.
 const pick = { all: [], any: [], not: [] };
 let openSlice = null; // {file, name} of the slice shown, when one is open
 let complex = null; // a saved filter too nested for the three groups: run as it is, changed in its file
@@ -321,15 +322,34 @@ function fromQuery(q) {
 }
 
 function showGroups() {
+  $("slice-formula").textContent = complex ? "" : formula();
   const names = { all: "g-all", any: "g-any", not: "g-not" };
   for (const [g, id] of Object.entries(names)) {
     $(id).replaceChildren(...pick[g].map((l, i) =>
-      el("span", { class: "chip", title: l.branch || "", onclick: () => showLabel(l.id) },
-        l.name,
+      el("span", { class: "chip", title: l.hint || "", onclick: () => showLabel(l.id) },
+        l.hint ? `${l.name} (${l.hint})` : l.name,
         el("button", { text: "×", title: "прибрати", onclick: (e) => { e.stopPropagation(); pick[g].splice(i, 1); changed(); } }))));
   }
   if (complex) $("g-all").replaceChildren(el("span", { class: "muted", text: "Цей зріз складніший, ніж показують три групи: він працює як є, а змінити його можна в його файлі або почати новий фільтр." }));
 }
+
+// The filter as one line with brackets: «Вектор» і («Я» або «Оля») без («Київ»).
+function formula() {
+  const q = (l) => `«${l.name}»`;
+  const parts = [];
+  if (pick.all.length) parts.push(pick.all.map(q).join(" і "));
+  if (pick.any.length) parts.push(`(${pick.any.map(q).join(" або ")})`);
+  let line = parts.join(" і ");
+  if (pick.not.length) line += `${line ? " " : ""}без (${pick.not.map(q).join(", ")})`;
+  return line;
+}
+
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+};
+const filesText = (n) => `${n} ${plural(n, "файл", "файли", "файлів")}`;
+const countText = (h) => filesText(h.files) + (h.proposed ? `, ще ${h.proposed} лише в пропозиціях` : "");
 
 function changed() {
   showGroups();
@@ -350,6 +370,14 @@ async function runFilter() {
     if (seq !== runSeq) return;
     sliceError(null);
     $("slice-count").textContent = r.total > r.files.length ? `Знайдено ${r.total}, показано ${r.files.length}` : `Знайдено ${r.total}`;
+    if (!r.total && r.parts && r.parts.length) {
+      // say why: each label's own files, and whether only proposals would match
+      const each = r.parts.map((p) => `«${p.name}»${p.hint ? ` (${p.hint})` : ""}: ${countText(p)}`).join("; ");
+      const several = pick.all.length + (pick.any.length ? 1 : 0) + (pick.not.length ? 1 : 0) > 1;
+      const why = several ? "Жоден файл не підходить під усю формулу разом." : "У цієї мітки немає файлів.";
+      const tip = !query.proposals && r.parts.some((p) => p.proposed) ? " Щоб врахувати пропозиції, постав галочку «рахувати й пропозиції» під «Тип, дата, місце на мапі»." : "";
+      $("slice-count").textContent = `Знайдено 0. ${why} ${each}.${tip}`;
+    }
     $("slice-hits").replaceChildren(...r.files.map((h) => hitCard(h, "slice-detail")));
   } catch (e) {
     if (seq !== runSeq) return;
@@ -365,7 +393,7 @@ async function showHints() {
     const hints = await invoke("label_suggest", { text, limit: 8 });
     if ($("label-word").value !== text) return;
     const add = (g, h) => {
-      if (![...pick.all, ...pick.any, ...pick.not].some((l) => l.id === h.id)) pick[g].push({ id: h.id, name: h.name, branch: h.branch });
+      if (![...pick.all, ...pick.any, ...pick.not].some((l) => l.id === h.id)) pick[g].push({ id: h.id, name: h.name, hint: h.hint });
       $("label-word").value = "";
       $("label-hints").replaceChildren();
       complex = null;
@@ -376,7 +404,9 @@ async function showHints() {
         el("span", { class: "what" },
           el("strong", { text: h.name }),
           h.alias ? el("span", { class: "muted", text: ` (${h.alias})` }) : null,
-          el("span", { class: "muted", text: `  ${h.branch || ""} · файлів ${h.files}` })),
+          h.hint ? el("span", { class: "muted", text: ` ${h.hint}` }) : null,
+          el("span", { class: "muted", text: ` · ${countText(h)}` }),
+          h.twins ? el("span", { class: "muted", text: " · є ще мітка з такою назвою" }) : null),
         el("button", { text: "і", title: "мають бути всі ці мітки", onclick: () => add("all", h) }),
         el("button", { text: "або", title: "хоч одна з цих міток", onclick: () => add("any", h) }),
         el("button", { text: "без", title: "файли без цієї мітки", onclick: () => add("not", h) })))
@@ -384,6 +414,39 @@ async function showHints() {
   } catch (e) {
     sliceError(e);
   }
+}
+
+// Labels with one name (left from the old typed labels): merged only when the user presses «Об'єднати».
+async function showTwins(done) {
+  const box = $("twins");
+  const note = done ? [el("p", { class: "muted", text: done })] : [];
+  let groups;
+  try {
+    groups = await invoke("label_twins");
+  } catch (e) {
+    box.replaceChildren(el("p", { class: "error", text: String(e) }));
+    return;
+  }
+  if (!groups.length) return box.replaceChildren(...note);
+  const act = async (cmd, ids, done) => {
+    try {
+      await invoke(cmd, { ids });
+      await showTwins(done);
+      showHints();
+      runTimer = later(runFilter, 200, runTimer);
+    } catch (e) {
+      box.append(el("p", { class: "error", text: String(e) }));
+    }
+  };
+  box.replaceChildren(...note,
+    el("p", {}, el("strong", { text: "Мітки з однаковою назвою" }),
+      el("span", { class: "muted", text: " — лишилися від старих типів. Об'єднати чи ні, вирішуєш ти: сама Скриня нічого не зливає." })),
+    ...groups.map((g) => el("div", { class: "twin" },
+      el("span", {}, el("strong", { text: g.name }), el("span", { class: "muted", text: ": " + g.labels.map((l) =>
+        (l.hint ? `${l.hint}, ` : "") + countText(l)).join("  |  ") })),
+      el("button", { text: "Об'єднати", title: "лишиться мітка з найбільшою кількістю файлів, решта файлів і аліасів перейде до неї",
+        onclick: () => act("label_merge", g.labels.map((l) => l.id), `«${g.name}»: об'єднано в одну мітку.`) }),
+      el("button", { class: "quiet", text: "Це різні", onclick: () => act("label_distinct", g.labels.map((l) => l.id), `«${g.name}»: лишаються різними, більше не пропоную.`) }))));
 }
 
 // One label: its words (aliases) and description; aliases are kept in the label's note.
@@ -409,7 +472,7 @@ async function showLabel(id) {
     panel.replaceChildren(
       el("div", { class: "row" },
         el("strong", { text: l.name }),
-        el("span", { class: "muted", text: `${l.branch || ""} · файлів ${l.files}` }),
+        el("span", { class: "muted", text: `${l.hint ? `${l.hint} · ` : ""}${countText(l)}` }),
         el("button", { class: "quiet", text: "Закрити", onclick: () => (panel.hidden = true) })),
       el("div", { class: "chips" },
         l.aliases.length ? l.aliases.map((a) =>
@@ -436,6 +499,7 @@ async function loadSlices() {
       ? el("p", { class: "error small", text: s.error })
       : el("button", { text: s.name, title: s.description || "", class: openSlice && openSlice.file === s.file ? "on" : "", onclick: () => loadSlice(s.file) }))
       : [el("p", { class: "muted small", text: "Ще жодного. Збери фільтр і збережи його під назвою." })]));
+    showTwins();
     const w = await invoke("slices_warnings");
     $("slice-notes").textContent = w.warnings.length ? `Нотатки міток, які не вдалося застосувати: ${w.warnings.join("; ")}` : "";
     $("slice-notes").title = `Нотатки міток: ${w.notes}\nЗрізи: ${w.slices}`;

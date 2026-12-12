@@ -45,10 +45,18 @@ pub struct Label {
     pub name: String,
     /// The archive's name when it differs from the shown one.
     pub other_names: Vec<String>,
-    /// The label's type in the archive (`tag`, `event`, `entity` …).
+    /// The label's old type in the archive (`tag`, `event`, `entity` …). Kept only to read old archives;
+    /// labels have no types (decisions of 2026-12-09), so it is never shown.
     pub kind: String,
-    /// The branch of the label tree it sits in («Люди», «Місця», «Події» …).
+    /// The wide label it is linked under («Люди», «Місця» …). Used only by the person and place parts of
+    /// the filter; never shown as a type.
     pub branch: Option<String>,
+    /// Other labels the user sees with the same name (left from the old typed labels): a merge the user
+    /// may confirm, never done on its own.
+    pub twins: Vec<String>,
+    /// Only for a label with twins, to tell them apart: «пов'язана з «…»» (the label it is most strongly
+    /// linked to), or else the years of its files.
+    pub hint: Option<String>,
     pub aliases: Vec<Alias>,
     pub description: Option<String>,
 }
@@ -63,8 +71,8 @@ impl Label {
         json!({
             "id": self.id,
             "name": self.name,
-            "type": self.kind,
-            "branch": self.branch,
+            "hint": self.hint,
+            "twins": self.twins,
             "aliases": self.aliases.iter().map(|a| json!({
                 "text": a.text, "in": match a.from { From::Note => "note", From::Archive => "archive" }
             })).collect::<Vec<_>>(),
@@ -153,6 +161,8 @@ impl Index {
                 name: shown,
                 kind: kind.unwrap_or_default(),
                 branch: None,
+                twins: Vec::new(),
+                hint: None,
                 aliases,
                 description: None,
             });
@@ -250,6 +260,7 @@ impl Index {
                 }
             }
         }
+        twins(con, &mut labels);
         for l in &mut labels {
             let mut seen = std::collections::HashSet::new();
             // an alias in the note comes first, so its copy in the archive is the one dropped
@@ -328,8 +339,13 @@ impl Index {
                 Some(3 + a)
             } else if !k.is_empty() && wk.starts_with(&k) {
                 Some(5)
-            } else if wf.contains(&f) {
+            } else if wf
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w.starts_with(&f))
+            {
                 Some(6 + a)
+            } else if f.chars().count() >= 3 && wf.contains(&f) {
+                Some(8 + a)
             } else {
                 None
             }
@@ -362,6 +378,68 @@ impl Index {
         });
         found.truncate(limit);
         found.into_iter().map(|(_, l, a)| (l, a)).collect()
+    }
+}
+
+/// Mark the labels that share a name with another one the user sees, and give each of them the label it
+/// is most strongly linked to (not one of the old wide branches such as «Люди» or «Події», which only
+/// repeat the old types), so the user can tell them apart.
+fn twins(con: &Connection, labels: &mut [Label]) {
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, l) in labels.iter().enumerate() {
+        by_name.entry(fold(&l.name)).or_default().push(i);
+    }
+    let slices = table_exists(con, "label_slices");
+    let sql = format!(
+        "SELECT d.name, k.to_id FROM label_links k JOIN label_details d ON d.id=k.to_id
+         JOIN labels t ON t.id=k.to_id
+         WHERE k.from_id=?1 AND k.strength>0 AND t.service=0 {}
+         ORDER BY k.confirmed DESC, k.strength DESC",
+        if slices {
+            "AND k.to_id NOT IN (SELECT label_id FROM label_slices)"
+        } else {
+            ""
+        }
+    );
+    let mut st = con.prepare(&sql).ok();
+    // with no such link, the years of its files
+    let mut years = con
+        .prepare(
+            "SELECT min(substr(f.taken_at,1,4)), max(substr(f.taken_at,1,4)) FROM applied_statements s
+             JOIN files f ON f.id=s.file_id WHERE s.label_id=? AND s.sign>0 AND f.taken_at IS NOT NULL",
+        )
+        .ok();
+    for group in by_name.values().filter(|g| g.len() > 1) {
+        let ids: Vec<String> = group.iter().map(|&i| labels[i].id.clone()).collect();
+        for &i in group {
+            let l = &mut labels[i];
+            l.twins = ids.iter().filter(|x| **x != l.id).cloned().collect();
+            l.hint = st.as_mut().and_then(|st| {
+                st.query_map([&l.id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .ok()?
+                .flatten()
+                .find(|(_, to)| !ids.contains(to))
+                .map(|(name, _)| format!("пов'язана з «{name}»"))
+            });
+            if l.hint.is_none() {
+                l.hint = years.as_mut().and_then(|st| {
+                    st.query_row([&l.id], |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                        ))
+                    })
+                    .ok()
+                    .and_then(|y| match y {
+                        (Some(a), Some(b)) if a == b => Some(format!("файли {a} року")),
+                        (Some(a), Some(b)) => Some(format!("файли {a}–{b} років")),
+                        _ => None,
+                    })
+                });
+            }
+        }
     }
 }
 

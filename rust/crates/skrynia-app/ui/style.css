@@ -79,3 +79,7 @@ input.mid { width: 130px; flex: none; }
 .label-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 4px 0 8px; }
 .more { margin: 4px 0; }
 .more summary { cursor: pointer; color: var(--muted); }
+.formula { margin: 2px 0 6px; font-size: 15px; }
+.twins { margin: 6px 0; }
+.twin { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); margin: 2px 0; }
+.twin > span { flex: 1; }

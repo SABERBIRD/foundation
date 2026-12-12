@@ -302,6 +302,24 @@ async fn label_alias_add(state: State<'_, App>, id: String, alias: String) -> Re
 }
 
 #[tauri::command]
+async fn label_twins(state: State<'_, App>) -> Res<Vec<Value>> {
+    let core = state.core()?;
+    off(move || slices::twins(&core)).await
+}
+
+#[tauri::command]
+async fn label_merge(state: State<'_, App>, ids: Vec<String>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::merge(&core, &ids)).await
+}
+
+#[tauri::command]
+async fn label_distinct(state: State<'_, App>, ids: Vec<String>) -> Res<()> {
+    let core = state.core()?;
+    off(move || slices::distinct(&core, &ids)).await
+}
+
+#[tauri::command]
 async fn label_alias_remove(state: State<'_, App>, id: String, alias: String) -> Res<Value> {
     let core = state.core()?;
     off(move || slices::remove_alias(&core, &id, &alias)).await
@@ -368,6 +386,9 @@ fn main() {
             label_info,
             label_alias_add,
             label_alias_remove,
+            label_twins,
+            label_merge,
+            label_distinct,
             filter_run,
             slices_list,
             slice_open,

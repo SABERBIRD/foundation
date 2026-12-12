@@ -11,27 +11,148 @@ use skrynia_slices::{fold, notes, slices};
 use skrynia_store::{upgrade, Priority};
 
 use crate::browse::{hit, HIT};
+use crate::merge;
 use crate::{err, Core, Res};
 
 fn index(core: &Core, con: &Connection) -> Res<Index> {
     Index::load(con, &core.data)
 }
 
-/// Labels for what the user is typing (names and aliases), with how many files each has. `branch`: only
-/// «Люди», «Місця» and so on.
+/// How many files a label has, and how many more the archive only proposes (open proposals, such as the
+/// members of an event nobody has looked at yet).
+fn counts(con: &Connection, id: &str) -> Res<(i64, i64)> {
+    let files = filter::count(con, id, false)?;
+    Ok((files, filter::count(con, id, true)? - files))
+}
+
+fn shown(l: &labels::Label, alias: Option<&str>, files: i64, proposed: i64) -> Value {
+    json!({
+        "id": l.id, "name": l.name, "alias": alias, "hint": l.hint, "twins": l.twins.len(),
+        "files": files, "proposed": proposed,
+    })
+}
+
+/// Labels for what the user is typing (names and aliases), with how many files each has and how many more
+/// are only proposed. Labels have no types, so none is shown. A label with no files and no proposals goes
+/// to the end; nothing is hidden or deleted. `branch`: only labels linked under «Люди», «Місця» and so on.
 pub fn suggest(core: &Core, text: &str, branch: Option<&str>, limit: usize) -> Res<Vec<Value>> {
     let con = core.reader()?;
     let index = index(core, &con)?;
-    index
-        .suggest(text, branch, limit)
-        .into_iter()
-        .map(|(l, alias)| {
-            Ok(json!({
-                "id": l.id, "name": l.name, "alias": alias, "branch": l.branch, "type": l.kind,
-                "files": filter::count(&con, &l.id, false)?,
-            }))
+    let mut found = Vec::new();
+    for (l, alias) in index.suggest(text, branch, (limit * 4).max(40)) {
+        let (files, proposed) = counts(&con, &l.id)?;
+        found.push((
+            files == 0 && proposed == 0,
+            shown(l, alias, files, proposed),
+        ));
+    }
+    found.sort_by_key(|(empty, _)| *empty);
+    Ok(found.into_iter().take(limit).map(|(_, v)| v).collect())
+}
+
+/// Labels with the same name that the user sees (left from the old typed labels, such as two «Я»), each
+/// group with its labels' files and the label each is most linked to. Groups the user called different
+/// are left out. Only a proposal: [`merge`] runs when the user presses it.
+pub fn twins(core: &Core) -> Res<Vec<Value>> {
+    let con = core.reader()?;
+    let index = index(core, &con)?;
+    let distinct = merge::distinct(&con);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for l in index.labels.iter().filter(|l| !l.twins.is_empty()) {
+        if !seen.insert(l.id.clone()) {
+            continue;
+        }
+        let mut ids = vec![l.id.clone()];
+        ids.extend(l.twins.iter().cloned());
+        seen.extend(ids.iter().cloned());
+        let all_distinct = ids.iter().enumerate().all(|(i, a)| {
+            ids[i + 1..]
+                .iter()
+                .all(|b| distinct.contains(&merge::pair(a, b)))
+        });
+        if all_distinct {
+            continue;
+        }
+        let mut group = Vec::new();
+        for id in &ids {
+            if let Some(t) = index.get(id) {
+                let (files, proposed) = counts(&con, id)?;
+                group.push(shown(t, None, files, proposed));
+            }
+        }
+        group.sort_by_key(|v| -v["files"].as_i64().unwrap_or(0));
+        out.push(json!({"name": l.name, "labels": group}));
+    }
+    out.sort_by_key(|g| fold(g["name"].as_str().unwrap_or("")));
+    Ok(out)
+}
+
+/// The user merges labels of one name into one: the label with the most files stays, the others' files,
+/// words and notes go to it (see [`merge::merge`]). Returns the label that stayed.
+pub fn merge(core: &Core, ids: &[String]) -> Res<Value> {
+    if ids.len() < 2 {
+        return Err("для об'єднання потрібні дві мітки".into());
+    }
+    let before = {
+        let con = core.reader()?;
+        let index = index(core, &con)?;
+        ids.iter()
+            .map(|id| {
+                index
+                    .get(id)
+                    .map(|_| {
+                        (
+                            id.clone(),
+                            index
+                                .notes
+                                .of(id)
+                                .map(|n| (n.path.clone(), n.aliases.clone())),
+                        )
+                    })
+                    .ok_or_else(|| "такої мітки вже немає".to_string())
+            })
+            .collect::<Res<Vec<_>>>()?
+    };
+    let list = ids.to_vec();
+    let keep = core
+        .writer()
+        .submit(Priority::User, move |con| merge::merge(con, &list))
+        .wait()
+        .map_err(err)?;
+    // the words in the merged labels' notes go to the label that stayed; their notes move aside, kept
+    for (id, note) in before {
+        let Some((path, words)) = note else { continue };
+        if id == keep {
+            continue;
+        }
+        let con = core.reader()?;
+        for w in words {
+            let _ = add_alias_in(core, &con, &keep, &w);
+        }
+        merge::set_note_aside(&path);
+    }
+    label(core, &keep)
+}
+
+fn add_alias_in(core: &Core, con: &Connection, id: &str, alias: &str) -> Res<()> {
+    labels::add_alias(con, &core.data, id, alias)?;
+    let (lid, word) = (id.to_string(), alias.trim().to_string());
+    core.writer()
+        .submit(Priority::User, move |con| {
+            upgrade::add_alias(con, &lid, &word, labels::USER)
         })
-        .collect()
+        .wait()
+        .map_err(err)
+}
+
+/// The user says labels of one name are different: they are not proposed again.
+pub fn distinct(core: &Core, ids: &[String]) -> Res<()> {
+    let list = ids.to_vec();
+    core.writer()
+        .submit(Priority::User, move |con| merge::mark_distinct(con, &list))
+        .wait()
+        .map_err(err)
 }
 
 /// One label with its aliases (and where each is written), its description and its note.
@@ -41,7 +162,9 @@ pub fn label(core: &Core, id: &str) -> Res<Value> {
     let l = index.get(id).ok_or("такої мітки немає")?;
     let mut v = l.to_json();
     v["note"] = json!(index.notes.of(id).map(|n| n.path.display().to_string()));
-    v["files"] = json!(filter::count(&con, id, false)?);
+    let (files, proposed) = counts(&con, id)?;
+    v["files"] = json!(files);
+    v["proposed"] = json!(proposed);
     Ok(v)
 }
 
@@ -99,7 +222,16 @@ pub fn run(core: &Core, v: &Value, limit: usize, offset: usize) -> Res<Value> {
     for id in &page.ids {
         files.push(st.query_row([id], |r| hit(&con, r)).map_err(err)?);
     }
-    Ok(json!({"total": page.total, "files": files, "query": f.to_json(false)}))
+    // each label of the query with its own files, so a filter that finds nothing says why
+    let index = index(core, &con)?;
+    let mut parts = Vec::new();
+    for id in f.cond.label_ids() {
+        if let Some(l) = index.get(&id) {
+            let (files, proposed) = counts(&con, &id)?;
+            parts.push(shown(l, None, files, proposed));
+        }
+    }
+    Ok(json!({"total": page.total, "files": files, "query": f.to_json(false), "parts": parts}))
 }
 
 /// The saved slices, by name; a file that cannot be read is listed with its error.
@@ -221,5 +353,116 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with("Карпати.md"));
+    }
+
+    /// Two «Я» left from the old typed labels: no types shown, the event's open proposals counted apart,
+    /// a merge only when asked, «Це різні» remembered.
+    #[test]
+    fn same_name_labels_are_a_merge_the_user_confirms() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_or_create(dir.path()).unwrap();
+        let (me, ev, vector) = core
+            .writer()
+            .submit(skrynia_store::Priority::User, |con| {
+                let mut ids = Vec::new();
+                for n in 1..=5 {
+                    let id = format!("{n:064x}");
+                    con.execute(
+                        "INSERT INTO files(id,size,kind,taken_at,added_at) VALUES(?,1,'image',?,'2026-01-01')",
+                        params![id, format!("2024-0{n}-01T10:00:00")],
+                    )?;
+                    ids.push(id);
+                }
+                let me = label_id(con, "entity", "Я", None, None, Some(1), Scope::Own)?;
+                let ev = label_id(con, "event", "Я", None, None, None, Scope::Own)?;
+                let vector = label_id(con, "tag", "Вектор", None, None, Some(1), Scope::Own)?;
+                let _empty = label_id(con, "tag", "Ялинка", None, None, Some(1), Scope::Own)?;
+                let _oct = label_id(con, "event", "11 жовтня 2021", None, None, None, Scope::Own)?;
+                let full = label_id(con, "tag", "Ялта", None, None, Some(1), Scope::Own)?;
+                let user = Assign { statement_source: Some("set"), attribution: Some("user"), ..Default::default() };
+                for f in &ids[..3] {
+                    assign(con, f, &me, "user", &user)?;
+                }
+                assign(con, &ids[0], &full, "user", &user)?;
+                assign(con, &ids[4], &vector, "user", &user)?;
+                let model = Assign { model: "events", confidence: 0.7, ..Default::default() };
+                for f in &ids[2..4] {
+                    assign(con, f, &ev, "model", &model)?;
+                }
+                upgrade::add_alias(con, &ev, "Я сам", labels::USER)?;
+                Ok((me, ev, vector))
+            })
+            .wait()
+            .unwrap();
+
+        let hints = suggest(&core, "я", None, 10).unwrap();
+        let names: Vec<&str> = hints.iter().map(|h| h["name"].as_str().unwrap()).collect();
+        assert!(
+            !names.contains(&"11 жовтня 2021"),
+            "a letter inside a word is not a match: {names:?}"
+        );
+        assert_eq!(
+            names.last(),
+            Some(&"Ялинка"),
+            "a label with nothing on it goes last: {names:?}"
+        );
+        for h in &hints {
+            assert!(
+                h.get("type").is_none() && h.get("branch").is_none(),
+                "no types shown: {h}"
+            );
+        }
+        let event = hints.iter().find(|h| h["id"] == json!(ev)).unwrap();
+        assert_eq!(
+            (event["files"].as_i64(), event["proposed"].as_i64()),
+            (Some(0), Some(2))
+        );
+        assert_eq!(event["twins"], 1);
+
+        // a filter that finds nothing says what each label has
+        let q = json!({"filter": {"all": [{"label": "Вектор", "id": vector}, {"any": [{"label": "Я", "id": me}]}]}});
+        let r = run(&core, &q, 10, 0).unwrap();
+        assert_eq!(r["total"], 0);
+        assert_eq!(r["parts"].as_array().unwrap().len(), 2);
+        assert_eq!(r["parts"][1]["files"], 3);
+
+        let groups = twins(&core).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[0]["labels"][0]["id"],
+            json!(me),
+            "the label with more files first"
+        );
+
+        // «Це різні» is remembered; the pair is not proposed again
+        distinct(&core, &[me.clone(), ev.clone()]).unwrap();
+        assert!(twins(&core).unwrap().is_empty());
+
+        // a merge the user asks for: the label with more files stays, words go along, nothing else merges
+        let kept = merge(&core, &[ev.clone(), me.clone()]).unwrap();
+        assert_eq!(kept["id"], json!(me));
+        assert_eq!(kept["name"], "Я");
+        assert_eq!(kept["files"], 3);
+        assert!(kept["aliases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["text"] == "Я сам"));
+        let con = core.reader().unwrap();
+        let left: i64 = con
+            .query_row("SELECT COUNT(*) FROM labels WHERE id=?", [&ev], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(left, 0);
+        let logged: i64 = con
+            .query_row(
+                "SELECT COUNT(*) FROM journal WHERE action='merge' AND entity_id=?",
+                [&me],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(logged, 1);
+        assert!(suggest(&core, "Вектор", None, 5).unwrap()[0]["files"] == 1);
     }
 }

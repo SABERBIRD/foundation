@@ -187,18 +187,17 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     let mut labels = Vec::new();
     let mut st = con
         .prepare(
-            "SELECT DISTINCT d.name, d.type FROM applied_statements s JOIN label_details d ON d.id=s.label_id
+            "SELECT DISTINCT d.name FROM applied_statements s JOIN label_details d ON d.id=s.label_id
              WHERE s.file_id=? AND s.sign>0 ORDER BY d.name",
         )
         .map_err(err)?;
     for r in st
-        .query_map([fid], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
+        .query_map([fid], |r| r.get::<_, String>(0))
         .map_err(err)?
         .flatten()
     {
-        labels.push(json!({"name": r.0, "type": r.1}));
+        // labels have no types: only the name is shown
+        labels.push(json!({"name": r}));
     }
     let text = step(&con, fid, "text").and_then(|t| t["text"].as_str().map(str::to_string));
     let ocr = step(&con, fid, "ocr").map(|o| o["text"].clone());

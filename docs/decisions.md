@@ -690,3 +690,11 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
 - **A setting allows it on battery** (relayed from the same call).
 - **Voice notes are the exception**: they are always transcribed, on battery too. The user: «Голосовий від буде
   працювати постійно нормально.»
+
+## Labels have no types (2026-12-12)
+
+- **Labels are just labels.** The user: «"Я Люди" і "Я Події" - ми ж відмовилися від типізації міток» and «Всі
+  мітки повинні автоматично втратити тип і стати просто мітками». No type or branch is shown anywhere.
+- The old role stays in the archive only for the event engine and the proposal rules; it is never shown.
+- Labels left with the same name are offered as a merge the user confirms («Об'єднати» / «Це різні»); nothing
+  merges by itself, and colour variants are never candidates (rule of 2026-12-12).

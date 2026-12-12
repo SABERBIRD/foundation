@@ -294,8 +294,8 @@ impl Cond {
                         "«{text}» — це кілька міток: {}. Вибери одну зі списку.",
                         ids.iter()
                             .filter_map(|i| index.get(i))
-                            .map(|l| match &l.branch {
-                                Some(b) => format!("{} ({b})", l.name),
+                            .map(|l| match &l.hint {
+                                Some(h) => format!("{} ({h})", l.name),
                                 None => l.name.clone(),
                             })
                             .collect::<Vec<_>>()

@@ -260,7 +260,11 @@ fn people_and_places_look_in_their_branch_and_nothing_is_guessed() {
     );
     // two labels called Оля: a plain label condition names both
     let e = run(&w, json!({"label": "Оля"})).unwrap_err();
-    assert!(e.contains("Люди") && e.contains("Речі"), "{e}");
+    // labels have no types: the two are told apart by their files, never by «Люди» or «Речі»
+    assert!(
+        e.contains("Оля (файли 2024 року)") && !e.contains("Люди") && !e.contains("Речі"),
+        "{e}"
+    );
     assert_eq!(
         index.resolve("оля", Some("Люди")),
         Resolved::One(w.olya.clone())

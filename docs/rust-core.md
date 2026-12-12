@@ -606,7 +606,27 @@ picked by its name or one of its aliases.
   (labels written as `"[[Карпати]]"` plus their `id`), `proposals`, `sort`; unknown fields and the body are kept on
   every save, a newer format is refused, and a second slice with a taken name is refused unless the user saves over
   the one he opened. Embedding a slice in a note is later.
-- **The window.** A «Зрізи» tab: type a word, see the matching labels with their branch and file count, add each
+- **No types are shown (the user, 2026-12-12: «Всі мітки повинні автоматично втратити тип і стати просто
+  мітками»).** A label is shown by its name only; the old wide branches («Люди», «Події», «Речі») and the old role
+  are never shown in the picker, the file card or an error. The role column still exists in the archive because
+  the event engine and the rules for proposals read it; nothing the user sees depends on it. Two labels with one
+  name get a hint so the user can tell them apart: the label each is most strongly linked to («пов'язана з
+  «Карпати»»), or else the years of its files («файли 2024 року»). The person and place filters still use the
+  branches internally to find the right labels.
+- **Same-name labels are a merge proposal.** The window lists labels whose names are the same (case and accents
+  ignored) under «Мітки з однаковою назвою» with «Об'єднати» and «Це різні». Nothing merges by itself. «Об'єднати»
+  keeps the label with the most applied files (then the user's own, then the older one) and its name, moves the
+  other labels' files, statements, aliases (archive and notes) to it, moves their notes to
+  `.skrynia/labels/об'єднані/`, and writes it to the journal; «Це різні» is remembered (`labels_distinct`) and the
+  pair is never proposed again. Colour variants such as «Shrike red» and «Shrike» have different names, so they are
+  never proposed.
+- **Counts include proposals separately.** A label shows its applied files and «ще N лише в пропозиціях». An
+  automatic event whose members are still only proposals shows 0 files with N proposals; this is why many dated
+  events showed «файлів 0». Labels with neither files nor proposals go to the end of the picker; nothing is deleted.
+- **The formula is shown.** Under the three groups the window writes the whole query with brackets, e.g.
+  «Я» і («Вектор» або «Оля») без («Робота»). When nothing is found it names each label with its count, so the user
+  sees that the groups combine with «і» (a file needs every group) and which label has no files.
+- **The window.** A «Зрізи» tab: type a word, see the matching labels with their file count, add each
   with «і», «або» or «без»; kind, dates, a point on the map and the proposals switch under «Тип, дата, місце на
   мапі»; the files show at once (every call off the window's thread, the newest answer wins); save and open
   slices on the left; a label's aliases are added and removed in its panel. A saved slice nested deeper than the
