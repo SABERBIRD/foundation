@@ -1,6 +1,6 @@
 # Rust core: plan and first milestone
 
-Status: milestone 1 built, 2026-12-12 (27 Rust tests, including the interop test with the Python code).
+Status: milestones 1 and 2 built, 2026-12-12 (46 Rust tests, including interop tests with the Python code).
 Branch `claude/rust-core`, directory `rust/`; how to run the tests: [rust/README.md](../rust/README.md).
 
 ## Why and what was agreed
@@ -26,11 +26,12 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 |---|---|---|
 | `skrynia-labels` | Pure label rules with no database: name folding for search (`name_key`), membership source of a statement, the starting slice (branch) of a label. | Milestone 1 |
 | `skrynia-store` | The SQLite archive database: open, check the schema, label records, memberships, personal names, search, journal, task queue, processing results. Registers the SQL functions the schema's triggers call. | Milestone 1 |
-| `skrynia-import` | Import, hashing, copies by date, origins. | Later |
+| `skrynia-import` | Import (hashing while copying, originals by date, origins, real file type, project folders), the duplicate groups for review, and the codec probe that decides how a video is played. | Milestone 2 |
 | `skrynia-read` | Readers: EXIF, documents, text. | Later |
 | `skrynia-graphs` | The graphs and their fusion, events, series. | Later |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
+| `skrynia-ocr` | Text on photos and scans with the position of every line and word, so it can be selected and copied (see below). | Later |
 | `skrynia-app` | The Tauri shell and the HTML interface. Talks only to the crates above. | Later |
 
 The order of the later crates is not decided; it follows what the Python side changes least at that moment.
@@ -104,12 +105,71 @@ Milestone 1 already has the writer thread with two priorities ([`skrynia-store`]
 
 Not in milestone 1: import, readers, graphs, learning, models, the interface. The Python code is not changed.
 
+## Milestone 2 (this branch): import and duplicates
+
+1. Crate `skrynia-import`, a port of `importer.py`, `sniff.py`, the date parts of `names.py`, `images.py`
+   and `media.py`, and `dups.py`. It follows the Python code to the detail that shows in the archive: the order
+   files are walked in, which folders are skipped, project folders, the storage date (EXIF, then a date in the
+   name, then the video's creation time, then the file's own time, with Python's rounding and local time), the
+   stored name, the read-only originals, origins, the journal, the parse task and the batch stats.
+2. Import never holds up the user. Hashing and copying run outside the writer, into
+   `<volume>/.incoming/<uuid>.part`; each file is recorded by one short background job (the check for a file
+   already there, the rename into place, the rows). A file copied by an import that stopped before recording
+   it is reused, not copied again.
+3. Duplicates: the groups are found on a read-only connection and written in one background job, which reads
+   again whether each file is in the trash. Nothing is merged or put in the trash: a group is a proposal the
+   user looks at, and «Лишити всі» is remembered.
+4. Tests: the import cases of `test_core.py` (copies, dates, projects, a second import, a stopped import,
+   attachments from memory, the archive check), a user write that stays fast during a 400-file import,
+   golden tables from the Python code for names, dates, types and duplicate groups (including a 219-file
+   random crowd), and an interop test: Python and Rust import the same folder into two archives and leave the
+   same rows; each then imports into the other's archive and finds nothing new; both find the same duplicate
+   groups, including after «Лишити всі» and with files in the trash.
+
+Known difference: none in the archive. The Rust import reads EXIF directly, so a JPEG that Pillow cannot open
+but whose EXIF is intact gets its EXIF date in Rust and its file date in Python; the tests use real JPEGs.
+
+## Videos that open: MOV and others (partly built)
+
+The user's requirement of 2026-12-12: .mov files must open in Скриня. No own decoder is written; the web view
+plays what it can and a playback copy covers the rest.
+
+- **Probe (built, `skrynia-import::media`).** Reading the container's atoms, without decoding, gives the codec
+  of each track. H.264 video with AAC sound (most camera and older phone MOV files) plays in the web view when
+  served as `video/mp4`; today the Python app sends MOV as `video/quicktime`, which Chromium does not play.
+- **Playback copy (later).** HEVC (iPhone), ProRes and other codecs the web view cannot play get an H.264 copy
+  in the preview cache, made by a low-priority background job after import. Where only the container is the
+  problem, the copy is a remux to MP4 without re-encoding, which is fast and loses nothing. The original file is
+  never changed; the copy can be rebuilt and is not backed up.
+- **Tool.** ffmpeg, shipped with Скриня and fetched only in the explicit setup step, never during normal work.
+- **Room in import.** Import needs nothing new: the reader queues a `playback` job for a video whose probe says
+  it needs a copy, through the same task queue and writer as everything else.
+
+## Text on photos and documents (planned)
+
+The user's wish of 2026-12-12: like Google Lens, open a photo or a scan and every piece of text on it is
+highlighted, so he can select it and copy it. Not built yet; this is where it fits.
+
+- **Model.** A text detector and recogniser through ONNX (`ort`), run on the device, for the scripts in his
+  archive: Ukrainian, Russian and English first, others later. It returns each line and word with its box on
+  the image and a confidence. The model is fetched only in the explicit setup step, like every other model.
+- **When it runs.** As a background job in the task queue, after import and reading, for images and for PDFs
+  without a text layer. It goes through the same writer as everything else, so it never holds up the
+  interface. The queue already takes any job kind, so import needs nothing new: the reader queues an `ocr`
+  job when it sees an image or a scan.
+- **What is kept.** One result per file and model in `results` (step `ocr`): the text and, for each line and
+  word, its box in image coordinates and its confidence. Like other derived data it can be rebuilt and is not
+  backed up.
+- **What it gives.** The interface draws selectable text over the photo from the boxes. Search finds photos and
+  scans by the words on them. The sensitive-text check (keys, passwords, 2FA codes) also runs on this text, so
+  screenshots of codes become «Чутливе» and are never passed to other models.
+
 ## Later milestones (proposal)
 
-2. Import and duplicates (`importer.py`, `dups.py`) with their tests from `test_core.py`.
+2. Import and duplicates: built, see above.
 3. Graphs, fusion, events and series (`graphs.py`, `fusion.py`, `events.py`, `series.py`) with their tests and
    the synthetic benchmarks.
-4. CLIP through ONNX; then the other models.
+4. CLIP through ONNX; then the other models, text recognition (OCR) among them.
 5. Learning from the user's statements.
 6. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 7. Migrations move to Rust; the schema snapshot is retired.

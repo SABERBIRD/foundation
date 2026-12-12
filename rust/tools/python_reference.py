@@ -21,7 +21,7 @@ from pathlib import Path
 RUST = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RUST.parent))
 
-from skrynia import db, label_schema, tree, uuid_labels  # noqa: E402
+from skrynia import db, dups, images, importer, label_schema, names, sniff, tree, uuid_labels  # noqa: E402
 
 # Names that exercise every branch of name_key: Ukrainian folding, the English long i, "igh",
 # case folding beyond lower case, compatibility forms, separators, digits and marks.
@@ -87,6 +87,173 @@ def fixtures_text():
     return json.dumps(data, ensure_ascii=False, indent=1) + "\n"
 
 
+FILE_NAMES = [
+    "IMG_2034", "IMG_20240715_143022", "20240715_143022", "2024-07-15 14.30.22", "Screenshot_2023-04-15-18-30-00",
+    "IMG-20240715-WA0001", "PXL_20240715_143022123", "photo_2024-07-15_14-30-22", "2024-02-30", "1999.12.31",
+    "x2024071512", "120240715", "20240715", "2024_07_15T23h59m59", "2024-07-15 24.00.00", "VID_20191231_235959",
+    "фото (1)", "фото - копія", "Copy of фото", "фото — копия (2)", "фото (1) (2)", "КОПІЯ фото", "(1)",
+    "картинка 10", "картинка 3", "витрати 2024", "Slide_3", "DSC_0277", "DSC_0278", "IMG_1234567", "123",
+    "2024", "a1b2", "Scan 2019 (3)", "Звіт.2020", "photo_2024-07-15_14-30-22 (2)", "IMG_2036 (1)", "",
+    "WA0001", "IMG-20190810-WA0001", "Дракон_121", "x²3", "a_1_", "файл 2101", "файл 1899",
+]
+
+EXT_NAMES = ["a.JPG", ".bashrc", "a.", "a.tar.gz", "noext", "..", "...x", "a..b", ".a.b", "a/b.c", "Фото.Jpeg",
+             "x.ß", "IMG_2036 (1).jpg", "a.b.", "."]
+
+EXIF_TEXTS = ["2019:08:10 14:00:00", "2019:08:10 14:00", "2019:08:10", "2019-08-10 14:00:00",
+              "0000:00:00 00:00:00", "1970:01:01 00:00:00", "2101:01:01 00:00:00", "  2019:08:10 14:00:00\x00 ",
+              "2019:08:10 14:00:00.123", "2019:08:10 14:00:00+03:00", "2019:8:1 4:5:6", "2019:02:30 10:00:00",
+              "2019:08:10 24:00:00", "2019:08:10 14:00:60", "2019:08:10  14:00:00", "garbage", "", "    ",
+              "2019:08:10 14", "2019:08:10 14:00:0", "2019:08:10T14:00:00", "1980:01:01 00:00:00"]
+
+PROJECT_CASES = [
+    ([], ["package.json"]), ([], ["Package.JSON"]), ([], ["app.sln"]), ([".git"], []), ([".GIT"], []),
+    (["App.xcodeproj"], []), ([], ["notes.txt"]), (["ProjectSettings"], ["a.cs"]), ([], ["proj.Pro"]),
+    ([], ["requirements.txt"]), (["src"], ["main.py"]),
+]
+
+
+def sniff_samples():
+    import io
+    import zipfile
+
+    def zipped(entries, mimetype=None):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            if mimetype:
+                z.writestr(zipfile.ZipInfo("mimetype", (2020, 1, 1, 0, 0, 0)), mimetype)
+            for name in entries:
+                z.writestr(zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0)), "x")
+        return buf.getvalue()
+
+    samples = [(sig + b"rest", ".bin") for _, sig, _ in sniff.SIGNATURES]
+    samples += [
+        (b"RIFF\0\0\0\0WEBPVP8 ", ".webp"), (b"RIFF\0\0\0\0AVI LIST", ".avi"), (b"RIFF\0\0\0\0WAVEfmt ", ".wav"),
+        (b"RIFF\0\0\0\0CDR9vrsn", ".cdr"), (b"RIFF\0\0\0\0CDR ", ".cdr"), (b"RIFF\0\0\0\0ABCD", ".x"), (b"RIFF\0\0", ".x"),
+        (b"\0\0\0\x18ftypheic", ".heic"), (b"\0\0\0\x18ftypqt  ", ".mov"), (b"\0\0\0\x18ftypisom", ".mp4"),
+        (b"\0\0\0\x18ftypM4A ", ".m4a"), (b"\0\0\0\x18ftyp3gp5", ".3gp"), (b"\0\0\0\x18ftypav", ".x"),
+        (b"\0\0\0\x18ftypavif", ".avif"),
+        (b"\x1aE\xdf\xa3rest", ".webm"), (b"\x1aE\xdf\xa3rest", ".mkv"),
+        (zipped(["word/document.xml"]), ".docx"), (zipped(["xl/workbook.xml"]), ".xlsx"),
+        (zipped(["ppt/presentation.xml"]), ".pptx"), (zipped(["content.xml"], "application/vnd.oasis.opendocument.text"), ".odt"),
+        (zipped([], "application/vnd.oasis.opendocument.spreadsheet"), ".ods"),
+        (zipped([], "application/vnd.oasis.opendocument.presentation "), ".odp"), (zipped(["a.txt"]), ".zip"),
+        (b"PK\x03\x04broken", ".zip"),
+        (b"", ".txt"), (b"hello world", ".txt"), ("Привіт, світ".encode("utf-8"), ".txt"),
+        ("Привіт, світ".encode("cp1251"), ".txt"), ("Привіт".encode("utf-16"), ".txt"), (b"\xef\xbb\xbfbom", ".txt"),
+        (b"bin\0ary", ".dat"), (b"\x98\x81\x82", ".dat"), ("я".encode("utf-8") * 2047 + b"\xd0", ".txt"),
+        ("я".encode("utf-8") * 2000 + b"\xd0" + b"a" * 100, ".txt"),
+        (b"<!DOCTYPE html><html></html>", ".txt"), (b"<HTML><body>", ".dat"), (b"plain", ".htm"),
+        (b"From: a@b\nSubject: hi\n\nbody", ".txt"), (b"Subject: hi\nFrom: a", ".txt"), (b"x", ".eml"),
+        (b"Received: x\nSUBJECT: y", ".txt"), (b"To: a\nsubject: b", ".dat"),
+    ]
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, (data, ext) in enumerate(samples):
+            path = Path(tmp) / f"s{i}{ext}"
+            path.write_bytes(data)
+            out.append([data.hex(), ext, sniff.sniff(path, ext)])
+    return out
+
+
+def dup_scenarios():
+    """Synthetic rows for dups._groups: hand-made cases, then a seeded random crowd."""
+    import random
+
+    import numpy as np
+
+    def row(i, px, dh=None, w=300, h=200, taken=None, src=None, camera=None, subsec=None, rel=None):
+        extra = {}
+        if camera:
+            extra["camera"] = camera
+        if subsec:
+            extra["subsec"] = subsec
+        return {"id": f"{i:064x}", "pixel_hash": px, "dhash": dh, "width": w, "height": h, "size": 1,
+                "taken_at": taken, "date_source": src, "extra": json.dumps(extra), "trashed_at": None,
+                "rel": rel or f"звалка/f{i}.jpg"}
+
+    def unit(v):
+        v = np.asarray(v, dtype="float32")
+        return v / np.linalg.norm(v)
+
+    cam, t0 = "NIKON D7200", "2020-08-10T17:11:08"
+    hand_rows = [
+        row(1, "aa"), row(2, "aa"), row(3, "bb:r6"), row(4, "bb"),
+        row(5, "c1", "f0f0f0f0f0f0f0f0"), row(6, "c2", "f0f0f0f0f0f0f0f1", w=150, h=100),
+        row(7, "c3", "f0f0f0f0f0f0f0f3", w=200, h=200),
+        row(8, "d1", "0f0f0f0f0f0f0f0f", taken=t0, src="exif", camera=cam, rel="a/DSC_0277.JPG"),
+        row(9, "d2", "0f0f0f0f0f0f0f0e", taken="2020-08-10T17:11:09", src="exif", camera=cam, rel="a/DSC_0278.JPG"),
+        row(10, "d3", "ffff0000ffff0000", w=265, h=177, taken=t0, src="exif", camera=cam, rel="b/DSC_0277.JPG"),
+        row(11, "d4", None, taken=t0, src="exif", camera=cam, subsec="12", rel="c/x.jpg"),
+        row(12, "d5", None, taken=t0, src="exif", camera=cam, subsec="34", rel="c/y.jpg"),
+        row(13, "e1", None, taken="2021-01-01T10:00:00", src="exif", camera="Pixel 7"),
+        row(14, "e2", None, taken="2021-01-01T10:00:01", src="exif", camera="Pixel 7"),
+        row(15, "e3", None, taken="2021-01-01T10:00:02", src="exif", camera="Pixel 7"),
+        row(16, "e4", None, taken="2021-01-01T10:00:05", src="exif", camera="Pixel 7"),
+        row(17, "g1", "00000000000000ff"), row(18, "g2", "00000000000000ff"),
+        row(19, "h1", "aaaaaaaaaaaaaaaa", taken="2022-05-05T05:05:05", src="filename", camera=cam),
+        row(20, "h2", "aaaaaaaaaaaaaaab", taken="2022-05-05T05:05:05", src="exif", camera=cam),
+    ]
+    base = unit([1, 0, 0, 0])
+    hand_vecs = {
+        f"{13:064x}": base, f"{14:064x}": unit([1, 0.2, 0, 0]), f"{15:064x}": unit([1, 0.25, 0.05, 0]),
+        f"{16:064x}": unit([1, 0.2, 0, 0]),
+        f"{5:064x}": base, f"{6:064x}": unit([1, 0.5, 0, 0]),
+    }
+    rnd = random.Random(20261212)
+    crowd_rows, crowd_vecs = [], {}
+    pool = [rnd.getrandbits(64) for _ in range(12)]
+    cams = ["Canon", "Nikon", "Pixel"]
+    for i in range(1, 220):
+        fid = 1000 + i
+        h = pool[rnd.randrange(len(pool))]
+        for _ in range(rnd.choice([0, 0, 1, 2, 4, 7])):
+            h ^= 1 << rnd.randrange(64)
+        exif = rnd.random() < 0.6
+        sec = rnd.randrange(30)
+        w, hh = rnd.choice([(300, 200), (150, 100), (200, 200), (301, 200), (100, 150)])
+        r = row(fid, f"p{rnd.randrange(150)}" + rnd.choice(["", "", ":r6"]), f"{h:016x}", w=w, h=hh,
+                taken=f"2023-03-03T12:00:{sec:02d}" if exif else None, src="exif" if exif else "mtime",
+                camera=rnd.choice(cams) if exif else None, subsec=rnd.choice([None, "1", "2"]),
+                rel=f"x/IMG_{rnd.randrange(40):04d}.jpg")
+        crowd_rows.append(r)
+        if rnd.random() < 0.7:
+            v = [1.0] + [rnd.uniform(-0.3, 0.3) for _ in range(7)]
+            crowd_vecs[r["id"]] = unit(v)
+    out = []
+    for rows, vecs in ((hand_rows, hand_vecs), (crowd_rows, crowd_vecs)):
+        groups, how = dups._groups(None, rows, vecs)
+        out.append({"rows": rows, "vecs": {k: [float(x) for x in v] for k, v in vecs.items()},
+                    "groups": groups, "how": how})
+    return out
+
+
+def import_fixtures_text():
+    from datetime import datetime as dt
+    entries_cases = [
+        [(f"r/a/{i}.jpg", 1000.0 + i) for i in range(12)],
+        [(f"r/a/{i}.jpg", 1000.0 + i * 30) for i in range(12)],
+        [(f"r/{i}.jpg", 1000.0 + (i % 3) * 500) for i in range(30)] + [("top.jpg", 5.0)] * 10,
+        [(f"r/b/{i}.jpg", 1000.0 + i) for i in range(9)],
+    ]
+    data = {
+        "filename_date": [[n, *((lambda d: [d[0].isoformat(), d[1]] if d else [None, None])(
+            names.parse_filename_date(n)))] for n in FILE_NAMES],
+        "series": [[n, list(names.series(n)) if names.series(n) else None] for n in FILE_NAMES],
+        "clean_stem": [[n, names.clean_stem(n)] for n in FILE_NAMES if n],
+        "splitext": [[n, importer.os.path.splitext(n)[1], Path(n).stem if n not in ("", ".", "..") else None]
+                     for n in EXT_NAMES],
+        "exif_dt": [[t, (lambda d: d.isoformat() if d else None)(images._exif_dt(t))] for t in EXIF_TEXTS],
+        "sniff": sniff_samples(),
+        "kind_of": {k: sniff.kind_of(k) for k in sorted(set(sniff.KIND) | {"unknown", "riff", "exe", "cdr"})},
+        "is_project_dir": [[d, f, importer.is_project_dir(d, f)] for d, f in PROJECT_CASES],
+        "unreliable_mtime": [[[list(e) for e in c], importer._unreliable_mtime_folders(c)] for c in entries_cases],
+        "dups": dup_scenarios(),
+    }
+    del dt
+    return json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true")
@@ -94,6 +261,7 @@ def main():
     outputs = {
         RUST / "schema" / f"v{db.SCHEMA_VERSION}.sql": schema_text(),
         RUST / "fixtures" / "python_reference.json": fixtures_text(),
+        RUST / "fixtures" / "python_import_reference.json": import_fixtures_text(),
     }
     stale = []
     for path, text in outputs.items():
