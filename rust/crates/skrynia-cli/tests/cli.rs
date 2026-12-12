@@ -141,6 +141,12 @@ fn import_status_search_and_text() {
         "{out}"
     );
 
+    // dictation from a file: needs a file and ffmpeg first
+    let (ok, out) = run(&data, &["dictate"]);
+    assert!(!ok && out.contains("dictate ФАЙЛ"), "{out}");
+    let (ok, out) = run(&data, &["dictate", "запис.ogg"]);
+    assert!(!ok && out.contains("setup --ffmpeg"), "{out}");
+
     // the speaker model: one file, its name and how alike voices must be
     let (ok, out) = run(&data, &["status"]);
     assert!(

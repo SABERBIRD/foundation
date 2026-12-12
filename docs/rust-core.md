@@ -507,6 +507,29 @@ structured, not a heap of words without punctuation or speakers ("таке мі�
   - *Window* (Tauri step): record and stop, live text, the provisional text swapped in place, edit before
     saving.
 
+### Built: the dictation window's core (`dictation`)
+
+- **Two passes.** `Dictation` takes 16 kHz mono samples as they come. While there is speech it shows a
+  *draft* about every second: the fast model reads what is being said now, with no second tries. When the
+  speaker pauses (0.7 s), or after about 20 s of unbroken speech, the phrase is read again with the accurate
+  model (or the same model with all of Whisper's second tries) and comes out *final*, with its times,
+  punctuation and capitals, replacing the draft of that stretch. In long speech every phrase but the last is
+  final, and the last is read again with what follows, so no word is cut in half.
+- **Speech and silence.** 30 ms frames louder than −40 dBFS (`speech_level`) are speech, checked frame by
+  frame, so a pause inside sound that arrives all at once still ends its phrase. Silence alone says nothing,
+  and only its last 0.2 s is kept for the start of the next word.
+- **One language.** The language is found on the first phrase (or given) and kept for the rest.
+- **Never in the way.** `spawn` runs dictation on its own thread: the interface sends samples and reads
+  `Draft`, `Final`, `Error` and `Finished` events, and never waits. Sound that comes in while a reading runs is
+  taken together afterwards, so on a slow computer drafts get rarer but dictation never falls behind by more
+  than one reading. Dictation does not touch the archive while it listens.
+- **Trying it.** `skrynia-rs dictate ФАЙЛ` feeds a recording in quarter seconds as a microphone would (real
+  time, or `--pace fast`) and prints the drafts on one line and the finished phrases below.
+- **Not yet.** The microphone and the window itself (Tauri step); keeping the recording as an archive file
+  with its transcript as its `speech` result; a smaller quantised model for the drafts beside the full one
+  (both engines are already separate, the setup step installs one model today); measuring the device and
+  waiting with the accurate pass until the speaker stops when the computer cannot keep up.
+
 ## Later milestones (proposal)
 
 The user's queue of 2026-12-12, after milestone 3, in the order that is easiest to build:
@@ -516,7 +539,8 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 5. Playback copies of MOV and other videos (ffmpeg); text on photos (OCR) with boxes: built, see above.
 6. Faces and the same-person groups, and faces and text in video frames: built, see above.
 6a. Speech to text with times, punctuation and paragraphs: built, see above.
-6b. Speakers («Мовець 1», «Мовець 2»): built, see above. Next: the dictation window's core.
+6b. Speakers («Мовець 1», «Мовець 2»): built, see above.
+6c. The dictation window's core (drafts while speaking, the accurate text after a pause): built, see above. Next: the Tauri shell.
 7. The Tauri shell with the current HTML pages; the Python web server is then no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.
 

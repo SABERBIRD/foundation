@@ -8,12 +8,15 @@
 //! - [`engine`]: what a model must do; [`onnx`] (feature `onnx`) runs Whisper-type ONNX models;
 //! - [`fbank`], [`speakers`]: telling the voices of a recording apart («Мовець 1», «Мовець 2»);
 //!   [`voices`] (feature `onnx`) runs speaker models;
+//! - [`dictation`]: the dictation window's core (quick drafts while speaking, the accurate text after a
+//!   pause);
 //! - [`job`]: the background job (queue kind `speech`) that keeps the result and adds the text to search.
 //!
 //! Nothing is downloaded here: the model files come from the explicit setup step, the sound is decoded by
 //! the ffmpeg the setup step installs.
 
 pub mod decode;
+pub mod dictation;
 pub mod engine;
 pub mod fbank;
 pub mod job;

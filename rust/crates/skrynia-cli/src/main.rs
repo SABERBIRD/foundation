@@ -41,6 +41,8 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
   skrynia-rs --data ПАПКА speech [--limit N] [--language uk]
                                                  голос у текст: голосові, аудіо і звук відео
                                                  (з моделлю голосів ще й хто говорить)
+  skrynia-rs --data ПАПКА dictate ФАЙЛ [--pace real|fast] [--language uk]
+                                                 перевірка диктування: запис подається як із мікрофона
   skrynia-rs --data ПАПКА text ЧАСТИНА_НАЗВИ     показати прочитаний, розпізнаний і почутий текст файла
   skrynia-rs --data ПАПКА faces [--limit N]      знайти обличчя на фото й у відео, запропонувати групи
   skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
@@ -753,6 +755,71 @@ fn speech_cmd(data: &Path, args: &Args) -> Res<()> {
     Ok(())
 }
 
+/// Try the dictation core without a microphone: a recording is fed in quarter seconds, as a microphone
+/// would (in real time, or as fast as it reads with `--pace fast`); drafts show on one line, finished
+/// phrases below it.
+fn dictate_cmd(data: &Path, args: &Args) -> Res<()> {
+    use skrynia_speech::dictation::{self, Dictation, Event, Msg};
+    use std::io::Write;
+    let file = args.plain().join(" ");
+    if file.is_empty() {
+        return Err("потрібен файл із записом: dictate ФАЙЛ".into());
+    }
+    let tools = Tools::locate(data);
+    if tools.ffmpeg.is_none() {
+        return Err("звук береться через ffmpeg: setup --ffmpeg ШЛЯХ\\ffmpeg.exe".into());
+    }
+    let real = match args.opt("--pace") {
+        None | Some("real") => true,
+        Some("fast") => false,
+        Some(p) => return Err(format!("--pace: real або fast, а не {p}")),
+    };
+    let stop = AtomicBool::new(false);
+    let sound = skrynia_media::audio::samples(&tools, Path::new(&file), Some(600.0), &stop)
+        .map_err(|e| format!("не вдалося взяти звук: {e:?}"))?
+        .ok_or("у файлі немає звуку")?;
+    let (engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
+    let mut opt = dictation::Options::default();
+    opt.decode.language = args.opt("--language").map(str::to_string);
+    let (tx, rx, handle) = dictation::spawn(Dictation::new(Box::new(engine), None, tk, opt));
+    let started = Instant::now();
+    let feeder = std::thread::spawn(move || {
+        for chunk in sound.chunks(skrynia_media::audio::RATE / 4) {
+            if real {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            if tx.send(Msg::Sound(chunk.to_vec())).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(Msg::Finish);
+    });
+    let mut phrases = 0;
+    for event in rx {
+        match event {
+            Event::Draft { text, .. } => {
+                eprint!("\r\x1b[2K… {}", head(&text, 150));
+                let _ = std::io::stderr().flush();
+            }
+            Event::Final(s) => {
+                phrases += 1;
+                let t = s.start as u64;
+                eprint!("\r\x1b[2K");
+                println!("[{}:{:02}] {}", t / 60, t % 60, s.text);
+            }
+            Event::Error(e) => println!("Помилка моделі: {e}"),
+            Event::Finished => break,
+        }
+    }
+    let _ = feeder.join();
+    let _ = handle.join();
+    println!(
+        "Готово: фраз {phrases}, {:.1} с від початку",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 fn text_cmd(data: &Path, args: &Args) -> Res<()> {
     let (_w, con) = open(data)?;
     let part = args.plain().join(" ");
@@ -1049,6 +1116,7 @@ fn main() -> ExitCode {
         "ocr" => ocr_cmd(&data, &args),
         "speech" => speech_cmd(&data, &args),
         "text" => text_cmd(&data, &args),
+        "dictate" => dictate_cmd(&data, &args),
         "search" => search_cmd(&data, &args),
         "faces" => faces_cmd(&data, &args),
         "people" => people_cmd(&data, &args),

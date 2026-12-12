@@ -263,6 +263,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_model_can_move_to_the_dictation_thread() {
+        fn send<T: Send>() {}
+        send::<OnnxSpeech>();
+    }
+
+    #[test]
     fn missing_files_are_named_and_model_json_read() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(Models::locate(dir.path()).unwrap_err().len(), 3);
