@@ -163,6 +163,30 @@ impl Core {
         Ok(())
     }
 
+    /// The preview of moving the old year/month folders into the archive's top under the files' own
+    /// names: how many files, from which folders, which get ` (2)`. Changes nothing.
+    pub fn to_root_preview(&self) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let plan = skrynia_import::arrange::plan_to_root(&self.reader()?).map_err(err)?;
+        Ok(plan.to_json())
+    }
+
+    /// Move them, on the user's word after the preview. `expected` is the number of files the preview
+    /// showed; if the archive changed since, nothing moves and the user is asked to look again. All or
+    /// nothing (see `skrynia_import::arrange::apply`).
+    pub fn to_root_apply(&self, expected: usize) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let plan = skrynia_import::arrange::plan_to_root(&self.reader()?).map_err(err)?;
+        if plan.moves.len() != expected {
+            return Err(format!(
+                "з часу перегляду архів змінився (тепер файлів до перекладання {}): подивись перелік ще раз",
+                plan.moves.len()
+            ));
+        }
+        let done = skrynia_import::arrange::apply(&self.writer, &plan).map_err(err)?;
+        Ok(serde_json::json!({"moved": done.moved, "folders_removed": done.folders_removed}))
+    }
+
     /// The single writer.
     pub fn writer(&self) -> &Writer {
         &self.writer

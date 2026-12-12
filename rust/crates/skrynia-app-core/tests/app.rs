@@ -414,6 +414,23 @@ fn new_files_go_where_chosen_by_their_names() {
         .unwrap()
         .iter()
         .any(|f| f["name"].as_str().unwrap().len() == 4));
+
+    // «Перекласти все в корінь»: the preview, then only the count the user saw is moved
+    let preview = core.to_root_preview().unwrap();
+    assert_eq!(preview["files"], 1, "{preview}");
+    assert!(core.to_root_apply(5).unwrap_err().contains("подивись"));
+    assert!(!originals.join("старе.txt").exists());
+    let done = core.to_root_apply(1).unwrap();
+    assert_eq!(done["moved"], 1);
+    assert!(originals.join("старе.txt").is_file());
+    let top = browse::folder(&core, "").unwrap();
+    assert!(!top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["name"].as_str().unwrap().len() == 4));
+    // the user's own folders stay as they are
+    assert!(originals.join("Похід/день 2/нотатка.txt").is_file());
 }
 
 /// A typed note is saved in its own folder and can be rewritten there; an empty one is not saved.
