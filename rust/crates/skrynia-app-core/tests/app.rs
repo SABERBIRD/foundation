@@ -224,3 +224,51 @@ fn a_paused_start_writes_nothing_and_progress_never_floods_the_window() {
     assert!(slowest < Duration::from_secs(2), "a read took {slowest:?}");
     assert_eq!(queued(), 0);
 }
+
+/// Search covers the whole archive: with no words every file comes, page after page, with the true total;
+/// by words it also finds files the background work has not read yet (by their names and folders).
+#[test]
+fn search_pages_through_the_whole_archive_read_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("Поїздки");
+    std::fs::create_dir_all(src.join("Львів")).unwrap();
+    for i in 0..130 {
+        std::fs::write(
+            src.join(format!("нотатка {i}.txt")),
+            format!("Рядок {i}.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(src.join("Львів").join("вокзал.txt"), "Потяг о 7:15.\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    core.import(&src, |_, _| {}).unwrap();
+
+    // nothing is read yet: the text index is empty, and still every file is found
+    let mut seen = std::collections::BTreeSet::new();
+    let mut offset = 0;
+    loop {
+        let page = browse::search_page(&core, " ", offset, 60).unwrap();
+        assert_eq!(page["total"], 131, "{page}");
+        let hits = page["hits"].as_array().unwrap();
+        if hits.is_empty() {
+            break;
+        }
+        for h in hits {
+            assert!(
+                seen.insert(h["id"].as_str().unwrap().to_string()),
+                "no file twice"
+            );
+        }
+        offset += hits.len();
+    }
+    assert_eq!(seen.len(), 131);
+
+    // by a folder's name, before reading (and in another letter case)
+    let page = browse::search_page(&core, "львів", 0, 60).unwrap();
+    assert_eq!(page["total"], 1, "{page}");
+    assert_eq!(page["hits"][0]["name"], "вокзал.txt");
+    let page = browse::search_page(&core, "нотатка", 60, 60).unwrap();
+    assert_eq!(page["total"], 130, "{page}");
+    assert_eq!(page["hits"].as_array().unwrap().len(), 60);
+}

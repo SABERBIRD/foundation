@@ -219,29 +219,43 @@ let findSerial = 0;
 
 async function find() {
   const mine = ++findSerial;
+  const words = $("words").value;
   $("hits").replaceChildren(el("p", { class: "muted", text: "Шукаю…" }));
   try {
-    const hits = await invoke("search", { words: $("words").value, limit: 300 });
+    const page = await invoke("search_page", { words, offset: 0, limit: HITS_PAGE });
     if (mine !== findSerial) return;
     $("hits").replaceChildren();
-    if (!hits.length) return $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
-    showHits(hits, 0, mine);
+    if (!page.total) return $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
+    $("hits").append(el("p", { class: "muted count", text: `${words.trim() ? "Знайдено" : "Усього файлів"}: ${page.total}` }));
+    showHits(page, words, mine);
   } catch (e) {
     if (mine === findSerial) $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
   }
 }
 
-function showHits(hits, from, mine) {
+// Shows one page from the core, then a button (and a scroll watcher) that asks the core for the next.
+function showHits(page, words, mine) {
   if (mine !== findSerial) return;
   const box = $("hits");
   box.querySelector(".more")?.remove();
-  box.append(...hits.slice(from, from + HITS_PAGE).map((h) => hitCard(h, "detail")));
-  const next = from + HITS_PAGE;
-  if (next >= hits.length) return;
-  const more = el("button", { class: "quiet more", text: `Показати ще (${hits.length - next})`, onclick: () => showHits(hits, next, mine) });
+  box.append(...page.hits.map((h) => hitCard(h, "detail")));
+  const next = page.offset + page.hits.length;
+  if (next >= page.total || !page.hits.length) return;
+  let asked = false;
+  const load = async () => {
+    if (asked) return;
+    asked = true;
+    more.disabled = true;
+    try {
+      showHits(await invoke("search_page", { words, offset: next, limit: HITS_PAGE }), words, mine);
+    } catch (e) {
+      more.replaceWith(el("p", { class: "error", text: String(e) }));
+    }
+  };
+  const more = el("button", { class: "quiet more", text: `Показати ще (${page.total - next})`, onclick: load });
   box.append(more);
   new IntersectionObserver((seen, obs) => {
-    if (seen.some((s) => s.isIntersecting)) { obs.disconnect(); showHits(hits, next, mine); }
+    if (seen.some((s) => s.isIntersecting)) { obs.disconnect(); load(); }
   }, { root: box }).observe(more);
 }
 
