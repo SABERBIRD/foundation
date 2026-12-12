@@ -98,9 +98,9 @@ impl Cues {
 
 /// Words that never name a label on their own, however a label is called.
 const STOP: [&str; 40] = [
-    "і", "й", "та", "а", "але", "що", "як", "це", "ми", "я", "він", "вона", "вони", "там", "тут", "був", "була",
-    "було", "були", "в", "у", "на", "з", "із", "зі", "до", "по", "за", "про", "від", "для", "коли", "де", "так",
-    "ну", "не", "його", "її", "їх", "нас",
+    "і", "й", "та", "а", "але", "що", "як", "це", "ми", "я", "він", "вона", "вони", "там", "тут",
+    "був", "була", "було", "були", "в", "у", "на", "з", "із", "зі", "до", "по", "за", "про", "від",
+    "для", "коли", "де", "так", "ну", "не", "його", "її", "їх", "нас",
 ];
 
 fn split(text: &str) -> Vec<String> {
@@ -153,7 +153,9 @@ impl<'a> Vocabulary<'a> {
                 if words.is_empty() || words.len() > 5 {
                     continue;
                 }
-                if words.len() == 1 && (STOP.contains(&words[0].as_str()) || words[0].chars().count() < 2) {
+                if words.len() == 1
+                    && (STOP.contains(&words[0].as_str()) || words[0].chars().count() < 2)
+                {
                     continue;
                 }
                 if seen.insert(words.clone()) {
@@ -174,7 +176,10 @@ impl<'a> Vocabulary<'a> {
 
     fn role(&self, i: usize) -> Role {
         let l = &self.labels[i];
-        self.roles.get(&l.id).copied().unwrap_or_else(|| Role::guess(l))
+        self.roles
+            .get(&l.id)
+            .copied()
+            .unwrap_or_else(|| Role::guess(l))
     }
 
     /// The labels the words at `i..i+n` name: by tier (exact, the other alphabet, stems); the first tier
@@ -209,7 +214,13 @@ impl<'a> Vocabulary<'a> {
         let mut loose: Vec<usize> = self
             .phrases
             .iter()
-            .filter(|p| p.words.len() == n && p.words.iter().zip(words).all(|(a, b)| a == b || same_stem(b, a)))
+            .filter(|p| {
+                p.words.len() == n
+                    && p.words
+                        .iter()
+                        .zip(words)
+                        .all(|(a, b)| a == b || same_stem(b, a))
+            })
             .map(|p| p.label)
             .collect();
         loose.sort_unstable();
@@ -350,7 +361,11 @@ mod tests {
         let mut roles = HashMap::new();
         roles.insert("p".to_string(), Role::Person);
         let v = Vocabulary::new(&labels, &roles);
-        let c = cues("з Сашком 3 травня", &v, NaiveDate::from_ymd_opt(2026, 12, 12).unwrap());
+        let c = cues(
+            "з Сашком 3 травня",
+            &v,
+            NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+        );
         assert_eq!(c.named[0].role, Role::Person);
         assert_eq!(c.days.len(), 1);
     }

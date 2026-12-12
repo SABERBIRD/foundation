@@ -26,6 +26,7 @@ skrynia-labels.workspace = true
 skrynia-story = { path = "../skrynia-story" }
 rusqlite.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
 chrono.workspace = true
 cpal = { version = "0.15", optional = true }
 

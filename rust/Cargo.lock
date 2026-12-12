@@ -3648,6 +3648,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "cpal",
+ "indexmap 2.14.2",
  "rusqlite",
  "serde_json",
  "skrynia-faces",

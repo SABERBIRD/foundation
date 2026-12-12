@@ -177,11 +177,159 @@ function currentTab() {
   return on ? on.id : "findings";
 }
 
-// One file in the view (the full file page comes with the file group; for now the search's detail).
+// One file in the view: what the search shows (media, text, speech) and below it the review part of the
+// old file page: labels by branch with their «так / ні / ×», the date, the trash and what is near.
 function fileView(v, id) {
-  const holder = el("article", { class: "detail", id: "view-file" });
-  v.replaceChildren(backLink("← Назад"), holder);
+  const holder = el("article", { class: "detail file-page", id: "view-file" });
+  const card = el("div", { class: "file-card" }, el("p", { class: "muted", text: "Збираю мітки файлу…" }));
+  v.replaceChildren(backLink("← Назад"), holder, card);
   openFile(id, null, "view-file");
+  fileCard(card, id);
+}
+window.openFileView = (id) => openView((v) => fileView(v, id), { tab: currentTab() });
+
+async function fileCard(box, id, toast) {
+  let c;
+  try {
+    c = await page("file_card", { id });
+  } catch (e) {
+    note(box, String(e), "error");
+    return;
+  }
+  const line = el("p", { class: "muted" });
+  const again = (t) => fileCard(box, id, t);
+  const labelLink = (l) => el("a", { text: l.shown, onclick: () => window.openLabel(l.id, { open: (x) => fileView(x, id) }) });
+  const drop = async (l, chip) => {
+    let r;
+    try { r = await change("drop", { files: [id], label: l.id }, line, chip); } catch { return; }
+    again({ text: `Прибрано «${l.shown}» з цього файлу.`, undo: { file: id, label: r.label, was: r.was } });
+  };
+  const yes = async (l, chip, review) => {
+    try { await change("mark", { files: [id], label: l.id, sign: 1, review }, line); } catch { return; }
+    again();
+  };
+  const chip = (l) => {
+    const c_ = el("span", { class: `lchip${l.doubts.length ? " unsure" : ""}`, title: l.doubts.join("; ") });
+    const q = l.ctl === "old" ? "Походження старої мітки невідоме" : l.doubts.length ? l.doubts.join("; ") : null;
+    fill(c_,
+      q ? el("span", { class: "q-inline", text: "?", title: q }) : null,
+      labelLink(l),
+      l.ctl === "old" ? [
+        el("button", { class: "x yes", text: "✓", title: "Підтвердити стару мітку", onclick: () => yes(l, c_, true) }),
+        el("button", { class: "x no", text: "×", title: "Прибрати стару мітку", onclick: () => drop(l, c_) })] : null,
+      l.ctl === "ask" ? [
+        el("button", { class: "x yes", text: "✓", title: "так, правильно", onclick: () => yes(l, c_, false) }),
+        el("button", { class: "x no", text: "✗", title: "ні, прибрати з цього файлу", onclick: () => drop(l, c_) })] : null,
+      l.ctl === "drop" ? el("button", { class: "x", text: "×", title: "прибрати з цього файлу", onclick: () => drop(l, c_) }) : null);
+    return [c_, l.doubts.length ? el("div", { class: "why", text: l.doubts.join("; ") }) : null];
+  };
+  const origins = c.origins.map((o) => el("div", { class: "muted small" },
+    o.crumbs.map((cr) => [el("a", { class: "muted", text: cr.name, title: "папка: що в ній, забути її",
+      onclick: () => { showTab("folders"); loadFolders(cr.path); } }), " / "]),
+    o.name));
+  const copies = c.copies_in_trash.map((rel) => el("div", { class: "muted small" }, rel, " ", el("span", { class: "badge", text: "дубль, у кошику" })));
+  const branches = c.branches.map((b) => {
+    const items = b.labels.map(chip);
+    const extra = b.name === "Метадані" ? [origins, copies] : [];
+    if (b.folded) return el("details", { class: "lcat" }, el("summary", { text: `${b.name} (${b.labels.length})` }), items, extra);
+    return el("div", { class: "lcat" }, el("div", { class: "lcat-h", text: b.name }), items, extra);
+  });
+  if (!c.branches.some((b) => b.name === "Метадані") && (origins.length || copies.length)) {
+    branches.push(el("details", { class: "lcat" }, el("summary", { text: "Метадані" }), origins, copies));
+  }
+  const more = c.more.length ? el("details", {}, el("summary", { text: "Показати ще мітки" }), c.more.map((l) => [labelLink(l), " "])) : null;
+
+  // + мітка
+  const name = el("input", { maxlength: "165", placeholder: "почни писати, підкажу наявні", list: "label-names", spellcheck: "false" });
+  const add = async () => {
+    if (!name.value.trim()) return;
+    try { await change("mark", { files: [id], name: name.value, sign: 1 }, line); } catch { return; }
+    again();
+  };
+  name.addEventListener("keydown", (e) => e.key === "Enter" && add());
+  const adder = el("details", { class: "addl" }, el("summary", { text: "+ мітка" }), el("div", { class: "row" }, name, el("button", { text: "Додати", onclick: add })));
+
+  // the date: the user's own above EXIF and the name
+  const dt = el("input", { type: "datetime-local", value: (c.taken_at || "").slice(0, 16) });
+  const setDate = async (use, date = "") => {
+    try { await change("set_date", { id, use, date }, line); } catch { return; }
+    again({ text: "Дату змінено. Файл перечитується у фоні." });
+  };
+  const date = el("div", { class: "date-row" },
+    el("b", { text: "Дата: " }), c.taken_at ? when(c.taken_at) : "невідома",
+    c.date_source ? el("span", { class: "muted", text: ` (з: ${c.date_source})` }) : null,
+    c.date_doubt ? el("div", { class: "warn small" }, el("span", { class: "q-inline", text: "?" }), c.date_doubt) : null,
+    el("details", {}, el("summary", { class: "muted small", text: "змінити дату" }),
+      el("div", { class: "row" },
+        c.date_options.map((o) => el("button", { class: "quiet", text: `взяти ${o.label}: ${o.date}`, onclick: () => setDate(o.use) })),
+        dt, el("button", { text: "Зберегти свою", onclick: () => dt.value && setDate("custom", dt.value) }),
+        c.date_user ? el("button", { class: "quiet", text: "повернути автоматичну", onclick: () => setDate("clear") }) : null)));
+  const facts = [
+    c.gps ? `GPS: ${c.gps[0]}, ${c.gps[1]}` : null,
+    c.duration ? `Тривалість: ${c.duration} с` : null,
+    c.title ? `Назва в документі: ${c.title}` : null,
+    c.pages ? `Сторінок: ${c.pages}` : null,
+    c.unparsed ? "Вміст не розібрано (формат поки не підтримується)" : null,
+  ].filter(Boolean).map((t) => el("div", { class: "muted small", text: t }));
+
+  const trash = c.trashed_at
+    ? el("div", { class: "warn" }, `У кошику з ${when(c.trashed_at)}.`,
+        c.trash_why ? ` Причина: ${c.trash_why}. ` : " ",
+        c.trash_kept ? el("a", { text: "файл, що лишився", onclick: () => window.openFileView(c.trash_kept) }) : null, " ",
+        el("button", { text: "↩ Відновити", onclick: async () => { try { await change("restore", { files: [id] }, line); } catch { return; } again(); } }))
+    : el("button", { class: "quiet", text: "🗑 У кошик", title: "файл лишається на диску, можна відновити",
+        onclick: async () => { try { await change("trash", { files: [id] }, line); } catch { return; } again({ text: "Файл у кошику." }); } });
+
+  let toastBox = null;
+  if (toast) {
+    toastBox = el("div", { class: "toast" }, toast.text, " ",
+      toast.undo ? el("button", { text: "↩ Повернути", onclick: async () => {
+        try { await change("undrop", toast.undo, line); } catch { return; }
+        again();
+      } }) : null);
+  }
+  const near = c.near.map((n) => {
+    const d = el("details", { class: "near" }, el("summary", {}, el("b", { text: n.title }), " ", el("span", { class: "badge", text: String(n.files.length) })), gallery(n.files, false));
+    d.open = n.open;
+    return d;
+  });
+  fill(box,
+    toastBox,
+    el("div", { class: "row" }, trash,
+      c.similar ? el("button", { class: "quiet", text: "Знайти схожі за виглядом →", onclick: () => openView((v) => showSimilar(v, id), { open: (x) => fileView(x, id) }) }) : null),
+    date, facts,
+    el("h3", { text: "Мітки" }), branches.length ? branches : el("p", { class: "muted", text: "Міток немає." }), more, adder,
+    line,
+    el("h3", { text: "Поруч" }), near.length ? near : el("p", { class: "muted", text: "Нічого." }));
+  labelNames();
+}
+
+// Names of the labels for «+ мітка» (a datalist shared by the window), filled once.
+async function labelNames() {
+  if ($("label-names")) return;
+  const list = el("datalist", { id: "label-names" });
+  document.body.append(list);
+  try {
+    const r = await page("labels");
+    const names = new Set();
+    for (const b of r.branches) for (const s_ of b.subs) for (const l of s_.labels) names.add(l.name);
+    fill(list, [...names].sort().map((n) => el("option", { value: n })));
+  } catch {
+    list.remove();
+  }
+}
+
+async function showSimilar(v, id) {
+  let r;
+  try {
+    r = await page("similar", { id });
+  } catch (e) {
+    fill(v, backLink("← До файлу"), el("p", { class: "error", text: String(e) }));
+    return;
+  }
+  fill(v, backLink("← До файлу"),
+    el("h2", { text: `Схожі за виглядом на «${r.file ? r.file.name : ""}»` }),
+    r.files.length ? gallery(r.files, false) : el("p", { class: "muted", text: "Немає інших файлів із вектором вигляду." }));
 }
 
 function strip(files) {

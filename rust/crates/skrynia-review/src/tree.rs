@@ -13,6 +13,94 @@ pub const NEUTRAL: &str = "Інше";
 pub const SERVICE: &str = "Метадані";
 /// Branches shown folded: found in text, and service information.
 pub const COLLAPSED: [&str; 2] = ["Вміст", SERVICE];
+/// The branches in their fixed order.
+pub const BRANCHES: [&str; 11] = [
+    "Події",
+    "Люди",
+    "Тварини",
+    "Речі",
+    "Місця",
+    "Час",
+    "Вигляд",
+    "Вміст",
+    "Проєкти",
+    NEUTRAL,
+    SERVICE,
+];
+
+/// × on the file card: user / automatic labels and the look; never the service branch or text finds
+/// (`tree.removable`).
+pub fn removable(kind: &str, branch: &str) -> bool {
+    if branch == SERVICE || branch == "Вміст" && kind == "facet" {
+        return false;
+    }
+    ["event", "tag", "entity", "collection", "smart"].contains(&kind)
+        || kind == "facet" && branch == "Вигляд"
+}
+
+/// Branches first in the fixed order, anything unknown before the neutral and service branches
+/// (`tree.order`).
+pub fn order<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut seen: Vec<&str> = Vec::new();
+    for n in names {
+        if !seen.contains(&n) {
+            seen.push(n);
+        }
+    }
+    let tail = [NEUTRAL, SERVICE];
+    let mut out: Vec<String> = BRANCHES
+        .iter()
+        .filter(|b| seen.contains(b) && !tail.contains(b))
+        .map(|b| b.to_string())
+        .collect();
+    out.extend(
+        seen.iter()
+            .filter(|n| !BRANCHES.contains(n))
+            .map(|n| n.to_string()),
+    );
+    out.extend(
+        tail.iter()
+            .filter(|b| seen.contains(b))
+            .map(|b| b.to_string()),
+    );
+    out
+}
+
+/// Where each label of a file sits on its card: label → (branch, sub-branch) (`tree.file_places`).
+pub fn file_places(
+    con: &Connection,
+    fid: &str,
+) -> Result<HashMap<String, (String, Option<String>)>> {
+    let mut st = con.prepare(
+        "SELECT p.id, p.branch, p.sub FROM label_placements p
+         WHERE p.id IN (SELECT label_id FROM applied_file_labels WHERE file_id=? AND value>0)
+         ORDER BY p.confirmed DESC, p.strength DESC, (p.sub IS NOT NULL) DESC, p.branch, p.sub",
+    )?;
+    let mut out = HashMap::new();
+    let mut rows = st.query([fid])?;
+    while let Some(r) = rows.next()? {
+        out.entry(r.get(0)?).or_insert((r.get(1)?, r.get(2)?));
+    }
+    Ok(out)
+}
+
+/// Names of the user's directed links shown on the card, without the broad slices
+/// (`tree.named_parents`).
+pub fn named_parents(con: &Connection, fid: &str) -> Result<HashMap<String, String>> {
+    let mut st = con.prepare(
+        "SELECT link.from_id, l.name FROM label_links link JOIN labels l ON l.id=link.to_id
+         WHERE link.source='user' AND link.direction='from_to' AND link.strength>0
+         AND link.to_id NOT IN (SELECT label_id FROM label_slices)
+         AND link.from_id IN (SELECT label_id FROM applied_file_labels WHERE file_id=? AND value>0)
+         ORDER BY link.confirmed DESC, link.strength DESC, l.name, l.id",
+    )?;
+    let mut out = HashMap::new();
+    let mut rows = st.query([fid])?;
+    while let Some(r) = rows.next()? {
+        out.entry(r.get(0)?).or_insert(r.get(1)?);
+    }
+    Ok(out)
+}
 
 /// One label in the tree.
 #[derive(Debug, Clone)]

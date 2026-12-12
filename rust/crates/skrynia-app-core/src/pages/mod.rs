@@ -12,6 +12,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use skrynia_review::{actions, findings, job, labelops};
 
+mod file;
 mod labels;
 mod records;
 use skrynia_store::Priority;
@@ -173,6 +174,8 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "folder" => records::folder(core, args),
         "trash" => records::trash(core, args),
         "dups" => records::dups(core),
+        "file_card" => file::card(core, args),
+        "similar" => file::similar(core, args),
         _ => Err(format!("невідома сторінка: {name}")),
     }
 }
@@ -307,6 +310,36 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 .ok_or("немає такого запису")?;
             let skipped = write(core, move |con| actions::undo(con, Some(session), id))?;
             Ok(json!({"skipped": skipped}))
+        }
+        "drop" => {
+            // «ні» / × on a file: the label off it, remembered as the user's «ні»
+            let d = write(core, move |con| {
+                actions::drop(
+                    con,
+                    Some(session),
+                    &strings(&a, "files"),
+                    actions::Target::Id(s(&a, "label")),
+                )
+            })?;
+            Ok(json!({"label": d.label, "was": d.was}))
+        }
+        "undrop" => {
+            write(core, move |con| {
+                actions::undrop(
+                    con,
+                    Some(session),
+                    s(&a, "file"),
+                    s(&a, "label"),
+                    a.get("was").and_then(Value::as_bool).unwrap_or(false),
+                )
+            })?;
+            Ok(json!({}))
+        }
+        "set_date" => {
+            let date = write(core, move |con| {
+                actions::set_date(con, s(&a, "id"), s(&a, "use"), s(&a, "date"))
+            })?;
+            Ok(json!({"date": date}))
         }
         "forget_folder" => {
             let jid = write(core, move |con| {
@@ -490,5 +523,100 @@ pub(crate) mod tests {
         );
         let d = page(&core, "dups", &json!({})).unwrap();
         assert!(d["groups"].is_array() && d["places"].is_array(), "{d}");
+    }
+
+    #[test]
+    fn file_card_drop_date_and_similar() {
+        let (_d, core, ids) = archive(3);
+        let lid = act(
+            &core,
+            "mark",
+            &json!({"files": [ids[0], ids[1]], "name": "Кіт", "sign": 1}),
+        )
+        .unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        let shown: Vec<Value> = c["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["labels"].as_array().unwrap().clone())
+            .collect();
+        let cat = shown
+            .iter()
+            .find(|l| l["id"] == lid.as_str())
+            .cloned()
+            .unwrap();
+        assert_eq!(cat["ctl"], "drop", "{c}");
+        assert_eq!(c["origins"][0]["name"], "1.jpg");
+        assert_eq!(c["date_source"], "EXIF");
+        assert!(
+            c["near"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["title"] == "З твоїми мітками"),
+            "{c}"
+        );
+        assert_eq!(c["similar"], false);
+        let d = act(&core, "drop", &json!({"files": [ids[0]], "label": lid})).unwrap();
+        assert_eq!(d["was"], true);
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        assert!(!c.to_string().contains(&lid), "the label is off: {c}");
+        act(
+            &core,
+            "undrop",
+            &json!({"file": ids[0], "label": lid, "was": true}),
+        )
+        .unwrap();
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        assert!(c.to_string().contains(&lid), "the label is back: {c}");
+        assert!(act(
+            &core,
+            "set_date",
+            &json!({"id": ids[0], "use": "custom", "date": "вчора"})
+        )
+        .is_err());
+        let r = act(
+            &core,
+            "set_date",
+            &json!({"id": ids[0], "use": "custom", "date": "2020-02-03T04:05"}),
+        )
+        .unwrap();
+        assert_eq!(r["date"], "2020-02-03T04:05:00");
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        assert_eq!(c["date_user"], true);
+        assert_eq!(c["date_source"], "твоя дата");
+        assert!(page(&core, "similar", &json!({"id": ids[0]})).is_err());
+        core.writer()
+            .submit(Priority::User, {
+                let ids = ids.clone();
+                move |con| {
+                    for (k, v) in [[1.0f32, 0.0], [0.6, 0.8], [0.0, 1.0]].iter().enumerate() {
+                        let blob: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+                        con.execute(
+                            "INSERT INTO embeddings(file_id,model,dim,vec,created_at) VALUES(?,'clip:fake',2,?,'2026-01-01')",
+                            params![ids[k], blob],
+                        )?;
+                    }
+                    Ok(())
+                }
+            })
+            .wait()
+            .unwrap();
+        let sim = page(&core, "similar", &json!({"id": ids[0]})).unwrap();
+        let order: Vec<&str> = sim["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(order, [ids[1].as_str(), ids[2].as_str()]);
+        assert_eq!(
+            page(&core, "file_card", &json!({"id": ids[0]})).unwrap()["similar"],
+            true
+        );
     }
 }

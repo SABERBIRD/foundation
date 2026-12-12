@@ -107,7 +107,12 @@ impl Story {
                 .head
                 .get("events")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(skrynia_slices::unlink).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(skrynia_slices::unlink)
+                        .collect()
+                })
                 .unwrap_or_default(),
             body: doc.body.clone(),
         })
@@ -153,12 +158,21 @@ fn body_with(audio: Option<&str>, text: &str) -> String {
 /// A new story for a batch: the recording (16-bit WAV, written once and never changed) and the note.
 /// With a recording and no text yet, the note says it waits for its text (the background work does it
 /// first of all).
-pub fn create(data: &Path, batch: Option<i64>, wav: Option<&[u8]>, text: Option<&str>) -> Res<Story> {
+pub fn create(
+    data: &Path,
+    batch: Option<i64>,
+    wav: Option<&[u8]>,
+    text: Option<&str>,
+) -> Res<Story> {
     let folder = dir(data);
     std::fs::create_dir_all(&folder).map_err(err)?;
     let (name_stamp, recorded) = stamp();
     let path = front::free_path(&folder, &format!("Розповідь {name_stamp}"));
-    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Розповідь").to_string();
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Розповідь")
+        .to_string();
     let audio = match wav {
         Some(bytes) => {
             let a = format!("{name}.wav");
@@ -182,7 +196,10 @@ pub fn create(data: &Path, batch: Option<i64>, wav: Option<&[u8]>, text: Option<
         head.insert("audio".into(), json!(a));
     }
     let waiting = audio.is_some() && text.is_none_or(|t| t.trim().is_empty());
-    head.insert("text".into(), json!(if waiting { "waiting" } else { "ready" }));
+    head.insert(
+        "text".into(),
+        json!(if waiting { "waiting" } else { "ready" }),
+    );
     let doc = Doc {
         head,
         body: body_with(audio.as_deref(), text.unwrap_or("")),
@@ -207,7 +224,11 @@ pub fn set_body(story: &Story, body: &str) -> Res<Story> {
     if !body.trim().is_empty() {
         doc.head.insert("text".into(), json!("ready"));
     }
-    doc.body = if body.ends_with('\n') { body.to_string() } else { format!("{body}\n") };
+    doc.body = if body.ends_with('\n') {
+        body.to_string()
+    } else {
+        format!("{body}\n")
+    };
     front::write(&story.path, &doc)?;
     read(&story.path)
 }
@@ -223,7 +244,12 @@ pub fn set_batch(story: &Story, batch: i64) -> Res<Story> {
 /// Note an event the user made or joined from this story (as a link to its label's note).
 pub fn add_event(story: &Story, name: &str) -> Res<Story> {
     let mut doc = front::read(&story.path)?;
-    let mut events: Vec<Value> = doc.head.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut events: Vec<Value> = doc
+        .head
+        .get("events")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let l = link(name);
     if !events.iter().any(|e| e.as_str() == Some(l.as_str())) {
         events.push(json!(l));
@@ -243,7 +269,11 @@ pub fn declined(data: &Path, story: &Story) -> BTreeSet<String> {
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v["declined"].as_array().cloned())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -254,13 +284,20 @@ pub fn decline(data: &Path, story: &Story, key: &str) -> Res<()> {
     let p = answers_path(data, story);
     std::fs::create_dir_all(p.parent().unwrap()).map_err(err)?;
     let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&json!({"declined": d})).unwrap()).map_err(err)?;
+    std::fs::write(
+        &tmp,
+        serde_json::to_string_pretty(&json!({"declined": d})).unwrap(),
+    )
+    .map_err(err)?;
     std::fs::rename(&tmp, &p).map_err(err)
 }
 
 /// Stories whose recording waits for its text, oldest first (the background work takes them first).
 pub fn waiting(data: &Path) -> Vec<Story> {
-    let mut v: Vec<Story> = list(data).into_iter().filter(|s| s.waiting && s.audio_path().is_some_and(|p| p.is_file())).collect();
+    let mut v: Vec<Story> = list(data)
+        .into_iter()
+        .filter(|s| s.waiting && s.audio_path().is_some_and(|p| p.is_file()))
+        .collect();
     v.reverse();
     v
 }
@@ -278,7 +315,9 @@ mod tests {
         assert_eq!(s.batch, Some(7));
         let audio = s.audio_path().unwrap();
         assert!(audio.is_file());
-        assert!(s.body.starts_with(&format!("![[{}]]", s.audio.as_ref().unwrap())));
+        assert!(s
+            .body
+            .starts_with(&format!("![[{}]]", s.audio.as_ref().unwrap())));
         assert_eq!(s.text(), "");
         assert_eq!(waiting(data).len(), 1);
         // the text comes: the link stays on top, the note is ready

@@ -381,15 +381,7 @@ fn record(
         con.execute(
             "INSERT INTO files(id, size, ext, sniffed, kind, owner_id, batch_id, added_at)
              VALUES(?,?,?,?,?,1,?,?)",
-            params![
-                fid,
-                size as i64,
-                ext,
-                sniffed,
-                kind,
-                origin.batch_id,
-                t
-            ],
+            params![fid, size as i64, ext, sniffed, kind, origin.batch_id, t],
         )?;
         con.execute(
             "INSERT INTO locations(file_id, volume_id, rel_path, verified_at) VALUES(?,?,?,?)",
@@ -407,7 +399,11 @@ fn record(
             },
         )?;
         // voice notes are read first (as `skrynia_parse::parse::VOICE_PRIORITY`): short, and awaited
-        let priority = if kind == "audio" { VOICE_PARSE_PRIORITY } else { 10 };
+        let priority = if kind == "audio" {
+            VOICE_PARSE_PRIORITY
+        } else {
+            10
+        };
         queue::enqueue(con, "parse", fid, None, priority)?;
         let mut data = Map::new();
         data.insert("from".into(), origin.origin_path.clone().into());
