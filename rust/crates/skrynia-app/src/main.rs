@@ -149,6 +149,14 @@ async fn open_archive(
     off(move || browse::overview(&core)).await
 }
 
+/// Bring the archive of a data folder from schema 8 up to the current schema, when the user presses the
+/// button: a full copy of the database is written next to it first.
+#[tauri::command]
+async fn upgrade_archive(data: String) -> Res<Value> {
+    let path = PathBuf::from(data.trim());
+    off(move || Core::upgrade(&path)).await
+}
+
 #[tauri::command]
 async fn overview(state: State<'_, App>) -> Res<Value> {
     let core = state.core()?;
@@ -345,6 +353,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             settings,
             open_archive,
+            upgrade_archive,
             overview,
             search,
             file,

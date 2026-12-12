@@ -25,6 +25,7 @@ const HELP: &str = "\
 skrynia-rs — перевірка ядра Скрині на Rust (тестовий архів)
 
   skrynia-rs --data ПАПКА status                 що в архіві
+  skrynia-rs --data ПАПКА upgrade                оновити архів зі схеми 8 до 9 (спершу копія бази поруч)
   skrynia-rs --data ПАПКА import ПАПКА_З_ФАЙЛАМИ імпорт і розбір (лише в архів цієї папки даних)
   skrynia-rs --data ПАПКА parse                  дорозібрати файли в черзі
   skrynia-rs --data ПАПКА reparse                розібрати всі файли наново
@@ -132,15 +133,51 @@ fn open(data: &Path) -> Res<(Writer, Connection)> {
         ));
     }
     let archive = Archive::open(&path).map_err(|e| match e {
-        skrynia_store::Error::SchemaVersion { found, expected } => format!(
-            "архів має версію схеми {found}, а ядро на Rust працює лише з версією {expected}. \
-             Онови архів у Python-версії Скрині, тоді зроби нову копію."
-        ),
+        skrynia_store::Error::SchemaVersion { found, expected } => schema_message(found, expected),
         e => err(e),
     })?;
     let writer = Writer::start(archive);
     let reader = Archive::reader(&path).map_err(err)?;
     Ok((writer, reader))
+}
+
+fn schema_message(found: i64, expected: i64) -> String {
+    if found == skrynia_store::upgrade::PREVIOUS_VERSION {
+        format!(
+            "архів має схему {found}, а ядро працює зі схемою {expected}. Онови його командою upgrade: \
+             спершу поруч буде записано повну копію бази, тоді архів оновиться."
+        )
+    } else {
+        format!(
+            "архів має версію схеми {found}, а ядро працює лише з версією {expected}. Старіший архів \
+             спершу треба перевести на мітки з UUID у Python-версії (migrate-labels), тоді зроби нову копію."
+        )
+    }
+}
+
+/// Bring a schema 8 archive up to the current schema, after a full copy of its database.
+fn upgrade_cmd(data: &Path) -> Res<()> {
+    let path = db(data);
+    if !path.is_file() {
+        return Err(format!(
+            "у {} немає архіву (skrynia.sqlite)",
+            data.display()
+        ));
+    }
+    let done = skrynia_store::upgrade::upgrade(&path).map_err(|e| match e {
+        skrynia_store::Error::SchemaVersion { found, expected } => schema_message(found, expected),
+        e => err(e),
+    })?;
+    match done.backup {
+        Some(copy) => println!(
+            "Архів оновлено зі схеми {} до {}. Копія бази до оновлення: {}",
+            done.from,
+            skrynia_store::SCHEMA_VERSION,
+            copy.display()
+        ),
+        None => println!("Архів уже має схему {}, нічого не змінено.", done.from),
+    }
+    Ok(())
 }
 
 fn count(con: &Connection, sql: &str) -> i64 {
@@ -1104,6 +1141,7 @@ fn main() -> ExitCode {
     let data = args.data.clone();
     let out = match args.command.as_str() {
         "status" => status(&data),
+        "upgrade" => upgrade_cmd(&data),
         "import" => import_cmd(&data, &args),
         "parse" => {
             open(&data).and_then(|(w, r)| run_parse(&w, &r, &data, args.limit().ok().flatten()))

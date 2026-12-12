@@ -48,6 +48,10 @@ originals folder is inside that data folder, so a copy of the real archive file 
 they are) can be read and recognised but is never imported into. `setup` copies ffmpeg, ONNX Runtime and
 the text models from files downloaded by hand; nothing is downloaded by the program.
 
+The Rust core works on schema 9. `skrynia-rs --data FOLDER upgrade` moves an archive from schema 8 to 9; it
+first copies the database next to it (`skrynia-before-schema-9-….sqlite`) and says where the copy is. The
+window offers the same as an «Оновити архів» button. Nothing is upgraded on open.
+
 ## When the Python schema changes
 
 ```

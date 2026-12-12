@@ -664,3 +664,12 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
   one small notes library for Скриня and bagLING that builds for WebAssembly. Comrak and markdown-rs rejected.
 - **In notes the user can mention people who share a space with him**, and attach his own private label to such a
   person. Mentioning a space in a note is not needed.
+
+## One program, one branch (2026-12-12)
+
+- **Rust becomes the single program** (from the call, relayed through the project chat). The Python code stays in
+  the repository as the reference the Rust core is checked against, but new work goes into Rust.
+- **All work lives on one branch**, `docs/initial-design`: the Rust core (`claude/rust-core`, PR #2) was merged
+  into it together with Codex's schema 9.
+- **Rust upgrades an archive only when asked.** It opens schema 9 only; a schema 8 archive is upgraded by
+  `skrynia-rs upgrade` or the window's «Оновити архів» button, after a copy of the database is written next to it.

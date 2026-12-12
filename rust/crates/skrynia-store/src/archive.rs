@@ -9,10 +9,10 @@ use skrynia_labels::{name_key, tree};
 use crate::{functions, labels, now, Error, Result};
 
 /// The schema version this core reads and writes.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// The schema of a new archive, dumped from the Python code by `rust/tools/python_reference.py`.
-pub const SCHEMA_SQL: &str = include_str!("../../../schema/v8.sql");
+pub const SCHEMA_SQL: &str = include_str!("../../../schema/v9.sql");
 
 /// One archive database with its writing connection.
 pub struct Archive {
@@ -21,7 +21,7 @@ pub struct Archive {
 }
 
 /// Connection settings shared with the Python code (`db.connect`).
-fn prepare(con: &Connection) -> Result<()> {
+pub(crate) fn prepare(con: &Connection) -> Result<()> {
     functions::register(con)?;
     con.busy_timeout(Duration::from_secs(30))?;
     con.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
@@ -73,8 +73,10 @@ pub fn schema_version(con: &Connection) -> Result<i64> {
 }
 
 impl Archive {
-    /// Open an existing archive. Refuses any schema version but [`SCHEMA_VERSION`]: upgrading an older
-    /// archive stays with the Python code (`migrate-labels`) for now.
+    /// Open an existing archive. Refuses any schema version but [`SCHEMA_VERSION`] and never changes the
+    /// schema by itself: an archive of schema 8 is brought up only when the user asks
+    /// ([`crate::upgrade::upgrade`], which copies the database first); older ones stay with the Python
+    /// code (`migrate-labels`).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let con = Connection::open_with_flags(

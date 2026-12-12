@@ -1136,14 +1136,15 @@ pub fn apply_sensitive(
     Ok(())
 }
 
-/// `process.index_search`: the file's row in the full-text index, with the names of its labels.
+/// `process.index_search`: the file's row in the full-text index, with the names of its applied labels
+/// (open proposals of the archive are not named; schema 9).
 pub fn index_search(con: &Connection, fid: &str, name: &str, path: &str, body: &str) -> Result<()> {
     let labels: Vec<String> = {
         let mut st = con.prepare(
-            "SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM label_statements fl
+            "SELECT DISTINCT COALESCE(p.name || ' ', '') || l.name FROM applied_statements fl
              JOIN label_details l ON l.id=fl.label_id LEFT JOIN label_details p ON p.id=l.parent_id
              WHERE fl.file_id=? AND fl.sign=1
-             AND NOT EXISTS (SELECT 1 FROM label_statements no WHERE no.file_id=fl.file_id
+             AND NOT EXISTS (SELECT 1 FROM applied_statements no WHERE no.file_id=fl.file_id
                   AND no.label_id=fl.label_id AND no.source='user' AND no.sign=-1)",
         )?;
         let rows = st

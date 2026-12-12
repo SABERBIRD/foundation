@@ -56,6 +56,22 @@ async function openArchive(create) {
     $("hits").replaceChildren();
   } catch (e) {
     showError(e);
+    // an archive of the previous schema: offered, never done on its own
+    if (String(e).includes("«Оновити архів»")) {
+      $("archive-error").append(" ", el("button", { text: "Оновити архів", onclick: upgradeArchive }));
+    }
+  }
+}
+
+async function upgradeArchive(ev) {
+  ev.target.disabled = true;
+  ev.target.textContent = "Роблю копію бази й оновлюю…";
+  try {
+    const r = await invoke("upgrade_archive", { data: $("data").value });
+    await openArchive(false);
+    if (r.backup) $("archive-error").replaceChildren(el("span", { class: "muted", text: `Архів оновлено зі схеми ${r.from} до ${r.to}. Копія бази до оновлення: ${r.backup}` }));
+  } catch (e) {
+    showError(e);
   }
 }
 

@@ -1,12 +1,14 @@
-//! The label filter, label aliases and saved slices for the window. Reading only, on a reading connection;
-//! aliases and slices are files in the space's service folder, written whole or not at all, so nothing here
-//! waits on the writer.
+//! The label filter, label aliases and saved slices for the window. The filter reads on a reading
+//! connection; aliases and slices are files in the space's service folder, written whole or not at all.
+//! An alias is also kept in the archive for the user (schema 9's `label_aliases`), through the writer in
+//! the user's line; the window calls all of this off its own thread.
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use skrynia_slices::filter::{self, Filter};
 use skrynia_slices::labels::{self, Index};
-use skrynia_slices::{notes, slices};
+use skrynia_slices::{fold, notes, slices};
+use skrynia_store::{upgrade, Priority};
 
 use crate::browse::{hit, HIT};
 use crate::{err, Core, Res};
@@ -47,14 +49,35 @@ pub fn label(core: &Core, id: &str) -> Res<Value> {
 pub fn add_alias(core: &Core, id: &str, alias: &str) -> Res<Value> {
     let con = core.reader()?;
     labels::add_alias(&con, &core.data, id, alias)?;
+    // the archive keeps the same word for the user too (schema 9's `label_aliases`), so search and the
+    // other parts of Скриня find it; the note stays where the user's aliases are written
+    let (lid, word) = (id.to_string(), alias.trim().to_string());
+    core.writer()
+        .submit(Priority::User, move |con| {
+            upgrade::add_alias(con, &lid, &word, labels::USER)
+        })
+        .wait()
+        .map_err(err)?;
     label(core, id)
 }
 
 /// The user takes a word off a label's note; `still` says the archive keeps that word too.
 pub fn remove_alias(core: &Core, id: &str, alias: &str) -> Res<Value> {
     let con = core.reader()?;
-    let (_, still) = labels::remove_alias(&con, &core.data, id, alias)?;
+    labels::remove_alias(&con, &core.data, id, alias)?;
+    let (lid, word) = (id.to_string(), alias.trim().to_string());
+    core.writer()
+        .submit(Priority::User, move |con| {
+            upgrade::remove_alias(con, &lid, &word, labels::USER).map(|_| ())
+        })
+        .wait()
+        .map_err(err)?;
     let mut v = label(core, id)?;
+    // another user's copy of the word, or one the note could not take off, still finds the label
+    let still = v["aliases"].as_array().is_some_and(|a| {
+        a.iter()
+            .any(|x| x["text"].as_str().is_some_and(|t| fold(t) == fold(alias)))
+    });
     v["still"] = json!(still);
     Ok(v)
 }
@@ -163,7 +186,23 @@ mod tests {
             })
             .wait()
             .unwrap();
-        add_alias(&core, &a, "Karpaty").unwrap();
+        let shown = add_alias(&core, &a, "Karpaty").unwrap();
+        assert_eq!(
+            shown["aliases"],
+            json!([{"text": "Karpaty", "in": "note"}]),
+            "one word, shown once"
+        );
+        let in_archive =
+            |w: &str| -> i64 {
+                core.reader().unwrap().query_row(
+                "SELECT COUNT(*) FROM label_aliases WHERE label_id=? AND user_id=1 AND alias=?",
+                params![a, w], |r| r.get(0)).unwrap()
+            };
+        assert_eq!(in_archive("Karpaty"), 1);
+        add_alias(&core, &a, "Карпатські гори").unwrap();
+        let gone = remove_alias(&core, &a, "Карпатські гори").unwrap();
+        assert_eq!(gone["still"], false);
+        assert_eq!(in_archive("Карпатські гори"), 0);
         assert_eq!(suggest(&core, "karp", None, 5).unwrap()[0]["files"], 3);
         let q = json!({"filter": {"all": [{"label": "Karpaty"}, {"not": {"label": "петро"}}]}, "sort": "oldest"});
         let r = run(&core, &q, 10, 0).unwrap();

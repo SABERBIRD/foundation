@@ -3831,6 +3831,7 @@ dependencies = [
 name = "skrynia-store"
 version = "0.1.0"
 dependencies = [
+ "caseless",
  "chrono",
  "rusqlite",
  "serde_json",

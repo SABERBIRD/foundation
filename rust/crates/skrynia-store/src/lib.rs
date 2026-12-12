@@ -3,9 +3,11 @@
 //! The Python code and this crate work on the same database file at the same time. They never call each
 //! other: they meet only here, so every record this crate writes has the form the Python code writes.
 //!
-//! - The Python code owns the schema for now. [`Archive::open`] accepts only [`SCHEMA_VERSION`] and never
-//!   changes the schema of an existing archive; [`Archive::create`] makes a new archive from the snapshot
-//!   in `rust/schema/`, which `rust/tools/python_reference.py` dumps from the Python code.
+//! - The schema snapshot in `rust/schema/` is dumped from the Python code by `rust/tools/python_reference.py`
+//!   (the Python side is no longer developed; its last schema, 9, is the one this core keeps).
+//!   [`Archive::open`] accepts only [`SCHEMA_VERSION`] and never changes the schema of an existing archive on
+//!   its own; [`upgrade::upgrade`] brings a schema 8 archive up when the user asks, after copying it.
+//!   [`Archive::create`] makes a new archive from the snapshot.
 //! - The schema's triggers call SQL functions that both sides register ([`functions`]).
 //! - Every write runs in one `BEGIN IMMEDIATE` transaction ([`Archive::write`]); the functions that write
 //!   refuse to run outside a transaction, so a half-written change can never be committed.
@@ -19,6 +21,7 @@ pub mod journal;
 pub mod labels;
 pub mod queue;
 mod time;
+pub mod upgrade;
 pub mod writer;
 
 pub use archive::{Archive, SCHEMA_SQL, SCHEMA_VERSION};

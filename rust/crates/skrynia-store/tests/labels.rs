@@ -67,7 +67,7 @@ fn another_schema_version_is_refused_and_left_alone() {
     match Archive::open(&path) {
         Err(Error::SchemaVersion {
             found: 7,
-            expected: 8,
+            expected: 9,
         }) => {}
         other => panic!("expected a schema version error, got {:?}", other.err()),
     }

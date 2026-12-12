@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 skrynia-labels.workspace = true
+caseless.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

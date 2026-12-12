@@ -70,10 +70,14 @@ Milestone 1 already has the writer thread with two priorities ([`skrynia-store`]
 
 ## How Python and Rust share one database
 
-- **The Python code owns the schema until the Rust core can migrate.** The Rust core opens only a database at
-  the schema version it knows (8 today) and refuses any other version, so it never upgrades or downgrades an
-  archive behind the user's back. An older archive is migrated by Python as before (`migrate-labels`).
-- **The schema snapshot.** `rust/schema/v8.sql` is the exact schema that the Python code creates for a new
+- **The schema is 9, and an upgrade is always asked for.** The Rust core opens only a database at schema 9 and
+  refuses any other version, so it never upgrades or downgrades an archive behind the user's back. An archive at
+  schema 8 is upgraded only when the user asks: `skrynia-rs --data FOLDER upgrade`, or the «Оновити архів» button
+  that the window shows when it refuses a schema 8 archive. The upgrade first copies the database next to it
+  (`skrynia-before-schema-9-YYYYMMDD-HHMMSS.sqlite`, made with SQLite's `VACUUM INTO`), then does the same steps as
+  Codex's Python migration in one transaction (`skrynia-store/src/upgrade.rs`). Older archives still need the
+  Python `migrate-labels` first.
+- **The schema snapshot.** `rust/schema/v9.sql` is the exact schema that the Python code creates for a new
   archive, dumped by `rust/tools/dump_schema.py`. The Rust core uses it to create a new, empty archive (tests
   do this), and a test checks the snapshot against the current Python code when Python is available. When the
   Python schema changes, the snapshot is regenerated and the Rust core is updated in the same change.
@@ -585,7 +589,7 @@ picked by its name or one of its aliases.
   JSON: `{"filter": {"all": [{"label": "Карпати"}, {"not": {"person": "Оля"}}]}, "proposals": false, "sort":
   "newest"}`; a map with several keys means "all of them", unknown keys are refused rather than ignored.
 - **What counts as a label on a file** follows the rules of Codex's schema 9 (commit af272c2, see below), worked
-  out on `file_labels` so it runs on schema 8 and 9 alike: the user's (or everyone's) positive statement; open
+  out on `file_labels`: the user's (or everyone's) positive statement; open
   proposals of the archive (`source='proposal'`, not service) count only when the user ticks «рахувати й
   пропозиції Скрині»; a file the user said "no" to never matches. Trashed files never show.
 - **Finding a label by a word** goes name, then alias, then `name_key` (so «Shrike» finds «Шрайк» with no alias).
@@ -613,11 +617,12 @@ picked by its name or one of its aliases.
 
 ### Schema 9 (Codex, af272c2)
 
-Rust still opens only schema 8 (`rust/schema/v8.sql`), so it refuses an archive that the Python app has
-already moved to schema 9. Following it means taking a new snapshot from Python (`rust/tools/python_reference.py`)
-and adding the views `finding_candidates`, `applied_file_labels`, `applied_statements`, the `label_aliases` table
-and `previously_adopted_events`. This was not done here, because the schema is Python's to own; the filter already
-follows schema 9's meaning (open proposals are not memberships) and reads `label_aliases` when present.
+Rust follows schema 9 (`rust/schema/v9.sql`): the views `finding_candidates`, `event_candidates`,
+`applied_file_labels`, `applied_statements`, the `label_aliases` table and `previously_adopted_events`. The file
+card and the search index read `applied_statements`, so an open event proposal is never shown or searched as a
+label. Adding or removing an alias in the window writes both the label's note and the archive's `label_aliases` row
+(the note stays where the user's aliases live; the row is what search and the Python code read). The upgrade from
+schema 8 was checked against Codex's Python migration on the same archive: every table and view came out the same.
 
 ### Planned: reading notes (decided on the call of 2026-12-12)
 

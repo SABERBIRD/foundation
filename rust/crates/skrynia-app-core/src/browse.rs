@@ -187,7 +187,7 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     let mut labels = Vec::new();
     let mut st = con
         .prepare(
-            "SELECT DISTINCT d.name, d.type FROM label_statements s JOIN label_details d ON d.id=s.label_id
+            "SELECT DISTINCT d.name, d.type FROM applied_statements s JOIN label_details d ON d.id=s.label_id
              WHERE s.file_id=? AND s.sign>0 ORDER BY d.name",
         )
         .map_err(err)?;

@@ -53,16 +53,39 @@ impl Core {
             ));
         }
         let archive = Archive::open(&path).map_err(|e| match e {
-            skrynia_store::Error::SchemaVersion { found, expected } => format!(
-                "архів має версію схеми {found}, а ядро на Rust працює лише з версією {expected}. \
-                 Онови архів у Python-версії Скрині."
-            ),
+            skrynia_store::Error::SchemaVersion { found, expected } => {
+                schema_message(found, expected)
+            }
             e => err(e),
         })?;
         Ok(Core {
             data: data.to_path_buf(),
             writer: Writer::start(archive),
         })
+    }
+
+    /// Bring the archive of a data folder from schema 8 up to the current schema, only when the user asks:
+    /// a full copy of its database is written next to it first. Answers `{from, to, backup}` (no backup
+    /// when it was already current).
+    pub fn upgrade(data: &Path) -> Res<serde_json::Value> {
+        let path = Self::db(data);
+        if !path.is_file() {
+            return Err(format!(
+                "у {} немає архіву (skrynia.sqlite)",
+                data.display()
+            ));
+        }
+        let done = skrynia_store::upgrade::upgrade(&path).map_err(|e| match e {
+            skrynia_store::Error::SchemaVersion { found, expected } => {
+                schema_message(found, expected)
+            }
+            e => err(e),
+        })?;
+        Ok(serde_json::json!({
+            "from": done.from,
+            "to": skrynia_store::SCHEMA_VERSION,
+            "backup": done.backup.map(|p| p.display().to_string()),
+        }))
     }
 
     /// Open the archive in a data folder, or make a new empty one there (with its originals inside it).
@@ -116,5 +139,20 @@ impl Core {
     /// A reading connection of its own (reading never waits on writing).
     pub fn reader(&self) -> Res<Connection> {
         Archive::reader(Self::db(&self.data)).map_err(err)
+    }
+}
+
+/// Why an archive cannot be opened; «Оновити архів» in the text tells the window to offer the upgrade.
+pub fn schema_message(found: i64, expected: i64) -> String {
+    if found == skrynia_store::upgrade::PREVIOUS_VERSION {
+        format!(
+            "архів має схему {found}, а програма працює зі схемою {expected}. Його можна оновити кнопкою \
+             «Оновити архів»: спершу поруч буде записано повну копію бази, тоді архів оновиться."
+        )
+    } else {
+        format!(
+            "архів має версію схеми {found}, а програма працює лише з версією {expected}. Старіший архів \
+             спершу треба перевести на мітки з UUID у Python-версії (migrate-labels)."
+        )
     }
 }
