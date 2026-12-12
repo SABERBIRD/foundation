@@ -57,6 +57,12 @@ a.time:hover { color: var(--accent); }
 .face button { font-size: 11px; padding: 1px 4px; border: none; }
 .phrases { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-height: 120px; }
 .phrases p { margin: 4px 0; }
+.seg-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.seg { flex: 1; min-width: 200px; outline: none; border-radius: 4px; padding: 1px 4px; cursor: text; }
+.seg:focus { background: var(--accent-soft); }
+.seg.tail { color: var(--muted); font-style: italic; }
+.seg.mine { border-left: 3px solid var(--accent); }
+.suggest { flex-basis: 100%; margin: 0 0 6px 44px; }
 .draft { color: var(--muted); font-style: italic; min-height: 1.4em; }
 .small { font-size: 12px; }
 select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }

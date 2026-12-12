@@ -310,6 +310,13 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
     off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
 }
 
+/// Save the user's edits of a dictation's text over the text it was saved with.
+#[tauri::command]
+async fn dictate_rewrite(state: State<'_, App>, txt: String, text: String) -> Res<()> {
+    let core = state.core()?;
+    off(move || dictate::rewrite(&core.data.join(dictate::FOLDER), Path::new(&txt), &text)).await
+}
+
 // ---- the review pages (the old app's menu): one command reads a page, one makes a change
 
 #[tauri::command]
@@ -523,6 +530,7 @@ fn main() {
             work_pause,
             dictate_start,
             dictate_stop,
+            dictate_rewrite,
             label_suggest,
             label_info,
             label_alias_add,

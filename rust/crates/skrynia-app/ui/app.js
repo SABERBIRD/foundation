@@ -707,13 +707,100 @@ function groupCard(grp) {
 }
 
 // ---------------------------------------------------------------- dictation
+//
+// The text is a row of phrases, each editable at once. The grey tail is the quick reading still being
+// heard; when the phrase ends the accurate reading takes its place. A phrase the user typed into is his:
+// nothing the model hears afterwards overwrites it, and the accurate reading is only offered beside it
+// («Взяти»). A phrase he has clicked into is not changed under the cursor.
 
 let dictating = false;
+let savedTxt = null;
+let tail = null;
+
+function phraseRow(start, end, text, cls) {
+  const row = el("div", { class: "seg-row" });
+  const p = el("p", { class: `seg ${cls || ""}`, contenteditable: "true", spellcheck: "false", text });
+  p.dataset.start = start;
+  p.dataset.end = end ?? start;
+  p.addEventListener("input", () => {
+    p.classList.add("mine");
+    p.classList.remove("tail");
+    p.title = "Виправлено тобою: модель цю фразу не змінює";
+    edited();
+  });
+  // a phrase being clicked into keeps still; what was heard meanwhile is put in when the cursor leaves
+  p.addEventListener("blur", () => {
+    if (p.dataset.heard !== undefined && !p.classList.contains("mine")) p.textContent = p.dataset.heard;
+    delete p.dataset.heard;
+  });
+  row.append(el("a", { class: "time", text: clock(start) }), p);
+  $("phrases").append(row);
+  return p;
+}
+
+// set what the model heard, unless the phrase is the user's or he is in it right now
+function heard(p, text) {
+  if (p.classList.contains("mine")) return false;
+  if (document.activeElement === p) p.dataset.heard = text;
+  else p.textContent = text;
+  return true;
+}
+
+function offer(p, text) {
+  if (p.textContent.trim() === text.trim()) return;
+  const row = p.parentElement;
+  row.querySelector(".suggest")?.remove();
+  const box = el("div", { class: "suggest muted small" }, "Модель почула: «", text, "» ",
+    el("button", { class: "quiet", text: "Взяти", onclick: () => {
+      p.textContent = text;
+      p.classList.remove("mine");
+      p.title = "";
+      box.remove();
+      edited();
+    } }),
+    el("button", { class: "quiet", text: "Лишити моє", onclick: () => box.remove() }));
+  row.append(box);
+}
+
+// the text as it stands, with the user's edits: phrases more than 3 s apart start a new paragraph
+function dictationText() {
+  let out = "";
+  let last = null;
+  for (const p of $("phrases").querySelectorAll(".seg")) {
+    const t = p.textContent.trim();
+    if (!t) continue;
+    const start = Number(p.dataset.start);
+    if (last !== null) out += start - last > 3 ? "\n\n" : " ";
+    out += t;
+    last = Number(p.dataset.end);
+  }
+  return out;
+}
+
+function edited() {
+  if (savedTxt) $("save-edits").hidden = false;
+}
+
+async function saveEdits() {
+  if (!savedTxt) return;
+  try {
+    await invoke("dictate_rewrite", { txt: savedTxt, text: dictationText() });
+    $("save-edits").hidden = true;
+    $("saved").textContent = `Збережено з твоїми виправленнями: ${savedTxt}`;
+  } catch (e) {
+    $("saved").textContent = String(e);
+  }
+}
+$("save-edits").addEventListener("click", saveEdits);
+
 $("mic").addEventListener("click", async () => {
   $("mic").disabled = true;
   try {
     if (!dictating) {
       $("phrases").replaceChildren();
+      tail = null;
+      savedTxt = null;
+      $("save-edits").hidden = true;
       $("saved").textContent = "";
       $("dictate-line").textContent = "Завантажую модель…";
       await invoke("dictate_start", { language: $("language").value.trim() || null });
@@ -724,9 +811,13 @@ $("mic").addEventListener("click", async () => {
       const r = await invoke("dictate_stop");
       dictating = false;
       $("mic").textContent = "Почати диктування";
-      $("draft").textContent = "";
-      $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}.`;
-      $("saved").textContent = r.wav ? `Збережено: ${r.txt}` : "Нічого не сказано, нічого не збережено.";
+      $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}. Текст і далі можна правити.`;
+      if (r.wav) {
+        savedTxt = r.txt;
+        $("saved").textContent = `Збережено: ${r.txt}`;
+        // the last phrase's event may come just after: then keep the user's edits in the saved text
+        setTimeout(() => { if ($("phrases").querySelector(".seg.mine")) saveEdits(); }, 500);
+      } else $("saved").textContent = "Нічого не сказано, нічого не збережено.";
     }
   } catch (e) {
     $("dictate-line").textContent = String(e);
@@ -737,10 +828,19 @@ $("mic").addEventListener("click", async () => {
 listen("dictation", ({ payload: d }) => {
   if (storyRecording) return storyDictation(d);
   if (d.event === "listening") $("dictate-line").textContent = `Слухаю: ${d.device || "мікрофон"}`;
-  else if (d.event === "draft") $("draft").textContent = d.text;
-  else if (d.event === "final") {
-    $("draft").textContent = "";
-    $("phrases").append(el("p", {}, el("a", { class: "time", text: clock(d.phrase.start) }), d.phrase.text));
+  else if (d.event === "draft") {
+    if (!tail) tail = phraseRow(d.start, d.start, d.text, "tail");
+    else heard(tail, d.text);
+  } else if (d.event === "final") {
+    const ph = d.phrase;
+    if (tail) {
+      // the accurate reading of the tail's phrase: in its place, or offered beside the user's own words
+      tail.dataset.start = ph.start;
+      tail.dataset.end = ph.end;
+      tail.classList.remove("tail");
+      if (!heard(tail, ph.text)) offer(tail, ph.text);
+      tail = null;
+    } else phraseRow(ph.start, ph.end, ph.text);
   } else if (d.event === "error") $("dictate-line").textContent = `Помилка моделі: ${d.error}`;
 });
 

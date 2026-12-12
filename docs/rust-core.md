@@ -567,7 +567,11 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   16 kHz mono (averaged over each sample's span, which also keeps out what 16 kHz cannot carry), the
   dictation core on another; drafts in grey while speaking, the accurate phrase after each pause. Stop
   finishes the last phrase and saves the recording (16-bit WAV) and its text into `<data>/Диктування`; an
-  hour at most per session. Nothing said, nothing saved.
+  hour at most per session. Nothing said, nothing saved. Every phrase can be edited at once, the grey
+  tail too. A phrase the user typed into is his: the model never writes over it, and the accurate reading
+  of that phrase is only offered beside it («Взяти» / «Лишити моє»); a phrase with the cursor in it is not
+  changed until the cursor leaves. His edits are written over the saved text (`dictate_rewrite`, only a
+  `.txt` in `<data>/Диктування`); the recording stays as it was.
 - **Files shown.** Only the data folder and the archive's originals are open to the window (Tauri's asset
   scope); the page's content rules allow nothing else.
 - **Built and seen.** Built and run on Linux under a virtual screen: the archive, search, one file, people

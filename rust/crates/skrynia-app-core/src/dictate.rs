@@ -359,6 +359,20 @@ impl Feeder {
     }
 }
 
+/// Write the user's own text (his edits of what was recognised) over a dictation's saved text. Only a
+/// `.txt` that dictation saved in `folder` is written; the recording stays as it was.
+pub fn rewrite(folder: &Path, txt: &Path, text: &str) -> Res<()> {
+    let inside = |p: &Path| p.canonicalize().ok();
+    let ok = txt.extension().is_some_and(|e| e == "txt")
+        && txt.is_file()
+        && txt.parent().and_then(inside).is_some()
+        && txt.parent().and_then(inside) == inside(folder);
+    if !ok {
+        return Err("цей текст не з диктування в цьому архіві".into());
+    }
+    std::fs::write(txt, text).map_err(err)
+}
+
 /// Save a session's recording and text under a name of its time; returns both paths.
 pub fn save(folder: &Path, sound: &[f32], text: &str) -> Res<(PathBuf, PathBuf)> {
     std::fs::create_dir_all(folder).map_err(err)?;

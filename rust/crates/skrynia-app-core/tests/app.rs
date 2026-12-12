@@ -276,3 +276,20 @@ fn search_pages_through_the_whole_archive_read_or_not() {
     assert_eq!(page["total"], 130, "{page}");
     assert_eq!(page["hits"].as_array().unwrap().len(), 60);
 }
+
+/// The user's edits of a dictation's text are written over its saved text, and nothing else is written.
+#[test]
+fn dictation_text_rewrite_only_in_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(dictate::FOLDER);
+    let (wav, txt) = dictate::save(&folder, &[0.0; 1600], "привіт світ").unwrap();
+    dictate::rewrite(&folder, &txt, "Привіт, світе!").unwrap();
+    assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Привіт, світе!");
+    assert!(wav.is_file(), "the recording stays");
+    // not a dictation's text: refused
+    let other = dir.path().join("інше.txt");
+    std::fs::write(&other, "x").unwrap();
+    assert!(dictate::rewrite(&folder, &other, "y").is_err());
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "x");
+    assert!(dictate::rewrite(&folder, &wav, "y").is_err());
+}

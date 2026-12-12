@@ -200,10 +200,9 @@
         <button id="mic">Почати диктування</button>
         <label class="muted">Мова: <input id="language" class="short" placeholder="сама" spellcheck="false"></label>
       </div>
-      <p id="dictate-line" class="muted">Текст з'являється, поки говориш, а після паузи замінюється точнішим.</p>
+      <p id="dictate-line" class="muted">Текст з'являється, поки говориш, а після паузи замінюється точнішим. Клацни в текст і правь одразу: виправлене тобою модель уже не чіпає.</p>
       <div id="phrases" class="phrases"></div>
-      <p id="draft" class="draft"></p>
-      <p id="saved" class="muted"></p>
+      <div class="row"><p id="saved" class="muted"></p><button id="save-edits" class="quiet" hidden>Зберегти виправлення</button></div>
     </section>
   </main>
   <script src="app.js"></script>
