@@ -198,3 +198,5 @@ td.num { text-align: right; white-space: nowrap; }
 .map-rows td { padding: 2px 6px; font-size: 12px; vertical-align: top; }
 @media (max-width: 900px) { .map-wrap { flex-direction: column; } .map-panel { width: auto; } }
 .gate:not(:empty) { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin: 6px 0; background: var(--accent-soft); }
+#work-line.go-setup { cursor: pointer; }
+#setup > .setup-part:first-child { border-top: 0; }

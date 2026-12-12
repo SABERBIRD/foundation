@@ -741,13 +741,14 @@ async function showDups(v) {
 // The one place that puts tools and models in: the user downloads them and points at the files here.
 // Nothing is fetched when the program starts.
 async function loadSetup() {
-  const box = $("setup");
+  const box = $("setup-models");
   if (!box.childElementCount) note(box, "Дивлюся, що встановлено…");
   let r;
   try {
     r = await page("setup");
   } catch (e) {
-    note(box, String(e), "error");
+    if (String(e).includes("відкрий архів")) note(box, "Моделі й інструменти кладуться в папку архіву, тож спершу відкрий архів вище.");
+    else note(box, String(e), "error");
     return;
   }
   const part = (p) => {

@@ -595,7 +595,10 @@ woken). Every change shows at once; nothing about labels changes without the use
   can be put back from the message that follows), the date with its source and the user's own date, the
   folders it was imported from, the trash, a label added by hand, the files near it (copies, similar, the
   same event, letters, the user's own labels), and «Знайти схожі за виглядом» by the file's own look vectors.
-- **Setup («Налаштування»).** Each tool and model is installed from files the user downloaded himself and
+- **Settings («Налаштування»).** One place for what decides where the archive is and what may run: the
+  archive folder (open, new, recent), the background work (pause/go on, the first-open permission, what
+  waits, «працювати й від батареї») and the tools and models. On start with no archive the window opens
+  here; the «Архів» tab, the header's work line and the «Люди» hints link here. Each tool and model is installed from files the user downloaded himself and
   points at (the same rules as `skrynia-rs setup`, now in `skrynia-setup`). Nothing is downloaded and
   nothing is checked on the network when the program starts; installing wakes the background work, which
   then queues the files the new model can read. Downloading from inside the program is not built: the

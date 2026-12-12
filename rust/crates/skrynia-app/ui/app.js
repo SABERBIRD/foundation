@@ -59,6 +59,14 @@ for (const b of document.querySelectorAll("header nav button")) {
   });
 }
 
+// «Налаштування» from anywhere (a shortcut button where a missing setting is the reason)
+function openSettings() {
+  document.querySelector('header nav button[data-tab="setup"]').click();
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".go-setup")) openSettings();
+});
+
 // ---------------------------------------------------------------- archive
 
 async function openArchive(create) {
@@ -68,6 +76,8 @@ async function openArchive(create) {
     showOverview(o);
     showWorkGate(o);
     $("hits").replaceChildren();
+    // the models' part of «Налаштування» belongs to this archive's folder
+    if ($("setup").classList.contains("on") && window.onPage) window.onPage("setup");
   } catch (e) {
     showError(e);
     // an archive of the previous schema: offered, never done on its own
@@ -93,7 +103,9 @@ async function upgradeArchive(ev) {
 // background work writes anything to it.
 function showWorkGate(o) {
   const gate = $("work-gate");
+  fill($("summary-gate"));
   if (o.work_ok !== false) return fill(gate);
+  fill($("summary-gate"), `Фонова робота чекає на твій дозвіл: поки що архів тільки читається. `, el("button", { class: "go-setup", text: "До налаштувань" }));
   fill(gate,
     el("p", { text: `Знайдено архів: схема ${o.schema}, файлів ${o.files}. Поки що Скриня його тільки читає: фонова робота не почнеться, доки ти її не дозволиш, бо вона дописує в архів те, що прочитала з файлів.` }),
     el("button", { text: "Почати фонову роботу", onclick: async () => {
@@ -101,12 +113,15 @@ function showWorkGate(o) {
         paused = await invoke("work_pause", { pause: false });
         $("pause").textContent = paused ? "Продовжити" : "Призупинити";
         fill(gate);
+        fill($("summary-gate"));
       } catch (e) { showError(e); }
     } }));
 }
 
 function showOverview(o) {
-  $("overview").hidden = false;
+  $("summary").hidden = false;
+  $("no-archive").hidden = true;
+  $("settings-work").hidden = false;
   const kinds = Object.entries(o.kinds || {}).map(([k, n]) => `${KINDS[k] || k} ${n}`).join(", ");
   facts($("counts"), [
     ["Папка", o.data],
@@ -631,7 +646,7 @@ function whyNoPeople(g) {
   if (!g.model)
     return [
       el("p", { text: `Груп облич ще немає, бо не встановлено модель облич. Без неї Скриня не бачить облич на ${g.pictures} фото.` }),
-      el("button", { text: "Встановити в «Налаштуваннях»", onclick: () => document.querySelector('header nav button[data-tab="setup"]').click() }),
+      el("button", { text: "Встановити в «Налаштуваннях»", onclick: openSettings }),
     ];
   if (note) return [el("p", { class: "error", text: `Модель облич не спрацювала: ${note}` })];
   if (paused)
@@ -642,12 +657,13 @@ function whyNoPeople(g) {
           paused = await invoke("work_pause", { pause: false });
           $("pause").textContent = paused ? "Продовжити" : "Призупинити";
           fill($("work-gate"));
+          fill($("summary-gate"));
           loadPeople();
-        } catch (e) { showError(e); }
+        } catch (e) { $("people-line").textContent = String(e); }
       } }),
     ];
   if ((lastWork.notes || {}).battery && g.waiting)
-    return [el("p", { text: `Шукати обличчя почну, коли комп'ютер буде від мережі (чекають ${g.waiting} фото). Або дозволь роботу від батареї в «Огляді».` })];
+    return [el("p", { text: `Шукати обличчя почну, коли комп'ютер буде від мережі (чекають ${g.waiting} фото). Або дозволь роботу від батареї в «Налаштуваннях».` })];
   if (g.waiting)
     return [el("p", { text: `Шукаю обличчя: лишилось ${g.waiting} фото. Групи з'являться тут самі, щойно перші обличчя знайдуться.` })];
   if (g.faces) return [el("p", { text: `Облич знайдено ${g.faces}, групи складаються. Вкладка оновиться сама.` })];
@@ -963,4 +979,6 @@ function showCards(r, done) {
     ...(s.recent || []).map((r) => el("button", { text: r, onclick: () => { $("data").value = r; openArchive(false); } }))
   );
   if (s.data) openArchive(false);
+  // no archive yet: the folder is chosen in «Налаштування»
+  else openSettings();
 })();

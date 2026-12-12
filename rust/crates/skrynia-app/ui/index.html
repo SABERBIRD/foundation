@@ -27,32 +27,22 @@
       <button data-tab="overview">Огляд</button>
       <button data-tab="setup">Налаштування</button>
     </nav>
-    <span id="work-line" class="muted"></span>
+    <span id="work-line" class="muted go-setup" title="Налаштування фонової роботи"></span>
   </header>
 
   <main>
     <section id="archive" class="tab on">
-      <h2>Папка даних</h2>
-      <p class="muted">Папка, де лежить архів (skrynia.sqlite). Для перевірки краще копія справжньої папки.</p>
-      <div class="row">
-        <input id="data" placeholder="Наприклад: D:\Скриня-копія" spellcheck="false">
-        <button id="open">Відкрити</button>
-        <button id="create" class="quiet">Новий архів тут</button>
+      <div id="no-archive">
+        <h2>Архів не відкрито</h2>
+        <p class="muted">Папку архіву вибирають у «Налаштуваннях».</p>
+        <button class="go-setup">Вибрати папку</button>
       </div>
-      <div id="recent" class="chips"></div>
-      <p id="archive-error" class="error"></p>
-
-      <div id="overview" hidden>
+      <div id="summary" hidden>
         <h2>Архів</h2>
+        <div id="summary-gate" class="gate"></div>
         <div id="counts" class="facts"></div>
         <h3>Встановлено</h3>
         <div id="installed" class="facts"></div>
-        <h3>Фонова робота</h3>
-        <div id="work-gate" class="gate"></div>
-        <div id="work" class="facts"></div>
-        <div class="row"><button id="pause">Призупинити</button></div>
-        <label class="muted"><input type="checkbox" id="on-battery"> працювати й від батареї (інакше фонова робота чекає на мережу; голосові нотатки й розповіді розбираються завжди)</label>
-        <p id="power-line" class="muted small"></p>
         <h3>Імпорт</h3>
         <p class="muted">Файли з папки копіюються в архів; читає їх фонова робота.</p>
         <div class="row">
@@ -84,7 +74,30 @@
 
     <!-- one finding, one label, one file: opened from the pages, with a way back -->
     <section id="view" class="tab"></section>
-    <section id="setup" class="tab"></section>
+    <!-- «Налаштування»: everything that decides where the archive is and what may run, in one place -->
+    <section id="setup" class="tab">
+      <div class="setup-part">
+        <h2>Папка архіву</h2>
+        <p class="muted">Папка, де лежить архів (skrynia.sqlite). Для перевірки краще копія справжньої папки.</p>
+        <div class="row">
+          <input id="data" placeholder="Наприклад: D:\Скриня-копія" spellcheck="false">
+          <button id="open">Відкрити</button>
+          <button id="create" class="quiet">Новий архів тут</button>
+        </div>
+        <div id="recent" class="chips"></div>
+        <p id="archive-error" class="error"></p>
+      </div>
+      <div id="settings-work" class="setup-part" hidden>
+        <h2>Фонова робота</h2>
+        <p class="muted">Читає файли, шукає текст на фото, обличчя й мовлення. На паузі Скриня нічого не обчислює й нічого не дописує в архів.</p>
+        <div id="work-gate" class="gate"></div>
+        <div class="row"><button id="pause">Призупинити</button></div>
+        <div id="work" class="facts"></div>
+        <label class="muted"><input type="checkbox" id="on-battery"> працювати й від батареї (інакше фонова робота чекає на мережу; голосові нотатки й розповіді розбираються завжди)</label>
+        <p id="power-line" class="muted small"></p>
+      </div>
+      <div id="setup-models"></div>
+    </section>
     <section id="overview" class="tab"></section>
 
     <section id="story" class="tab">
