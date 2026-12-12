@@ -1,5 +1,7 @@
 //! The background work on its own thread: reading new files, then the text on pictures, faces, speech and
-//! playback copies, a few files at a time, each step only once its model or tool is installed. The
+//! playback copies, a few files at a time, each step only once its model or tool is installed; then,
+//! once reading is done and something changed, the grouping (duplicates, events, «та сама річ», series,
+//! label suggestions), which only ever proposes. The
 //! user's own writes always go first (the writer's user line), pausing stops it after the file in hand,
 //! and every batch reports how far it got.
 
@@ -31,7 +33,7 @@ const SLOW_BATCH: usize = 3;
 const IDLE: Duration = Duration::from_secs(30);
 
 /// The steps, in the order the work takes them.
-pub const STEPS: [&str; 5] = ["parse", "ocr", "faces", "speech", "playback"];
+pub const STEPS: [&str; 6] = ["parse", "ocr", "faces", "speech", "playback", "groups"];
 
 /// The step names as the window shows them.
 pub fn step_ua(step: &str) -> &'static str {
@@ -41,6 +43,7 @@ pub fn step_ua(step: &str) -> &'static str {
         "faces" => "Обличчя",
         "speech" => "Мовлення",
         "playback" => "Копії відео",
+        "groups" => "Групування",
         _ => "Робота",
     }
 }
@@ -180,6 +183,10 @@ struct Worker {
     /// Why a step stands still (a model that did not load or did not work).
     notes: BTreeMap<&'static str, String>,
     done: BTreeMap<&'static str, usize>,
+    /// Files were read since the last grouping.
+    dirty: bool,
+    /// What the last grouping did.
+    grouped: Value,
 }
 
 impl Worker {
@@ -193,6 +200,8 @@ impl Worker {
             speech: Slot::Empty,
             notes: BTreeMap::new(),
             done: BTreeMap::new(),
+            dirty: false,
+            grouped: Value::Null,
         }
     }
 
@@ -210,6 +219,7 @@ impl Worker {
             "done": self.done,
             "left": left,
             "notes": self.notes,
+            "grouped": self.grouped,
         }));
     }
 
@@ -326,7 +336,9 @@ impl Worker {
                     |_, _| {},
                 )
                 .map_err(|e| e.to_string())?;
-                Ok(c.ok + c.no_reader + c.error)
+                let n = c.ok + c.no_reader + c.error;
+                self.dirty |= n > 0;
+                Ok(n)
             }
             "ocr" => {
                 if !pending(ocr::KIND) || ocr_onnx::Models::locate(data).is_err() {
@@ -455,6 +467,19 @@ impl Worker {
                     playback::run_queue(writer, &reader, &tools, data, Some(1), stop, |_, _| {})
                         .map_err(|e| e.to_string())?;
                 Ok(c.original + c.copied + c.failed)
+            }
+            "groups" => {
+                // after reading is done, and only when files were read or the user changed labels
+                if pending("parse") || !(self.dirty || skrynia_review::background::wanted(&reader))
+                {
+                    return Ok(0);
+                }
+                drop(reader);
+                self.dirty = false;
+                let out =
+                    skrynia_review::background::run(writer, stop).map_err(|e| e.to_string())?;
+                self.grouped = out;
+                Ok(1)
             }
             _ => Ok(0),
         }

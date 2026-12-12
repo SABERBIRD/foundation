@@ -1,0 +1,276 @@
+//! The review pages of the window (the old app's menu): «Знахідки», «Усі мітки», «Невпевнено», «Вміст не
+//! розібрано», «Журнал», «Папки», «Кошик», the label page, duplicates and the graph pages. Reading is on
+//! a reading connection of its own; every change is the user's, through the writer's user line, and
+//! asks the background grouping to look again (it never confirms anything by itself).
+//!
+//! The shell has two commands for all of it: `page(name, args)` reads, `act(name, args)` changes.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use skrynia_review::{actions, findings, job};
+use skrynia_store::Priority;
+
+use crate::browse::{hit, HIT};
+use crate::{err, Core, Res};
+
+/// Decisions made in one run of the window belong together (the old app's browser session).
+fn session() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    S.get_or_init(|| format!("window-{}", skrynia_store::now()))
+}
+
+fn s<'a>(args: &'a Value, key: &str) -> &'a str {
+    args.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn n(args: &Value, key: &str, default: usize) -> usize {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .map_or(default, |v| v as usize)
+}
+
+fn strings(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Files as the window shows them, in the order given.
+pub fn hits(con: &Connection, ids: &[String]) -> Res<Vec<Value>> {
+    let list = skrynia_store::dumps(&json!(ids));
+    let mut st = con
+        .prepare(&format!(
+            "{HIT} WHERE f.id IN (SELECT value FROM json_each(?))"
+        ))
+        .map_err(err)?;
+    let mut by_id: HashMap<String, Value> = HashMap::new();
+    let rows = st.query_map([&list], |r| hit(con, r)).map_err(err)?;
+    for v in rows {
+        let v = v.map_err(err)?;
+        by_id.insert(v["id"].as_str().unwrap_or("").to_owned(), v);
+    }
+    Ok(ids.iter().filter_map(|i| by_id.remove(i)).collect())
+}
+
+/// A user's change through the writer's user line: a refusal comes back as the user's message.
+fn write<T: Send + 'static>(
+    core: &Core,
+    f: impl FnOnce(&Connection) -> skrynia_review::Result<T> + Send + 'static,
+) -> Res<T> {
+    core.writer()
+        .submit(Priority::User, move |con| job(f(con)))
+        .wait()
+        .map_err(err)?
+}
+
+// ---------------------------------------------------------------- «Знахідки»
+
+const PER_PAGE: usize = 24;
+const SHOWN: usize = 1500;
+
+fn findings_page(core: &Core, args: &Value) -> Res<Value> {
+    let con = core.reader()?;
+    let hidden = findings::hidden(&con).map_err(err)?;
+    let f = findings::collect(&con, &hidden).map_err(err)?;
+    let order = match s(args, "sort") {
+        "large" => "large",
+        "small" => "small",
+        _ => "recent",
+    };
+    let ranked = findings::ranked(&f, order);
+    let pages = ranked.len().div_ceil(PER_PAGE).max(1);
+    let page = n(args, "page", 1).clamp(1, pages);
+    let mut cards = Vec::new();
+    for g in ranked.iter().skip((page - 1) * PER_PAGE).take(PER_PAGE) {
+        let count = g.members.len();
+        let k = count.min(4);
+        let samples: Vec<String> = (0..k)
+            .map(|i| g.members[i * (count - 1) / (k.max(2) - 1)].clone())
+            .collect();
+        let samples: Vec<Value> = samples
+            .iter()
+            .map(|fid| {
+                json!({"id": fid, "thumb": crate::browse::thumb(&con, fid),
+                       "ext": f.files.get(fid).map(|r| r.ext.trim_start_matches('.').to_uppercase())})
+            })
+            .collect();
+        cards.push(
+            json!({"key": g.key, "name": g.name, "reason": g.reason, "updated": g.updated,
+                          "count": count, "kind": g.kind.as_str(), "samples": samples}),
+        );
+    }
+    Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
+}
+
+fn finding(core: &Core, args: &Value) -> Res<Value> {
+    let con = core.reader()?;
+    let hidden = findings::hidden(&con).map_err(err)?;
+    let f = findings::collect(&con, &hidden).map_err(err)?;
+    let Some(g) = f.groups.get(s(args, "key")) else {
+        return Err("Склад цієї групи змінився. Повернись до знахідок.".into());
+    };
+    let shown: Vec<String> = g.members.iter().take(SHOWN).cloned().collect();
+    let mut visits = Vec::new();
+    if !g.visits.is_empty() {
+        let mut ordered: Vec<Vec<String>> = g.visits.clone();
+        let when = |fid: &String| {
+            f.files
+                .get(fid)
+                .and_then(|r| r.taken_at.clone())
+                .unwrap_or_default()
+        };
+        for v in &mut ordered {
+            v.sort_by(|a, b| when(a).cmp(&when(b)).then(a.cmp(b)));
+        }
+        ordered.sort_by_key(|v| v.first().map(when).unwrap_or_default());
+        for (i, v) in ordered.iter().enumerate() {
+            let mut dates: Vec<String> = v
+                .iter()
+                .map(when)
+                .filter(|d| !d.is_empty())
+                .map(|d| d.chars().take(10).collect())
+                .collect();
+            dates.sort();
+            dates.dedup();
+            let date = match (dates.first(), dates.last()) {
+                (Some(a), Some(b)) if a != b => format!("{a} — {b}"),
+                (Some(a), _) => a.clone(),
+                _ => "Дата невідома".into(),
+            };
+            visits.push(json!({"title": format!("Відвідування {} · {date}", i + 1), "files": hits(&con, v)?}));
+        }
+    }
+    Ok(json!({
+        "key": g.key, "name": g.name, "reason": g.reason, "kind": g.kind.as_str(), "count": g.members.len(),
+        "proposal": g.proposed_label.is_some(), "label": g.label,
+        "can_name": g.proposed_label.is_none() && g.label.is_none(),
+        "files": if visits.is_empty() { json!(hits(&con, &shown)?) } else { json!([]) },
+        "visits": visits,
+    }))
+}
+
+// ---------------------------------------------------------------- the two commands
+
+/// Read one page.
+pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
+    match name {
+        "findings" => findings_page(core, args),
+        "finding" => finding(core, args),
+        _ => Err(format!("невідома сторінка: {name}")),
+    }
+}
+
+/// One change the user made.
+pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
+    let a = args.clone();
+    let session = session();
+    match name {
+        "review_finding" => {
+            let lid = write(core, move |con| {
+                actions::review_finding(
+                    con,
+                    Some(session),
+                    s(&a, "key"),
+                    s(&a, "act"),
+                    &strings(&a, "files"),
+                )
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "name_finding" => {
+            let lid = write(core, move |con| {
+                actions::name_finding(con, Some(session), s(&a, "key"), s(&a, "name"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        _ => Err(format!("невідома дія: {name}")),
+    }
+}
+
+#[allow(dead_code)]
+fn unused(_: &HashSet<()>, _: &Connection) -> rusqlite::Result<()> {
+    let _ = params![];
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use rusqlite::params;
+    use skrynia_store::labels::{assign, label_id, Assign, Scope};
+
+    /// An archive with `n` photos a minute apart in one folder, and a label proposal on all of them.
+    pub fn archive(n: usize) -> (tempfile::TempDir, Core, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_or_create(dir.path()).unwrap();
+        let ids = core
+            .writer()
+            .submit(Priority::User, move |con| {
+                let mut ids = Vec::new();
+                for k in 1..=n {
+                    let id = format!("{k:064x}");
+                    con.execute(
+                        "INSERT INTO files(id,size,ext,kind,taken_at,date_source,added_at,extra)
+                         VALUES(?,1,'.jpg','image',?,'exif','2026-01-01','{\"date_reliability\": 0.9}')",
+                        params![id, format!("2024-05-01T10:{:02}:00", k % 60)],
+                    )?;
+                    con.execute(
+                        "INSERT INTO origins(file_id,path,rel,seen_at) VALUES(?,?,?,'2026-01-01')",
+                        params![id, format!("C:/x/{k}.jpg"), format!("Фото/Похід/{k}.jpg")],
+                    )?;
+                    ids.push(id);
+                }
+                let lid = label_id(con, "tag", "Ліс", None, None, None, Scope::Own)?;
+                for f in &ids {
+                    assign(con, f, &lid, "model", &Assign { model: "suggest", confidence: 0.7, ..Default::default() })?;
+                }
+                Ok(ids)
+            })
+            .wait()
+            .unwrap();
+        (dir, core, ids)
+    }
+
+    #[test]
+    fn findings_review_and_grouping() {
+        let (_d, core, ids) = archive(5);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let done = skrynia_review::background::run(core.writer(), &stop).unwrap();
+        assert!(done["events"].is_object(), "{done}");
+        let list = page(&core, "findings", &json!({"sort": "large"})).unwrap();
+        let proposal = list["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "proposal")
+            .cloned()
+            .unwrap();
+        assert_eq!(proposal["count"], 5);
+        assert_eq!(proposal["samples"].as_array().unwrap().len(), 4);
+        let key = proposal["key"].as_str().unwrap();
+        let one = page(&core, "finding", &json!({"key": key})).unwrap();
+        assert_eq!(one["files"].as_array().unwrap().len(), 5);
+        assert!(act(
+            &core,
+            "review_finding",
+            &json!({"key": key, "act": "selected", "files": ["nope"]})
+        )
+        .is_err());
+        act(
+            &core,
+            "review_finding",
+            &json!({"key": key, "act": "selected", "files": [ids[0]]}),
+        )
+        .unwrap();
+        assert!(
+            page(&core, "finding", &json!({"key": key})).is_err(),
+            "the group changed"
+        );
+    }
+}

@@ -19,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
 pub mod actions;
+pub mod background;
 pub mod decisions;
 pub mod derive;
 pub mod events;
@@ -82,7 +83,9 @@ pub fn job<T>(r: Result<T>) -> skrynia_store::Result<std::result::Result<T, Stri
 
 /// A file id: the SHA-256 of its content, in lower-case hex.
 pub fn is_file_id(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The ids that are file ids, each once, in their order.
@@ -104,12 +107,18 @@ pub(crate) fn object(text: Option<String>) -> Map<String, Value> {
 /// The properties of a label (`label_details.extra`, with `part_of`).
 pub(crate) fn label_extra(con: &Connection, lid: &str) -> Result<Map<String, Value>> {
     let raw: Option<Option<String>> = con
-        .query_row("SELECT extra FROM label_details WHERE id=?", [lid], |r| r.get(0))
+        .query_row("SELECT extra FROM label_details WHERE id=?", [lid], |r| {
+            r.get(0)
+        })
         .optional()?;
     Ok(object(raw.flatten()))
 }
 
-pub(crate) fn set_label_extra(con: &Connection, lid: &str, extra: &Map<String, Value>) -> Result<()> {
+pub(crate) fn set_label_extra(
+    con: &Connection,
+    lid: &str,
+    extra: &Map<String, Value>,
+) -> Result<()> {
     con.execute(
         "UPDATE label_details SET extra=? WHERE id=?",
         rusqlite::params![skrynia_store::dumps(&Value::Object(extra.clone())), lid],
@@ -142,7 +151,15 @@ pub(crate) fn set_meta(con: &Connection, key: &str, value: &Value) -> Result<()>
 /// The service label «Невпевнено».
 pub(crate) fn uncertain(con: &Connection) -> Result<String> {
     use skrynia_store::labels::{label_id, Scope};
-    Ok(label_id(con, "service", UNCERTAIN, None, None, None, Scope::Own)?)
+    Ok(label_id(
+        con,
+        "service",
+        UNCERTAIN,
+        None,
+        None,
+        None,
+        Scope::Own,
+    )?)
 }
 
 /// How much one explicit statement on a label is trusted.

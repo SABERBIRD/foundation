@@ -33,12 +33,18 @@ pub fn children(con: &Connection, prefix: &str) -> Result<Vec<(String, usize)>> 
             .query_map(rusqlite::params_from_iter(under(prefix)), |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
-    let cut = if prefix.is_empty() { 0 } else { prefix.chars().count() + 1 };
+    let cut = if prefix.is_empty() {
+        0
+    } else {
+        prefix.chars().count() + 1
+    };
     let mut out: BTreeMap<String, (String, usize)> = BTreeMap::new();
     for rel in rels {
         let rest: String = rel.chars().skip(cut).collect();
         if let Some((name, _)) = rest.split_once('/') {
-            out.entry(name.to_lowercase()).or_insert_with(|| (name.to_owned(), 0)).1 += 1;
+            out.entry(name.to_lowercase())
+                .or_insert_with(|| (name.to_owned(), 0))
+                .1 += 1;
         }
     }
     Ok(out.into_values().collect())
@@ -99,7 +105,17 @@ pub fn summary(con: &Connection, prefix: &str) -> Result<Summary> {
     })
 }
 
-const COLUMNS: [&str; 9] = ["id", "file_id", "batch_id", "path", "rel", "mtime", "ctime", "parent_file_id", "seen_at"];
+const COLUMNS: [&str; 9] = [
+    "id",
+    "file_id",
+    "batch_id",
+    "path",
+    "rel",
+    "mtime",
+    "ctime",
+    "parent_file_id",
+    "seen_at",
+];
 
 fn to_json(v: Sql) -> Value {
     match v {
@@ -119,7 +135,10 @@ pub fn forget(con: &Connection, prefix: &str) -> Result<i64> {
     }
     let s = summary(con, prefix)?;
     let rows: Vec<Map<String, Value>> = con
-        .prepare(&format!("SELECT {} FROM origins WHERE {UNDER}", COLUMNS.join(",")))?
+        .prepare(&format!(
+            "SELECT {} FROM origins WHERE {UNDER}",
+            COLUMNS.join(",")
+        ))?
         .query_map(rusqlite::params_from_iter(under(prefix)), |r| {
             let mut m = Map::new();
             for (k, c) in COLUMNS.iter().enumerate() {
@@ -135,7 +154,10 @@ pub fn forget(con: &Connection, prefix: &str) -> Result<i64> {
     let now = skrynia_store::now();
     let mut trashed = Vec::new();
     for f in &s.only_here {
-        let n = con.execute("UPDATE files SET trashed_at=? WHERE id=? AND trashed_at IS NULL", params![now, f])?;
+        let n = con.execute(
+            "UPDATE files SET trashed_at=? WHERE id=? AND trashed_at IS NULL",
+            params![now, f],
+        )?;
         if n > 0 {
             trashed.push(f.clone());
         }
@@ -149,15 +171,30 @@ pub fn forget(con: &Connection, prefix: &str) -> Result<i64> {
     }
     enqueue(con, "regroup", "", None, 40)?;
     con.execute("DELETE FROM meta WHERE key='fusion_events'", [])?;
-    log(con, "forget-folder", "folder", prefix, json!({"rows": rows, "trashed": trashed}))?;
+    log(
+        con,
+        "forget-folder",
+        "folder",
+        prefix,
+        json!({"rows": rows, "trashed": trashed}),
+    )?;
     Ok(con.query_row("SELECT MAX(id) FROM journal", [], |r| r.get(0))?)
 }
 
 /// Undo `forget` from its journal data. Returns how many placements were already back.
 pub fn unforget(con: &Connection, data: &Value) -> Result<i64> {
     let mut skipped = 0;
-    for r in data["rows"].as_array().into_iter().flatten().filter_map(Value::as_object) {
-        let cols: Vec<&str> = COLUMNS.iter().copied().filter(|c| r.contains_key(*c)).collect();
+    for r in data["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+    {
+        let cols: Vec<&str> = COLUMNS
+            .iter()
+            .copied()
+            .filter(|c| r.contains_key(*c))
+            .collect();
         let values: Vec<Sql> = cols
             .iter()
             .map(|c| match &r[*c] {
@@ -180,7 +217,12 @@ pub fn unforget(con: &Connection, data: &Value) -> Result<i64> {
             enqueue(con, "parse", f, None, 5)?;
         }
     }
-    for f in data["trashed"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for f in data["trashed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
         con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [f])?;
     }
     enqueue(con, "regroup", "", None, 40)?;
@@ -192,7 +234,9 @@ pub fn unforget(con: &Connection, data: &Value) -> Result<i64> {
 pub fn crumbs(rel: &str) -> Vec<(String, String)> {
     let parts: Vec<&str> = rel.split('/').collect();
     let dirs = &parts[..parts.len().saturating_sub(1)];
-    (0..dirs.len()).map(|k| (dirs[k].to_owned(), dirs[..=k].join("/"))).collect()
+    (0..dirs.len())
+        .map(|k| (dirs[k].to_owned(), dirs[..=k].join("/")))
+        .collect()
 }
 
 #[cfg(test)]
@@ -212,16 +256,38 @@ mod tests {
         })
         .unwrap();
         let con = a.connection();
-        assert_eq!(children(con, "").unwrap(), vec![("Фото".into(), 3), ("Інше".into(), 1)]);
+        assert_eq!(
+            children(con, "").unwrap(),
+            vec![("Фото".into(), 3), ("Інше".into(), 1)]
+        );
         assert_eq!(children(con, "Фото").unwrap(), vec![("Похід".into(), 3)]);
         let s = summary(con, "Фото/Похід").unwrap();
-        assert_eq!((s.placements, s.keep, s.only_here.len(), s.direct), (3, 1, 2, 3));
-        assert_eq!(crumbs("a/b/c.jpg"), vec![("a".into(), "a".into()), ("b".into(), "a/b".into())]);
+        assert_eq!(
+            (s.placements, s.keep, s.only_here.len(), s.direct),
+            (3, 1, 2, 3)
+        );
+        assert_eq!(
+            crumbs("a/b/c.jpg"),
+            vec![("a".into(), "a".into()), ("b".into(), "a/b".into())]
+        );
         let jid = a.write(|con| Ok(forget(con, "Фото").unwrap())).unwrap();
-        assert_eq!(count(a.connection(), "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"), 2);
-        a.write(|con| Ok(crate::actions::undo(con, None, jid).unwrap())).unwrap();
+        assert_eq!(
+            count(
+                a.connection(),
+                "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"
+            ),
+            2
+        );
+        a.write(|con| Ok(crate::actions::undo(con, None, jid).unwrap()))
+            .unwrap();
         let con = a.connection();
-        assert_eq!(count(con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"), 0);
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"
+            ),
+            0
+        );
         assert_eq!(count(con, "SELECT COUNT(*) FROM origins"), 4);
     }
 }

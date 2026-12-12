@@ -22,7 +22,7 @@ function facts(target, pairs) {
 }
 
 const KINDS = { image: "фото", video: "відео", audio: "звук", document: "документ", archive: "архів", other: "інше" };
-const STEPS = { parse: "Читання файлів", ocr: "Текст на фото", faces: "Обличчя", speech: "Мовлення", playback: "Копії відео" };
+const STEPS = { parse: "Читання файлів", ocr: "Текст на фото", faces: "Обличчя", speech: "Мовлення", playback: "Копії відео", regroup: "Групування" };
 
 function clock(s) {
   s = Math.floor(s || 0);
@@ -36,13 +36,19 @@ function showError(e) {
 
 // ---------------------------------------------------------------- tabs
 
-for (const b of document.querySelectorAll("nav button")) {
+// Show a tab (also the «view» tab, which has no button of its own).
+function showTab(name) {
+  document.querySelectorAll("header nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
+}
+
+for (const b of document.querySelectorAll("header nav button")) {
   b.addEventListener("click", () => {
-    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.tab));
+    showTab(b.dataset.tab);
     if (b.dataset.tab === "search" && !$("hits").childElementCount) find();
     if (b.dataset.tab === "people") loadPeople();
     if (b.dataset.tab === "slices") loadSlices();
+    if (window.onPage) window.onPage(b.dataset.tab);
   });
 }
 
@@ -115,7 +121,7 @@ listen("work", ({ payload: w }) => {
   else line = `${w.step_ua}… ще ${waiting}`;
   $("work-line").textContent = line;
   showWaiting(left);
-  const notes = Object.entries(w.notes || {}).map(([k, v]) => `${STEPS[k] || "Голоси"}: ${v}`);
+  const notes = Object.entries(w.notes || {}).map(([k, v]) => `${k === "groups" ? "Групування" : STEPS[k] || "Голоси"}: ${v}`);
   if (notes.length) $("work-line").title = notes.join("\n");
 });
 
@@ -168,7 +174,7 @@ async function find() {
 function hitCard(h, target) {
   return el("div", { class: "hit", onclick: (e) => openFile(h.id, e.currentTarget, target) },
     el("div", { class: "thumb" },
-      h.path ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind),
+      h.thumb || h.path ? el("img", { src: convertFileSrc(h.thumb || h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind),
     el("div", { class: "name", text: h.name, title: h.rel }));
 }
 

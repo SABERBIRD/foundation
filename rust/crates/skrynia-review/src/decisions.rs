@@ -37,7 +37,11 @@ pub fn show(
         "INSERT INTO decision_proposals(session, target, evidence) VALUES(?,?,?)
          ON CONFLICT(session, target) DO UPDATE SET evidence=excluded.evidence, answered=0
          WHERE coalesce(json_extract(decision_proposals.evidence,'$.learning'),0)=0",
-        params![session, target, skrynia_store::dumps(&Value::Object(evidence))],
+        params![
+            session,
+            target,
+            skrynia_store::dumps(&Value::Object(evidence))
+        ],
     )?;
     Ok(())
 }
@@ -81,7 +85,10 @@ impl<'c> Capture<'c> {
                              "prior": fusion.get("prior")});
         let hash = fusion.get("weights").filter(|w| !w.is_null()).map(|_| {
             let digest = Sha256::digest(skrynia_store::dumps(&weights).as_bytes());
-            digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         });
         let v = json!({"fusion": hash, "clip": skrynia_graphs::facts::clip_model_name()});
         self.versions = Some(v.clone());
@@ -131,13 +138,12 @@ impl<'c> Capture<'c> {
         let mut snapshots = Vec::new();
         let mut evidence = Vec::new();
         for lid in labels {
-            let label: Option<(String, String, String)> = rusqlite::OptionalExtension::optional(
-                self.con.query_row(
+            let label: Option<(String, String, String)> =
+                rusqlite::OptionalExtension::optional(self.con.query_row(
                     "SELECT type, name, extra FROM label_details WHERE id=?",
                     [lid],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                ),
-            )?;
+                ))?;
             if let Some((kind, name, extra)) = label {
                 let mut snap = json!({"id": lid, "type": kind, "name": name, "extra": extra});
                 if files.is_empty() {
@@ -165,7 +171,9 @@ impl<'c> Capture<'c> {
             .pending
             .iter()
             .filter(|(_, item)| {
-                item["files"] == json!(files) && item["labels"] == json!(labels) && item["kind"] == kind
+                item["files"] == json!(files)
+                    && item["labels"] == json!(labels)
+                    && item["kind"] == kind
             })
             .map(|(k, _)| k.clone())
             .collect();

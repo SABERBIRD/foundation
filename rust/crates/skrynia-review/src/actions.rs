@@ -24,9 +24,8 @@ pub fn parse_link(text: &str) -> Result<(String, Option<String>)> {
         t = &t[2..t.len() - 2];
     }
     let parts: Vec<&str> = t.split('|').map(str::trim).collect();
-    let bad = |p: &&str| {
-        p.is_empty() || p.chars().count() > 80 || p.contains(['[', ']', '\r', '\n'])
-    };
+    let bad =
+        |p: &&str| p.is_empty() || p.chars().count() > 80 || p.contains(['[', ']', '\r', '\n']);
     if parts.len() > 2 || parts.iter().any(bad) {
         return refuse("Введи назву або посилання у вигляді [[Назва|Аліас]].");
     }
@@ -40,8 +39,8 @@ pub fn valid_name(name: &str) -> bool {
     }
     let lower = name.to_lowercase();
     ![
-        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
-        ".mp4", ".mov", ".txt",
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".doc", ".docx", ".xls",
+        ".xlsx", ".mp4", ".mov", ".txt",
     ]
     .iter()
     .any(|e| lower.ends_with(e))
@@ -162,7 +161,11 @@ pub fn mark(
             &Assign {
                 sign,
                 confidence: w,
-                statement_source: Some(if action == "confirm" { "confirmed" } else { "set" }),
+                statement_source: Some(if action == "confirm" {
+                    "confirmed"
+                } else {
+                    "set"
+                }),
                 attribution: Some("user"),
                 ..Default::default()
             },
@@ -171,7 +174,13 @@ pub fn mark(
             "UPDATE label_statements SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
             params![sign, fid, lid],
         )?;
-        log(con, "mark", "file", fid, json!({"label": lid, "sign": sign}))?;
+        log(
+            con,
+            "mark",
+            "file",
+            fid,
+            json!({"label": lid, "sign": sign}),
+        )?;
         con.execute(
             "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='model' AND model IN (?,?)",
             params![fid, unsure, format!("events:{lid}"), format!("suggest:{lid}")],
@@ -208,7 +217,13 @@ pub fn unmark(con: &Connection, session: Option<&str>, files: &[String], lid: &s
     let mut capture = Capture::new(con, session)?;
     let lid = lab.id.clone();
     for fid in &fids {
-        capture.record("remove", std::slice::from_ref(fid), std::slice::from_ref(&lid), json!({}), None)?;
+        capture.record(
+            "remove",
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&lid),
+            json!({}),
+            None,
+        )?;
         con.execute(
             "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='user'",
             params![fid, lid],
@@ -256,7 +271,13 @@ pub fn drop(
     let w = weight(con, &lid)?;
     let mut was = false;
     for fid in &fids {
-        capture.record("reject", std::slice::from_ref(fid), std::slice::from_ref(&lid), json!({}), Some("membership"))?;
+        capture.record(
+            "reject",
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&lid),
+            json!({}),
+            Some("membership"),
+        )?;
         let prev: Option<i64> = con
             .query_row(
                 "SELECT sign FROM applied_statements WHERE file_id=? AND label_id=? AND source='user'",
@@ -288,11 +309,21 @@ pub fn drop(
             "UPDATE label_statements SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
             params![fid, lid],
         )?;
-        for why in [format!("suggest:{lid}"), format!("events:{lid}"), format!("user:{lid}")] {
+        for why in [
+            format!("suggest:{lid}"),
+            format!("events:{lid}"),
+            format!("user:{lid}"),
+        ] {
             skrynia_store::labels::clear_uncertain(con, fid, &why)?;
         }
         reindex(con, fid)?;
-        log(con, "drop", "file", fid, json!({"label": lid, "name": lab.name, "was": was as i64}))?;
+        log(
+            con,
+            "drop",
+            "file",
+            fid,
+            json!({"label": lid, "name": lab.name, "was": was as i64}),
+        )?;
     }
     crate::derive::derive(con, Some(&fids))?;
     recheck_later(con, Some(&lid))?;
@@ -399,7 +430,13 @@ pub fn trash(con: &Connection, files: &[String], restore: bool) -> Result<usize>
         if restore {
             skrynia_import::dups::keep_flag(con, fid)?;
         }
-        log(con, if restore { "restore" } else { "trash" }, "file", fid, json!({}))?;
+        log(
+            con,
+            if restore { "restore" } else { "trash" },
+            "file",
+            fid,
+            json!({}),
+        )?;
     }
     if !fids.is_empty() {
         regroup_later(con)?;
@@ -434,7 +471,10 @@ pub fn set_date(con: &Connection, fid: &str, use_: &str, raw: &str) -> Result<Op
             params![date, fid],
         )?;
     }
-    let date = ex.get("date_user").and_then(Value::as_str).map(str::to_owned);
+    let date = ex
+        .get("date_user")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     con.execute(
         "UPDATE files SET extra=? WHERE id=?",
         params![skrynia_store::dumps(&Value::Object(ex)), fid],
@@ -448,7 +488,11 @@ pub fn set_date(con: &Connection, fid: &str, use_: &str, raw: &str) -> Result<Op
 pub fn iso_date(v: &str) -> Option<String> {
     use chrono::{NaiveDate, NaiveDateTime};
     let v = v.trim().replace(' ', "T");
-    for f in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"] {
+    for f in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+    ] {
         if let Ok(t) = NaiveDateTime::parse_from_str(&v, f) {
             return Some(t.format("%Y-%m-%dT%H:%M:%S").to_string());
         }
@@ -483,7 +527,13 @@ pub fn rename(con: &Connection, session: Option<&str>, lid: &str, text: &str) ->
             return Ok(());
         }
     }
-    Capture::new(con, session)?.record("rename", &[], &[lid.to_owned()], json!({"name": name}), None)?;
+    Capture::new(con, session)?.record(
+        "rename",
+        &[],
+        &[lid.to_owned()],
+        json!({"name": name}),
+        None,
+    )?;
     if lab.level == "shared" {
         skrynia_store::labels::set_personal_name(con, lid, 1, &name)?;
     } else {
@@ -567,7 +617,13 @@ pub fn adopt(con: &Connection, session: Option<&str>, lid: &str) -> Result<Strin
         .collect::<rusqlite::Result<_>>()?;
     let mut capture = Capture::new(con, session)?;
     for fid in &fids {
-        capture.record("set", std::slice::from_ref(fid), std::slice::from_ref(&new), json!({"adopted_from": lid}), None)?;
+        capture.record(
+            "set",
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&new),
+            json!({"adopted_from": lid}),
+            None,
+        )?;
         let w = weight(con, &new)?;
         assign(
             con,
@@ -587,7 +643,13 @@ pub fn adopt(con: &Connection, session: Option<&str>, lid: &str) -> Result<Strin
         )?;
         reindex(con, fid)?;
     }
-    log(con, "adopt", "label", &new, json!({"from": lid, "files": fids.len()}))?;
+    log(
+        con,
+        "adopt",
+        "label",
+        &new,
+        json!({"from": lid, "files": fids.len()}),
+    )?;
     recheck_later(con, Some(&new))?;
     Ok(new)
 }
@@ -682,16 +744,31 @@ pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
                     skipped += 1;
                     continue;
                 }
-                capture.record("reject", std::slice::from_ref(&f), std::slice::from_ref(&lid), json!({"journal": jid}), None)?;
+                capture.record(
+                    "reject",
+                    std::slice::from_ref(&f),
+                    std::slice::from_ref(&lid),
+                    json!({"journal": jid}),
+                    None,
+                )?;
                 con.execute(
                     "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND model='spread'",
                     params![f, lid],
                 )?;
                 let w = weight(con, &lid)?;
-                assign(con, &f, &lid, "user", &Assign {
-                    sign: -1, confidence: w, statement_source: Some("set"), attribution: Some("user"),
-                    ..Default::default()
-                })?;
+                assign(
+                    con,
+                    &f,
+                    &lid,
+                    "user",
+                    &Assign {
+                        sign: -1,
+                        confidence: w,
+                        statement_source: Some("set"),
+                        attribution: Some("user"),
+                        ..Default::default()
+                    },
+                )?;
                 con.execute(
                     "UPDATE label_statements SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
                     params![f, lid],
@@ -701,12 +778,20 @@ pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
         }
         "forget-folder" => skipped = crate::folders::unforget(con, &Value::Object(d.clone()))?,
         "merge-auto" => {
-            Capture::new(con, session)?.record("split", &[], std::slice::from_ref(&entity), json!({"journal": jid}), None)?;
+            Capture::new(con, session)?.record(
+                "split",
+                &[],
+                std::slice::from_ref(&entity),
+                json!({"journal": jid}),
+                None,
+            )?;
             crate::labelops::unmerge(con, &entity, &Value::Object(d.clone()))?;
         }
         "trash" => {
             let trashed: Option<Option<String>> = con
-                .query_row("SELECT trashed_at FROM files WHERE id=?", [&entity], |r| r.get(0))
+                .query_row("SELECT trashed_at FROM files WHERE id=?", [&entity], |r| {
+                    r.get(0)
+                })
                 .optional()?;
             if trashed.flatten().is_some() {
                 con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [&entity])?;
@@ -718,12 +803,21 @@ pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
         }
         _ => return refuse("Цю дію не можна повернути з журналу."),
     }
-    d.insert("скасовано".into(), json!({"коли": skrynia_store::now(), "пропущено": skipped}));
+    d.insert(
+        "скасовано".into(),
+        json!({"коли": skrynia_store::now(), "пропущено": skipped}),
+    );
     con.execute(
         "UPDATE journal SET data=? WHERE id=?",
         params![skrynia_store::dumps(&Value::Object(d)), jid],
     )?;
-    log(con, "undo", "journal", &jid.to_string(), json!({"дія": action, "пропущено": skipped}))?;
+    log(
+        con,
+        "undo",
+        "journal",
+        &jid.to_string(),
+        json!({"дія": action, "пропущено": skipped}),
+    )?;
     Ok(skipped)
 }
 
@@ -755,12 +849,25 @@ pub fn review_finding(
     {
         return refuse("Вибери файли цієї пропозиції.");
     }
-    mark(con, session, &chosen, Target::Id(&label), "tag", if act == "reject" { -1 } else { 1 }, true)
+    mark(
+        con,
+        session,
+        &chosen,
+        Target::Id(&label),
+        "tag",
+        if act == "reject" { -1 } else { 1 },
+        true,
+    )
 }
 
 /// A name for a found group (`/name-finding`): the label goes on all its files; a named series is not
 /// offered again.
-pub fn name_finding(con: &Connection, session: Option<&str>, key: &str, name: &str) -> Result<String> {
+pub fn name_finding(
+    con: &Connection,
+    session: Option<&str>,
+    key: &str,
+    name: &str,
+) -> Result<String> {
     let (plain, _) = parse_link(name)?;
     if name.trim().is_empty() || !valid_name(&plain) {
         return refuse("Введи коротку назву мітки.");
@@ -795,7 +902,10 @@ mod tests {
 
     #[test]
     fn names_and_links() {
-        assert_eq!(parse_link("[[Шрайк|Shrike]]").unwrap(), ("Шрайк".into(), Some("Shrike".into())));
+        assert_eq!(
+            parse_link("[[Шрайк|Shrike]]").unwrap(),
+            ("Шрайк".into(), Some("Shrike".into()))
+        );
         assert_eq!(parse_link(" Кіт ").unwrap(), ("Кіт".into(), None));
         assert!(parse_link("[[Кіт").is_err());
         assert!(valid_name("Енн/Вуді"));
@@ -811,34 +921,80 @@ mod tests {
         let (_d, mut a, ids) = archive(3);
         let lid = a
             .write(|con| {
-                let lid = mark(con, Some("s"), &ids[..2], Target::Name("[[Кіт|Cat]]"), "tag", 1, false)
-                    .map_err(|e| match e { Error::Store(e) => e, Error::Refused(m) => panic!("{m}") })?;
+                let lid = mark(
+                    con,
+                    Some("s"),
+                    &ids[..2],
+                    Target::Name("[[Кіт|Cat]]"),
+                    "tag",
+                    1,
+                    false,
+                )
+                .map_err(|e| match e {
+                    Error::Store(e) => e,
+                    Error::Refused(m) => panic!("{m}"),
+                })?;
                 Ok(lid)
             })
             .unwrap();
         let con = a.connection();
         assert_eq!(count(con, "SELECT COUNT(*) FROM applied_statements WHERE sign=1 AND source='user' AND solid=1"), 2);
-        assert_eq!(count(con, "SELECT COUNT(*) FROM label_aliases WHERE alias='Cat'"), 1);
-        assert_eq!(count(con, "SELECT COUNT(*) FROM decisions WHERE action='set'"), 2);
-        assert_eq!(count(con, "SELECT COUNT(*) FROM tasks WHERE kind='recheck'"), 1);
+        assert_eq!(
+            count(con, "SELECT COUNT(*) FROM label_aliases WHERE alias='Cat'"),
+            1
+        );
+        assert_eq!(
+            count(con, "SELECT COUNT(*) FROM decisions WHERE action='set'"),
+            2
+        );
+        assert_eq!(
+            count(con, "SELECT COUNT(*) FROM tasks WHERE kind='recheck'"),
+            1
+        );
         let dropped = a
             .write(|con| Ok(drop(con, None, &ids[..1], Target::Id(&lid)).unwrap()))
             .unwrap();
         assert!(dropped.was);
         let con = a.connection();
-        assert_eq!(count(con, "SELECT COUNT(*) FROM label_statements WHERE sign=-1 AND source='user'"), 1);
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM label_statements WHERE sign=-1 AND source='user'"
+            ),
+            1
+        );
         a.write(|con| {
             undrop(con, None, &ids[0], &lid, true).unwrap();
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         let con = a.connection();
-        assert_eq!(count(con, "SELECT COUNT(*) FROM applied_statements WHERE sign=1 AND source='user'"), 2);
-        a.write(|con| Ok(trash(con, &ids[2..], false).unwrap())).unwrap();
-        let jid = count(a.connection(), "SELECT MAX(id) FROM journal WHERE action='trash'");
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM applied_statements WHERE sign=1 AND source='user'"
+            ),
+            2
+        );
+        a.write(|con| Ok(trash(con, &ids[2..], false).unwrap()))
+            .unwrap();
+        let jid = count(
+            a.connection(),
+            "SELECT MAX(id) FROM journal WHERE action='trash'",
+        );
         a.write(|con| Ok(undo(con, None, jid).unwrap())).unwrap();
         let con = a.connection();
-        assert_eq!(count(con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"), 0);
-        assert!(a.write(|con| Ok(undo(con, None, jid).is_err())).unwrap(), "undone once");
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"
+            ),
+            0
+        );
+        assert!(
+            a.write(|con| Ok(undo(con, None, jid).is_err())).unwrap(),
+            "undone once"
+        );
     }
 
     #[test]

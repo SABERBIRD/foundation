@@ -79,3 +79,21 @@ input.mid { width: 130px; flex: none; }
 .label-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 4px 0 8px; }
 .more { margin: 4px 0; }
 .more summary { cursor: pointer; color: var(--muted); }
+/* review pages */
+header nav { flex-wrap: wrap; }
+nav .sep { width: 1px; background: var(--line); margin: 4px 6px; }
+nav.sub { margin: 6px 0 10px; }
+nav.sub button { border: 1px solid var(--line); font-size: 13px; padding: 3px 10px; }
+.findings { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.finding { display: flex; flex-direction: column; gap: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: pointer; color: var(--text); text-decoration: none; }
+.finding:hover { border-color: var(--accent); }
+.finding.proposal { border-style: dashed; }
+.finding .samples { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; height: 60px; }
+.finding .samples img, .finding .samples span { width: 100%; height: 60px; object-fit: cover; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.finding small, .finding time { color: var(--muted); font-size: 12px; }
+#findings-pager { display: flex; gap: 12px; align-items: center; margin: 14px 0; }
+a.back { color: var(--accent); cursor: pointer; }
+#view .split.gallery { height: 62vh; }
+.hit { position: relative; }
+.hit .tick { display: none; position: absolute; top: 6px; left: 6px; flex: none; width: 18px; height: 18px; }
+.picking .hit .tick { display: block; }

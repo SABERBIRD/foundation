@@ -51,7 +51,10 @@ pub fn match_groups(
     }
     for (g, es) in edges.iter().enumerate() {
         for (lid, _) in es {
-            let (a, b) = (find(&mut parent, g), find(&mut parent, groups.len() + col[lid]));
+            let (a, b) = (
+                find(&mut parent, g),
+                find(&mut parent, groups.len() + col[lid]),
+            );
             parent[a] = b;
         }
     }
@@ -175,13 +178,18 @@ mod tests {
         let m = match_groups(&groups, &history);
         assert_eq!(m.get(&0).map(String::as_str), Some("A"));
         assert_eq!(m.get(&1).map(String::as_str), Some("B"));
-        let few: BTreeMap<String, BTreeSet<String>> = [("C".to_string(), set(&["1", "x", "y", "z"]))].into();
+        let few: BTreeMap<String, BTreeSet<String>> =
+            [("C".to_string(), set(&["1", "x", "y", "z"]))].into();
         assert!(match_groups(&groups, &few).is_empty(), "under 30% overlap");
     }
 
     #[test]
     fn hungarian_small() {
-        let c = vec![vec![4.0, 1.0, 3.0], vec![2.0, 0.0, 5.0], vec![3.0, 2.0, 2.0]];
+        let c = vec![
+            vec![4.0, 1.0, 3.0],
+            vec![2.0, 0.0, 5.0],
+            vec![3.0, 2.0, 2.0],
+        ];
         let a = hungarian(&c);
         let total: f64 = a.iter().enumerate().map(|(r, c_)| c[r][*c_]).sum();
         assert_eq!(total, 5.0);

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, people, slices, Core};
+use skrynia_app_core::{browse, pages, people, slices, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -276,6 +276,25 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
     off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
 }
 
+// ---- the review pages (the old app's menu): one command reads a page, one makes a change
+
+#[tauri::command]
+async fn page(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || pages::page(&core, &name, &args.unwrap_or(Value::Null))).await
+}
+
+/// A change the user made; the background grouping then looks again (it only proposes).
+#[tauri::command]
+async fn act(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Value> {
+    let core = state.core()?;
+    let out = off(move || pages::act(&core, &name, &args.unwrap_or(Value::Null))).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(out)
+}
+
 // ---- the label filter and slices (labels picked by name or alias; aliases live in the label notes)
 
 #[tauri::command]
@@ -372,7 +391,9 @@ fn main() {
             slices_list,
             slice_open,
             slice_save,
-            slices_warnings
+            slices_warnings,
+            page,
+            act
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

@@ -90,7 +90,10 @@ fn py_dumps(visits: &[Vec<String>]) -> String {
     let inner: Vec<String> = visits
         .iter()
         .map(|v| {
-            let items: Vec<String> = v.iter().map(|s| Value::String(s.clone()).to_string()).collect();
+            let items: Vec<String> = v
+                .iter()
+                .map(|s| Value::String(s.clone()).to_string())
+                .collect();
             format!("[{}]", items.join(", "))
         })
         .collect();
@@ -100,7 +103,8 @@ fn py_dumps(visits: &[Vec<String>]) -> String {
 pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     let mut files: HashMap<String, FileRow> = HashMap::new();
     {
-        let mut st = con.prepare("SELECT id,ext,taken_at,sensitive FROM files WHERE trashed_at IS NULL")?;
+        let mut st =
+            con.prepare("SELECT id,ext,taken_at,sensitive FROM files WHERE trashed_at IS NULL")?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
@@ -182,7 +186,12 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             let g = pending.entry(lid.clone()).or_insert_with(|| Group {
                 key: String::new(),
                 name: r.get(1).unwrap_or_default(),
-                reason: if event { "Можлива подія" } else { "Пропозиція мітки" }.into(),
+                reason: if event {
+                    "Можлива подія"
+                } else {
+                    "Пропозиція мітки"
+                }
+                .into(),
                 updated: updated.clone(),
                 kind: if event { Kind::Event } else { Kind::Proposal },
                 members: Vec::new(),
@@ -206,7 +215,12 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     if let Some(result) = meta(con, "fusion_same_thing")? {
         let computed = result["computed"].as_str().unwrap_or("").to_owned();
         for ids in result["groups"].as_array().into_iter().flatten() {
-            let ids: Vec<String> = ids.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+            let ids: Vec<String> = ids
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
             let mut members: Vec<String> = ids.iter().filter(|f| visible(f)).cloned().collect();
             members.sort();
             members.dedup();
@@ -219,17 +233,20 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 .unwrap_or(&computed)
                 .to_owned();
             let key = sha(&format!("Збіг між зйомками|{}", members.join("|")));
-            groups.insert(key.clone(), Group {
-                key,
-                name: "Та сама річ".into(),
-                reason: "Збіг між зйомками".into(),
-                updated,
-                kind: Kind::Same,
-                members,
-                visits: Vec::new(),
-                proposed_label: None,
-                label: None,
-            });
+            groups.insert(
+                key.clone(),
+                Group {
+                    key,
+                    name: "Та сама річ".into(),
+                    reason: "Збіг між зйомками".into(),
+                    updated,
+                    kind: Kind::Same,
+                    members,
+                    visits: Vec::new(),
+                    proposed_label: None,
+                    label: None,
+                },
+            );
         }
     }
     if let Some(result) = meta(con, "fusion_series")? {
@@ -263,23 +280,32 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             if named.contains(&format!("named_series:{key}")) {
                 continue;
             }
-            groups.insert(key.clone(), Group {
-                key,
-                name: "Можлива серія".into(),
-                reason: format!("Окремих відвідувань: {}", visits.len()),
-                updated: proposal["found"].as_str().unwrap_or("").to_owned(),
-                kind: Kind::Series,
-                members: visits.concat(),
-                visits,
-                proposed_label: None,
-                label: None,
-            });
+            groups.insert(
+                key.clone(),
+                Group {
+                    key,
+                    name: "Можлива серія".into(),
+                    reason: format!("Окремих відвідувань: {}", visits.len()),
+                    updated: proposal["found"].as_str().unwrap_or("").to_owned(),
+                    kind: Kind::Series,
+                    members: visits.concat(),
+                    visits,
+                    proposed_label: None,
+                    label: None,
+                },
+            );
         }
     }
     for g in groups.values_mut() {
         g.members.sort_by(|a, b| {
-            let ka = files.get(a).and_then(|r| r.taken_at.clone()).unwrap_or_default();
-            let kb = files.get(b).and_then(|r| r.taken_at.clone()).unwrap_or_default();
+            let ka = files
+                .get(a)
+                .and_then(|r| r.taken_at.clone())
+                .unwrap_or_default();
+            let kb = files
+                .get(b)
+                .and_then(|r| r.taken_at.clone())
+                .unwrap_or_default();
             ka.cmp(&kb).then(a.cmp(b))
         });
     }
@@ -291,7 +317,7 @@ pub fn ranked<'a>(f: &'a Findings, order: &str) -> Vec<&'a Group> {
     let mut out: Vec<&Group> = f.groups.values().collect();
     out.sort_by(|a, b| (&b.updated, &b.key).cmp(&(&a.updated, &a.key)));
     match order {
-        "large" => out.sort_by(|a, b| b.members.len().cmp(&a.members.len())),
+        "large" => out.sort_by_key(|g| std::cmp::Reverse(g.members.len())),
         "small" => out.sort_by_key(|a| a.members.len()),
         _ => {}
     }
@@ -307,7 +333,10 @@ mod tests {
 
     #[test]
     fn keys_like_python() {
-        assert_eq!(py_dumps(&[vec!["a".into(), "b".into()], vec!["c".into()]]), r#"[["a", "b"], ["c"]]"#);
+        assert_eq!(
+            py_dumps(&[vec!["a".into(), "b".into()], vec!["c".into()]]),
+            r#"[["a", "b"], ["c"]]"#
+        );
     }
 
     #[test]
@@ -317,20 +346,44 @@ mod tests {
             mark(con, None, &ids[..1], Target::Name("Кіт"), "tag", 1, false).unwrap();
             let lid = label_id(con, "tag", "Ліс", None, None, None, Scope::Shared)?;
             for f in &ids {
-                assign(con, f, &lid, "model", &Assign { model: "suggest", confidence: 0.7, ..Default::default() })?;
+                assign(
+                    con,
+                    f,
+                    &lid,
+                    "model",
+                    &Assign {
+                        model: "suggest",
+                        confidence: 0.7,
+                        ..Default::default()
+                    },
+                )?;
             }
             Ok(())
         })
         .unwrap();
         let f = collect(a.connection(), &HashSet::new()).unwrap();
-        let kinds: Vec<&str> = ranked(&f, "large").iter().map(|g| g.kind.as_str()).collect();
+        let kinds: Vec<&str> = ranked(&f, "large")
+            .iter()
+            .map(|g| g.kind.as_str())
+            .collect();
         assert_eq!(kinds, vec!["proposal", "label"]);
-        let key = f.groups.values().find(|g| g.kind == Kind::Proposal).unwrap().key.clone();
-        a.write(|con| Ok(review_finding(con, None, &key, "selected", &ids[..2]).unwrap())).unwrap();
+        let key = f
+            .groups
+            .values()
+            .find(|g| g.kind == Kind::Proposal)
+            .unwrap()
+            .key
+            .clone();
+        a.write(|con| Ok(review_finding(con, None, &key, "selected", &ids[..2]).unwrap()))
+            .unwrap();
         let con = a.connection();
         assert_eq!(count(con, "SELECT COUNT(*) FROM trusted_label_statements t JOIN labels l ON l.id=t.label_id WHERE l.name='Ліс'"), 2);
         let f = collect(con, &HashSet::new()).unwrap();
-        let p = f.groups.values().find(|g| g.kind == Kind::Proposal).unwrap();
+        let p = f
+            .groups
+            .values()
+            .find(|g| g.kind == Kind::Proposal)
+            .unwrap();
         assert_eq!(p.members, vec![ids[2].clone()]);
     }
 }

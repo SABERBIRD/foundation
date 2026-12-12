@@ -106,8 +106,20 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
         "width": row.get::<_, Option<i64>>(4)?,
         "height": row.get::<_, Option<i64>>(5)?,
         "sensitive": row.get::<_, i64>(6)? != 0,
+        "thumb": thumb(con, &id).or_else(|| path.clone()),
         "path": path,
     }))
+}
+
+/// The small picture made when the file was read (`<data>/кеш/прев'ю/ab/abcd….jpg`), when there is one.
+pub fn thumb(con: &Connection, fid: &str) -> Option<String> {
+    let data = std::path::Path::new(con.path()?).parent()?;
+    let p = data
+        .join("кеш")
+        .join("прев'ю")
+        .join(fid.get(..2).unwrap_or(fid))
+        .join(format!("{fid}.jpg"));
+    p.is_file().then(|| p.display().to_string())
 }
 
 /// Files whose names, text, recognised text or speech have all the words, best first; with no words,
