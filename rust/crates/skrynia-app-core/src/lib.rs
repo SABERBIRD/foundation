@@ -21,7 +21,9 @@ use skrynia_store::{Archive, Writer};
 pub mod browse;
 pub mod dictate;
 pub mod people;
+pub mod power;
 pub mod slices;
+pub mod story;
 pub mod work;
 
 /// An error for the user, in their language.

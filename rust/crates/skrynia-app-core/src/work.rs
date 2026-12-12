@@ -2,6 +2,13 @@
 //! playback copies, a few files at a time, each step only once its model or tool is installed. The
 //! user's own writes always go first (the writer's user line), pausing stops it after the file in hand,
 //! and every batch reports how far it got.
+//!
+//! Light work goes before every heavy batch: stories waiting for their text and voice notes (recordings
+//! of kind `audio`, read and queued at `VOICE_PRIORITY`). They are short and the user is often waiting
+//! for them, so they never wait behind a whole video.
+//!
+//! Power: the heavy work runs only while the device is plugged in, unless the setting «працювати й від
+//! батареї» is on (`crate::power`). The light work runs always, on battery too.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,12 +23,12 @@ use skrynia_faces::{job as faces, onnx as face_onnx, people};
 use skrynia_media::playback;
 use skrynia_media::tools::Tools;
 use skrynia_ocr::{job as ocr, onnx as ocr_onnx};
-use skrynia_parse::parse;
+use skrynia_parse::parse::{self, VOICE_PRIORITY};
 use skrynia_speech::speakers::VoiceEngine;
 use skrynia_speech::tokens::Tokenizer;
 use skrynia_speech::{job as speech, onnx as speech_onnx, voices};
 
-use crate::{browse, Core};
+use crate::{browse, power, story, Core};
 
 /// Files per batch: small, so a pause or the user's own work is never far off.
 const BATCH: usize = 10;
@@ -29,9 +36,13 @@ const BATCH: usize = 10;
 const SLOW_BATCH: usize = 3;
 /// With nothing to do, look again after this long (or at once when woken).
 const IDLE: Duration = Duration::from_secs(30);
+/// On battery with nothing light to do, look at the power again after this long.
+const ON_BATTERY_LOOK: Duration = Duration::from_secs(60);
 
 /// The steps, in the order the work takes them.
 pub const STEPS: [&str; 5] = ["parse", "ocr", "faces", "speech", "playback"];
+/// Light steps, taken before each of `STEPS` while any is waiting: stories, then voice notes.
+pub const LIGHT: [&str; 2] = ["story", "voice"];
 
 /// The step names as the window shows them.
 pub fn step_ua(step: &str) -> &'static str {
@@ -41,6 +52,8 @@ pub fn step_ua(step: &str) -> &'static str {
         "faces" => "Обличчя",
         "speech" => "Мовлення",
         "playback" => "Копії відео",
+        "story" => "Розповіді",
+        "voice" => "Голосові нотатки",
         _ => "Робота",
     }
 }
@@ -170,6 +183,68 @@ struct SpeechModels {
     sound: speech::Sound,
 }
 
+/// Whether light work waits: (a story without its text, a voice note in the speech queue).
+pub fn light_pending(data: &Path, con: &rusqlite::Connection) -> (bool, bool) {
+    let stories = !skrynia_story::note::waiting(data).is_empty();
+    (stories, voice_waiting(con).is_some())
+}
+
+/// Which queue holds a voice note now: its reading (`parse`) or its speech (`speech`). Each queue takes
+/// its smallest priority first, so the voice note is the one its batch takes.
+pub fn voice_waiting(con: &rusqlite::Connection) -> Option<&'static str> {
+    let top = |kind: &str| {
+        con.query_row(
+            "SELECT priority FROM tasks WHERE kind=? AND state='queued' ORDER BY priority, id LIMIT 1",
+            [kind],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+        .is_some_and(|p| p <= VOICE_PRIORITY)
+    };
+    if top("parse") {
+        Some("parse")
+    } else if top(speech::KIND) {
+        Some("speech")
+    } else {
+        None
+    }
+}
+
+fn load_speech(
+    data: &Path,
+    tools: Tools,
+    voice_note: &mut Option<String>,
+) -> Result<SpeechModels, String> {
+    let (engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
+    let mut sound = speech::Sound {
+        tools,
+        ..Default::default()
+    };
+    let voices = match voices::VoiceModel::locate(data) {
+        Err(_) => None,
+        Ok(_) => match voices::OnnxVoices::load(data) {
+            Ok((v, same)) => {
+                if let Some(same) = same {
+                    sound.voices.same = same;
+                }
+                Some(v)
+            }
+            Err(e) => {
+                *voice_note = Some(format!(
+                    "модель голосів не завантажилась ({e}): текст без мовців"
+                ));
+                None
+            }
+        },
+    };
+    Ok(SpeechModels {
+        engine,
+        tk,
+        voices,
+        sound,
+    })
+}
+
 struct Worker {
     core: Arc<Core>,
     signal: Arc<Signal>,
@@ -245,8 +320,21 @@ impl Worker {
                 }
                 continue;
             }
+            let heavy = self.heavy_allowed();
             let mut did = 0;
+            if !heavy {
+                did += self.light();
+                if did == 0 {
+                    self.tell("", true);
+                    // the plug may come back any time: look again sooner than when idle
+                    if self.signal.sleep(ON_BATTERY_LOOK) {
+                        self.retry_broken();
+                    }
+                }
+                continue;
+            }
             for step in STEPS {
+                did += self.light();
                 if self.signal.stop.load(Ordering::SeqCst) {
                     break;
                 }
@@ -276,6 +364,57 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// Stories and voice notes, one at a time, while any waits (and nothing stops the work).
+    fn light(&mut self) -> usize {
+        let mut did = 0;
+        loop {
+            let mut round = 0;
+            for step in LIGHT {
+                if self.signal.stop.load(Ordering::SeqCst) {
+                    return did;
+                }
+                let n = match self.batch(step) {
+                    Ok(n) => {
+                        if n > 0 {
+                            self.notes.remove(step);
+                        }
+                        n
+                    }
+                    Err(e) => {
+                        self.notes.insert(step, e);
+                        0
+                    }
+                };
+                if n > 0 {
+                    *self.done.entry(step).or_default() += n;
+                    self.tell(step, false);
+                }
+                round += n;
+            }
+            if round == 0 {
+                return did;
+            }
+            did += round;
+        }
+    }
+
+    /// Heavy work runs while plugged in, or on battery when the user allowed it.
+    fn heavy_allowed(&mut self) -> bool {
+        let allowed = self.core.reader().map(|con| power::on_battery(&con)).unwrap_or(false);
+        let ok = power::heavy_allowed(power::now(), allowed);
+        if ok {
+            self.notes.remove("battery");
+        } else {
+            self.notes.insert(
+                "battery",
+                "пристрій на батареї: фонова робота чекає на мережу (голосові нотатки й розповіді \
+                 розбираються все одно)"
+                    .into(),
+            );
+        }
+        ok
     }
 
     fn retry_broken(&mut self) {
@@ -394,36 +533,7 @@ impl Worker {
                     return Ok(0);
                 }
                 let mut voice_note = None;
-                let m = self.speech.get(|| {
-                    let (engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
-                    let mut sound = speech::Sound {
-                        tools,
-                        ..Default::default()
-                    };
-                    let voices = match voices::VoiceModel::locate(data) {
-                        Err(_) => None,
-                        Ok(_) => match voices::OnnxVoices::load(data) {
-                            Ok((v, same)) => {
-                                if let Some(same) = same {
-                                    sound.voices.same = same;
-                                }
-                                Some(v)
-                            }
-                            Err(e) => {
-                                voice_note = Some(format!(
-                                    "модель голосів не завантажилась ({e}): текст без мовців"
-                                ));
-                                None
-                            }
-                        },
-                    };
-                    Ok(SpeechModels {
-                        engine,
-                        tk,
-                        voices,
-                        sound,
-                    })
-                })?;
+                let m = self.speech.get(|| load_speech(data, tools, &mut voice_note))?;
                 let c = speech::run_queue(
                     writer,
                     &reader,
@@ -446,6 +556,40 @@ impl Worker {
                 }
                 Ok(c.spoken + c.silent + c.failed)
             }
+            "story" => {
+                if !light_pending(data, &reader).0 {
+                    return Ok(0);
+                }
+                speech_onnx::Models::locate(data).map_err(|e| {
+                    format!("розповідь чекає на модель мовлення (встановлюється кроком setup --speech), бракує: {}", e.join(", "))
+                })?;
+                let mut voice_note = None;
+                let tools = Tools::locate(data);
+                let m = self.speech.get(|| load_speech(data, tools, &mut voice_note))?;
+                match story::read_waiting(data, &mut m.engine, &m.tk, stop) {
+                    Ok(read) => Ok(usize::from(read.is_some())),
+                    Err(e) => {
+                        self.speech = Slot::Broken(e.clone());
+                        Err(e)
+                    }
+                }
+            }
+            "voice" => match voice_waiting(&reader) {
+                None => Ok(0),
+                Some("parse") => {
+                    let c = parse::run_queue(
+                        writer,
+                        &reader,
+                        &parse_options(data),
+                        Some(1),
+                        stop,
+                        |_, _| {},
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(c.ok + c.no_reader + c.error)
+                }
+                Some(_) => self.batch("speech"),
+            },
             "playback" => {
                 let tools = Tools::locate(data);
                 if !pending(playback::KIND) || tools.ffmpeg.is_none() {

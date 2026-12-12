@@ -20,6 +20,8 @@ skrynia-ocr = { path = "../skrynia-ocr", features = ["onnx"] }
 skrynia-faces = { path = "../skrynia-faces", features = ["onnx"] }
 skrynia-speech = { path = "../skrynia-speech", features = ["onnx"] }
 skrynia-slices = { path = "../skrynia-slices" }
+skrynia-graphs = { path = "../skrynia-graphs" }
+skrynia-story = { path = "../skrynia-story" }
 rusqlite.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
