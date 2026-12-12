@@ -585,9 +585,9 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   is removed at once, so no empty «Нова нотатка» stays behind; the core only ever writes or removes a
   `Нотатка ….txt` in that folder. A voice note's edits are written over its recording's text the same way.
   Looking at another tab does not stop a recording; starting a new note does.
-- **Full screen (the user's wish of 2026-12-12).** F11 puts the window over the whole screen with no title
-  bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 again, or Esc,
-  brings it back as it was. Esc first closes an open «+».
+- **Full screen (the user's wish of 2026-12-12).** F11 or Alt+Enter puts the window over the whole screen with no title
+  bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 or Alt+Enter again, or Esc,
+  brings it back as it was. Esc first closes an open «+». Alt+Enter is caught before any field, so it puts no new line in a note (Shift+Enter and Ctrl+Enter stay the note's own).
 - **Files shown.** Only the data folder and the archive's originals are open to the window (Tauri's asset
   scope); the page's content rules allow nothing else.
 - **Built and seen.** Built and run on Linux under a virtual screen: the archive, search, one file, people

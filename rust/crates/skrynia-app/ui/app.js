@@ -1229,7 +1229,7 @@ try {
   console.warn("drag and drop:", e);
 }
 
-// F11: the whole screen, with no title bar or buttons; F11 again (or Esc) brings the window back as it was
+// F11 or Alt+Enter: the whole screen, with no title bar or buttons; F11 or Alt+Enter again (or Esc) brings the window back as it was
 let fullScreen = false;
 async function setFullScreen(on) {
   try {
@@ -1239,11 +1239,14 @@ async function setFullScreen(on) {
     toast(`Не вдалося перейти на весь екран: ${e}`);
   }
 }
+// caught before any field sees it, so Alt+Enter neither puts a new line in a note nor presses a field's Enter
 document.addEventListener("keydown", (e) => {
-  if (e.key === "F11") {
+  if (e.key === "F11" || (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey)) {
     e.preventDefault();
+    e.stopPropagation();
     setFullScreen(!fullScreen);
-  } else if (e.key === "Escape" && fullScreen && !e.defaultPrevented) {
-    setFullScreen(false);
   }
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && fullScreen && !e.defaultPrevented) setFullScreen(false);
 });
