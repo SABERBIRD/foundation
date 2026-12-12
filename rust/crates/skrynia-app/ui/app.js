@@ -1144,7 +1144,13 @@ function fabOpen(open) {
 }
 $("fab").addEventListener("click", () => fabOpen(!document.body.classList.contains("fab-open")));
 $("fab-backdrop").addEventListener("click", () => fabOpen(false));
-document.addEventListener("keydown", (e) => e.key === "Escape" && fabOpen(false));
+document.addEventListener("keydown", (e) => {
+  // Esc closes the open «+» first (and only that), then leaves full screen
+  if (e.key === "Escape" && document.body.classList.contains("fab-open")) {
+    e.preventDefault();
+    fabOpen(false);
+  }
+});
 
 let toastTimer = null;
 function toast(...kids) {
@@ -1222,3 +1228,22 @@ try {
 } catch (e) {
   console.warn("drag and drop:", e);
 }
+
+// F11: the whole screen, with no title bar or buttons; F11 again (or Esc) brings the window back as it was
+let fullScreen = false;
+async function setFullScreen(on) {
+  try {
+    await window.__TAURI__.window.getCurrentWindow().setFullscreen(on);
+    fullScreen = on;
+  } catch (e) {
+    toast(`Не вдалося перейти на весь екран: ${e}`);
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F11") {
+    e.preventDefault();
+    setFullScreen(!fullScreen);
+  } else if (e.key === "Escape" && fullScreen && !e.defaultPrevented) {
+    setFullScreen(false);
+  }
+});
