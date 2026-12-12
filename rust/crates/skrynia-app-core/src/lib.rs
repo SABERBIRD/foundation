@@ -20,6 +20,7 @@ use skrynia_store::{Archive, Writer};
 
 pub mod browse;
 pub mod dictate;
+pub mod pages;
 pub mod people;
 pub mod power;
 pub mod slices;

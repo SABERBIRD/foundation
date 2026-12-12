@@ -28,7 +28,7 @@ function facts(target, pairs) {
 
 const KINDS = { image: "фото", video: "відео", audio: "звук", document: "документ", archive: "архів", other: "інше" };
 const STEPS = { parse: "Читання файлів", ocr: "Текст на фото", faces: "Обличчя", speech: "Мовлення", playback: "Копії відео" };
-const NOTES = { ...STEPS, story: "Розповіді", voice: "Голосові нотатки", voices: "Голоси", battery: "Живлення" };
+const NOTES = { ...STEPS, story: "Розповіді", voice: "Голосові нотатки", voices: "Голоси", battery: "Живлення", groups: "Групування" };
 
 function clock(s) {
   s = Math.floor(s || 0);
@@ -42,13 +42,19 @@ function showError(e) {
 
 // ---------------------------------------------------------------- tabs
 
-for (const b of document.querySelectorAll("nav button")) {
+// Show a tab (also the «view» tab, which has no button of its own).
+function showTab(name) {
+  document.querySelectorAll("header nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
+}
+
+for (const b of document.querySelectorAll("header nav button")) {
   b.addEventListener("click", () => {
-    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.tab));
+    showTab(b.dataset.tab);
     if (b.dataset.tab === "search" && !$("hits").childElementCount) find();
     if (b.dataset.tab === "people") loadPeople();
     if (b.dataset.tab === "slices") loadSlices();
+    if (window.onPage) window.onPage(b.dataset.tab);
     if (b.dataset.tab === "story") loadBatches();
   });
 }
@@ -150,14 +156,18 @@ function showWaiting(left) {
 }
 
 let paused = false;
+let lastWork = {};
 listen("work", ({ payload: w }) => {
   paused = w.paused;
+  lastWork = w;
+  // the people tab follows the faces as they are found and grouped
+  if ((w.step === "faces" || w.step === "groups" || w.idle) && $("people").classList.contains("on")) loadPeoplePaced();
   $("pause").textContent = paused ? "Продовжити" : "Призупинити";
   const left = w.left || {};
   const waiting = Object.values(left).reduce((a, b) => a + b, 0);
   let line;
   if (w.paused) line = "Робота призупинена";
-  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg)` : "Усе прочитано";
+  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg: вкладка «Налаштування»)` : "Усе прочитано";
   else line = `${w.step_ua}… ще ${waiting}`;
   $("work-line").textContent = line;
   showWaiting(left);
@@ -320,7 +330,8 @@ async function openFile(id, card, target = "detail") {
         f.width ? [el("span", { text: "Пікселі" }), el("span", { text: `${f.width} × ${f.height}` })] : null,
         facesN ? [el("span", { text: "Облич" }), el("span", { text: String(facesN) })] : null,
         f.sensitive ? [el("span", { text: "Чутливе" }), el("span", { text: "так" })] : null),
-      f.labels.length ? el("p", {}, f.labels.map((l) => el("span", { class: "label", text: l.name }))) : null,
+      f.labels.length && target !== "view-file" ? el("p", {}, f.labels.map((l) => el("span", { class: "label", text: l.name }))) : null,
+      target !== "view-file" && window.openFileView ? el("p", {}, el("a", { text: "Усе про файл: мітки, дата, поруч →", onclick: () => window.openFileView(id) })) : null,
       el("h3", { text: "Звідки" }),
       el("pre", { class: "muted", text: f.origins.join("\n") }),
       f.text ? [el("h3", { text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
@@ -596,13 +607,51 @@ function faceCrop(f) {
 async function loadPeople() {
   try {
     const g = await invoke("people_groups", { faces: 12 });
-    $("people-line").textContent = g.groups.length
-      ? `Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`
-      : "Груп облич ще немає: їх складає фонова робота, коли встановлено модель облич.";
+    if (g.groups.length) {
+      $("people-line").replaceChildren(`Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`);
+    } else {
+      $("people-line").replaceChildren(...whyNoPeople(g));
+    }
     $("groups").replaceChildren(...g.groups.slice(0, 100).map(groupCard));
   } catch (e) {
     $("people-line").textContent = String(e);
   }
+}
+
+// No groups yet: say what is missing and what to press, from what the core and the work last said.
+let peopleTimer = null;
+function loadPeoplePaced() {
+  if (peopleTimer) return;
+  peopleTimer = setTimeout(() => { peopleTimer = null; loadPeople(); }, 3000);
+}
+
+function whyNoPeople(g) {
+  const note = (lastWork.notes || {}).faces;
+  if (!g.pictures) return [el("p", { text: "В архіві ще немає фото, тож і облич шукати ніде." })];
+  if (!g.model)
+    return [
+      el("p", { text: `Груп облич ще немає, бо не встановлено модель облич. Без неї Скриня не бачить облич на ${g.pictures} фото.` }),
+      el("button", { text: "Встановити в «Налаштуваннях»", onclick: () => document.querySelector('header nav button[data-tab="setup"]').click() }),
+    ];
+  if (note) return [el("p", { class: "error", text: `Модель облич не спрацювала: ${note}` })];
+  if (paused)
+    return [
+      el("p", { text: `Модель облич є, але фонова робота на паузі, тож обличчя ще не шукаються (чекають ${g.waiting} фото).` }),
+      el("button", { text: "Почати фонову роботу", onclick: async () => {
+        try {
+          paused = await invoke("work_pause", { pause: false });
+          $("pause").textContent = paused ? "Продовжити" : "Призупинити";
+          fill($("work-gate"));
+          loadPeople();
+        } catch (e) { showError(e); }
+      } }),
+    ];
+  if ((lastWork.notes || {}).battery && g.waiting)
+    return [el("p", { text: `Шукати обличчя почну, коли комп'ютер буде від мережі (чекають ${g.waiting} фото). Або дозволь роботу від батареї в «Огляді».` })];
+  if (g.waiting)
+    return [el("p", { text: `Шукаю обличчя: лишилось ${g.waiting} фото. Групи з'являться тут самі, щойно перші обличчя знайдуться.` })];
+  if (g.faces) return [el("p", { text: `Облич знайдено ${g.faces}, групи складаються. Вкладка оновиться сама.` })];
+  return [el("p", { text: `На ${g.pictures} фото облич не знайшлося.` })];
 }
 
 function groupCard(grp) {
@@ -687,11 +736,6 @@ let storyRecording = false;
 
 function storyError(e) {
   $("story-error").textContent = e ? String(e) : "";
-}
-
-function showTab(id) {
-  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === id));
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === id));
 }
 
 async function tellAbout(batch) {

@@ -23,16 +23,46 @@ pub struct Span {
 }
 
 const GENITIVE: [&str; 12] = [
-    "січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня",
-    "листопада", "грудня",
+    "січня",
+    "лютого",
+    "березня",
+    "квітня",
+    "травня",
+    "червня",
+    "липня",
+    "серпня",
+    "вересня",
+    "жовтня",
+    "листопада",
+    "грудня",
 ];
 const LOCATIVE: [&str; 12] = [
-    "січні", "лютому", "березні", "квітні", "травні", "червні", "липні", "серпні", "вересні", "жовтні",
-    "листопаді", "грудні",
+    "січні",
+    "лютому",
+    "березні",
+    "квітні",
+    "травні",
+    "червні",
+    "липні",
+    "серпні",
+    "вересні",
+    "жовтні",
+    "листопаді",
+    "грудні",
 ];
 const NOMINATIVE: [&str; 12] = [
-    "січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень",
-    "жовтень", "листопад", "грудень",
+    "січень",
+    "лютий",
+    "березень",
+    "квітень",
+    "травень",
+    "червень",
+    "липень",
+    "серпень",
+    "вересень",
+    "жовтень",
+    "листопад",
+    "грудень",
 ];
 
 /// Ordinal stems 1..=31 (the order matters: the longest stem that fits wins).
@@ -63,7 +93,8 @@ const ORDINALS: [(&str, u32); 21] = [
 fn ordinal(word: &str) -> Option<u32> {
     for (stem, n) in ORDINALS {
         if let Some(rest) = word.strip_prefix(stem) {
-            if ["ого", "е", "є", "ього", "ий", "ій", "ім", "ьому", "ому"].contains(&rest) {
+            if ["ого", "е", "є", "ього", "ий", "ій", "ім", "ьому", "ому"].contains(&rest)
+            {
                 return Some(n);
             }
         }
@@ -104,7 +135,11 @@ fn year_at(w: &[String], i: usize) -> Option<(i32, usize)> {
 }
 
 fn last_day(year: i32, month: u32) -> NaiveDate {
-    let (y, m) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let (y, m) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     NaiveDate::from_ymd_opt(y, m, 1).unwrap() - Duration::days(1)
 }
 
@@ -128,9 +163,13 @@ fn words(text: &str) -> Vec<String> {
 fn season(word: &str) -> Option<u32> {
     // the first month of the season
     match word {
-        "взимку" | "зимою" | "узимку" | "зима" | "зимі" | "зиму" => Some(12),
+        "взимку" | "зимою" | "узимку" | "зима" | "зимі" | "зиму" => {
+            Some(12)
+        }
         "навесні" | "весною" | "весна" | "весні" | "весну" => Some(3),
-        "влітку" | "улітку" | "літом" | "літо" | "літа" | "літі" => Some(6),
+        "влітку" | "улітку" | "літом" | "літо" | "літа" | "літі" => {
+            Some(6)
+        }
         "восени" | "осінню" | "осінь" | "осені" => Some(9),
         _ => None,
     }
@@ -156,19 +195,25 @@ pub fn spans(text: &str, today: NaiveDate) -> Vec<Span> {
     let w = words(text);
     let mut out = Vec::new();
     let mut i = 0;
-    let push = |out: &mut Vec<Span>, from: NaiveDate, to: NaiveDate, heard: &[String], day: bool| {
-        out.push(Span {
-            from,
-            to,
-            heard: heard.join(" "),
-            day,
-        })
-    };
+    let push =
+        |out: &mut Vec<Span>, from: NaiveDate, to: NaiveDate, heard: &[String], day: bool| {
+            out.push(Span {
+                from,
+                to,
+                heard: heard.join(" "),
+                day,
+            })
+        };
     while i < w.len() {
         let word = w[i].as_str();
         // 12.12.2025, 12.12.25, 12.12
         let parts: Vec<&str> = word.split('.').collect();
-        if parts.len() >= 2 && parts.len() <= 3 && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty()) {
+        if parts.len() >= 2
+            && parts.len() <= 3
+            && parts
+                .iter()
+                .all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())
+        {
             let d: u32 = parts[0].parse().unwrap_or(0);
             let m: u32 = parts[1].parse().unwrap_or(0);
             let y = match parts.get(2) {
@@ -222,7 +267,13 @@ pub fn spans(text: &str, today: NaiveDate) -> Vec<Span> {
                 }
             };
             let (from, to) = season_span(first, y);
-            let from_i = if i > 0 && ["минулого", "цього", "цієї", "минулої"].contains(&w[i - 1].as_str()) { i - 1 } else { i };
+            let from_i = if i > 0
+                && ["минулого", "цього", "цієї", "минулої"].contains(&w[i - 1].as_str())
+            {
+                i - 1
+            } else {
+                i
+            };
             push(&mut out, from, to, &w[from_i..=i + took], false);
             i += 1 + took;
             continue;
@@ -243,10 +294,21 @@ pub fn spans(text: &str, today: NaiveDate) -> Vec<Span> {
         let next = w.get(i + 1).map(String::as_str);
         let rel: Option<(NaiveDate, NaiveDate, usize, bool)> = match (word, next) {
             ("сьогодні", _) => Some((today, today, 1, true)),
-            ("вчора" | "учора", _) => Some((today - Duration::days(1), today - Duration::days(1), 1, true)),
-            ("позавчора", _) => Some((today - Duration::days(2), today - Duration::days(2), 1, true)),
+            ("вчора" | "учора", _) => Some((
+                today - Duration::days(1),
+                today - Duration::days(1),
+                1,
+                true,
+            )),
+            ("позавчора", _) => Some((
+                today - Duration::days(2),
+                today - Duration::days(2),
+                1,
+                true,
+            )),
             ("минулого", Some("тижня")) | ("минулому", Some("тижні")) => {
-                let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()) + 7);
+                let monday =
+                    today - Duration::days(i64::from(today.weekday().num_days_from_monday()) + 7);
                 Some((monday, monday + Duration::days(6), 2, false))
             }
             ("вихідних" | "вихідні", _) => {
@@ -258,7 +320,8 @@ pub fn spans(text: &str, today: NaiveDate) -> Vec<Span> {
                 Some((sat, sat + Duration::days(1), 1, false))
             }
             ("минулого", Some("місяця")) => {
-                let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap() - Duration::days(1);
+                let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                    - Duration::days(1);
                 Some((
                     NaiveDate::from_ymd_opt(first.year(), first.month(), 1).unwrap(),
                     first,
@@ -282,12 +345,20 @@ pub fn spans(text: &str, today: NaiveDate) -> Vec<Span> {
                 false,
             )),
             ("новий", Some("рік")) => {
-                let y = if today.month() == 12 && today.day() == 31 { today.year() } else { today.year() - 1 };
+                let y = if today.month() == 12 && today.day() == 31 {
+                    today.year()
+                } else {
+                    today.year() - 1
+                };
                 let eve = NaiveDate::from_ymd_opt(y, 12, 31).unwrap();
                 Some((eve, eve + Duration::days(1), 2, false))
             }
             (w0, _) if w0.starts_with("новорічн") => {
-                let y = if today.month() == 12 && today.day() == 31 { today.year() } else { today.year() - 1 };
+                let y = if today.month() == 12 && today.day() == 31 {
+                    today.year()
+                } else {
+                    today.year() - 1
+                };
                 let eve = NaiveDate::from_ymd_opt(y, 12, 31).unwrap();
                 Some((eve, eve + Duration::days(1), 1, false))
             }
@@ -325,10 +396,19 @@ mod tests {
     #[test]
     fn days_as_said() {
         let today = d(2026, 12, 12);
-        assert_eq!(one("це було 12 грудня", today), (d(2026, 12, 12), d(2026, 12, 12), true));
-        assert_eq!(one("дванадцятого грудня", today), (d(2026, 12, 12), d(2026, 12, 12), true));
+        assert_eq!(
+            one("це було 12 грудня", today),
+            (d(2026, 12, 12), d(2026, 12, 12), true)
+        );
+        assert_eq!(
+            one("дванадцятого грудня", today),
+            (d(2026, 12, 12), d(2026, 12, 12), true)
+        );
         // not yet this year: last year's
-        assert_eq!(one("двадцять п'ятого грудня", today), (d(2025, 12, 25), d(2025, 12, 25), true));
+        assert_eq!(
+            one("двадцять п'ятого грудня", today),
+            (d(2025, 12, 25), d(2025, 12, 25), true)
+        );
         assert_eq!(one("3 травня 2019 року", today).0, d(2019, 5, 3));
         assert_eq!(one("фото від 05.06.2021", today).0, d(2021, 6, 5));
         assert_eq!(one("12.12.25", today).0, d(2025, 12, 12));
@@ -340,13 +420,31 @@ mod tests {
     #[test]
     fn months_seasons_years() {
         let today = d(2026, 3, 10);
-        assert_eq!(one("у грудні", today), (d(2025, 12, 1), d(2025, 12, 31), false));
-        assert_eq!(one("грудень 2023", today), (d(2023, 12, 1), d(2023, 12, 31), false));
-        assert_eq!(one("у 2019 році", today), (d(2019, 1, 1), d(2019, 12, 31), false));
+        assert_eq!(
+            one("у грудні", today),
+            (d(2025, 12, 1), d(2025, 12, 31), false)
+        );
+        assert_eq!(
+            one("грудень 2023", today),
+            (d(2023, 12, 1), d(2023, 12, 31), false)
+        );
+        assert_eq!(
+            one("у 2019 році", today),
+            (d(2019, 1, 1), d(2019, 12, 31), false)
+        );
         assert_eq!(one("влітку", today), (d(2025, 6, 1), d(2025, 8, 31), false));
-        assert_eq!(one("взимку 2022", today), (d(2022, 12, 1), d(2023, 2, 28), false));
-        assert_eq!(one("на Новий рік", today), (d(2025, 12, 31), d(2026, 1, 1), false));
-        assert_eq!(one("на Різдво", today), (d(2025, 12, 24), d(2025, 12, 25), false));
+        assert_eq!(
+            one("взимку 2022", today),
+            (d(2022, 12, 1), d(2023, 2, 28), false)
+        );
+        assert_eq!(
+            one("на Новий рік", today),
+            (d(2025, 12, 31), d(2026, 1, 1), false)
+        );
+        assert_eq!(
+            one("на Різдво", today),
+            (d(2025, 12, 24), d(2025, 12, 25), false)
+        );
     }
 
     #[test]
@@ -354,9 +452,18 @@ mod tests {
         let today = d(2026, 12, 12); // a Saturday
         assert_eq!(one("вчора", today).0, d(2026, 12, 11));
         assert_eq!(one("позавчора", today).0, d(2026, 12, 10));
-        assert_eq!(one("минулого тижня", today), (d(2026, 11, 30), d(2026, 12, 6), false));
-        assert_eq!(one("на вихідних", today), (d(2026, 12, 5), d(2026, 12, 6), false));
-        assert_eq!(one("минулого місяця", today), (d(2026, 11, 1), d(2026, 11, 30), false));
+        assert_eq!(
+            one("минулого тижня", today),
+            (d(2026, 11, 30), d(2026, 12, 6), false)
+        );
+        assert_eq!(
+            one("на вихідних", today),
+            (d(2026, 12, 5), d(2026, 12, 6), false)
+        );
+        assert_eq!(
+            one("минулого місяця", today),
+            (d(2026, 11, 1), d(2026, 11, 30), false)
+        );
         assert_eq!(one("торік", today).0, d(2025, 1, 1));
     }
 

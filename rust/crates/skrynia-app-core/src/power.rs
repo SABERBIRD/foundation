@@ -34,9 +34,11 @@ pub fn heavy_allowed(power: Power, on_battery: bool) -> bool {
 
 /// The setting: may the heavy work run on battery (no by default).
 pub fn on_battery(con: &Connection) -> bool {
-    con.query_row("SELECT value FROM meta WHERE key=?", [ON_BATTERY_KEY], |r| {
-        r.get::<_, Option<String>>(0)
-    })
+    con.query_row(
+        "SELECT value FROM meta WHERE key=?",
+        [ON_BATTERY_KEY],
+        |r| r.get::<_, Option<String>>(0),
+    )
     .optional()
     .ok()
     .flatten()
@@ -165,7 +167,8 @@ mod tests {
     #[test]
     fn the_setting_is_off_until_turned_on() {
         let con = Connection::open_in_memory().unwrap();
-        con.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)").unwrap();
+        con.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+            .unwrap();
         assert!(!on_battery(&con));
         set_on_battery(&con, true).unwrap();
         assert!(on_battery(&con));

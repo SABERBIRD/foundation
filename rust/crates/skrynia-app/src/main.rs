@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, people, power, slices, story, Core};
+use skrynia_app_core::{browse, pages, people, power, slices, story, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -310,6 +310,38 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
     off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
 }
 
+// ---- the review pages (the old app's menu): one command reads a page, one makes a change
+
+#[tauri::command]
+async fn page(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || pages::page(&core, &name, &args.unwrap_or(Value::Null))).await
+}
+
+/// A change the user made; the background grouping then looks again (it only proposes).
+#[tauri::command]
+async fn act(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Value> {
+    let core = state.core()?;
+    let out = off(move || pages::act(&core, &name, &args.unwrap_or(Value::Null))).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(out)
+}
+
+/// The setup step: copy a tool or a model the user downloaded into the data folder; the background work
+/// then queues the files read before it. Nothing is fetched from the network.
+#[tauri::command]
+async fn setup_install(state: State<'_, App>, part: String, values: Option<Value>) -> Res<String> {
+    let core = state.core()?;
+    let out =
+        off(move || pages::setup_install(&core, &part, &values.unwrap_or(Value::Null))).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.installed();
+    }
+    Ok(out)
+}
+
 // ---- stories: a spoken or typed story about an import batch, and the proposal cards it guides
 
 #[tauri::command]
@@ -509,7 +541,10 @@ fn main() {
             story_accept,
             story_decline,
             power_state,
-            power_set
+            power_set,
+            page,
+            act,
+            setup_install
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

@@ -115,9 +115,13 @@ fn a_story_proposes_and_only_a_yes_changes_the_archive() {
     // the photo he unticked is not offered to that event again
     let again = story::proposals(&core, &name).unwrap();
     assert!(
-        !again["proposals"].as_array().unwrap().iter().any(|c| c["kind"] == "join"
-            && c["event"]["label"] == json!(event)
-            && c["files"].as_array().unwrap().contains(&json!(id(5)))),
+        !again["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "join"
+                && c["event"]["label"] == json!(event)
+                && c["files"].as_array().unwrap().contains(&json!(id(5)))),
         "{again}"
     );
 
@@ -127,7 +131,11 @@ fn a_story_proposes_and_only_a_yes_changes_the_archive() {
         let key = c["key"].as_str().unwrap();
         let after = story::decline(&core, &name, key).unwrap();
         assert!(
-            !after["proposals"].as_array().unwrap().iter().any(|x| x["key"] == key),
+            !after["proposals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["key"] == key),
             "{after}"
         );
     }
@@ -186,8 +194,20 @@ fn a_waiting_story_is_read_and_voice_notes_go_first() {
     // a voice note queued as the reading queues it goes before a video read earlier
     core.writer()
         .submit(Priority::User, |con| {
-            queue::enqueue(con, "speech", &id(0), None, skrynia_parse::parse::speech_priority("video"))?;
-            queue::enqueue(con, "speech", &id(1), None, skrynia_parse::parse::speech_priority("audio"))?;
+            queue::enqueue(
+                con,
+                "speech",
+                &id(0),
+                None,
+                skrynia_parse::parse::speech_priority("video"),
+            )?;
+            queue::enqueue(
+                con,
+                "speech",
+                &id(1),
+                None,
+                skrynia_parse::parse::speech_priority("audio"),
+            )?;
             Ok(())
         })
         .wait()
@@ -208,7 +228,12 @@ fn a_waiting_story_is_read_and_voice_notes_go_first() {
     let s = story::get(&core, &s.name).unwrap();
     assert_eq!(s["waiting"], false, "{s}");
     assert_eq!(s["text"], "Привіт світ.", "{s}");
-    let body = std::fs::read_to_string(core.data.join(note::FOLDER).join(format!("{}.md", s["name"].as_str().unwrap()))).unwrap();
+    let body = std::fs::read_to_string(
+        core.data
+            .join(note::FOLDER)
+            .join(format!("{}.md", s["name"].as_str().unwrap())),
+    )
+    .unwrap();
     assert!(body.contains("![["), "the recording stays linked: {body}");
     assert_eq!(work::light_pending(&core.data, &con).0, false);
     // nothing waits: nothing read
@@ -217,14 +242,17 @@ fn a_waiting_story_is_read_and_voice_notes_go_first() {
     let _: Value = story::list(&core);
 }
 
-
 #[test]
 fn an_imported_voice_note_is_read_before_other_files() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("файли");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("а-нотатка.txt"), "Купити хліб.\n").unwrap();
-    std::fs::write(src.join("я-голосове.wav"), dictate::wav(&tone(300.0, 1.0), dictate::RATE)).unwrap();
+    std::fs::write(
+        src.join("я-голосове.wav"),
+        dictate::wav(&tone(300.0, 1.0), dictate::RATE),
+    )
+    .unwrap();
     let core = Core::open_or_create(&dir.path().join("дані")).unwrap();
     core.import(&src, |_, _| {}).unwrap();
     let con = core.reader().unwrap();

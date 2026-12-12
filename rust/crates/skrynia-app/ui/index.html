@@ -11,11 +11,21 @@
     <strong class="brand">Скриня</strong>
     <nav>
       <button data-tab="archive" class="on">Архів</button>
+      <button data-tab="findings">Знахідки</button>
+      <button data-tab="labels">Мітки</button>
+      <button data-tab="unsure">Невпевнено</button>
+      <button data-tab="unread">Не розібрано</button>
+      <button data-tab="journal">Журнал</button>
+      <button data-tab="folders">Папки</button>
+      <button data-tab="trash">Кошик</button>
+      <span class="sep"></span>
       <button data-tab="story">Розповіді</button>
       <button data-tab="search">Пошук</button>
       <button data-tab="slices">Зрізи</button>
       <button data-tab="people">Люди</button>
       <button data-tab="dictate">Диктування</button>
+      <button data-tab="overview">Огляд</button>
+      <button data-tab="setup">Налаштування</button>
     </nav>
     <span id="work-line" class="muted"></span>
   </header>
@@ -52,6 +62,30 @@
         <p id="import-line" class="muted"></p>
       </div>
     </section>
+
+    <section id="findings" class="tab">
+      <h2>Знахідки</h2>
+      <p class="muted">Мітки та знайдені архівом групи файлів. Пропозиції чекають на тебе: без твого «так» нічого не ставиться.</p>
+      <nav class="sub" id="findings-sort">
+        <button data-sort="recent" class="on">Останні</button>
+        <button data-sort="large">Найбільші</button>
+        <button data-sort="small">Найменші</button>
+      </nav>
+      <div id="findings-list" class="findings"></div>
+      <div id="findings-pager" class="row"></div>
+    </section>
+
+    <section id="labels" class="tab"></section>
+    <section id="unsure" class="tab"></section>
+    <section id="unread" class="tab"></section>
+    <section id="journal" class="tab"></section>
+    <section id="folders" class="tab"></section>
+    <section id="trash" class="tab"></section>
+
+    <!-- one finding, one label, one file: opened from the pages, with a way back -->
+    <section id="view" class="tab"></section>
+    <section id="setup" class="tab"></section>
+    <section id="overview" class="tab"></section>
 
     <section id="story" class="tab">
       <div class="slices">
@@ -144,7 +178,7 @@
 
     <section id="people" class="tab">
       <p class="muted">Групи «можливо, одна людина». Нічого не назване без тебе: ім'я з'являється, лише коли ти його даєш.</p>
-      <p id="people-line" class="muted"></p>
+      <div id="people-line" class="muted"></div>
       <div id="groups"></div>
     </section>
 
@@ -160,5 +194,7 @@
     </section>
   </main>
   <script src="app.js"></script>
+  <script src="pages.js"></script>
+  <script src="graphmap.js"></script>
 </body>
 </html>

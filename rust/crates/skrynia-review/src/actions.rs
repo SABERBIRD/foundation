@@ -1,0 +1,1017 @@
+//! The user's own actions on files and labels (Python: the action methods of `web.App`).
+//!
+//! Each runs inside one writer job at user priority. A mark the user sets is solid: the archive never
+//! overwrites it. Work these actions make for the archive (regrouping events, rechecking suggestions)
+//! only goes to the background queue.
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use skrynia_store::labels::{assign, label_id, Assign, Scope};
+
+use crate::decisions::Capture;
+use crate::{
+    file_extra, file_ids, label_extra, log, recheck_later, refuse, regroup_later, reindex,
+    set_label_extra, uncertain, visible_label, weight, Error, Result, SENSITIVE,
+};
+
+/// `[[Назва|Аліас]]` or a plain name → (name, alias) (`label_links_text.parse`).
+pub fn parse_link(text: &str) -> Result<(String, Option<String>)> {
+    let mut t = text.trim();
+    if t.starts_with("[[") || t.ends_with("]]") {
+        if !(t.starts_with("[[") && t.ends_with("]]") && t.len() >= 4) {
+            return refuse("Незавершене посилання на мітку.");
+        }
+        t = &t[2..t.len() - 2];
+    }
+    let parts: Vec<&str> = t.split('|').map(str::trim).collect();
+    let bad =
+        |p: &&str| p.is_empty() || p.chars().count() > 80 || p.contains(['[', ']', '\r', '\n']);
+    if parts.len() > 2 || parts.iter().any(bad) {
+        return refuse("Введи назву або посилання у вигляді [[Назва|Аліас]].");
+    }
+    Ok((parts[0].to_owned(), parts.get(1).map(|s| (*s).to_owned())))
+}
+
+/// A label name is a short phrase, not a file path that slipped into the field (`web.valid_name`).
+pub fn valid_name(name: &str) -> bool {
+    if name.chars().count() > 80 || name.matches('/').count() >= 2 || name.contains('\\') {
+        return false;
+    }
+    let lower = name.to_lowercase();
+    ![
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".doc", ".docx", ".xls",
+        ".xlsx", ".mp4", ".mov", ".txt",
+    ]
+    .iter()
+    .any(|e| lower.ends_with(e))
+}
+
+/// A label by its name or alias (`web.find_label`): the user's own kinds only, `typ` first.
+pub fn find_label(con: &Connection, text: &str, typ: &str) -> Result<Option<String>> {
+    let (name, _) = parse_link(text)?;
+    let found: Option<String> = con
+        .query_row(
+            "SELECT id FROM label_details WHERE name=? AND (level='shared' OR author IS NULL OR author=1)
+             AND type IN ('event','tag','collection','entity')
+             ORDER BY CASE type WHEN ? THEN 0 ELSE 1 END, parent_id LIMIT 1",
+            params![name, typ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if found.is_some() {
+        return Ok(found);
+    }
+    let mut st = con.prepare(
+        "SELECT a.label_id FROM label_aliases a JOIN labels l ON l.id=a.label_id
+         WHERE a.user_id=1 AND a.folded=? AND (l.level='shared' OR l.author IS NULL OR l.author=1) LIMIT 2",
+    )?;
+    let ids: Vec<String> = st
+        .query_map([caseless_fold(&name)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if ids.len() > 1 {
+        return refuse("Цей аліас мають кілька міток. Введи основну назву.");
+    }
+    Ok(ids.into_iter().next())
+}
+
+/// Python's `str.casefold` for the alias lookup (the store keeps aliases folded this way).
+fn caseless_fold(s: &str) -> String {
+    caseless::default_case_fold_str(s)
+}
+
+/// Which label a mark goes to: one by id, or a name (created as the user's tag when new).
+pub enum Target<'a> {
+    Id(&'a str),
+    Name(&'a str),
+}
+
+/// The user's mark on files: «так» (`sign` 1) or «точно ні» (−1) (`web.mark`). `review_old` answers the
+/// archive's proposal (recorded as «confirm»). Returns the label.
+pub fn mark(
+    con: &Connection,
+    session: Option<&str>,
+    files: &[String],
+    target: Target,
+    typ: &str,
+    sign: i32,
+    review_old: bool,
+) -> Result<String> {
+    let fids = file_ids(files);
+    if fids.is_empty() {
+        return refuse("Не вибрано жодного файлу.");
+    }
+    let sign = if sign < 0 { -1 } else { 1 };
+    let typ = if ["tag", "entity", "event", "collection"].contains(&typ) {
+        typ
+    } else {
+        "tag"
+    };
+    let mut alias = None;
+    let lid = match target {
+        Target::Name(text) => {
+            let (name, a) = parse_link(text)?;
+            if !valid_name(&name) {
+                return refuse("Назва мітки — коротка фраза, не шлях до файлу.");
+            }
+            alias = a;
+            match find_label(con, text, typ)? {
+                Some(id) => id,
+                None => label_id(con, typ, &name, None, None, Some(1), Scope::Own)?,
+            }
+        }
+        Target::Id(id) => id.to_owned(),
+    };
+    let Some(lab) = visible_label(con, &lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    if let Some(a) = alias {
+        skrynia_store::upgrade::add_alias(con, &lid, &a, 1)?;
+    }
+    let mut capture = Capture::new(con, session)?;
+    let w = weight(con, &lid)?;
+    let unsure = uncertain(con)?;
+    let sensitive = lab.kind == "service" && lab.name == SENSITIVE;
+    for fid in &fids {
+        let action = capture.record(
+            if sign == -1 {
+                "reject"
+            } else if review_old {
+                "confirm"
+            } else {
+                "set"
+            },
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&lid),
+            json!({"sign": sign}),
+            Some("membership"),
+        )?;
+        if sensitive {
+            let mut fx = file_extra(con, fid)?;
+            fx.insert("sensitive_user".into(), json!(sign == 1));
+            con.execute(
+                "UPDATE files SET sensitive=?, extra=? WHERE id=?",
+                params![sign == 1, skrynia_store::dumps(&Value::Object(fx)), fid],
+            )?;
+        }
+        assign(
+            con,
+            fid,
+            &lid,
+            "user",
+            &Assign {
+                sign,
+                confidence: w,
+                statement_source: Some(if action == "confirm" {
+                    "confirmed"
+                } else {
+                    "set"
+                }),
+                attribution: Some("user"),
+                ..Default::default()
+            },
+        )?;
+        con.execute(
+            "UPDATE label_statements SET solid=1, sign=? WHERE file_id=? AND label_id=? AND source='user'",
+            params![sign, fid, lid],
+        )?;
+        log(
+            con,
+            "mark",
+            "file",
+            fid,
+            json!({"label": lid, "sign": sign}),
+        )?;
+        con.execute(
+            "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='model' AND model IN (?,?)",
+            params![fid, unsure, format!("events:{lid}"), format!("suggest:{lid}")],
+        )?;
+        if sign == -1 {
+            con.execute(
+                "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='model'
+                 AND model IN ('suggest','clip-suggest')",
+                params![fid, lid],
+            )?;
+        }
+        if sensitive {
+            con.execute(
+                "DELETE FROM label_statements WHERE file_id=? AND source='model' AND model='secrets' AND label_id=?",
+                params![fid, unsure],
+            )?;
+        }
+        reindex(con, fid)?;
+    }
+    crate::derive::derive(con, Some(&fids))?;
+    if lab.kind == "event" {
+        regroup_later(con)?;
+    }
+    recheck_later(con, Some(&lid))?;
+    Ok(lid)
+}
+
+/// Take back the user's own mark: the decision is the archive's again (`web.unmark`).
+pub fn unmark(con: &Connection, session: Option<&str>, files: &[String], lid: &str) -> Result<()> {
+    let fids = file_ids(files);
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    let mut capture = Capture::new(con, session)?;
+    let lid = lab.id.clone();
+    for fid in &fids {
+        capture.record(
+            "remove",
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&lid),
+            json!({}),
+            None,
+        )?;
+        con.execute(
+            "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='user'",
+            params![fid, lid],
+        )?;
+        log(con, "unmark", "file", fid, json!({"label": lid}))?;
+        reindex(con, fid)?;
+    }
+    crate::derive::derive(con, Some(&fids))?;
+    if lab.kind == "event" {
+        regroup_later(con)?;
+    }
+    recheck_later(con, Some(&lid))?;
+    Ok(())
+}
+
+/// What [`drop`] did, for its «Повернути».
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dropped {
+    pub label: String,
+    /// The user's own «так» was there before.
+    pub was: bool,
+}
+
+/// «Тут не треба»: the label off the files; the archive remembers it and does not put it back
+/// (`web.drop`).
+pub fn drop(
+    con: &Connection,
+    session: Option<&str>,
+    files: &[String],
+    target: Target,
+) -> Result<Dropped> {
+    let fids = file_ids(files);
+    let lid = match target {
+        Target::Id(id) => Some(id.to_owned()),
+        Target::Name(n) => find_label(con, n, "tag")?,
+    };
+    let Some(lab) = (match lid {
+        Some(l) if !fids.is_empty() => visible_label(con, &l)?,
+        _ => None,
+    }) else {
+        return refuse("Такої мітки на цих файлах немає.");
+    };
+    let lid = lab.id.clone();
+    let mut capture = Capture::new(con, session)?;
+    let w = weight(con, &lid)?;
+    let mut was = false;
+    for fid in &fids {
+        capture.record(
+            "reject",
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&lid),
+            json!({}),
+            Some("membership"),
+        )?;
+        let prev: Option<i64> = con
+            .query_row(
+                "SELECT sign FROM applied_statements WHERE file_id=? AND label_id=? AND source='user'",
+                params![fid, lid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        was = prev == Some(1);
+        if ["tag", "entity", "collection"].contains(&lab.kind.as_str()) {
+            con.execute(
+                "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source<>'user'",
+                params![fid, lid],
+            )?;
+        }
+        assign(
+            con,
+            fid,
+            &lid,
+            "user",
+            &Assign {
+                sign: -1,
+                confidence: w,
+                statement_source: Some("set"),
+                attribution: Some("user"),
+                ..Default::default()
+            },
+        )?;
+        con.execute(
+            "UPDATE label_statements SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
+            params![fid, lid],
+        )?;
+        for why in [
+            format!("suggest:{lid}"),
+            format!("events:{lid}"),
+            format!("user:{lid}"),
+        ] {
+            skrynia_store::labels::clear_uncertain(con, fid, &why)?;
+        }
+        reindex(con, fid)?;
+        log(
+            con,
+            "drop",
+            "file",
+            fid,
+            json!({"label": lid, "name": lab.name, "was": was as i64}),
+        )?;
+    }
+    crate::derive::derive(con, Some(&fids))?;
+    recheck_later(con, Some(&lid))?;
+    if lab.kind == "event" {
+        regroup_later(con)?;
+    }
+    Ok(Dropped { label: lid, was })
+}
+
+/// «Повернути» after [`drop`]: the label is on the file again as it was (`web.undrop`).
+pub fn undrop(
+    con: &Connection,
+    session: Option<&str>,
+    fid: &str,
+    lid: &str,
+    was: bool,
+) -> Result<()> {
+    if !crate::is_file_id(fid) || visible_label(con, lid)?.is_none() {
+        return refuse("Немає що повертати.");
+    }
+    let mut prior: Option<Value> = None;
+    if was {
+        let row: Option<String> = con
+            .query_row(
+                "SELECT evidence FROM decisions d WHERE action='reject'
+                 AND EXISTS (SELECT 1 FROM json_each(d.files) WHERE value=?)
+                 AND EXISTS (SELECT 1 FROM json_each(d.label_uuids) WHERE value=?)
+                 ORDER BY id DESC LIMIT 1",
+                params![fid, lid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(ev) = row.and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+            prior = ev["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|item| item["before"].as_array().cloned().unwrap_or_default())
+                .find(|e| e["source"] == "user" && e["sign"] == 1);
+        }
+    }
+    let fid = fid.to_owned();
+    let lid = lid.to_owned();
+    Capture::new(con, session)?.record(
+        if was { "set" } else { "remove" },
+        std::slice::from_ref(&fid),
+        std::slice::from_ref(&lid),
+        json!({"undo": "reject"}),
+        None,
+    )?;
+    if was {
+        let confidence = match prior.as_ref().and_then(|p| p["confidence"].as_f64()) {
+            Some(c) => c,
+            None => weight(con, &lid)?,
+        };
+        let source = prior
+            .as_ref()
+            .and_then(|p| p["statement_source"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "set".into());
+        let attribution = prior
+            .as_ref()
+            .and_then(|p| p["attribution"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "historical".into());
+        assign(
+            con,
+            &fid,
+            &lid,
+            "user",
+            &Assign {
+                confidence,
+                statement_source: Some(&source),
+                attribution: Some(&attribution),
+                ..Default::default()
+            },
+        )?;
+        con.execute(
+            "UPDATE label_statements SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
+            params![fid, lid],
+        )?;
+    } else {
+        con.execute(
+            "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='user'",
+            params![fid, lid],
+        )?;
+    }
+    reindex(con, &fid)?;
+    log(con, "undrop", "file", &fid, json!({"label": lid}))?;
+    crate::derive::derive(con, Some(std::slice::from_ref(&fid)))?;
+    recheck_later(con, Some(&lid))?;
+    regroup_later(con)?;
+    Ok(())
+}
+
+/// Files into the bin or back (`web.trash`). Nothing is deleted: the bin is never emptied on its own.
+/// A file brought back is kept (no longer offered as a duplicate to remove).
+pub fn trash(con: &Connection, files: &[String], restore: bool) -> Result<usize> {
+    let fids = file_ids(files);
+    let now = skrynia_store::now();
+    for fid in &fids {
+        con.execute(
+            "UPDATE files SET trashed_at=? WHERE id=?",
+            params![if restore { None } else { Some(&now) }, fid],
+        )?;
+        if restore {
+            skrynia_import::dups::keep_flag(con, fid)?;
+        }
+        log(
+            con,
+            if restore { "restore" } else { "trash" },
+            "file",
+            fid,
+            json!({}),
+        )?;
+    }
+    if !fids.is_empty() {
+        regroup_later(con)?;
+    }
+    Ok(fids.len())
+}
+
+/// The user's date of a file, above EXIF and the name (`web.set_date`): `use_` is `exif`, `filename`
+/// (the date read from there), `custom` (`raw`) or `clear`. The file is read again in the background.
+pub fn set_date(con: &Connection, fid: &str, use_: &str, raw: &str) -> Result<Option<String>> {
+    if !crate::is_file_id(fid) {
+        return refuse("Немає такого файлу.");
+    }
+    let mut ex = file_extra(con, fid)?;
+    if use_ == "clear" {
+        ex.shift_remove("date_user");
+    } else {
+        let value = if use_ == "exif" || use_ == "filename" {
+            ex.get(&format!("date_{use_}"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        } else {
+            raw.trim().to_owned()
+        };
+        let Some(date) = iso_date(&value) else {
+            return refuse("Дата має бути у вигляді 2024-05-31 або 2024-05-31T14:30.");
+        };
+        ex.insert("date_user".into(), json!(date));
+        con.execute(
+            "UPDATE files SET taken_at=?, date_source='user' WHERE id=?",
+            params![date, fid],
+        )?;
+    }
+    let date = ex
+        .get("date_user")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    con.execute(
+        "UPDATE files SET extra=? WHERE id=?",
+        params![skrynia_store::dumps(&Value::Object(ex)), fid],
+    )?;
+    log(con, "set-date", "file", fid, json!({"date": date}))?;
+    skrynia_store::queue::enqueue(con, "parse", fid, None, 5)?;
+    Ok(date)
+}
+
+/// Python's `datetime.fromisoformat(v).isoformat()` for the forms a person types.
+pub fn iso_date(v: &str) -> Option<String> {
+    use chrono::{NaiveDate, NaiveDateTime};
+    let v = v.trim().replace(' ', "T");
+    for f in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+    ] {
+        if let Ok(t) = NaiveDateTime::parse_from_str(&v, f) {
+            return Some(t.format("%Y-%m-%dT%H:%M:%S").to_string());
+        }
+    }
+    NaiveDate::parse_from_str(&v, "%Y-%m-%d")
+        .ok()
+        .map(|d| d.format("%Y-%m-%dT00:00:00").to_string())
+}
+
+/// A new name for a label (`web.rename`): a shared label gets the user's own name for it; a
+/// `[[Назва|Аліас]]` also adds the alias.
+pub fn rename(con: &Connection, session: Option<&str>, lid: &str, text: &str) -> Result<()> {
+    let (name, alias) = parse_link(text)?;
+    let name: String = name.chars().take(200).collect();
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    let taken: bool = con
+        .query_row(
+            "SELECT 1 FROM label_details WHERE type=? AND CAST(parent_id AS TEXT)=? AND name=? AND id<>?",
+            params![lab.kind, lab.parent, name, lid],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if taken {
+        return refuse("Мітка з такою назвою вже є. Щоб злити їх, скористайся «Об'єднати».");
+    }
+    if let Some(a) = alias {
+        skrynia_store::upgrade::add_alias(con, lid, &a, 1)?;
+        if lab.name == name {
+            return Ok(());
+        }
+    }
+    Capture::new(con, session)?.record(
+        "rename",
+        &[],
+        &[lid.to_owned()],
+        json!({"name": name}),
+        None,
+    )?;
+    if lab.level == "shared" {
+        skrynia_store::labels::set_personal_name(con, lid, 1, &name)?;
+    } else {
+        let mut ex = lab.extra;
+        ex.insert("renamed".into(), json!(true));
+        con.execute(
+            "UPDATE label_details SET name=?, extra=? WHERE id=?",
+            params![name, skrynia_store::dumps(&Value::Object(ex)), lid],
+        )?;
+    }
+    log(con, "rename", "label", lid, json!({"name": name}))?;
+    Ok(())
+}
+
+/// Hide the files of a label everywhere until the user shows them again (or show them). Returns hidden.
+pub fn toggle_hidden(con: &Connection, lid: &str) -> Result<bool> {
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    let mut ex = lab.extra;
+    let hidden = ex.get("hidden").is_some_and(crate::actions::truthy);
+    if hidden {
+        ex.shift_remove("hidden");
+    } else {
+        ex.insert("hidden".into(), json!(1));
+    }
+    set_label_extra(con, lid, &ex)?;
+    log(con, "hide-label", "label", lid, json!({"hidden": !hidden}))?;
+    Ok(!hidden)
+}
+
+pub(crate) fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+/// When the label can be on files (`web.period`): suggestions keep to it. Empty both = no limit.
+pub fn period(con: &Connection, lid: &str, from: &str, to: &str) -> Result<()> {
+    let from: String = from.trim().chars().take(10).collect();
+    let to: String = to.trim().chars().take(10).collect();
+    if visible_label(con, lid)?.is_none() {
+        return refuse("Такої мітки вже немає.");
+    }
+    let mut ex = label_extra(con, lid)?;
+    if from.is_empty() && to.is_empty() {
+        ex.shift_remove("period");
+    } else {
+        ex.insert("period".into(), json!({"from": from, "to": to}));
+    }
+    set_label_extra(con, lid, &ex)?;
+    log(con, "period", "label", lid, json!({"from": from, "to": to}))?;
+    recheck_later(con, Some(lid))?;
+    Ok(())
+}
+
+/// Make an automatic label the user's own: all its files get his tag with the same name (`web.adopt`).
+pub fn adopt(con: &Connection, session: Option<&str>, lid: &str) -> Result<String> {
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    let existing: Option<String> = con
+        .query_row(
+            "SELECT id FROM label_details WHERE type='tag' AND parent_id=0 AND name=?",
+            [&lab.name],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let new = match existing {
+        Some(id) => id,
+        None => label_id(con, "tag", &lab.name, None, None, Some(1), Scope::Own)?,
+    };
+    let fids: Vec<String> = con
+        .prepare("SELECT DISTINCT file_id FROM applied_statements WHERE label_id=? AND sign=1")?
+        .query_map([lid], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut capture = Capture::new(con, session)?;
+    for fid in &fids {
+        capture.record(
+            "set",
+            std::slice::from_ref(fid),
+            std::slice::from_ref(&new),
+            json!({"adopted_from": lid}),
+            None,
+        )?;
+        let w = weight(con, &new)?;
+        assign(
+            con,
+            fid,
+            &new,
+            "user",
+            &Assign {
+                confidence: w,
+                statement_source: Some("set"),
+                attribution: Some("user"),
+                ..Default::default()
+            },
+        )?;
+        con.execute(
+            "UPDATE label_statements SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
+            params![fid, new],
+        )?;
+        reindex(con, fid)?;
+    }
+    log(
+        con,
+        "adopt",
+        "label",
+        &new,
+        json!({"from": lid, "files": fids.len()}),
+    )?;
+    recheck_later(con, Some(&new))?;
+    Ok(new)
+}
+
+/// «Так, проєкт» / «Ні, просто папка» on a folder found as a project (`structure.confirm`,
+/// `structure.not_project`).
+pub fn project(con: &Connection, session: Option<&str>, lid: &str, yes: bool) -> Result<()> {
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    Capture::new(con, session)?.record(
+        if yes { "confirm" } else { "reject" },
+        &[],
+        &[lid.to_owned()],
+        json!({}),
+        Some("project"),
+    )?;
+    let mut ex = lab.extra;
+    if yes {
+        ex.insert("sure".into(), json!(true));
+        set_label_extra(con, lid, &ex)?;
+        con.execute(
+            "UPDATE label_statements SET confidence=1.0 WHERE label_id=? AND model='project'",
+            [lid],
+        )?;
+        log(con, "project", "label", lid, json!({"так": true}))?;
+    } else {
+        let root = ex.get("project_root").cloned();
+        if let Some(Value::String(r)) = &root {
+            let mut no: Vec<String> = crate::meta(con, "not_projects")?
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            if !no.contains(r) {
+                no.push(r.clone());
+            }
+            no.sort();
+            crate::set_meta(con, "not_projects", &json!(no))?;
+        }
+        con.execute("DELETE FROM label_statements WHERE label_id=?", [lid])?;
+        con.execute("DELETE FROM label_details WHERE id=?", [lid])?;
+        log(con, "not-project", "label", lid, json!({"папка": root}))?;
+    }
+    Ok(())
+}
+
+/// «Лишити всі» in a group of copies: none of them is offered for removal any more.
+pub fn keep_all(con: &Connection, group: &str) -> Result<()> {
+    skrynia_import::dups::keep_all(con, group)?;
+    log(con, "keep-all", "label", group, json!({}))?;
+    Ok(())
+}
+
+/// Undo one journal entry (`web.undo`): what the user changed after it is left as it is. Returns how
+/// many files were skipped for that reason.
+pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
+    let row: Option<(String, String, String, String)> = con
+        .query_row(
+            "SELECT action, entity_id, data, at FROM journal WHERE id=?",
+            [jid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((action, entity, data, at)) = row else {
+        return refuse("Такого запису в журналі немає.");
+    };
+    let mut d = crate::object(Some(data));
+    if d.contains_key("скасовано") {
+        return refuse("Цю дію вже повернуто.");
+    }
+    let mut skipped = 0i64;
+    match action.as_str() {
+        "spread" => {
+            let lid = entity.clone();
+            if visible_label(con, &lid)?.is_none() {
+                return refuse("Цієї мітки вже немає.");
+            }
+            let mut capture = Capture::new(con, session)?;
+            let files: Vec<String> = d
+                .get("files")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            for f in files {
+                let later = con
+                    .query_row(
+                        "SELECT 1 FROM applied_statements WHERE file_id=? AND label_id=? AND source='user' AND updated_at > ?",
+                        params![f, lid, at],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                if later {
+                    skipped += 1;
+                    continue;
+                }
+                capture.record(
+                    "reject",
+                    std::slice::from_ref(&f),
+                    std::slice::from_ref(&lid),
+                    json!({"journal": jid}),
+                    None,
+                )?;
+                con.execute(
+                    "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND model='spread'",
+                    params![f, lid],
+                )?;
+                let w = weight(con, &lid)?;
+                assign(
+                    con,
+                    &f,
+                    &lid,
+                    "user",
+                    &Assign {
+                        sign: -1,
+                        confidence: w,
+                        statement_source: Some("set"),
+                        attribution: Some("user"),
+                        ..Default::default()
+                    },
+                )?;
+                con.execute(
+                    "UPDATE label_statements SET solid=1, sign=-1 WHERE file_id=? AND label_id=? AND source='user'",
+                    params![f, lid],
+                )?;
+                reindex(con, &f)?;
+            }
+        }
+        "forget-folder" => skipped = crate::folders::unforget(con, &Value::Object(d.clone()))?,
+        "merge-auto" => {
+            Capture::new(con, session)?.record(
+                "split",
+                &[],
+                std::slice::from_ref(&entity),
+                json!({"journal": jid}),
+                None,
+            )?;
+            crate::labelops::unmerge(con, &entity, &Value::Object(d.clone()))?;
+        }
+        "trash" => {
+            let trashed: Option<Option<String>> = con
+                .query_row("SELECT trashed_at FROM files WHERE id=?", [&entity], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if trashed.flatten().is_some() {
+                con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [&entity])?;
+                skrynia_import::dups::keep_flag(con, &entity)?;
+                regroup_later(con)?;
+            } else {
+                skipped = 1;
+            }
+        }
+        _ => return refuse("Цю дію не можна повернути з журналу."),
+    }
+    d.insert(
+        "скасовано".into(),
+        json!({"коли": skrynia_store::now(), "пропущено": skipped}),
+    );
+    con.execute(
+        "UPDATE journal SET data=? WHERE id=?",
+        params![skrynia_store::dumps(&Value::Object(d)), jid],
+    )?;
+    log(
+        con,
+        "undo",
+        "journal",
+        &jid.to_string(),
+        json!({"дія": action, "пропущено": skipped}),
+    )?;
+    Ok(skipped)
+}
+
+/// A finding confirmed or rejected as a whole or in part (`/review-label-finding`): `files` must be
+/// members of the proposal shown.
+pub fn review_finding(
+    con: &Connection,
+    session: Option<&str>,
+    key: &str,
+    act: &str,
+    files: &[String],
+) -> Result<String> {
+    let groups = crate::findings::collect(con, &crate::findings::hidden(con)?)?;
+    let Some(group) = groups.groups.get(key) else {
+        return refuse("Склад пропозиції змінився. Відкрий її знову.");
+    };
+    let Some(label) = group.proposed_label.clone() else {
+        return refuse("Це не пропозиція мітки.");
+    };
+    let chosen: Vec<String> = if act == "selected" {
+        files.to_vec()
+    } else {
+        group.members.clone()
+    };
+    let members: std::collections::HashSet<&String> = group.members.iter().collect();
+    if !["selected", "all", "reject"].contains(&act)
+        || chosen.is_empty()
+        || !chosen.iter().all(|f| members.contains(f))
+    {
+        return refuse("Вибери файли цієї пропозиції.");
+    }
+    mark(
+        con,
+        session,
+        &chosen,
+        Target::Id(&label),
+        "tag",
+        if act == "reject" { -1 } else { 1 },
+        true,
+    )
+}
+
+/// A name for a found group (`/name-finding`): the label goes on all its files; a named series is not
+/// offered again.
+pub fn name_finding(
+    con: &Connection,
+    session: Option<&str>,
+    key: &str,
+    name: &str,
+) -> Result<String> {
+    let (plain, _) = parse_link(name)?;
+    if name.trim().is_empty() || !valid_name(&plain) {
+        return refuse("Введи коротку назву мітки.");
+    }
+    let groups = crate::findings::collect(con, &crate::findings::hidden(con)?)?;
+    let Some(group) = groups.groups.get(key) else {
+        return refuse("Склад групи змінився. Відкрий її знову.");
+    };
+    if group.proposed_label.is_some() || group.label.is_some() {
+        return refuse("Ця група вже має мітку.");
+    }
+    if !group.visits.is_empty() {
+        con.execute(
+            "INSERT OR REPLACE INTO meta VALUES(?,?)",
+            params![format!("named_series:{key}"), name],
+        )?;
+    }
+    let members = group.members.clone();
+    mark(con, session, &members, Target::Name(name), "tag", 1, false)
+}
+
+impl From<Error> for String {
+    fn from(e: Error) -> String {
+        e.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{archive, count};
+
+    #[test]
+    fn names_and_links() {
+        assert_eq!(
+            parse_link("[[Шрайк|Shrike]]").unwrap(),
+            ("Шрайк".into(), Some("Shrike".into()))
+        );
+        assert_eq!(parse_link(" Кіт ").unwrap(), ("Кіт".into(), None));
+        assert!(parse_link("[[Кіт").is_err());
+        assert!(valid_name("Енн/Вуді"));
+        assert!(!valid_name("a/b/c"));
+        assert!(!valid_name("IMG_1.JPG"));
+        assert_eq!(iso_date("2024-05-31").unwrap(), "2024-05-31T00:00:00");
+        assert_eq!(iso_date("2024-05-31 14:30").unwrap(), "2024-05-31T14:30:00");
+        assert!(iso_date("вчора").is_none());
+    }
+
+    #[test]
+    fn mark_drop_undrop_and_undo() {
+        let (_d, mut a, ids) = archive(3);
+        let lid = a
+            .write(|con| {
+                let lid = mark(
+                    con,
+                    Some("s"),
+                    &ids[..2],
+                    Target::Name("[[Кіт|Cat]]"),
+                    "tag",
+                    1,
+                    false,
+                )
+                .map_err(|e| match e {
+                    Error::Store(e) => e,
+                    Error::Refused(m) => panic!("{m}"),
+                })?;
+                Ok(lid)
+            })
+            .unwrap();
+        let con = a.connection();
+        assert_eq!(count(con, "SELECT COUNT(*) FROM applied_statements WHERE sign=1 AND source='user' AND solid=1"), 2);
+        assert_eq!(
+            count(con, "SELECT COUNT(*) FROM label_aliases WHERE alias='Cat'"),
+            1
+        );
+        assert_eq!(
+            count(con, "SELECT COUNT(*) FROM decisions WHERE action='set'"),
+            2
+        );
+        assert_eq!(
+            count(con, "SELECT COUNT(*) FROM tasks WHERE kind='recheck'"),
+            1
+        );
+        let dropped = a
+            .write(|con| Ok(drop(con, None, &ids[..1], Target::Id(&lid)).unwrap()))
+            .unwrap();
+        assert!(dropped.was);
+        let con = a.connection();
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM label_statements WHERE sign=-1 AND source='user'"
+            ),
+            1
+        );
+        a.write(|con| {
+            undrop(con, None, &ids[0], &lid, true).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let con = a.connection();
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM applied_statements WHERE sign=1 AND source='user'"
+            ),
+            2
+        );
+        a.write(|con| Ok(trash(con, &ids[2..], false).unwrap()))
+            .unwrap();
+        let jid = count(
+            a.connection(),
+            "SELECT MAX(id) FROM journal WHERE action='trash'",
+        );
+        a.write(|con| Ok(undo(con, None, jid).unwrap())).unwrap();
+        let con = a.connection();
+        assert_eq!(
+            count(
+                con,
+                "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"
+            ),
+            0
+        );
+        assert!(
+            a.write(|con| Ok(undo(con, None, jid).is_err())).unwrap(),
+            "undone once"
+        );
+    }
+
+    #[test]
+    fn rename_period_hide_and_dates() {
+        let (_d, mut a, ids) = archive(1);
+        a.write(|con| {
+            let lid = mark(con, None, &ids, Target::Name("Кіт"), "tag", 1, false).unwrap();
+            rename(con, None, &lid, "Мурчик").unwrap();
+            period(con, &lid, "2024-01-01", "").unwrap();
+            assert!(toggle_hidden(con, &lid).unwrap());
+            assert!(!toggle_hidden(con, &lid).unwrap());
+            set_date(con, &ids[0], "custom", "2020-02-03 04:05").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let con = a.connection();
+        assert_eq!(count(con, "SELECT COUNT(*) FROM labels WHERE name='Мурчик' AND json_extract(properties,'$.period.from')='2024-01-01'"), 1);
+        assert_eq!(count(con, "SELECT COUNT(*) FROM files WHERE taken_at='2020-02-03T04:05:00' AND date_source='user'"), 1);
+    }
+}

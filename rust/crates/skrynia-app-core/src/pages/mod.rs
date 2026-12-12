@@ -1,0 +1,778 @@
+//! The review pages of the window (the old app's menu): «Знахідки», «Усі мітки», «Невпевнено», «Вміст не
+//! розібрано», «Журнал», «Папки», «Кошик», the label page, duplicates and the graph pages. Reading is on
+//! a reading connection of its own; every change is the user's, through the writer's user line, and
+//! asks the background grouping to look again (it never confirms anything by itself).
+//!
+//! The shell has two commands for all of it: `page(name, args)` reads, `act(name, args)` changes.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use skrynia_review::{actions, findings, job, labelops};
+
+mod file;
+mod graphs;
+mod labels;
+mod map;
+mod records;
+use skrynia_store::Priority;
+
+use crate::browse::{hit, HIT};
+use crate::{err, Core, Res};
+
+/// Decisions made in one run of the window belong together (the old app's browser session).
+fn session() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    S.get_or_init(|| format!("window-{}", skrynia_store::now()))
+}
+
+fn s<'a>(args: &'a Value, key: &str) -> &'a str {
+    args.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn n(args: &Value, key: &str, default: usize) -> usize {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .map_or(default, |v| v as usize)
+}
+
+fn strings(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Files as the window shows them, in the order given.
+pub fn hits(con: &Connection, ids: &[String]) -> Res<Vec<Value>> {
+    let list = skrynia_store::dumps(&json!(ids));
+    let mut st = con
+        .prepare(&format!(
+            "{HIT} WHERE f.id IN (SELECT value FROM json_each(?))"
+        ))
+        .map_err(err)?;
+    let mut by_id: HashMap<String, Value> = HashMap::new();
+    let rows = st.query_map([&list], |r| hit(con, r)).map_err(err)?;
+    for v in rows {
+        let v = v.map_err(err)?;
+        by_id.insert(v["id"].as_str().unwrap_or("").to_owned(), v);
+    }
+    Ok(ids.iter().filter_map(|i| by_id.remove(i)).collect())
+}
+
+/// A user's change through the writer's user line: a refusal comes back as the user's message.
+fn write<T: Send + 'static>(
+    core: &Core,
+    f: impl FnOnce(&Connection) -> skrynia_review::Result<T> + Send + 'static,
+) -> Res<T> {
+    core.writer()
+        .submit(Priority::User, move |con| job(f(con)))
+        .wait()
+        .map_err(err)?
+}
+
+// ---------------------------------------------------------------- «Знахідки»
+
+const PER_PAGE: usize = 24;
+const SHOWN: usize = 1500;
+
+fn findings_page(core: &Core, args: &Value) -> Res<Value> {
+    let con = core.reader()?;
+    let hidden = findings::hidden(&con).map_err(err)?;
+    let f = findings::collect(&con, &hidden).map_err(err)?;
+    let order = match s(args, "sort") {
+        "large" => "large",
+        "small" => "small",
+        _ => "recent",
+    };
+    let ranked = findings::ranked(&f, order);
+    let pages = ranked.len().div_ceil(PER_PAGE).max(1);
+    let page = n(args, "page", 1).clamp(1, pages);
+    let mut cards = Vec::new();
+    for g in ranked.iter().skip((page - 1) * PER_PAGE).take(PER_PAGE) {
+        let count = g.members.len();
+        let k = count.min(4);
+        let samples: Vec<String> = (0..k)
+            .map(|i| g.members[i * (count - 1) / (k.max(2) - 1)].clone())
+            .collect();
+        let samples: Vec<Value> = samples
+            .iter()
+            .map(|fid| {
+                json!({"id": fid, "thumb": crate::browse::thumb(&con, fid),
+                       "ext": f.files.get(fid).map(|r| r.ext.trim_start_matches('.').to_uppercase())})
+            })
+            .collect();
+        cards.push(
+            json!({"key": g.key, "name": g.name, "reason": g.reason, "updated": g.updated,
+                          "count": count, "kind": g.kind.as_str(), "samples": samples}),
+        );
+    }
+    Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
+}
+
+fn finding(core: &Core, args: &Value) -> Res<Value> {
+    let con = core.reader()?;
+    let hidden = findings::hidden(&con).map_err(err)?;
+    let f = findings::collect(&con, &hidden).map_err(err)?;
+    let Some(g) = f.groups.get(s(args, "key")) else {
+        return Err("Склад цієї групи змінився. Повернись до знахідок.".into());
+    };
+    let shown: Vec<String> = g.members.iter().take(SHOWN).cloned().collect();
+    let mut visits = Vec::new();
+    if !g.visits.is_empty() {
+        let mut ordered: Vec<Vec<String>> = g.visits.clone();
+        let when = |fid: &String| {
+            f.files
+                .get(fid)
+                .and_then(|r| r.taken_at.clone())
+                .unwrap_or_default()
+        };
+        for v in &mut ordered {
+            v.sort_by(|a, b| when(a).cmp(&when(b)).then(a.cmp(b)));
+        }
+        ordered.sort_by_key(|v| v.first().map(when).unwrap_or_default());
+        for (i, v) in ordered.iter().enumerate() {
+            let mut dates: Vec<String> = v
+                .iter()
+                .map(when)
+                .filter(|d| !d.is_empty())
+                .map(|d| d.chars().take(10).collect())
+                .collect();
+            dates.sort();
+            dates.dedup();
+            let date = match (dates.first(), dates.last()) {
+                (Some(a), Some(b)) if a != b => format!("{a} — {b}"),
+                (Some(a), _) => a.clone(),
+                _ => "Дата невідома".into(),
+            };
+            visits.push(json!({"title": format!("Відвідування {} · {date}", i + 1), "files": hits(&con, v)?}));
+        }
+    }
+    Ok(json!({
+        "key": g.key, "name": g.name, "reason": g.reason, "kind": g.kind.as_str(), "count": g.members.len(),
+        "proposal": g.proposed_label.is_some(), "label": g.label,
+        "can_name": g.proposed_label.is_none() && g.label.is_none(),
+        "files": if visits.is_empty() { json!(hits(&con, &shown)?) } else { json!([]) },
+        "visits": visits,
+    }))
+}
+
+// ---------------------------------------------------------------- the setup step
+
+/// Install one part of the setup step from the files the user downloaded (`values`: field → path). The
+/// caller tells the background work, so files read before it get the new step.
+pub fn setup_install(core: &Core, part: &str, values: &Value) -> Res<String> {
+    let values: HashMap<String, String> = values
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+        .collect();
+    skrynia_setup::install(&core.data, part, &values)
+}
+
+// ---------------------------------------------------------------- the two commands
+
+/// Read one page.
+pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
+    match name {
+        "findings" => findings_page(core, args),
+        "finding" => finding(core, args),
+        "labels" => labels::labels(core),
+        "label" => labels::label(core, args),
+        "unsure" => labels::unsure_page(core),
+        "service" => records::service(core, args),
+        "journal" => records::journal(core),
+        "folder" => records::folder(core, args),
+        "trash" => records::trash(core, args),
+        "dups" => records::dups(core),
+        "file_card" => file::card(core, args),
+        "similar" => file::similar(core, args),
+        "stats" => graphs::stats(core),
+        "votes" => graphs::votes(core, args),
+        "votes_part" => graphs::votes_part(core, args),
+        "graph_map" => map::page(core, args),
+        "setup" => Ok(
+            json!({"parts": skrynia_setup::parts_json(&core.data), "data": core.data.display().to_string()}),
+        ),
+        _ => Err(format!("невідома сторінка: {name}")),
+    }
+}
+
+/// One change the user made.
+pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
+    let a = args.clone();
+    let session = session();
+    match name {
+        "review_finding" => {
+            let lid = write(core, move |con| {
+                actions::review_finding(
+                    con,
+                    Some(session),
+                    s(&a, "key"),
+                    s(&a, "act"),
+                    &strings(&a, "files"),
+                )
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "name_finding" => {
+            let lid = write(core, move |con| {
+                actions::name_finding(con, Some(session), s(&a, "key"), s(&a, "name"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "mark" => {
+            // «так» (1) / «точно ні» (−1) on files, by label id or by a typed name
+            let lid = write(core, move |con| {
+                let sign = if a.get("sign").and_then(Value::as_i64) == Some(-1) {
+                    -1
+                } else {
+                    1
+                };
+                let target = if s(&a, "label").is_empty() {
+                    actions::Target::Name(s(&a, "name"))
+                } else {
+                    actions::Target::Id(s(&a, "label"))
+                };
+                let review = a.get("review").and_then(Value::as_bool).unwrap_or(false);
+                actions::mark(
+                    con,
+                    Some(session),
+                    &strings(&a, "files"),
+                    target,
+                    "tag",
+                    sign,
+                    review,
+                )
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "unmark" => {
+            write(core, move |con| {
+                actions::unmark(con, Some(session), &strings(&a, "files"), s(&a, "label"))
+            })?;
+            Ok(json!({}))
+        }
+        "merge" => {
+            let lid = write(core, move |con| {
+                labelops::merge_into(con, Some(session), s(&a, "id"), s(&a, "into"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "delete_label" => {
+            let kind = write(core, move |con| {
+                labelops::delete(con, Some(session), s(&a, "id"))
+            })?;
+            Ok(json!({"type": kind}))
+        }
+        "rename" => {
+            write(core, move |con| {
+                actions::rename(con, Some(session), s(&a, "id"), s(&a, "name"))
+            })?;
+            Ok(json!({}))
+        }
+        "hide_label" => {
+            let hidden = write(core, move |con| actions::toggle_hidden(con, s(&a, "id")))?;
+            Ok(json!({"hidden": hidden}))
+        }
+        "period" => {
+            write(core, move |con| {
+                actions::period(con, s(&a, "id"), s(&a, "from"), s(&a, "to"))
+            })?;
+            Ok(json!({}))
+        }
+        "kind" => {
+            let lid = write(core, move |con| {
+                labelops::set_kind(con, s(&a, "id"), s(&a, "kind"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "adopt" => {
+            let lid = write(core, move |con| {
+                actions::adopt(con, Some(session), s(&a, "id"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "project" => {
+            write(core, move |con| {
+                actions::project(
+                    con,
+                    Some(session),
+                    s(&a, "id"),
+                    a.get("yes").and_then(Value::as_bool).unwrap_or(false),
+                )
+            })?;
+            Ok(json!({}))
+        }
+        "label_pair" => {
+            write(core, move |con| {
+                labelops::answer_pair(con, Some(session), s(&a, "a"), s(&a, "b"), s(&a, "act"))
+            })?;
+            Ok(json!({}))
+        }
+        "keep_all" => {
+            write(core, move |con| actions::keep_all(con, s(&a, "group")))?;
+            Ok(json!({}))
+        }
+        "trash" | "restore" => {
+            let restore = name == "restore";
+            let n = write(core, move |con| {
+                actions::trash(con, &strings(&a, "files"), restore)
+            })?;
+            Ok(json!({"files": n}))
+        }
+        "undo" => {
+            let id = a
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or("немає такого запису")?;
+            let skipped = write(core, move |con| actions::undo(con, Some(session), id))?;
+            Ok(json!({"skipped": skipped}))
+        }
+        "drop" => {
+            // «ні» / × on a file: the label off it, remembered as the user's «ні»
+            let d = write(core, move |con| {
+                actions::drop(
+                    con,
+                    Some(session),
+                    &strings(&a, "files"),
+                    actions::Target::Id(s(&a, "label")),
+                )
+            })?;
+            Ok(json!({"label": d.label, "was": d.was}))
+        }
+        "undrop" => {
+            write(core, move |con| {
+                actions::undrop(
+                    con,
+                    Some(session),
+                    s(&a, "file"),
+                    s(&a, "label"),
+                    a.get("was").and_then(Value::as_bool).unwrap_or(false),
+                )
+            })?;
+            Ok(json!({}))
+        }
+        "set_date" => {
+            let date = write(core, move |con| {
+                actions::set_date(con, s(&a, "id"), s(&a, "use"), s(&a, "date"))
+            })?;
+            Ok(json!({"date": date}))
+        }
+        "regroup" => {
+            // «Перерахувати»: the background grouping looks again (it only proposes)
+            skrynia_review::background::ask(core.writer()).map_err(err)?;
+            Ok(json!({}))
+        }
+        "forget_folder" => {
+            let jid = write(core, move |con| {
+                skrynia_review::folders::forget(con, s(&a, "path"))
+            })?;
+            Ok(json!({"journal": jid}))
+        }
+        _ => Err(format!("невідома дія: {name}")),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use rusqlite::params;
+    use skrynia_store::labels::{assign, label_id, Assign, Scope};
+
+    /// An archive with `n` photos a minute apart in one folder, and a label proposal on all of them.
+    pub fn archive(n: usize) -> (tempfile::TempDir, Core, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_or_create(dir.path()).unwrap();
+        let ids = core
+            .writer()
+            .submit(Priority::User, move |con| {
+                let mut ids = Vec::new();
+                for k in 1..=n {
+                    let id = format!("{k:064x}");
+                    con.execute(
+                        "INSERT INTO files(id,size,ext,kind,taken_at,date_source,added_at,extra)
+                         VALUES(?,1,'.jpg','image',?,'exif','2026-01-01','{\"date_reliability\": 0.9}')",
+                        params![id, format!("2024-05-01T10:{:02}:00", k % 60)],
+                    )?;
+                    con.execute(
+                        "INSERT INTO origins(file_id,path,rel,seen_at) VALUES(?,?,?,'2026-01-01')",
+                        params![id, format!("C:/x/{k}.jpg"), format!("Фото/Похід/{k}.jpg")],
+                    )?;
+                    ids.push(id);
+                }
+                let lid = label_id(con, "tag", "Ліс", None, None, None, Scope::Own)?;
+                for f in &ids {
+                    assign(con, f, &lid, "model", &Assign { model: "suggest", confidence: 0.7, ..Default::default() })?;
+                }
+                Ok(ids)
+            })
+            .wait()
+            .unwrap();
+        (dir, core, ids)
+    }
+
+    #[test]
+    fn findings_review_and_grouping() {
+        let (_d, core, ids) = archive(5);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let done = skrynia_review::background::run(core.writer(), &stop).unwrap();
+        assert!(done["events"].is_object(), "{done}");
+        let list = page(&core, "findings", &json!({"sort": "large"})).unwrap();
+        let proposal = list["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "proposal")
+            .cloned()
+            .unwrap();
+        assert_eq!(proposal["count"], 5);
+        assert_eq!(proposal["samples"].as_array().unwrap().len(), 4);
+        let key = proposal["key"].as_str().unwrap();
+        let one = page(&core, "finding", &json!({"key": key})).unwrap();
+        assert_eq!(one["files"].as_array().unwrap().len(), 5);
+        assert!(act(
+            &core,
+            "review_finding",
+            &json!({"key": key, "act": "selected", "files": ["nope"]})
+        )
+        .is_err());
+        act(
+            &core,
+            "review_finding",
+            &json!({"key": key, "act": "selected", "files": [ids[0]]}),
+        )
+        .unwrap();
+        assert!(
+            page(&core, "finding", &json!({"key": key})).is_err(),
+            "the group changed"
+        );
+    }
+
+    #[test]
+    fn labels_label_page_and_unsure() {
+        let (_d, core, ids) = archive(4);
+        let first = vec![ids[0].clone(), ids[1].clone()];
+        let lid = act(
+            &core,
+            "mark",
+            &json!({"files": first, "name": "Кіт", "sign": 1}),
+        )
+        .unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let tree = page(&core, "labels", &json!({})).unwrap();
+        let names: Vec<String> = tree["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["subs"].as_array().unwrap().clone())
+            .flat_map(|s| s["labels"].as_array().unwrap().clone())
+            .map(|l| l["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(names.contains(&"Кіт".to_owned()), "{tree}");
+        let one = page(&core, "label", &json!({"id": lid})).unwrap();
+        assert_eq!(one["count"], 2);
+        assert_eq!(one["delete"], "Видалити мітку");
+        act(
+            &core,
+            "mark",
+            &json!({"files": [ids[2]], "label": lid, "sign": -1}),
+        )
+        .unwrap();
+        let one = page(&core, "label", &json!({"id": lid})).unwrap();
+        assert_eq!(one["vetoed"].as_array().unwrap().len(), 1);
+        act(&core, "rename", &json!({"id": lid, "name": "Кицька"})).unwrap();
+        assert_eq!(
+            page(&core, "label", &json!({"id": lid})).unwrap()["name"],
+            "Кицька"
+        );
+        assert_eq!(
+            act(&core, "hide_label", &json!({"id": lid})).unwrap()["hidden"],
+            true
+        );
+        act(&core, "merge", &json!({"id": lid, "into": "Ліс"})).unwrap();
+        let u = page(&core, "unsure", &json!({})).unwrap();
+        assert!(u["questions"].is_array() && u["labels"].is_array(), "{u}");
+        act(&core, "trash", &json!({"files": [ids[3]]})).unwrap();
+        act(&core, "restore", &json!({"files": [ids[3]]})).unwrap();
+    }
+
+    #[test]
+    fn journal_undo_and_folders() {
+        let (_d, core, ids) = archive(3);
+        let root = page(&core, "folder", &json!({})).unwrap();
+        assert_eq!(root["subs"][0]["name"], "Фото", "{root}");
+        let f = page(&core, "folder", &json!({"path": "Фото/Похід"})).unwrap();
+        assert_eq!(f["summary"]["only_here"], 3);
+        assert_eq!(f["crumbs"].as_array().unwrap().len(), 2);
+        act(&core, "trash", &json!({"files": [ids[0]]})).unwrap();
+        let j = page(&core, "journal", &json!({})).unwrap();
+        let row = j["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["action"] == "у кошик")
+            .cloned()
+            .unwrap();
+        assert_eq!(row["can_undo"], true, "{j}");
+        act(&core, "undo", &json!({"id": row["id"]})).unwrap();
+        let j = page(&core, "journal", &json!({})).unwrap();
+        let again = j["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == row["id"])
+            .cloned()
+            .unwrap();
+        assert_eq!(again["undone"], true);
+        let forgot = act(&core, "forget_folder", &json!({"path": "Фото/Похід"})).unwrap();
+        assert!(forgot["journal"].as_i64().is_some());
+        let s = page(&core, "service", &json!({})).unwrap();
+        assert_eq!(s["total"], 0);
+    }
+
+    #[test]
+    fn trash_and_duplicates() {
+        let (_d, core, ids) = archive(3);
+        act(&core, "trash", &json!({"files": [ids[1]]})).unwrap();
+        let t = page(&core, "trash", &json!({})).unwrap();
+        assert_eq!(t["total"], 1);
+        assert_eq!(t["files"][0]["why"], "у кошику");
+        assert_eq!(
+            page(&core, "trash", &json!({"source": "auto"})).unwrap()["total"],
+            0
+        );
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert!(d["groups"].is_array() && d["places"].is_array(), "{d}");
+    }
+
+    #[test]
+    fn file_card_drop_date_and_similar() {
+        let (_d, core, ids) = archive(3);
+        let lid = act(
+            &core,
+            "mark",
+            &json!({"files": [ids[0], ids[1]], "name": "Кіт", "sign": 1}),
+        )
+        .unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        let shown: Vec<Value> = c["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["labels"].as_array().unwrap().clone())
+            .collect();
+        let cat = shown
+            .iter()
+            .find(|l| l["id"] == lid.as_str())
+            .cloned()
+            .unwrap();
+        assert_eq!(cat["ctl"], "drop", "{c}");
+        assert_eq!(c["origins"][0]["name"], "1.jpg");
+        assert_eq!(c["date_source"], "EXIF");
+        assert!(
+            c["near"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["title"] == "З твоїми мітками"),
+            "{c}"
+        );
+        assert_eq!(c["similar"], false);
+        let d = act(&core, "drop", &json!({"files": [ids[0]], "label": lid})).unwrap();
+        assert_eq!(d["was"], true);
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        assert!(!c.to_string().contains(&lid), "the label is off: {c}");
+        act(
+            &core,
+            "undrop",
+            &json!({"file": ids[0], "label": lid, "was": true}),
+        )
+        .unwrap();
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        assert!(c.to_string().contains(&lid), "the label is back: {c}");
+        assert!(act(
+            &core,
+            "set_date",
+            &json!({"id": ids[0], "use": "custom", "date": "вчора"})
+        )
+        .is_err());
+        let r = act(
+            &core,
+            "set_date",
+            &json!({"id": ids[0], "use": "custom", "date": "2020-02-03T04:05"}),
+        )
+        .unwrap();
+        assert_eq!(r["date"], "2020-02-03T04:05:00");
+        let c = page(&core, "file_card", &json!({"id": ids[0]})).unwrap();
+        assert_eq!(c["date_user"], true);
+        assert_eq!(c["date_source"], "твоя дата");
+        assert!(page(&core, "similar", &json!({"id": ids[0]})).is_err());
+        core.writer()
+            .submit(Priority::User, {
+                let ids = ids.clone();
+                move |con| {
+                    for (k, v) in [[1.0f32, 0.0], [0.6, 0.8], [0.0, 1.0]].iter().enumerate() {
+                        let blob: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+                        con.execute(
+                            "INSERT INTO embeddings(file_id,model,dim,vec,created_at) VALUES(?,'clip:fake',2,?,'2026-01-01')",
+                            params![ids[k], blob],
+                        )?;
+                    }
+                    Ok(())
+                }
+            })
+            .wait()
+            .unwrap();
+        let sim = page(&core, "similar", &json!({"id": ids[0]})).unwrap();
+        let order: Vec<&str> = sim["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(order, [ids[1].as_str(), ids[2].as_str()]);
+        assert_eq!(
+            page(&core, "file_card", &json!({"id": ids[0]})).unwrap()["similar"],
+            true
+        );
+    }
+
+    #[test]
+    fn setup_page_and_install() {
+        let (dir, core, _) = archive(1);
+        let r = page(&core, "setup", &json!({})).unwrap();
+        assert_eq!(r["parts"].as_array().unwrap().len(), 6);
+        assert!(r["parts"][0]["installed"].is_null());
+        let f = dir.path().join("завантажене.onnx");
+        std::fs::write(&f, b"x").unwrap();
+        assert!(setup_install(&core, "faces", &json!({"det": f.display().to_string()})).is_err());
+        let said =
+            setup_install(&core, "voice", &json!({"file": f.display().to_string()})).unwrap();
+        assert!(said.contains("завантажене"), "{said}");
+        let r = page(&core, "setup", &json!({})).unwrap();
+        let voice = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["key"] == "voice")
+            .cloned()
+            .unwrap();
+        assert!(voice["installed"].is_string(), "{voice}");
+    }
+
+    #[test]
+    fn graph_map_view_focus_and_pair() {
+        let (_d, core, ids) = archive(6);
+        let v = page(&core, "graph_map", &json!({})).unwrap();
+        let token = v["token"].as_str().unwrap().to_string();
+        assert_eq!(v["nodes"].as_array().unwrap().len(), 6, "{v}");
+        assert_eq!(v["points"].as_array().unwrap().len(), 6);
+        assert_eq!(v["scores"].as_array().unwrap().len(), 6);
+        let options: Vec<&str> = v["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["id"].as_str().unwrap())
+            .collect();
+        assert!(
+            options.contains(&"all") && options.iter().any(|o| o.starts_with("raw:")),
+            "{v}"
+        );
+        // the same token gets no nodes again, and the same layout no points
+        let again = page(
+            &core,
+            "graph_map",
+            &json!({"token": token, "positions": "all"}),
+        )
+        .unwrap();
+        assert!(again.get("nodes").is_none() && again.get("points").is_none());
+        let f = page(
+            &core,
+            "graph_map",
+            &json!({"action": "focus", "token": token, "anchor": ids[0]}),
+        )
+        .unwrap();
+        assert_eq!(f["scores"].as_array().unwrap().len(), 6, "{f}");
+        assert!(f["scores"][0].is_null());
+        let p = page(
+            &core,
+            "graph_map",
+            &json!({"action": "pair", "token": token, "anchor": ids[0], "target": ids[1]}),
+        )
+        .unwrap();
+        assert!(p["signals"].as_array().unwrap().len() > 5, "{p}");
+        assert!(p["scores"].get("all").is_some());
+        let stale = page(
+            &core,
+            "graph_map",
+            &json!({"action": "focus", "token": "old", "anchor": ids[0]}),
+        )
+        .unwrap();
+        assert_eq!(stale["changed"], true);
+        assert!(page(&core, "graph_map", &json!({"view": "nope"})).is_err());
+        let pre = page(
+            &core,
+            "graph_map",
+            &json!({"action": "preview", "file": ids[2]}),
+        )
+        .unwrap();
+        assert_eq!(pre["id"], ids[2], "{pre}");
+    }
+
+    #[test]
+    fn stats_and_graph_votes() {
+        let (_d, core, ids) = archive(6);
+        let st = page(&core, "stats", &json!({})).unwrap();
+        assert_eq!(st["cards"][0]["value"], 6, "{st}");
+        assert_eq!(page(&core, "votes", &json!({})).unwrap()["empty"], true);
+        act(&core, "regroup", &json!({})).unwrap();
+        assert_eq!(page(&core, "votes", &json!({})).unwrap()["asked"], true);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        skrynia_review::background::run(core.writer(), &stop).unwrap();
+        let v = page(&core, "votes", &json!({})).unwrap();
+        assert!(v["weights"].as_array().unwrap().len() > 3, "{v}");
+        assert!(v["weights"].as_array().unwrap().len() > 3, "{v}");
+        // these photos have no camera, so the votes keep them apart; put two parts in by hand
+        let ids2 = ids.clone();
+        core.writer()
+            .submit(Priority::User, move |con| {
+                let raw: String = con.query_row(
+                    "SELECT value FROM meta WHERE key='fusion_events'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let mut res: Value = serde_json::from_str(&raw).unwrap();
+                res["groups"] = json!([[ids2[0], ids2[1], ids2[2]], [ids2[3], ids2[4]]]);
+                res["sessions"] = json!([[0, 1]]);
+                con.execute(
+                    "UPDATE meta SET value=? WHERE key='fusion_events'",
+                    [skrynia_store::dumps(&res)],
+                )?;
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        let v = page(&core, "votes", &json!({})).unwrap();
+        let parts = v["sessions"][0]["parts"].as_array().unwrap().clone();
+        assert_eq!(parts.len(), 2, "{v}");
+        assert_eq!(v["sessions"][0]["count"], 5);
+        let one = page(&core, "votes_part", &json!({"index": parts[0]["index"]})).unwrap();
+        assert!(one["why"]["pairs"].as_u64().unwrap() > 0, "{one}");
+        assert!(one["why"]["graphs"].as_array().unwrap().len() > 3);
+        assert_eq!(one["why"]["pairs"], 3);
+        assert_eq!(one["near"][0]["why"]["pairs"], 6, "{one}");
+        assert_eq!(one["siblings"], 2);
+        assert!(page(&core, "votes_part", &json!({"index": 999})).is_err());
+    }
+}

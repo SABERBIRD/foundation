@@ -84,6 +84,10 @@ fn import_work_search_and_file() {
     // no faces yet: no groups, and naming a group that is not there is refused
     let g = people::groups(&core, 8).unwrap();
     assert_eq!(g["groups"].as_array().unwrap().len(), 0, "{g}");
+    // no groups yet: the tab is told why (no face model here, nothing waiting, no pictures)
+    assert_eq!(g["model"], Value::Null, "{g}");
+    assert_eq!(g["waiting"], 0, "{g}");
+    assert_eq!(g["pictures"], 0, "{g}");
     assert!(people::name_group(&core, 1, "Оля").is_err());
     assert!(people::name_group(&core, 1, "  ").is_err());
 }

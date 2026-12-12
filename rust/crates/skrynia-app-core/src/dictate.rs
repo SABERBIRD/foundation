@@ -110,7 +110,8 @@ pub fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
         return None;
     }
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let u32_at =
+        |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     let mut at = 12;
     let mut format = None;
     while at + 8 <= bytes.len() {
@@ -118,7 +119,12 @@ pub fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
         let len = u32_at(at + 4) as usize;
         let body = at + 8;
         if id == b"fmt " && body + 16 <= bytes.len() {
-            format = Some((u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14)));
+            format = Some((
+                u16_at(body),
+                u16_at(body + 2),
+                u32_at(body + 4),
+                u16_at(body + 14),
+            ));
         } else if id == b"data" {
             let (pcm, channels, rate, bits) = format?;
             if pcm != 1 || bits != 16 || channels == 0 {

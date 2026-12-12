@@ -574,9 +574,47 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   (with a hand-made group) and the dictation tab's message without a model. Windows is where it is meant to
   run (WebView2 comes with Windows 10 and 11).
 - **Stories.** The «Розповіді» tab and the power setting: see "The voice story of an import batch".
-- **Not yet.** Label suggestions and their reasons, duplicates and the trash in the window; the setup step
-  (installing models and ffmpeg) in the window; the dictated recording as an archive file with its text as
-  its `speech` result; the full port of the Python pages.
+- **Not yet.** The dictated recording as an archive file with its text as its `speech` result. The old
+  app's pages are now in the window: see "The old app's pages in the window".
+
+## The old app's pages in the window (`skrynia-review`, `skrynia-setup`, 2026-12-12)
+
+The user asked to move the old app's pages into the window so that Rust is the only program. All of them
+are ported except «Діагностика експерименту», which the user dropped ("the experiment was just an
+experiment"). The logic lives in `skrynia-review` (what the user decides and what the archive shows him to
+decide) and `skrynia-app-core::pages`; the window reaches it through two commands, `page` (reads, on the
+reader connection) and `act` (the user's changes, first in the writer's line, then the background work is
+woken). Every change shows at once; nothing about labels changes without the user.
+
+- **Menu pages.** «Знахідки» (grouped findings, sorted, paged; confirm, reject, group), «Усі мітки» (the
+  tree; a label's page with its files, renaming, hiding, its period and kind, merging and deleting, each
+  the user's own act),
+  «Невпевнено», «Вміст не розібрано», «Журнал» (with undo), «Папки» (the folder tree with each folder's
+  files), «Кошик» (restore; never emptied on its own) and the duplicate groups.
+- **One file.** Beside what the search tab already showed: the labels by branch with ✓/✗/× (a removed label
+  can be put back from the message that follows), the date with its source and the user's own date, the
+  folders it was imported from, the trash, a label added by hand, the files near it (copies, similar, the
+  same event, letters, the user's own labels), and «Знайти схожі за виглядом» by the file's own look vectors.
+- **Setup («Налаштування»).** Each tool and model is installed from files the user downloaded himself and
+  points at (the same rules as `skrynia-rs setup`, now in `skrynia-setup`). Nothing is downloaded and
+  nothing is checked on the network when the program starts; installing wakes the background work, which
+  then queues the files the new model can read. Downloading from inside the program is not built: the
+  model addresses could not be checked from the build machine.
+- **«Огляд».** «Статистика та імпорти» (counts that open their page, kinds, the last ten imports),
+  «Голоси графів» (how the fused graphs voted when the background grouping last built events: outings,
+  their parts, why a part holds together and why it stays apart from its neighbours; «Перерахувати» only
+  asks the background grouping) and «Карта зв'язків».
+- **«Карта зв'язків»** (`pages/map.rs`, `ui/graphmap.js`), a port of `graph_map.py`. The raw graphs (the
+  measured look cosine among them), the outing and same-thing questions (odds relative to each question's
+  own boundary) and the summary (each evidence family counted once) are scored on the questions'
+  candidate pairs plus map-only local links. The layout is three weighted-distance landmarks per connected
+  part, packed by file count; lines are each file's strongest four, at most 16 000. Choosing an anchor
+  compares it with every file; a second click shows the pair, graph by graph. Built once per archive
+  revision (files and dates, the outing generation, the last decision) and kept until it changes. One
+  difference: geographic neighbours are found by a full comparison up to 20 000 places with coordinates,
+  and only along latitude and longitude above that (the Python used a k-d tree).
+- **Tested** with Rust tests on small archives (`pages::tests`); the window itself was not run on the build
+  machine this time (no WebKit there), so it is first seen on Windows.
 
 ## The label filter and slices (`skrynia-slices`)
 

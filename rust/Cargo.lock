@@ -3648,14 +3648,18 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "cpal",
+ "indexmap 2.14.2",
  "rusqlite",
  "serde_json",
  "skrynia-faces",
  "skrynia-graphs",
  "skrynia-import",
+ "skrynia-labels",
  "skrynia-media",
  "skrynia-ocr",
  "skrynia-parse",
+ "skrynia-review",
+ "skrynia-setup",
  "skrynia-slices",
  "skrynia-speech",
  "skrynia-store",
@@ -3675,6 +3679,7 @@ dependencies = [
  "skrynia-media",
  "skrynia-ocr",
  "skrynia-parse",
+ "skrynia-setup",
  "skrynia-speech",
  "skrynia-store",
  "tempfile",
@@ -3796,6 +3801,36 @@ dependencies = [
  "skrynia-store",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "skrynia-review"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "chrono",
+ "indexmap 2.14.2",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.10.9",
+ "skrynia-graphs",
+ "skrynia-import",
+ "skrynia-labels",
+ "skrynia-store",
+ "tempfile",
+]
+
+[[package]]
+name = "skrynia-setup"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "skrynia-faces",
+ "skrynia-media",
+ "skrynia-ocr",
+ "skrynia-speech",
+ "tempfile",
 ]
 
 [[package]]
