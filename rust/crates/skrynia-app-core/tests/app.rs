@@ -165,3 +165,110 @@ fn dictation_session_is_saved() {
     assert_eq!(out["wav"], Value::Null);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
 }
+
+/// Opening an archive the window has not worked on: the work starts paused and writes nothing, and once
+/// let go its progress notes stay few however fast the batches go, while the window's reads answer at once.
+#[test]
+fn a_paused_start_writes_nothing_and_progress_never_floods_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("файли");
+    std::fs::create_dir_all(&src).unwrap();
+    for i in 0..400 {
+        std::fs::write(
+            src.join(format!("нотатка {i}.txt")),
+            format!("Рядок {i}.\n"),
+        )
+        .unwrap();
+    }
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    core.import(&src, |_, _| {}).unwrap();
+    let queued = || {
+        browse::overview(&core).unwrap()["waiting"]["parse"]
+            .as_u64()
+            .unwrap_or(0)
+    };
+    assert_eq!(queued(), 400);
+
+    let (tx, rx) = mpsc::channel::<(std::time::Instant, Value)>();
+    let work = Work::start_with(Arc::clone(&core), true, move |v| {
+        let _ = tx.send((std::time::Instant::now(), v));
+    });
+    let (_, first) = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(first["paused"], true, "{first}");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(queued(), 400, "a paused start reads nothing");
+
+    let started = std::time::Instant::now();
+    work.resume();
+    let mut progress = 0;
+    let mut slowest = Duration::ZERO;
+    loop {
+        // the window's own reads while the work runs
+        let t = std::time::Instant::now();
+        browse::overview(&core).unwrap();
+        browse::search(&core, "", 300).unwrap();
+        slowest = slowest.max(t.elapsed());
+        let (_, v) = rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("work reports");
+        if v["idle"] == false {
+            progress += 1;
+        } else if v["paused"] == false && v["left"].get("parse").is_none() {
+            break;
+        }
+    }
+    let spent = started.elapsed();
+    let allowed = (spent.as_millis() / skrynia_app_core::work::TELL_EVERY.as_millis()) as usize + 2;
+    assert!(progress <= allowed, "{progress} notes in {spent:?}");
+    assert!(slowest < Duration::from_secs(2), "a read took {slowest:?}");
+    assert_eq!(queued(), 0);
+}
+
+/// Search covers the whole archive: with no words every file comes, page after page, with the true total;
+/// by words it also finds files the background work has not read yet (by their names and folders).
+#[test]
+fn search_pages_through_the_whole_archive_read_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("Поїздки");
+    std::fs::create_dir_all(src.join("Львів")).unwrap();
+    for i in 0..130 {
+        std::fs::write(
+            src.join(format!("нотатка {i}.txt")),
+            format!("Рядок {i}.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(src.join("Львів").join("вокзал.txt"), "Потяг о 7:15.\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    core.import(&src, |_, _| {}).unwrap();
+
+    // nothing is read yet: the text index is empty, and still every file is found
+    let mut seen = std::collections::BTreeSet::new();
+    let mut offset = 0;
+    loop {
+        let page = browse::search_page(&core, " ", offset, 60).unwrap();
+        assert_eq!(page["total"], 131, "{page}");
+        let hits = page["hits"].as_array().unwrap();
+        if hits.is_empty() {
+            break;
+        }
+        for h in hits {
+            assert!(
+                seen.insert(h["id"].as_str().unwrap().to_string()),
+                "no file twice"
+            );
+        }
+        offset += hits.len();
+    }
+    assert_eq!(seen.len(), 131);
+
+    // by a folder's name, before reading (and in another letter case)
+    let page = browse::search_page(&core, "львів", 0, 60).unwrap();
+    assert_eq!(page["total"], 1, "{page}");
+    assert_eq!(page["hits"][0]["name"], "вокзал.txt");
+    let page = browse::search_page(&core, "нотатка", 60, 60).unwrap();
+    assert_eq!(page["total"], 130, "{page}");
+    assert_eq!(page["hits"].as_array().unwrap().len(), 60);
+}

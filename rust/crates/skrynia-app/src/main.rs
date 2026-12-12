@@ -3,7 +3,8 @@
 //!
 //! - `work`: the background work's progress (reading files, text, faces, speech, video copies);
 //! - `import`: how far an import got, then its result;
-//! - `dictation`: drafts and finished phrases while the user speaks.
+//! - `dictation`: drafts and finished phrases while the user speaks (also while telling a story about an
+//!   import batch, which `story_stop` keeps as its own note).
 //!
 //! The data folder is the user's choice, remembered in the app's own settings file.
 
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, people, slices, Core};
+use skrynia_app_core::{browse, people, power, slices, story, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -91,14 +92,14 @@ fn allow_files(app: &AppHandle, core: &Core) {
 }
 
 #[tauri::command]
-fn settings(app: AppHandle, state: State<'_, App>) -> Value {
+async fn settings(app: AppHandle, state: State<'_, App>) -> Res<Value> {
     let mut s = read_settings(&app);
     s["open"] = json!(state.opened.lock().unwrap().as_ref().map(|o| o
         .core
         .data
         .display()
         .to_string()));
-    s
+    Ok(s)
 }
 
 /// Open the archive of a data folder (or make a new one there when `create`), remember the folder, and
@@ -125,8 +126,14 @@ async fn open_archive(
     .await?;
     let core = Arc::new(core);
     allow_files(&app, &core);
+    let shown = path.display().to_string();
+    // An archive this window has not worked on before: the background work waits for the user's go,
+    // so nothing is written to it until then.
+    let work_ok = read_settings(&app)["work_ok"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(&shown)));
     let emitter = app.clone();
-    let work = Work::start(Arc::clone(&core), move |v| {
+    let work = Work::start_with(Arc::clone(&core), !work_ok, move |v| {
         let _ = emitter.emit("work", v);
     });
     // the old archive's work stops after its file in hand (off the window's thread)
@@ -138,7 +145,6 @@ async fn open_archive(
         std::thread::spawn(move || drop(old));
     }
     let mut s = read_settings(&app);
-    let shown = path.display().to_string();
     let mut recent: Vec<Value> = s["recent"].as_array().cloned().unwrap_or_default();
     recent.retain(|r| r.as_str() != Some(&shown));
     recent.insert(0, json!(shown));
@@ -146,7 +152,9 @@ async fn open_archive(
     s["data"] = json!(shown);
     s["recent"] = json!(recent);
     write_settings(&app, &s)?;
-    off(move || browse::overview(&core)).await
+    let mut o = off(move || browse::overview(&core)).await?;
+    o["work_ok"] = json!(work_ok);
+    Ok(o)
 }
 
 /// Bring the archive of a data folder from schema 8 up to the current schema, when the user presses the
@@ -167,6 +175,18 @@ async fn overview(state: State<'_, App>) -> Res<Value> {
 async fn search(state: State<'_, App>, words: String, limit: Option<usize>) -> Res<Vec<Value>> {
     let core = state.core()?;
     off(move || browse::search(&core, &words, limit.unwrap_or(200))).await
+}
+
+/// One page of a search over the whole archive, with the number of all matching files.
+#[tauri::command]
+async fn search_page(
+    state: State<'_, App>,
+    words: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Res<Value> {
+    let core = state.core()?;
+    off(move || browse::search_page(&core, &words, offset.unwrap_or(0), limit.unwrap_or(60))).await
 }
 
 #[tauri::command]
@@ -202,7 +222,7 @@ async fn not_person(state: State<'_, App>, number: usize, position: usize) -> Re
 
 /// Import a folder in the background; `import` events tell how far it got and then the result.
 #[tauri::command]
-fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
+async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
     let core = state.core()?;
     let folder = PathBuf::from(folder.trim());
     std::thread::spawn(move || {
@@ -229,16 +249,30 @@ fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<(
     Ok(())
 }
 
+/// Pause or go on. Going on also remembers that the user let the work write to this archive.
 #[tauri::command]
-fn work_pause(state: State<'_, App>, pause: bool) -> Res<bool> {
-    let opened = state.opened.lock().unwrap();
-    let o = opened.as_ref().ok_or("спершу відкрий архів")?;
-    if pause {
-        o.work.pause();
-    } else {
-        o.work.resume();
+async fn work_pause(app: AppHandle, state: State<'_, App>, pause: bool) -> Res<bool> {
+    let data = {
+        let opened = state.opened.lock().unwrap();
+        let o = opened.as_ref().ok_or("спершу відкрий архів")?;
+        if pause {
+            o.work.pause();
+        } else {
+            o.work.resume();
+        }
+        if o.work.paused() {
+            return Ok(true);
+        }
+        o.core.data.display().to_string()
+    };
+    let mut s = read_settings(&app);
+    let mut ok: Vec<Value> = s["work_ok"].as_array().cloned().unwrap_or_default();
+    if !ok.iter().any(|v| v.as_str() == Some(&data)) {
+        ok.push(json!(data));
+        s["work_ok"] = json!(ok);
+        write_settings(&app, &s)?;
     }
-    Ok(o.work.paused())
+    Ok(false)
 }
 
 /// Start dictating from the microphone; `dictation` events carry the drafts and phrases.
@@ -274,6 +308,98 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
         .take()
         .ok_or("диктування не йде")?;
     off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
+}
+
+// ---- stories: a spoken or typed story about an import batch, and the proposal cards it guides
+
+#[tauri::command]
+async fn story_batches(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::batches(&core, 30)).await
+}
+
+#[tauri::command]
+async fn story_get(state: State<'_, App>, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::get(&core, &name)).await
+}
+
+/// A typed story about `batch`.
+#[tauri::command]
+async fn story_write(state: State<'_, App>, batch: Option<i64>, text: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::write(&core, batch, &text)).await
+}
+
+/// Stop the dictation started with `dictate_start` and keep it as the story of `batch`: the recording
+/// as it is, the text cleaned. With no text yet the background work reads it first.
+#[tauri::command]
+async fn story_stop(state: State<'_, App>, batch: Option<i64>) -> Res<Value> {
+    let core = state.core()?;
+    let session = state
+        .dictation
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("диктування не йде")?;
+    let r = off(move || {
+        let done = session.finish();
+        story::from_dictation(&core, batch, &done)
+    })
+    .await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(r)
+}
+
+#[tauri::command]
+async fn story_edit(state: State<'_, App>, name: String, body: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::edit(&core, &name, &body)).await
+}
+
+#[tauri::command]
+async fn story_proposals(state: State<'_, App>, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::proposals(&core, &name)).await
+}
+
+/// «Так» on a card: only the ticked photos, only into this event.
+#[tauri::command]
+async fn story_accept(
+    state: State<'_, App>,
+    name: String,
+    key: String,
+    files: Vec<String>,
+    event_name: String,
+) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::accept(&core, &name, &key, &files, &event_name)).await
+}
+
+/// «Ні» on a card: not offered again for this story.
+#[tauri::command]
+async fn story_decline(state: State<'_, App>, name: String, key: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::decline(&core, &name, &key)).await
+}
+
+/// The power now and the setting «фонова робота й від батареї».
+#[tauri::command]
+async fn power_state(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || power::state(&core)).await
+}
+
+#[tauri::command]
+async fn power_set(state: State<'_, App>, on_battery: bool) -> Res<Value> {
+    let core = state.core()?;
+    let r = off(move || power::set(&core, on_battery)).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(r)
 }
 
 // ---- the label filter and slices (labels picked by name or alias; aliases live in the label notes)
@@ -374,6 +500,7 @@ fn main() {
             upgrade_archive,
             overview,
             search,
+            search_page,
             file,
             people_groups,
             name_group,
@@ -393,7 +520,17 @@ fn main() {
             slices_list,
             slice_open,
             slice_save,
-            slices_warnings
+            slices_warnings,
+            story_batches,
+            story_get,
+            story_write,
+            story_stop,
+            story_edit,
+            story_proposals,
+            story_accept,
+            story_decline,
+            power_state,
+            power_set
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

@@ -11,6 +11,7 @@
     <strong class="brand">Скриня</strong>
     <nav>
       <button data-tab="archive" class="on">Архів</button>
+      <button data-tab="story">Розповіді</button>
       <button data-tab="search">Пошук</button>
       <button data-tab="slices">Зрізи</button>
       <button data-tab="people">Люди</button>
@@ -37,8 +38,11 @@
         <h3>Встановлено</h3>
         <div id="installed" class="facts"></div>
         <h3>Фонова робота</h3>
+        <div id="work-gate" class="gate"></div>
         <div id="work" class="facts"></div>
         <div class="row"><button id="pause">Призупинити</button></div>
+        <label class="muted"><input type="checkbox" id="on-battery"> працювати й від батареї (інакше фонова робота чекає на мережу; голосові нотатки й розповіді розбираються завжди)</label>
+        <p id="power-line" class="muted small"></p>
         <h3>Імпорт</h3>
         <p class="muted">Файли з папки копіюються в архів; читає їх фонова робота.</p>
         <div class="row">
@@ -46,6 +50,33 @@
           <button id="import">Імпортувати</button>
         </div>
         <p id="import-line" class="muted"></p>
+      </div>
+    </section>
+
+    <section id="story" class="tab">
+      <div class="slices">
+        <aside>
+          <h3>Пачки імпорту</h3>
+          <div id="batch-list" class="slice-list"></div>
+        </aside>
+        <div class="slice-main">
+          <p id="story-batch" class="muted">Вибери пачку ліворуч або імпортуй нову.</p>
+          <div id="story-tell" hidden>
+            <button id="story-mic" class="big">🎙 Розкажи, що це за подія</button>
+            <p id="story-line" class="muted">Говори як є: коли, де, хто був. Запис лишиться оригіналом, текст лише причешу: коми й крапки, без «е» та повторів, слова й порядок ті самі.</p>
+            <div id="story-live" class="phrases" hidden></div>
+            <p id="story-draft" class="draft"></p>
+            <details class="more">
+              <summary>Або написати текстом</summary>
+              <textarea id="story-typed" rows="3" placeholder="Наприклад: похід на Говерлу з Андрієм, вихідні 14–15 липня"></textarea>
+              <div class="row"><button id="story-save-typed" class="quiet">Зберегти розповідь</button></div>
+            </details>
+            <div id="story-others" class="chips"></div>
+          </div>
+          <p id="story-error" class="error"></p>
+          <article id="story-note" class="detail" hidden></article>
+          <div id="story-cards"></div>
+        </div>
       </div>
     </section>
 

@@ -68,6 +68,20 @@ pub const PLAYBACK_PRIORITY: i64 = 60;
 
 /// Speech to text (`skrynia-speech`): after faces, before playback copies.
 pub const SPEECH_PRIORITY: i64 = 50;
+/// Voice notes and other recordings (kind `audio`) are read before everything else: they are short, and
+/// the user is often waiting for their text (his words: «нафіга користувачу чекати, поки пройде там ціле
+/// відео, якщо воно може швиденько розібратися з нотаткою»). Smaller is sooner, so even the reading of
+/// new files (10/20) comes after them.
+pub const VOICE_PRIORITY: i64 = 5;
+
+/// The speech queue's priority of a file of this kind: voice notes first, videos in their turn.
+pub fn speech_priority(kind: &str) -> i64 {
+    if kind == "audio" {
+        VOICE_PRIORITY
+    } else {
+        SPEECH_PRIORITY
+    }
+}
 /// Extensions read for speech besides what is sniffed as audio or video (sounds with no clear signature).
 pub const SPEECH_EXT: [&str; 6] = [".mp3", ".aac", ".amr", ".wma", ".opus", ".m4a"];
 
@@ -795,7 +809,7 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     if opt.enqueue_speech
         && (row.kind == "video" || row.kind == "audio" || SPEECH_EXT.contains(&row.ext.as_str()))
     {
-        steps.push(Step::Enqueue("speech", SPEECH_PRIORITY));
+        steps.push(Step::Enqueue("speech", speech_priority(&row.kind)));
     }
     // text recognised on the picture and what is said in the file are searched and checked for secrets
     // with the rest

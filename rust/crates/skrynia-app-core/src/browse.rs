@@ -1,6 +1,8 @@
 //! The archive at a glance, search, and one file with all that is known of it. Read only, on a reading
 //! connection, so nothing here waits on the writer.
 
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_import::import;
@@ -45,6 +47,7 @@ pub fn overview(core: &Core) -> Res<Value> {
     }
     Ok(json!({
         "data": core.data.display().to_string(),
+        "schema": skrynia_store::SCHEMA_VERSION,
         "files": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL"),
         "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"),
         "kinds": kinds,
@@ -81,7 +84,22 @@ fn fts_query(words: &str) -> String {
 
 pub(crate) const HIT: &str =
     "SELECT f.id, (SELECT rel FROM origins o WHERE o.file_id=f.id ORDER BY o.id LIMIT 1),
-    f.kind, f.taken_at, f.width, f.height, f.sensitive FROM files f";
+    f.kind, f.taken_at, f.width, f.height, f.sensitive, f.size FROM files f";
+
+/// A picture this small is shown as itself in a grid; a larger one only by its small preview, so a page
+/// of results never makes the window decode hundreds of full photos.
+const SMALL_PICTURE: i64 = 1_500_000;
+
+/// The small preview the Python app made when it read the file (`<data>/кеш/прев'ю/ab/abcd….jpg`).
+pub fn thumb(con: &Connection, fid: &str) -> Option<String> {
+    let data = Path::new(con.path()?).parent()?;
+    let p = data
+        .join("кеш")
+        .join("прев'ю")
+        .join(fid.get(..2).unwrap_or(fid))
+        .join(format!("{fid}.jpg"));
+    p.is_file().then(|| p.display().to_string())
+}
 
 pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Value> {
     let id: String = row.get(0)?;
@@ -106,6 +124,14 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
         "width": row.get::<_, Option<i64>>(4)?,
         "height": row.get::<_, Option<i64>>(5)?,
         "sensitive": row.get::<_, i64>(6)? != 0,
+        "thumb": if kind == "image" {
+            thumb(con, &id).or_else(|| {
+                let size: Option<i64> = row.get(7).ok().flatten();
+                path.clone().filter(|_| size.is_some_and(|s| s <= SMALL_PICTURE))
+            })
+        } else {
+            None
+        },
         "path": path,
     }))
 }
@@ -113,26 +139,70 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
 /// Files whose names, text, recognised text or speech have all the words, best first; with no words,
 /// the newest files.
 pub fn search(core: &Core, words: &str, limit: usize) -> Res<Vec<Value>> {
+    let page = search_page(core, words, 0, limit)?;
+    Ok(page["hits"].as_array().cloned().unwrap_or_default())
+}
+
+/// One page of a search over the whole archive, with how many files match in all (`total`).
+///
+/// Files that are not read yet have no row in the text index, so a search by words also looks in
+/// their names and folders: a large archive whose background work is still going on is searched whole.
+pub fn search_page(core: &Core, words: &str, offset: usize, limit: usize) -> Res<Value> {
     let con = core.reader()?;
     let query = fts_query(words);
-    let sql = if query.is_empty() {
-        // no words: the newest files (?1 is then unused but bound, so both cases bind the same)
-        format!(
-            "{HIT} WHERE f.trashed_at IS NULL AND ?1='' ORDER BY coalesce(f.taken_at,'') DESC, f.id LIMIT ?2"
+    if query.is_empty() {
+        let total = count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL");
+        let mut st = con
+            .prepare(&format!(
+                "{HIT} WHERE f.trashed_at IS NULL ORDER BY coalesce(f.taken_at,'') DESC, f.id LIMIT ?1 OFFSET ?2"
+            ))
+            .map_err(err)?;
+        let hits = st
+            .query_map(params![limit as i64, offset as i64], |r| hit(&con, r))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<Value>>>()
+            .map_err(err)?;
+        return Ok(json!({"total": total, "offset": offset, "hits": hits}));
+    }
+    // the files the index knows, best first
+    let mut ids: Vec<String> = con
+        .prepare(
+            "SELECT f.id FROM (SELECT file_id, min(rank) AS r FROM search WHERE search MATCH ?1 GROUP BY file_id) s
+             JOIN files f ON f.id=s.file_id WHERE f.trashed_at IS NULL ORDER BY s.r",
         )
-    } else {
-        format!(
-            "{HIT} JOIN (SELECT file_id, min(rank) AS r FROM search WHERE search MATCH ?1 GROUP BY file_id) s
-             ON s.file_id=f.id WHERE f.trashed_at IS NULL ORDER BY s.r LIMIT ?2"
-        )
-    };
-    let mut st = con.prepare(&sql).map_err(err)?;
-    let rows = st
-        .query_map(params![query, limit as i64], |r| hit(&con, r))
         .map_err(err)?
-        .collect::<rusqlite::Result<Vec<Value>>>()
+        .query_map([&query], |r| r.get(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
         .map_err(err)?;
-    Ok(rows)
+    // then the files not read yet, by their names and folders, newest first
+    let wanted: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    let mut st = con
+        .prepare(
+            "SELECT f.id, group_concat(o.rel, ' ') FROM files f LEFT JOIN origins o ON o.file_id=f.id
+             WHERE f.trashed_at IS NULL AND f.id NOT IN (SELECT file_id FROM search)
+             GROUP BY f.id ORDER BY coalesce(f.taken_at,'') DESC, f.id",
+        )
+        .map_err(err)?;
+    let unread = st
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(err)?;
+    for row in unread {
+        let (id, rel) = row.map_err(err)?;
+        let rel = rel.unwrap_or_default().to_lowercase();
+        if wanted.iter().all(|w| rel.contains(w.as_str())) {
+            ids.push(id);
+        }
+    }
+    let total = ids.len();
+    let mut one = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
+    let mut hits = Vec::new();
+    for id in ids.iter().skip(offset).take(limit) {
+        hits.push(one.query_row([id], |r| hit(&con, r)).map_err(err)?);
+    }
+    Ok(json!({"total": total, "offset": offset, "hits": hits}))
 }
 
 fn step(con: &Connection, fid: &str, step: &str) -> Option<Value> {

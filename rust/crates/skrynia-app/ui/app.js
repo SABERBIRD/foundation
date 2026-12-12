@@ -17,12 +17,18 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
+// Replace an element's children, skipping the empty ones and flattening lists.
+function fill(target, ...kids) {
+  target.replaceChildren(...kids.flat(Infinity).filter((x) => x != null && x !== false));
+}
+
 function facts(target, pairs) {
   target.replaceChildren(...pairs.flatMap(([k, v]) => [el("span", { text: k }), el("span", { text: String(v) })]));
 }
 
 const KINDS = { image: "фото", video: "відео", audio: "звук", document: "документ", archive: "архів", other: "інше" };
 const STEPS = { parse: "Читання файлів", ocr: "Текст на фото", faces: "Обличчя", speech: "Мовлення", playback: "Копії відео" };
+const NOTES = { ...STEPS, story: "Розповіді", voice: "Голосові нотатки", voices: "Голоси", battery: "Живлення" };
 
 function clock(s) {
   s = Math.floor(s || 0);
@@ -43,6 +49,7 @@ for (const b of document.querySelectorAll("nav button")) {
     if (b.dataset.tab === "search" && !$("hits").childElementCount) find();
     if (b.dataset.tab === "people") loadPeople();
     if (b.dataset.tab === "slices") loadSlices();
+    if (b.dataset.tab === "story") loadBatches();
   });
 }
 
@@ -53,6 +60,7 @@ async function openArchive(create) {
   try {
     const o = await invoke("open_archive", { data: $("data").value, create });
     showOverview(o);
+    showWorkGate(o);
     $("hits").replaceChildren();
   } catch (e) {
     showError(e);
@@ -73,6 +81,22 @@ async function upgradeArchive(ev) {
   } catch (e) {
     showError(e);
   }
+}
+
+// An archive this window has not worked on: say what was found and wait for the user's go before the
+// background work writes anything to it.
+function showWorkGate(o) {
+  const gate = $("work-gate");
+  if (o.work_ok !== false) return fill(gate);
+  fill(gate,
+    el("p", { text: `Знайдено архів: схема ${o.schema}, файлів ${o.files}. Поки що Скриня його тільки читає: фонова робота не почнеться, доки ти її не дозволиш, бо вона дописує в архів те, що прочитала з файлів.` }),
+    el("button", { text: "Почати фонову роботу", onclick: async () => {
+      try {
+        paused = await invoke("work_pause", { pause: false });
+        $("pause").textContent = paused ? "Продовжити" : "Призупинити";
+        fill(gate);
+      } catch (e) { showError(e); }
+    } }));
 }
 
 function showOverview(o) {
@@ -96,7 +120,29 @@ function showOverview(o) {
     ["Голоси (мовці)", yes(i.voices)],
   ]);
   showWaiting(o.waiting || {});
+  showPower();
 }
+
+async function showPower() {
+  try {
+    const p = await invoke("power_state");
+    $("on-battery").checked = p.on_battery;
+    $("power-line").textContent = p.battery
+      ? (p.heavy ? "Зараз на батареї: фонова робота йде, бо так увімкнено." : "Зараз на батареї: фонова робота чекає на мережу, голосові нотатки розбираються.")
+      : "";
+  } catch (e) {
+    $("power-line").textContent = String(e);
+  }
+}
+
+$("on-battery").addEventListener("change", async (e) => {
+  try {
+    await invoke("power_set", { onBattery: e.target.checked });
+  } catch (err) {
+    showError(err);
+  }
+  showPower();
+});
 
 function showWaiting(left) {
   const rows = Object.entries(STEPS).map(([k, name]) => [name, `чекає ${left[k] || 0}`]);
@@ -115,8 +161,12 @@ listen("work", ({ payload: w }) => {
   else line = `${w.step_ua}… ще ${waiting}`;
   $("work-line").textContent = line;
   showWaiting(left);
-  const notes = Object.entries(w.notes || {}).map(([k, v]) => `${STEPS[k] || "Голоси"}: ${v}`);
-  if (notes.length) $("work-line").title = notes.join("\n");
+  const notes = Object.entries(w.notes || {}).map(([k, v]) => `${NOTES[k] || k}: ${v}`);
+  $("work-line").title = notes.join("\n");
+  if (w.notes && w.notes.battery && !w.paused) line = w.idle && waiting ? `На батареї: ${waiting} чекають на мережу` : `${line} · на батареї`;
+  $("work-line").textContent = line;
+  // a story's text is ready: show it and its cards
+  if (w.step === "story" && story.name) openStory(story.name);
 });
 
 $("pause").addEventListener("click", async () => {
@@ -145,8 +195,9 @@ listen("import", ({ payload: p }) => {
   if (p.error) $("import-line").textContent = `Не вдалося: ${p.error}`;
   else if (p.finished) {
     const r = p.finished;
-    $("import-line").textContent =
-      `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}.`;
+    fill($("import-line"),
+      `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `,
+      r.batch ? el("button", { text: "🎙 Розкажи, що це за подія", onclick: () => tellAbout(r.batch) }) : null);
     invoke("overview").then(showOverview).catch(() => {});
   } else $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
 });
@@ -155,20 +206,60 @@ listen("import", ({ payload: p }) => {
 
 let current = null;
 
+// Results are shown a page at a time (more as the list is scrolled), each picture by its small preview,
+// so a search never makes the window lay out and decode hundreds of photos at once.
+const HITS_PAGE = 60;
+let findSerial = 0;
+
 async function find() {
+  const mine = ++findSerial;
+  const words = $("words").value;
+  $("hits").replaceChildren(el("p", { class: "muted", text: "Шукаю…" }));
   try {
-    const hits = await invoke("search", { words: $("words").value, limit: 300 });
-    $("hits").replaceChildren(...hits.map((h) => hitCard(h, "detail")));
-    if (!hits.length) $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
+    const page = await invoke("search_page", { words, offset: 0, limit: HITS_PAGE });
+    if (mine !== findSerial) return;
+    $("hits").replaceChildren();
+    if (!page.total) return $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
+    $("hits").append(el("p", { class: "muted count", text: `${words.trim() ? "Знайдено" : "Усього файлів"}: ${page.total}` }));
+    showHits(page, words, mine);
   } catch (e) {
-    $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
+    if (mine === findSerial) $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
   }
+}
+
+// Shows one page from the core, then a button (and a scroll watcher) that asks the core for the next.
+function showHits(page, words, mine) {
+  if (mine !== findSerial) return;
+  const box = $("hits");
+  box.querySelector(".more")?.remove();
+  box.append(...page.hits.map((h) => hitCard(h, "detail")));
+  const next = page.offset + page.hits.length;
+  if (next >= page.total || !page.hits.length) return;
+  let asked = false;
+  const load = async () => {
+    if (asked) return;
+    asked = true;
+    more.disabled = true;
+    try {
+      showHits(await invoke("search_page", { words, offset: next, limit: HITS_PAGE }), words, mine);
+    } catch (e) {
+      more.replaceWith(el("p", { class: "error", text: String(e) }));
+    }
+  };
+  const more = el("button", { class: "quiet more", text: `Показати ще (${page.total - next})`, onclick: load });
+  box.append(more);
+  new IntersectionObserver((seen, obs) => {
+    if (seen.some((s) => s.isIntersecting)) { obs.disconnect(); load(); }
+  }, { root: box }).observe(more);
+}
+
+function picture(h) {
+  return h.thumb ? el("img", { src: convertFileSrc(h.thumb), loading: "lazy", decoding: "async", alt: "" }) : KINDS[h.kind] || h.kind;
 }
 
 function hitCard(h, target) {
   return el("div", { class: "hit", onclick: (e) => openFile(h.id, e.currentTarget, target) },
-    el("div", { class: "thumb" },
-      h.path ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind),
+    el("div", { class: "thumb" }, picture(h)),
     el("div", { class: "name", text: h.name, title: h.rel }));
 }
 
@@ -643,6 +734,7 @@ $("mic").addEventListener("click", async () => {
 });
 
 listen("dictation", ({ payload: d }) => {
+  if (storyRecording) return storyDictation(d);
   if (d.event === "listening") $("dictate-line").textContent = `Слухаю: ${d.device || "мікрофон"}`;
   else if (d.event === "draft") $("draft").textContent = d.text;
   else if (d.event === "final") {
@@ -650,6 +742,237 @@ listen("dictation", ({ payload: d }) => {
     $("phrases").append(el("p", {}, el("a", { class: "time", text: clock(d.phrase.start) }), d.phrase.text));
   } else if (d.event === "error") $("dictate-line").textContent = `Помилка моделі: ${d.error}`;
 });
+
+// ---------------------------------------------------------------- stories about an import batch
+
+// The story shown: {batch, name}. Its cards change nothing until «Так»; «Ні» is remembered.
+const story = { batch: null, name: null };
+let storyRecording = false;
+
+function storyError(e) {
+  $("story-error").textContent = e ? String(e) : "";
+}
+
+function showTab(id) {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === id));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === id));
+}
+
+async function tellAbout(batch) {
+  showTab("story");
+  await loadBatches();
+  selectBatch(batch);
+}
+
+let batches = [];
+async function loadBatches() {
+  try {
+    batches = (await invoke("story_batches")).batches || [];
+  } catch (e) {
+    storyError(e);
+    return;
+  }
+  $("batch-list").replaceChildren(...batches.map((b) => el("button", {
+    class: b.id === story.batch ? "on" : "",
+    onclick: () => selectBatch(b.id),
+    text: `${b.folder || "Імпорт"} · ${(b.started || "").slice(0, 10)} · ${b.files} файлів${b.stories.length ? " · 🎙" : ""}`,
+  })));
+  if (!batches.length) $("batch-list").append(el("p", { class: "muted", text: "Імпортів ще не було." }));
+  else if (story.batch == null) selectBatch(batches[0].id);
+}
+
+function selectBatch(id) {
+  story.batch = id;
+  story.name = null;
+  storyError();
+  const b = batches.find((x) => x.id === id);
+  document.querySelectorAll("#batch-list button").forEach((x, i) => x.classList.toggle("on", batches[i]?.id === id));
+  $("story-batch").textContent = b ? `Пачка «${b.folder || "Імпорт"}» від ${(b.started || "").slice(0, 16).replace("T", " ")}: ${b.files} файлів.` : "";
+  $("story-tell").hidden = false;
+  $("story-note").hidden = true;
+  fill($("story-cards"),);
+  $("story-others").replaceChildren(...(b?.stories || []).map((n) => el("button", { text: n, onclick: () => openStory(n) })));
+  if (b && b.stories.length) openStory(b.stories[0]);
+}
+
+$("story-mic").addEventListener("click", async () => {
+  const mic = $("story-mic");
+  mic.disabled = true;
+  storyError();
+  try {
+    if (!storyRecording) {
+      $("story-live").replaceChildren();
+      $("story-live").hidden = false;
+      $("story-line").textContent = "Завантажую модель…";
+      storyRecording = true;
+      await invoke("dictate_start", { language: null });
+      mic.classList.add("on");
+      mic.textContent = "⏹ Готово";
+    } else {
+      $("story-line").textContent = "Дочитую останню фразу й зберігаю…";
+      const s = await invoke("story_stop", { batch: story.batch });
+      storyRecording = false;
+      mic.classList.remove("on");
+      mic.textContent = "🎙 Розкажи, що це за подія";
+      $("story-draft").textContent = "";
+      $("story-live").hidden = true;
+      $("story-line").textContent = "";
+      await loadBatches();
+      openStory(s.name);
+    }
+  } catch (e) {
+    storyRecording = false;
+    mic.classList.remove("on");
+    mic.textContent = "🎙 Розкажи, що це за подія";
+    $("story-line").textContent = "";
+    storyError(e);
+  }
+  mic.disabled = false;
+});
+
+function storyDictation(d) {
+  if (d.event === "listening") $("story-line").textContent = `Слухаю: ${d.device || "мікрофон"}`;
+  else if (d.event === "draft") $("story-draft").textContent = d.text;
+  else if (d.event === "final") {
+    $("story-draft").textContent = "";
+    $("story-live").append(el("p", { text: d.phrase.text }));
+  } else if (d.event === "error") $("story-line").textContent = `Помилка моделі: ${d.error}`;
+}
+
+$("story-save-typed").addEventListener("click", async () => {
+  const text = $("story-typed").value.trim();
+  if (!text) return;
+  try {
+    const s = await invoke("story_write", { batch: story.batch, text });
+    $("story-typed").value = "";
+    await loadBatches();
+    openStory(s.name);
+  } catch (e) {
+    storyError(e);
+  }
+});
+
+// The note as Obsidian shows it: the player in view mode, the plain `![[…]]` line in edit mode.
+function storyView(s, editing) {
+  const box = $("story-note");
+  box.hidden = false;
+  if (editing) {
+    const area = el("textarea", { rows: "6" });
+    area.value = s.body;
+    fill(box,
+      el("h3", { text: s.name }),
+      area,
+      el("div", { class: "row" },
+        el("button", { text: "Зберегти", onclick: async () => {
+          try {
+            await invoke("story_edit", { name: s.name, body: area.value });
+            openStory(s.name);
+          } catch (e) {
+            storyError(e);
+          }
+        } }),
+        el("button", { class: "quiet", text: "Скасувати", onclick: () => storyView(s, false) })));
+    return;
+  }
+  fill(box,
+    el("h3", { text: s.name }),
+    s.audio ? el("audio", { controls: "", src: convertFileSrc(s.audio) }) : null,
+    s.waiting
+      ? el("p", { class: "muted", text: "Розшифровую запис… Голосові нотатки йдуть у черзі першими." })
+      : el("p", { class: "story-text", text: s.text || "(порожньо)" }),
+    s.events.length ? el("p", {}, "Події: ", s.events.map((n) => el("span", { class: "label", text: n }))) : null,
+    s.waiting ? null : el("button", { class: "quiet", text: "Редагувати", onclick: () => storyView(s, true) }));
+}
+
+function heard(cues) {
+  const parts = [];
+  for (const d of cues.days || []) parts.push(d.heard);
+  for (const n of cues.named || []) parts.push(n.names.join(" / "));
+  return parts.length ? `Почула в розповіді: ${parts.join("; ")}.` : "У розповіді не знайшлося дат, місць чи міток, які вже є в архіві: картки лише з графів.";
+}
+
+async function openStory(name) {
+  story.name = name;
+  storyError();
+  try {
+    const r = await invoke("story_proposals", { name });
+    if (story.name !== name) return;
+    storyView(r.story, false);
+    showCards(r);
+  } catch (e) {
+    storyError(e);
+  }
+}
+
+function photoTile(h, ticked) {
+  const box = el("input", { type: "checkbox" });
+  box.checked = true;
+  const tile = el("div", { class: "ph", title: h.rel || h.name },
+    picture(h),
+    box);
+  const flip = () => {
+    if (box.checked) ticked.add(h.id);
+    else ticked.delete(h.id);
+    tile.classList.toggle("off", !box.checked);
+  };
+  box.addEventListener("click", (e) => { e.stopPropagation(); flip(); });
+  tile.addEventListener("click", () => { box.checked = !box.checked; flip(); });
+  return tile;
+}
+
+function card(p) {
+  const ticked = new Set(p.files);
+  const n = p.files.length;
+  const ev = p.event || {};
+  const named = p.kind === "join" && ev.label;
+  let title;
+  if (p.kind === "together") title = p.told ? `Ці ${n} фото, про які ти розповідав, схожі на одну подію` : `Ці ${n} фото схожі на одну подію`;
+  else if (named) title = `${n} фото пасують до події «${ev.name}»`;
+  else title = `${n} фото пасують до давнішого виходу${ev.from ? ` ${ev.from}${ev.to && ev.to !== ev.from ? `–${ev.to}` : ""}` : ""} (${ev.files} фото, ще без назви)`;
+  const nameInput = named ? null : el("input", { placeholder: "Назва події", spellcheck: "false" });
+  if (nameInput && p.name) nameInput.value = p.name;
+  const line = el("p", { class: "muted small" });
+  const node = el("div", { class: "card" },
+    el("h4", { text: title }),
+    p.why.length ? el("ul", {}, p.why.map((w) => el("li", { text: w }))) : null,
+    el("div", { class: "photos" }, (p.photos || []).map((h) => photoTile(h, ticked))),
+    n > (p.photos || []).length ? el("p", { class: "muted small", text: `і ще ${n - p.photos.length} (вони теж відмічені)` }) : null,
+    ev.photos && ev.photos.length ? el("div", { class: "old" }, el("p", { class: "muted small", text: named ? "Подія зараз:" : "Давніший вихід:" }),
+      el("div", { class: "photos" }, ev.photos.map((h) => el("div", { class: "ph" },
+        picture(h))))) : null,
+    el("div", { class: "row" },
+      nameInput,
+      el("button", { text: "Так", onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          const r = await invoke("story_accept", { name: story.name, key: p.key, files: [...ticked], eventName: nameInput ? nameInput.value : "" });
+          storyView(r.story, false);
+          showCards(r, `Додано ${r.accepted.files} фото до події «${r.accepted.name}».`);
+        } catch (err) {
+          line.textContent = String(err);
+          e.target.disabled = false;
+        }
+      } }),
+      el("button", { class: "no", text: "Ні", onclick: async () => {
+        try {
+          showCards(await invoke("story_decline", { name: story.name, key: p.key }));
+        } catch (err) {
+          line.textContent = String(err);
+        }
+      } })),
+    line);
+  return node;
+}
+
+function showCards(r, done) {
+  const list = r.proposals || [];
+  fill($("story-cards"),
+    done ? el("p", { text: done }) : null,
+    r.waiting ? null : el("p", { class: "muted story-heard", text: heard(r.cues || {}) }),
+    r.waiting ? null : el("p", { class: "muted small", text: "Нічого не зміниться, доки ти не скажеш «Так». Зніми галочки з фото, які не підходять." }),
+    list.map(card),
+    !r.waiting && !list.length ? el("p", { class: "muted", text: "Пропозицій немає." }) : null);
+}
 
 // ---------------------------------------------------------------- start
 
