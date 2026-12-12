@@ -57,3 +57,25 @@ a.time:hover { color: var(--accent); }
 .phrases { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-height: 120px; }
 .phrases p { margin: 4px 0; }
 .draft { color: var(--muted); font-style: italic; min-height: 1.4em; }
+.small { font-size: 12px; }
+select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+input.mid { width: 130px; flex: none; }
+.row.wrap { flex-wrap: wrap; }
+#slices.on { display: flex; flex-direction: column; }
+.slices { flex: 1; display: grid; grid-template-columns: 210px 1fr; gap: 16px; min-height: 0; }
+.slices aside { overflow: auto; }
+.slice-list button { display: block; width: 100%; text-align: left; margin: 3px 0; background: none; color: var(--text); border-color: var(--line); }
+.slice-list button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.slice-main { display: flex; flex-direction: column; min-height: 0; }
+.slice-main .split { min-height: 260px; }
+.label-hints { display: flex; flex-direction: column; gap: 2px; }
+.label-hint { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); }
+.label-hint .what { flex: 1; }
+.label-hint button { padding: 2px 10px; font-size: 13px; }
+.groups3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0; }
+.groups3 > div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-height: 44px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 1px 4px 1px 9px; font-size: 13px; cursor: pointer; }
+.chip button { border: none; background: none; color: var(--accent); padding: 0 4px; font-size: 13px; }
+.label-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 4px 0 8px; }
+.more { margin: 4px 0; }
+.more summary { cursor: pointer; color: var(--muted); }

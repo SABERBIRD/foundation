@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, people, Core};
+use skrynia_app_core::{browse, people, slices, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -268,6 +268,77 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
     off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
 }
 
+// ---- the label filter and slices (labels picked by name or alias; aliases live in the label notes)
+
+#[tauri::command]
+async fn label_suggest(
+    state: State<'_, App>,
+    text: String,
+    branch: Option<String>,
+    limit: Option<usize>,
+) -> Res<Vec<Value>> {
+    let core = state.core()?;
+    off(move || slices::suggest(&core, &text, branch.as_deref(), limit.unwrap_or(8))).await
+}
+
+#[tauri::command]
+async fn label_info(state: State<'_, App>, id: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::label(&core, &id)).await
+}
+
+#[tauri::command]
+async fn label_alias_add(state: State<'_, App>, id: String, alias: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::add_alias(&core, &id, &alias)).await
+}
+
+#[tauri::command]
+async fn label_alias_remove(state: State<'_, App>, id: String, alias: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::remove_alias(&core, &id, &alias)).await
+}
+
+#[tauri::command]
+async fn filter_run(
+    state: State<'_, App>,
+    query: Value,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::run(&core, &query, limit.unwrap_or(300), offset.unwrap_or(0))).await
+}
+
+#[tauri::command]
+async fn slices_list(state: State<'_, App>) -> Res<Vec<Value>> {
+    let core = state.core()?;
+    off(move || Ok(slices::list(&core))).await
+}
+
+#[tauri::command]
+async fn slice_open(state: State<'_, App>, file: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::open(&core, &file)).await
+}
+
+#[tauri::command]
+async fn slice_save(
+    state: State<'_, App>,
+    name: String,
+    query: Value,
+    over: Option<String>,
+) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::save(&core, &name, &query, over.as_deref())).await
+}
+
+#[tauri::command]
+async fn slices_warnings(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::warnings(&core)).await
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(App::default())
@@ -283,7 +354,16 @@ fn main() {
             import_folder,
             work_pause,
             dictate_start,
-            dictate_stop
+            dictate_stop,
+            label_suggest,
+            label_info,
+            label_alias_add,
+            label_alias_remove,
+            filter_run,
+            slices_list,
+            slice_open,
+            slice_save,
+            slices_warnings
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

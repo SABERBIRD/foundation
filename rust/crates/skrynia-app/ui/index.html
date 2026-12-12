@@ -12,6 +12,7 @@
     <nav>
       <button data-tab="archive" class="on">Архів</button>
       <button data-tab="search">Пошук</button>
+      <button data-tab="slices">Зрізи</button>
       <button data-tab="people">Люди</button>
       <button data-tab="dictate">Диктування</button>
     </nav>
@@ -56,6 +57,57 @@
       <div class="split">
         <div id="hits" class="hits"></div>
         <article id="detail" class="detail"><p class="muted">Вибери файл ліворуч.</p></article>
+      </div>
+    </section>
+
+    <section id="slices" class="tab">
+      <div class="slices">
+        <aside>
+          <h3>Збережені зрізи</h3>
+          <div id="slice-list" class="slice-list"></div>
+          <button id="slice-new" class="quiet">Новий фільтр</button>
+          <p id="slice-notes" class="muted small"></p>
+        </aside>
+        <div class="slice-main">
+          <div class="row">
+            <input id="label-word" placeholder="Мітка, людина чи місце: напиши слово" spellcheck="false" autocomplete="off">
+          </div>
+          <div id="label-hints" class="label-hints"></div>
+          <div class="groups3">
+            <div><span class="muted">Усі ці (і)</span><div id="g-all" class="chips"></div></div>
+            <div><span class="muted">Будь-яка з цих (або)</span><div id="g-any" class="chips"></div></div>
+            <div><span class="muted">Без цих</span><div id="g-not" class="chips"></div></div>
+          </div>
+          <div id="label-panel" class="label-panel" hidden></div>
+          <details class="more">
+            <summary>Тип, дата, місце на мапі</summary>
+            <div id="kinds" class="row wrap"></div>
+            <div class="row">
+              <span class="muted">Дата від</span><input id="date-from" class="mid" placeholder="2024 чи 2024-05" spellcheck="false">
+              <span class="muted">до</span><input id="date-to" class="mid" placeholder="2024-12-31" spellcheck="false">
+            </div>
+            <div class="row">
+              <span class="muted">Біля точки</span>
+              <input id="near-lat" class="mid" placeholder="широта" spellcheck="false">
+              <input id="near-lon" class="mid" placeholder="довгота" spellcheck="false">
+              <input id="near-km" class="short" placeholder="км" spellcheck="false">
+            </div>
+            <label class="muted"><input type="checkbox" id="proposals"> рахувати й пропозиції Скрині (ще не підтверджені тобою)</label>
+          </details>
+          <div class="row">
+            <select id="sort"><option value="newest">Нові спершу</option><option value="oldest">Старі спершу</option></select>
+            <span id="slice-count" class="muted"></span>
+          </div>
+          <p id="slice-error" class="error"></p>
+          <div class="row">
+            <input id="slice-name" placeholder="Назва зрізу" spellcheck="false">
+            <button id="slice-save">Зберегти зріз</button>
+          </div>
+          <div class="split">
+            <div id="slice-hits" class="hits"></div>
+            <article id="slice-detail" class="detail"><p class="muted">Вибери файл ліворуч.</p></article>
+          </div>
+        </div>
       </div>
     </section>
 

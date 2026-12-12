@@ -79,11 +79,11 @@ fn fts_query(words: &str) -> String {
         .join(" ")
 }
 
-const HIT: &str =
+pub(crate) const HIT: &str =
     "SELECT f.id, (SELECT rel FROM origins o WHERE o.file_id=f.id ORDER BY o.id LIMIT 1),
     f.kind, f.taken_at, f.width, f.height, f.sensitive FROM files f";
 
-fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Value> {
+pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Value> {
     let id: String = row.get(0)?;
     let rel: Option<String> = row.get(1)?;
     let rel = rel.unwrap_or_default();

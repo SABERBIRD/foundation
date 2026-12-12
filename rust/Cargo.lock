@@ -3655,6 +3655,7 @@ dependencies = [
  "skrynia-media",
  "skrynia-ocr",
  "skrynia-parse",
+ "skrynia-slices",
  "skrynia-speech",
  "skrynia-store",
  "tempfile",

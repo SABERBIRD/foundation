@@ -42,6 +42,7 @@ for (const b of document.querySelectorAll("nav button")) {
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.tab));
     if (b.dataset.tab === "search" && !$("hits").childElementCount) find();
     if (b.dataset.tab === "people") loadPeople();
+    if (b.dataset.tab === "slices") loadSlices();
   });
 }
 
@@ -141,17 +142,18 @@ let current = null;
 async function find() {
   try {
     const hits = await invoke("search", { words: $("words").value, limit: 300 });
-    $("hits").replaceChildren(
-      ...hits.map((h) =>
-        el("div", { class: "hit", onclick: (e) => openFile(h.id, e.currentTarget) },
-          el("div", { class: "thumb" },
-            h.path ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind),
-          el("div", { class: "name", text: h.name, title: h.rel })))
-    );
+    $("hits").replaceChildren(...hits.map((h) => hitCard(h, "detail")));
     if (!hits.length) $("hits").append(el("p", { class: "muted", text: "Нічого не знайдено." }));
   } catch (e) {
     $("hits").replaceChildren(el("p", { class: "error", text: String(e) }));
   }
+}
+
+function hitCard(h, target) {
+  return el("div", { class: "hit", onclick: (e) => openFile(h.id, e.currentTarget, target) },
+    el("div", { class: "thumb" },
+      h.path ? el("img", { src: convertFileSrc(h.path), loading: "lazy", alt: "" }) : KINDS[h.kind] || h.kind),
+    el("div", { class: "name", text: h.name, title: h.rel }));
 }
 
 $("find").addEventListener("click", find);
@@ -191,8 +193,8 @@ function speechBlock(s, media) {
     paras);
 }
 
-async function openFile(id, card) {
-  document.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
+async function openFile(id, card, target = "detail") {
+  card?.parentElement?.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
   card?.classList.add("on");
   current = id;
   try {
@@ -201,7 +203,7 @@ async function openFile(id, card) {
     const media = player(f);
     const date = f.taken_at ? `${f.taken_at.replace("T", " ")}${f.date_source ? ` (${f.date_source})` : ""}` : "невідома";
     const facesN = f.faces && f.faces.length;
-    $("detail").replaceChildren(...[
+    $(target).replaceChildren(...[
       el("h2", { text: f.name || f.id }),
       media,
       el("div", { class: "facts" },
@@ -219,9 +221,255 @@ async function openFile(id, card) {
       speechBlock(f.speech, media && media.tagName !== "IMG" && media.tagName !== "P" ? media : null),
     ].flat(Infinity).filter((x) => x != null));
   } catch (e) {
-    $("detail").replaceChildren(el("p", { class: "error", text: String(e) }));
+    $(target).replaceChildren(el("p", { class: "error", text: String(e) }));
   }
 }
+
+// ---------------------------------------------------------------- slices: the label filter
+
+// The labels picked into the three groups: «і» (all), «або» (any), «без» (not). Each is {id, name, branch}.
+const pick = { all: [], any: [], not: [] };
+let openSlice = null; // {file, name} of the slice shown, when one is open
+let complex = null; // a saved filter too nested for the three groups: run as it is, changed in its file
+let runSeq = 0;
+let runTimer = null;
+let hintTimer = null;
+
+function later(fn, ms, timer) {
+  clearTimeout(timer);
+  return setTimeout(fn, ms);
+}
+
+function sliceError(e) {
+  $("slice-error").textContent = e ? String(e) : "";
+}
+
+function leafOf(l) {
+  return { label: l.name, id: l.id };
+}
+
+// The query the core runs and a slice keeps.
+function buildQuery() {
+  const proposals = $("proposals").checked;
+  const sort = $("sort").value;
+  if (complex) return { filter: complex, proposals, sort };
+  const all = pick.all.map(leafOf);
+  if (pick.any.length) all.push({ any: pick.any.map(leafOf) });
+  if (pick.not.length) all.push({ not: { any: pick.not.map(leafOf) } });
+  const kinds = [...document.querySelectorAll("#kinds input:checked")].map((i) => i.value);
+  if (kinds.length) all.push({ kind: kinds });
+  const from = $("date-from").value.trim(), to = $("date-to").value.trim();
+  if (from || to) all.push({ date: { from: from || null, to: to || null } });
+  const lat = $("near-lat").value.trim(), lon = $("near-lon").value.trim(), km = $("near-km").value.trim();
+  if (lat || lon || km) all.push({ near: { lat, lon, km: km || "1" } });
+  return { filter: { all }, proposals, sort };
+}
+
+function resetFilter() {
+  pick.all = []; pick.any = []; pick.not = [];
+  complex = null;
+  document.querySelectorAll("#kinds input").forEach((i) => (i.checked = false));
+  for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km", "label-word"]) $(id).value = "";
+  $("proposals").checked = false;
+  $("sort").value = "newest";
+  $("label-hints").replaceChildren();
+  $("label-panel").hidden = true;
+}
+
+// Put a saved query back into the three groups and the fields; a filter nested deeper is kept whole.
+function fromQuery(q) {
+  resetFilter();
+  $("proposals").checked = !!q.proposals;
+  $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
+  const isLeaf = (c) => c && c.id && (c.label || c.person || c.place);
+  const item = (c) => ({ id: c.id, name: c.label || c.person || c.place });
+  const top = q.filter && q.filter.all ? q.filter.all : [q.filter];
+  let ok = true;
+  for (const c of top) {
+    if (isLeaf(c)) pick.all.push(item(c));
+    else if (c && c.any && c.any.every(isLeaf) && !pick.any.length) pick.any = c.any.map(item);
+    else if (c && c.not && isLeaf(c.not)) pick.not.push(item(c.not));
+    else if (c && c.not && c.not.any && c.not.any.every(isLeaf)) pick.not.push(...c.not.any.map(item));
+    else if (c && c.kind) document.querySelectorAll("#kinds input").forEach((i) => (i.checked = c.kind.includes(i.value)));
+    else if (c && c.date) { $("date-from").value = c.date.from || ""; $("date-to").value = c.date.to || ""; }
+    else if (c && c.near) { $("near-lat").value = c.near.lat; $("near-lon").value = c.near.lon; $("near-km").value = c.near.km; }
+    else ok = false;
+  }
+  if (!ok) {
+    resetFilter();
+    complex = q.filter;
+    $("proposals").checked = !!q.proposals;
+    $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
+  }
+  showGroups();
+}
+
+function showGroups() {
+  const names = { all: "g-all", any: "g-any", not: "g-not" };
+  for (const [g, id] of Object.entries(names)) {
+    $(id).replaceChildren(...pick[g].map((l, i) =>
+      el("span", { class: "chip", title: l.branch || "", onclick: () => showLabel(l.id) },
+        l.name,
+        el("button", { text: "×", title: "прибрати", onclick: (e) => { e.stopPropagation(); pick[g].splice(i, 1); changed(); } }))));
+  }
+  if (complex) $("g-all").replaceChildren(el("span", { class: "muted", text: "Цей зріз складніший, ніж показують три групи: він працює як є, а змінити його можна в його файлі або почати новий фільтр." }));
+}
+
+function changed() {
+  showGroups();
+  runTimer = later(runFilter, 200, runTimer);
+}
+
+async function runFilter() {
+  const seq = ++runSeq;
+  const query = buildQuery();
+  if (query.filter.all && !query.filter.all.length) {
+    sliceError(null);
+    $("slice-count").textContent = "Напиши мітку, людину чи місце й додай через «і», «або» чи «без».";
+    $("slice-hits").replaceChildren();
+    return;
+  }
+  try {
+    const r = await invoke("filter_run", { query, limit: 300 });
+    if (seq !== runSeq) return;
+    sliceError(null);
+    $("slice-count").textContent = r.total > r.files.length ? `Знайдено ${r.total}, показано ${r.files.length}` : `Знайдено ${r.total}`;
+    $("slice-hits").replaceChildren(...r.files.map((h) => hitCard(h, "slice-detail")));
+  } catch (e) {
+    if (seq !== runSeq) return;
+    sliceError(e);
+    $("slice-count").textContent = "";
+  }
+}
+
+async function showHints() {
+  const text = $("label-word").value;
+  if (!text.trim()) return $("label-hints").replaceChildren();
+  try {
+    const hints = await invoke("label_suggest", { text, limit: 8 });
+    if ($("label-word").value !== text) return;
+    const add = (g, h) => {
+      if (![...pick.all, ...pick.any, ...pick.not].some((l) => l.id === h.id)) pick[g].push({ id: h.id, name: h.name, branch: h.branch });
+      $("label-word").value = "";
+      $("label-hints").replaceChildren();
+      complex = null;
+      changed();
+    };
+    $("label-hints").replaceChildren(...(hints.length ? hints.map((h) =>
+      el("div", { class: "label-hint" },
+        el("span", { class: "what" },
+          el("strong", { text: h.name }),
+          h.alias ? el("span", { class: "muted", text: ` (${h.alias})` }) : null,
+          el("span", { class: "muted", text: `  ${h.branch || ""} · файлів ${h.files}` })),
+        el("button", { text: "і", title: "мають бути всі ці мітки", onclick: () => add("all", h) }),
+        el("button", { text: "або", title: "хоч одна з цих міток", onclick: () => add("any", h) }),
+        el("button", { text: "без", title: "файли без цієї мітки", onclick: () => add("not", h) })))
+      : [el("p", { class: "muted", text: "Такої мітки немає." })]));
+  } catch (e) {
+    sliceError(e);
+  }
+}
+
+// One label: its words (aliases) and description; aliases are kept in the label's note.
+async function showLabel(id) {
+  const panel = $("label-panel");
+  panel.hidden = false;
+  try {
+    const l = await invoke("label_info", { id });
+    const line = el("p", { class: "error" });
+    const input = el("input", { placeholder: "Ще одне слово для цієї мітки (аліас)", spellcheck: "false" });
+    const act = async (cmd, args) => {
+      try {
+        const r = await invoke(cmd, { id, ...args });
+        await showLabel(id);
+        if (r.still) $("label-panel").append(el("p", { class: "muted", text: "Це слово записане ще й в архіві, тож воно й далі знаходить мітку." }));
+        runTimer = later(runFilter, 200, runTimer);
+      } catch (e) {
+        line.textContent = String(e);
+      }
+    };
+    const addAlias = () => input.value.trim() && act("label_alias_add", { alias: input.value });
+    input.addEventListener("keydown", (e) => e.key === "Enter" && addAlias());
+    panel.replaceChildren(
+      el("div", { class: "row" },
+        el("strong", { text: l.name }),
+        el("span", { class: "muted", text: `${l.branch || ""} · файлів ${l.files}` }),
+        el("button", { class: "quiet", text: "Закрити", onclick: () => (panel.hidden = true) })),
+      el("div", { class: "chips" },
+        l.aliases.length ? l.aliases.map((a) =>
+          el("span", { class: "chip", title: a.in === "note" ? "у нотатці мітки" : "записано в архіві" },
+            a.text,
+            a.in === "note" ? el("button", { text: "×", title: "прибрати з нотатки", onclick: () => act("label_alias_remove", { alias: a.text }) }) : null))
+          : el("span", { class: "muted", text: "Аліасів ще немає." })),
+      el("div", { class: "row" }, input, el("button", { text: "Додати аліас", onclick: addAlias })),
+      ...(l.description ? [el("p", { class: "muted", text: l.description.slice(0, 400) })] : []),
+      line);
+  } catch (e) {
+    panel.replaceChildren(el("p", { class: "error", text: String(e) }));
+  }
+}
+
+async function loadSlices() {
+  if (!$("kinds").childElementCount) {
+    $("kinds").replaceChildren(...Object.entries(KINDS).map(([k, name]) =>
+      el("label", { class: "muted" }, el("input", { type: "checkbox", value: k, onchange: changed }), ` ${name}`)));
+  }
+  try {
+    const list = await invoke("slices_list");
+    $("slice-list").replaceChildren(...(list.length ? list.map((s) => s.error
+      ? el("p", { class: "error small", text: s.error })
+      : el("button", { text: s.name, title: s.description || "", class: openSlice && openSlice.file === s.file ? "on" : "", onclick: () => loadSlice(s.file) }))
+      : [el("p", { class: "muted small", text: "Ще жодного. Збери фільтр і збережи його під назвою." })]));
+    const w = await invoke("slices_warnings");
+    $("slice-notes").textContent = w.warnings.length ? `Нотатки міток, які не вдалося застосувати: ${w.warnings.join("; ")}` : "";
+    $("slice-notes").title = `Нотатки міток: ${w.notes}\nЗрізи: ${w.slices}`;
+  } catch (e) {
+    sliceError(e);
+  }
+  await runFilter();
+}
+
+async function loadSlice(file) {
+  try {
+    const s = await invoke("slice_open", { file });
+    openSlice = { file: s.file, name: s.name };
+    fromQuery(s);
+    $("slice-name").value = s.name;
+    loadSlices();
+    if (s.error) sliceError(s.error);
+  } catch (e) {
+    sliceError(e);
+  }
+}
+
+$("slice-new").addEventListener("click", () => {
+  openSlice = null;
+  resetFilter();
+  $("slice-name").value = "";
+  loadSlices();
+  showGroups();
+});
+
+$("slice-save").addEventListener("click", async () => {
+  const name = $("slice-name").value.trim();
+  if (!name) return sliceError("Дай зрізу назву.");
+  // the slice shown is saved over only under its own name; any other name makes a new slice
+  const over = openSlice && openSlice.name.toLowerCase() === name.toLowerCase() ? openSlice.file : null;
+  try {
+    const s = await invoke("slice_save", { name, query: buildQuery(), over });
+    openSlice = s;
+    sliceError(null);
+    await loadSlices();
+    $("slice-count").textContent += ` · збережено як «${s.name}»`;
+  } catch (e) {
+    sliceError(e);
+  }
+});
+
+$("label-word").addEventListener("input", () => (hintTimer = later(showHints, 150, hintTimer)));
+for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km"]) $(id).addEventListener("input", changed);
+$("proposals").addEventListener("change", changed);
+$("sort").addEventListener("change", changed);
 
 // ---------------------------------------------------------------- people
 

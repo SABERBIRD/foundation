@@ -3,6 +3,7 @@
 //!
 //! - [`Core`]: an open archive (its single writer, readers on demand) and its data folder;
 //! - [`browse`]: the archive at a glance, search, one file with all that is known of it;
+//! - [`slices`]: the label filter («і», «або», «без»), label aliases in notes, saved slices;
 //! - [`people`]: the face groups and naming one (the user's statement);
 //! - [`work`]: the background work (reading files, text, faces, speech, playback copies) on its own
 //!   thread, with pause and progress;
@@ -20,6 +21,7 @@ use skrynia_store::{Archive, Writer};
 pub mod browse;
 pub mod dictate;
 pub mod people;
+pub mod slices;
 pub mod work;
 
 /// An error for the user, in their language.
