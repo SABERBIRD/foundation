@@ -67,6 +67,10 @@ Then run `cargo test`: it shows what the Rust core has to follow.
 `crates/skrynia-parse/src/tables.rs` (code pages, encoding aliases, HTML entities) is written by
 `python rust/tools/gen_parse_tables.py` and `cargo fmt` from the Python standard library; run both again if Python changes them.
 
+## Запуск на Windows без термінала
+
+Двічі клацни `Запустити Скриню.cmd` у корені репозиторію: він підтягне нове з GitHub (`git pull --ff-only`), збере вікно (`cargo build --release -p skrynia-app` у `rust`) і запустить `rust\target\release\skrynia.exe`. Перша збірка довга, далі швидко. Ярлик на робочий стіл: права кнопка на файлі → «Надіслати» → «Робочий стіл (створити ярлик)».
+
 ## Як перевірити розповідь про подію на Windows
 
 1. Онови гілку: `git checkout docs/initial-design`, `git pull`, далі в папці `rust`: `cargo test` і `cargo build --release`.
