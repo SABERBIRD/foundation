@@ -5,12 +5,14 @@
 //!
 //! The shell has two commands for all of it: `page(name, args)` reads, `act(name, args)` changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde_json::{json, Value};
-use skrynia_review::{actions, findings, job};
+use skrynia_review::{actions, findings, job, labelops};
+
+mod labels;
 use skrynia_store::Priority;
 
 use crate::browse::{hit, HIT};
@@ -162,6 +164,9 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
     match name {
         "findings" => findings_page(core, args),
         "finding" => finding(core, args),
+        "labels" => labels::labels(core),
+        "label" => labels::label(core, args),
+        "unsure" => labels::unsure_page(core),
         _ => Err(format!("невідома сторінка: {name}")),
     }
 }
@@ -189,14 +194,108 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
             })?;
             Ok(json!({"label": lid}))
         }
+        "mark" => {
+            // «так» (1) / «точно ні» (−1) on files, by label id or by a typed name
+            let lid = write(core, move |con| {
+                let sign = if a.get("sign").and_then(Value::as_i64) == Some(-1) {
+                    -1
+                } else {
+                    1
+                };
+                let target = if s(&a, "label").is_empty() {
+                    actions::Target::Name(s(&a, "name"))
+                } else {
+                    actions::Target::Id(s(&a, "label"))
+                };
+                let review = a.get("review").and_then(Value::as_bool).unwrap_or(false);
+                actions::mark(
+                    con,
+                    Some(session),
+                    &strings(&a, "files"),
+                    target,
+                    "tag",
+                    sign,
+                    review,
+                )
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "unmark" => {
+            write(core, move |con| {
+                actions::unmark(con, Some(session), &strings(&a, "files"), s(&a, "label"))
+            })?;
+            Ok(json!({}))
+        }
+        "merge" => {
+            let lid = write(core, move |con| {
+                labelops::merge_into(con, Some(session), s(&a, "id"), s(&a, "into"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "delete_label" => {
+            let kind = write(core, move |con| {
+                labelops::delete(con, Some(session), s(&a, "id"))
+            })?;
+            Ok(json!({"type": kind}))
+        }
+        "rename" => {
+            write(core, move |con| {
+                actions::rename(con, Some(session), s(&a, "id"), s(&a, "name"))
+            })?;
+            Ok(json!({}))
+        }
+        "hide_label" => {
+            let hidden = write(core, move |con| actions::toggle_hidden(con, s(&a, "id")))?;
+            Ok(json!({"hidden": hidden}))
+        }
+        "period" => {
+            write(core, move |con| {
+                actions::period(con, s(&a, "id"), s(&a, "from"), s(&a, "to"))
+            })?;
+            Ok(json!({}))
+        }
+        "kind" => {
+            let lid = write(core, move |con| {
+                labelops::set_kind(con, s(&a, "id"), s(&a, "kind"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "adopt" => {
+            let lid = write(core, move |con| {
+                actions::adopt(con, Some(session), s(&a, "id"))
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "project" => {
+            write(core, move |con| {
+                actions::project(
+                    con,
+                    Some(session),
+                    s(&a, "id"),
+                    a.get("yes").and_then(Value::as_bool).unwrap_or(false),
+                )
+            })?;
+            Ok(json!({}))
+        }
+        "label_pair" => {
+            write(core, move |con| {
+                labelops::answer_pair(con, Some(session), s(&a, "a"), s(&a, "b"), s(&a, "act"))
+            })?;
+            Ok(json!({}))
+        }
+        "keep_all" => {
+            write(core, move |con| actions::keep_all(con, s(&a, "group")))?;
+            Ok(json!({}))
+        }
+        "trash" | "restore" => {
+            let restore = name == "restore";
+            let n = write(core, move |con| {
+                actions::trash(con, &strings(&a, "files"), restore)
+            })?;
+            Ok(json!({"files": n}))
+        }
         _ => Err(format!("невідома дія: {name}")),
     }
-}
-
-#[allow(dead_code)]
-fn unused(_: &HashSet<()>, _: &Connection) -> rusqlite::Result<()> {
-    let _ = params![];
-    Ok(())
 }
 
 #[cfg(test)]
@@ -272,5 +371,55 @@ pub(crate) mod tests {
             page(&core, "finding", &json!({"key": key})).is_err(),
             "the group changed"
         );
+    }
+
+    #[test]
+    fn labels_label_page_and_unsure() {
+        let (_d, core, ids) = archive(4);
+        let first = vec![ids[0].clone(), ids[1].clone()];
+        let lid = act(
+            &core,
+            "mark",
+            &json!({"files": first, "name": "Кіт", "sign": 1}),
+        )
+        .unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let tree = page(&core, "labels", &json!({})).unwrap();
+        let names: Vec<String> = tree["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|b| b["subs"].as_array().unwrap().clone())
+            .flat_map(|s| s["labels"].as_array().unwrap().clone())
+            .map(|l| l["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(names.contains(&"Кіт".to_owned()), "{tree}");
+        let one = page(&core, "label", &json!({"id": lid})).unwrap();
+        assert_eq!(one["count"], 2);
+        assert_eq!(one["delete"], "Видалити мітку");
+        act(
+            &core,
+            "mark",
+            &json!({"files": [ids[2]], "label": lid, "sign": -1}),
+        )
+        .unwrap();
+        let one = page(&core, "label", &json!({"id": lid})).unwrap();
+        assert_eq!(one["vetoed"].as_array().unwrap().len(), 1);
+        act(&core, "rename", &json!({"id": lid, "name": "Кицька"})).unwrap();
+        assert_eq!(
+            page(&core, "label", &json!({"id": lid})).unwrap()["name"],
+            "Кицька"
+        );
+        assert_eq!(
+            act(&core, "hide_label", &json!({"id": lid})).unwrap()["hidden"],
+            true
+        );
+        act(&core, "merge", &json!({"id": lid, "into": "Ліс"})).unwrap();
+        let u = page(&core, "unsure", &json!({})).unwrap();
+        assert!(u["questions"].is_array() && u["labels"].is_array(), "{u}");
+        act(&core, "trash", &json!({"files": [ids[3]]})).unwrap();
+        act(&core, "restore", &json!({"files": [ids[3]]})).unwrap();
     }
 }

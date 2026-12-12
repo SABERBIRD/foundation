@@ -117,3 +117,22 @@ textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border
 .card .row input { max-width: 340px; }
 .card button.no { background: none; color: var(--accent); }
 #story .slice-main > * { flex-shrink: 0; }
+/* «Мітки», label page, «Невпевнено» */
+.lcat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+.lcat h3 { margin: 0 0 4px; }
+.lcat summary { cursor: pointer; font-weight: 600; }
+.lsub { margin: 4px 0; line-height: 2; }
+.lchip { display: inline-block; border: 1px solid var(--line); border-radius: 12px; padding: 0 9px; margin: 0 4px 0 0; cursor: pointer; color: var(--text); text-decoration: none; font-size: 13px; line-height: 1.7; }
+.lchip.mine { border-color: var(--accent); }
+.lchip:hover { background: var(--accent-soft); }
+.strip { display: flex; gap: 4px; overflow-x: auto; margin: 6px 0; }
+.strip > span { flex: none; width: 64px; height: 64px; border-radius: 5px; overflow: hidden; background: var(--accent-soft); color: var(--accent); font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.strip img { width: 100%; height: 100%; object-fit: cover; }
+.warn { background: var(--accent-soft); border-radius: 6px; padding: 6px 10px; }
+.row.bar { position: sticky; top: 0; background: var(--bg); padding: 6px 0; z-index: 1; flex-wrap: wrap; }
+.hit.wide { cursor: pointer; }
+.hit .why { color: var(--muted); margin: 3px 0; }
+.hit .row { flex-wrap: wrap; gap: 4px; margin: 4px 0 0; }
+.hit .row button { font-size: 12px; padding: 2px 8px; }
+button.danger { color: var(--error); border-color: var(--error); }
+.group .hits { overflow: visible; }

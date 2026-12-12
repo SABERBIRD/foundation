@@ -412,7 +412,11 @@ impl Worker {
 
     /// Heavy work runs while plugged in, or on battery when the user allowed it.
     fn heavy_allowed(&mut self) -> bool {
-        let allowed = self.core.reader().map(|con| power::on_battery(&con)).unwrap_or(false);
+        let allowed = self
+            .core
+            .reader()
+            .map(|con| power::on_battery(&con))
+            .unwrap_or(false);
         let ok = power::heavy_allowed(power::now(), allowed);
         if ok {
             self.notes.remove("battery");
@@ -545,7 +549,9 @@ impl Worker {
                     return Ok(0);
                 }
                 let mut voice_note = None;
-                let m = self.speech.get(|| load_speech(data, tools, &mut voice_note))?;
+                let m = self
+                    .speech
+                    .get(|| load_speech(data, tools, &mut voice_note))?;
                 let c = speech::run_queue(
                     writer,
                     &reader,
@@ -577,7 +583,9 @@ impl Worker {
                 })?;
                 let mut voice_note = None;
                 let tools = Tools::locate(data);
-                let m = self.speech.get(|| load_speech(data, tools, &mut voice_note))?;
+                let m = self
+                    .speech
+                    .get(|| load_speech(data, tools, &mut voice_note))?;
                 match story::read_waiting(data, &mut m.engine, &m.tk, stop) {
                     Ok(read) => Ok(usize::from(read.is_some())),
                     Err(e) => {

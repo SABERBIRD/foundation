@@ -27,6 +27,8 @@ pub mod findings;
 pub mod folders;
 pub mod labelops;
 pub mod matching;
+pub mod tree;
+pub mod unsure;
 
 pub use skrynia_labels::{SENSITIVE, UNCERTAIN};
 
