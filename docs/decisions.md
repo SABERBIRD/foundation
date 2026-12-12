@@ -245,7 +245,7 @@ differ from older entries, these items hold; the older entries are marked "Super
 11. **Shape of a label on the graphs.** A label whose files are scattered over the archive with no pattern
     may hold junk — or the archive looks from the wrong side (another view may show the clump); two
     separate clumps → maybe a split (or kept together on purpose). How to build such views — research.
-12. **No individual / concept split, no aliases, no kinship relations.** Relations (family and others) are
+12. **No individual / concept split, no aliases, no kinship relations.** *(Aliases: superseded 2026-12-12, they live in the user's private label note — see "Label notes, slices and mentions (2026-12-12)".)* Relations (family and others) are
     derived from co-occurrence and text, never stored by hand. The same files do not make two labels one:
     «ваза» and «тьотя» may sit on the same photos (one user looked at the vase, the other at the woman);
     the archive keeps them apart and learns from later files that differ. Inside the archive hidden labels
@@ -607,3 +607,24 @@ The user approved implementing recurring series on the existing findings page. T
 uses the café benchmark and keeps the visits visible inside the proposal. Naming it applies an
 ordinary label. The scoring assumptions and benchmark are in the Stage 6 section of
 [the graph design](fusion-graph.md#stage-6-series-of-outings).
+
+## Label notes, slices and mentions (2026-12-12)
+
+Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build: [rust-core.md](rust-core.md),
+"The label filter and slices".
+
+- **The filter is the base of the interface**: labels with «і / або / без», plus kind, date, people and place.
+  Скриня should not turn into a copy of Obsidian.
+- **A saved filter is a slice** («зріз», like Obsidian Bases), a small file of its own in the space's service
+  folder. Embedding slices in notes comes later.
+- **Each label has its own note** with its aliases in the frontmatter and a free description. The user types a
+  plain word; brackets exist only in the files.
+- **Label notes, aliases and links between labels are private**: they live in the private space's service folder
+  and never sync. Aliases are never carried over. Sharing a label writes a new clean label file into the shared
+  space; only links among labels shared together go along.
+- **A slice can be dragged into another space** as a one-time copy of the files that match; a repeat copies only
+  what is new, through the existing duplicate check.
+- **Notes are read with `pulldown-cmark`** (byte offsets, so links are patched in place); frontmatter separately;
+  one small notes library for Скриня and bagLING that builds for WebAssembly. Comrak and markdown-rs rejected.
+- **In notes the user can mention people who share a space with him**, and attach his own private label to such a
+  person. Mentioning a space in a note is not needed.

@@ -35,6 +35,7 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-speech` | Speech to text from voice messages, audio and the sound of videos (Whisper-type models through ONNX): phrases with times, punctuation, paragraphs, the language; searched and checked for secrets. | Milestone 7 |
 | `skrynia-learn` | Learning from the user's statements (today scikit-learn). | Later |
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
+| `skrynia-slices` | The label filter («і / або / без», kind, date, people, place), label notes with aliases, and saved filters (slices) as small files in the space's service folder. | Label filter |
 | `skrynia-app-core` | What the window asks of the core: browsing and search, one file with all that is known of it, the face groups and naming, the background work with pause and progress, the dictation session with the microphone. Tested without a window. | Milestone 7 |
 | `skrynia-app` | The Tauri shell and its HTML interface. Talks only to `skrynia-app-core`. | Milestone 7 |
 
@@ -571,6 +572,64 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
 - **Not yet.** Label suggestions and their reasons, duplicates and the trash in the window; the setup step
   (installing models and ffmpeg) in the window; the dictated recording as an archive file with its text as
   its `speech` result; the full port of the Python pages.
+
+## The label filter and slices (`skrynia-slices`)
+
+The user's ask of 2026-12-12: a filter over labels that is the base of the interface, and a filter saved under a
+name as a **slice** («зріз», like a saved Obsidian Bases view). Users never type brackets or ids: a label is
+picked by its name or one of its aliases.
+
+- **The filter.** Labels joined by «і» (all of them), «або» (any of them) and «без» (none of them), nested as deep
+  as needed, plus the file's kind, a date range (`2024`, `2024-05` or `2024-05-17` at either end), people (labels
+  under «Люди») and places (labels under «Місця», or a point and a distance in km on the file's GPS). The query is
+  JSON: `{"filter": {"all": [{"label": "Карпати"}, {"not": {"person": "Оля"}}]}, "proposals": false, "sort":
+  "newest"}`; a map with several keys means "all of them", unknown keys are refused rather than ignored.
+- **What counts as a label on a file** follows the rules of Codex's schema 9 (commit af272c2, see below), worked
+  out on `file_labels` so it runs on schema 8 and 9 alike: the user's (or everyone's) positive statement; open
+  proposals of the archive (`source='proposal'`, not service) count only when the user ticks «рахувати й
+  пропозиції Скрині»; a file the user said "no" to never matches. Trashed files never show.
+- **Finding a label by a word** goes name, then alias, then `name_key` (so «Shrike» finds «Шрайк» with no alias).
+  A word that fits two labels is never guessed: the filter refuses it and names the candidates. Once found, a
+  label is kept by its id, and the current name is written back, so a slice survives a rename.
+- **Label notes.** Each label may have its own Markdown note in `<space>/.skrynia/labels/<Name>.md`: frontmatter
+  `skrynia: label`, `format: 1`, `id`, `name`, `aliases`, and below it the user's free description. Скриня writes
+  only `aliases` (and the id and name on a new note), keeps every other field and the body as they are, writes
+  through a temporary file, and refuses a note of a newer format. A hand-written note without an id is matched by
+  its name or file name; a note it cannot place is reported in the window, never acted on. An alias that is
+  another label's name or alias is refused. The archive's own `label_aliases` table (schema 9) is read too when
+  it exists; the note is where the user's own aliases live.
+- **Slices.** `<space>/.skrynia/slices/<Name>.md`: frontmatter `skrynia: slice`, `format: 1`, `name`, `filter`
+  (labels written as `"[[Карпати]]"` plus their `id`), `proposals`, `sort`; unknown fields and the body are kept on
+  every save, a newer format is refused, and a second slice with a taken name is refused unless the user saves over
+  the one he opened. Embedding a slice in a note is later.
+- **The window.** A «Зрізи» tab: type a word, see the matching labels with their branch and file count, add each
+  with «і», «або» or «без»; kind, dates, a point on the map and the proposals switch under «Тип, дата, місце на
+  мапі»; the files show at once (every call off the window's thread, the newest answer wins); save and open
+  slices on the left; a label's aliases are added and removed in its panel. A saved slice nested deeper than the
+  three groups runs as it is and is changed in its file. Built and run on Linux under a virtual screen.
+- **Where the folders are.** For now the data folder is the user's one private space, so notes and slices live in
+  `<data>/.skrynia/`. Obsidian does not show dot-folders, so these notes do not appear in an Obsidian vault opened
+  on the same folder; whether Скриня should keep them in a visible folder is open.
+
+### Schema 9 (Codex, af272c2)
+
+Rust still opens only schema 8 (`rust/schema/v8.sql`), so it refuses an archive that the Python app has
+already moved to schema 9. Following it means taking a new snapshot from Python (`rust/tools/python_reference.py`)
+and adding the views `finding_candidates`, `applied_file_labels`, `applied_statements`, the `label_aliases` table
+and `previously_adopted_events`. This was not done here, because the schema is Python's to own; the filter already
+follows schema 9's meaning (open proposals are not memberships) and reads `label_aliases` when present.
+
+### Planned: reading notes (decided on the call of 2026-12-12)
+
+- **Parser: `pulldown-cmark`.** It is fast and gives byte offsets for every link, so a renamed label can be
+  patched in place in the user's text without reformatting anything else. Frontmatter is read and written
+  separately (today a small own reader on `yaml-rust2`; `gray_matter` is an option). Comrak and markdown-rs were
+  considered and rejected: notes are mostly short, so speed and minimal edits matter more than a full tree.
+- **One small notes library** shared by Скриня and bagLING, with no file system or threads inside it so it builds
+  for WebAssembly: frontmatter, links and their offsets, mentions, in-place edits.
+- **Mentions of people.** In a note the user can @-mention a person who shares a space with him (not a full
+  contact list). He can also attach his own private label to such a person; that label is his alone, like his
+  other private labels. Mentioning a space in a note is not needed (the user's view).
 
 ## Later milestones (proposal)
 
