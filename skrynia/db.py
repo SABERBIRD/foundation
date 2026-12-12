@@ -48,7 +48,7 @@ UNCERTAIN = "Невпевнено"
 UNPARSED = "Вміст не розібрано"
 SENSITIVE = "Чутливе"
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # The alias of legacy_file_labels must not be "old" inside a trigger (see label_schema.PROJECTION_VIEWS).
 ATTRIBUTION_TRIGGERS = """
@@ -339,6 +339,11 @@ def migrate(con: sqlite3.Connection, *, allow_labels=False, target=SCHEMA_VERSIO
         for version in range(current + 1, target + 1):
             if version == 5:
                 label_schema.install(con, progress)
+            elif version == 9:
+                from . import event_review, label_links_text
+                with progress.step("пропозиції автоматичних подій", con):
+                    event_review.install(con)
+                    label_links_text.install(con)
             elif version == 8:
                 with progress.step("глобальні ID міток та призначень", con):
                     uuid_labels.install(con)

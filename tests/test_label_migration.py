@@ -220,3 +220,21 @@ class LabelMigration(unittest.TestCase):
             self.assertNotEqual(*private)
             for user, ident in enumerate(private, 1):
                 self.assertEqual([r["id"] for r in label_schema.search(con, "Особисте фото", user_id=user)], [ident])
+
+    def test_schema_eight_rename_snapshot_only_retains_members_seen_at_rename(self):
+        with closing(db.connect(self.cfg.db_path)) as con:
+            db.migrate(con, target=8, allow_labels=True)
+            lid = label_schema.existing_id(con, 3)
+            app = web.App(self.cfg)
+            app.rename(con, {"id":[lid], "name":["Наша кав’ярня"]})
+            with con:
+                late = "c"*64
+                con.execute("INSERT INTO files(id,size,added_at) VALUES(?,1,?)", (late, db.now()))
+                db.assign(con, late, lid, "model", model="events-v1")
+                app.decision(con).record("set", files=[self.photo], labels=[label_schema.existing_id(con, 2)],
+                                         details={"adopted_from":lid})
+            db.migrate(con)
+            self.assertEqual(con.execute("SELECT file_id FROM previously_adopted_events WHERE label_id=?", (lid,)).fetchone()[0], self.photo)
+            self.assertEqual([r[0] for r in con.execute("SELECT file_id FROM event_candidates WHERE label_id=?", (lid,))], [late])
+            self.assertEqual({tuple(r) for r in con.execute("SELECT file_id,sign FROM applied_statements WHERE label_id=?", (lid,))},
+                             {(self.photo,1), (self.removed,-1)})

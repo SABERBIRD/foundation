@@ -478,8 +478,21 @@ def search(con, name, *, user_id=1, limit=20):
         return direct + [r for r in fuzzy if _distance(key, r["name_key"]) <= 1]
 
     found = {r["id"]: r for r in matches("l", "label_names", False) + matches("n", "personal_names_fts", True)}
-    return sorted(found.values(), key=lambda r: (r["name_key"] != key, not r["name_key"].startswith(key),
-                                                  r["name_key"], r["id"]))[:limit]
+    found = {lid: dict(r, alias=None) for lid, r in found.items()}
+    aliases = con.execute("""SELECT l.id,coalesce(n.name,l.name) AS name,coalesce(n.name_key,l.name_key) AS name_key,
+                             a.alias FROM label_aliases a JOIN labels l ON l.id=a.label_id
+                             LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=a.user_id
+                             WHERE a.user_id=? AND a.name_key LIKE ? AND l.service=0
+                             AND (l.level='shared' OR l.author IS NULL OR l.author=?)
+                             ORDER BY a.folded<>?,a.alias,l.id LIMIT ?""",
+                          (user_id, key+"%", user_id, name.casefold(), limit))
+    for r in aliases:
+        prior = found.get(r["id"])
+        if not prior or (not prior["alias"] and not prior["name"].casefold().startswith(name.casefold())):
+            found[r["id"]] = dict(r)
+    return sorted(found.values(), key=lambda r: (r["name"].casefold() != name.casefold(),
+                        (r["alias"] or "").casefold() != name.casefold(), r["name_key"] != key,
+                        not r["name_key"].startswith(key), r["name_key"], r["id"]))[:limit]
 
 
 def set_personal_name(con, label, user, name):

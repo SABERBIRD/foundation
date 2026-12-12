@@ -608,6 +608,42 @@ uses the café benchmark and keeps the visits visible inside the proposal. Namin
 ordinary label. The scoring assumptions and benchmark are in the Stage 6 section of
 [the graph design](fusion-graph.md#stage-6-series-of-outings).
 
+## Before stage 7: review automatic events and support wiki-link aliases (2026-12-12)
+
+On «Знахідки», review the current visible files of an event, confirm all or selected files,
+or reject the proposal. A new file in an already accepted event requires its own decision.
+Schema 9 also applies this distinction to existing archives. The graph retains its evidence
+and the label retains its UUID. File cards, text search, and slices use applied memberships.
+Explicit file statements survive with their original signs. A recorded rename retains the
+membership in the decision snapshot, or the known members at the journal timestamp for
+older renames. An automatic title supplies no evidence of acceptance. Previously adopted
+files with recorded decisions keep their user label and are excluded from repeat offers.
+
+The label input accepts a canonical name, a registered alias, or an Obsidian wiki-link.
+Entering `[[Шрайк|Shrike]]` registers the display name for the current user and marks the file
+under the existing UUID. More aliases can be added on the label page. Search presents the
+canonical name and the matched alias. Searching the canonical spelling shows just the name.
+Renames preserve aliases. Ambiguous aliases require a canonical target. Obsidian distinguishes
+a link's display text from the target note's list of aliases. See [Obsidian aliases](https://help.obsidian.md/aliases).
+
+For the planned Markdown profile, keep one canonical target in a frontmatter list on the file
+and the alias list on the label profile. Use the pipe form for a particular displayed link.
+
+```yaml
+# file profile
+labels:
+  - "[[Шрайк]]"
+```
+
+```yaml
+# label profile for Шрайк
+aliases:
+  - Shrike
+  - Сорокопуд
+```
+
+Current storage is SQLite. Writing Markdown profiles to disk belongs to the planned storage migration.
+
 ## Label notes, slices and mentions (2026-12-12)
 
 Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build: [rust-core.md](rust-core.md),
