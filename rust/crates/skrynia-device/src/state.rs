@@ -100,10 +100,11 @@ impl State {
         self.tested_at = Some(now());
     }
 
-    /// The user accepts the proposal for these jobs (all of them when empty).
+    /// The user accepts the proposal for these jobs (all the jobs the program has when empty).
     pub fn accept(&mut self, jobs: &[Job]) {
         for p in &self.suggested.picks {
-            if jobs.is_empty() || jobs.contains(&p.job) {
+            // jobs not in the program yet stay a reference, never confirmed
+            if (jobs.is_empty() && p.job.ready()) || jobs.contains(&p.job) {
                 let mut p = p.clone();
                 p.by_user = false;
                 self.confirmed.put(p);
@@ -134,7 +135,7 @@ impl State {
         self.suggested
             .picks
             .iter()
-            .filter(|s| self.confirmed.get(s.job).is_none_or(|c| !c.same(s)))
+            .filter(|s| s.job.ready() && self.confirmed.get(s.job).is_none_or(|c| !c.same(s)))
             .map(|s| s.job)
             .collect()
     }
@@ -306,11 +307,13 @@ mod tests {
         let again = Status::of(dir.path(), pc());
         assert!(!again.needs_test());
         assert!(again.state.confirmed.picks.is_empty());
-        assert_eq!(again.state.differs().len(), Job::ALL.len());
+        // the jobs not in the program yet are only a reference: never counted, never confirmed
+        assert_eq!(again.state.differs().len(), Job::ALL.iter().filter(|j| j.ready()).count());
 
         let mut s = again.state;
         s.accept(&[]);
         assert!(s.differs().is_empty());
+        assert!(s.confirmed.get(Job::Llm).is_none());
         let speech = s.runs().into_iter().find(|(j, _)| *j == place::SPEECH).unwrap().1;
         assert_eq!(speech.place, Place::DirectMl);
         s.save(dir.path()).unwrap();

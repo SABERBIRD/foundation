@@ -60,6 +60,7 @@ async function openArchive(create) {
   try {
     const o = await invoke("open_archive", { data: $("data").value, create });
     showOverview(o);
+    if (typeof deviceOpened === "function") deviceOpened(); // device.js: a new or changed device gets its speed test (a proposal only)
     $("hits").replaceChildren();
   } catch (e) {
     showError(e);

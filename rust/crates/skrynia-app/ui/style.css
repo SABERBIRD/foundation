@@ -99,3 +99,13 @@ textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border
 .card .row input { max-width: 340px; }
 .card button.no { background: none; color: var(--accent); }
 #story .slice-main > * { flex-shrink: 0; }
+.banner { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 24px; }
+ul.lines { margin: 4px 0 8px 18px; padding: 0; }
+ul.lines li { margin: 2px 0; }
+.pick .why { color: var(--muted); font-size: 13px; margin: 2px 0; }
+.pick .now { margin: 4px 0; }
+.pick .now.differs { color: var(--accent); }
+.pick select { max-width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+nav button.dot::after { content: " •"; color: var(--accent); }
+#device-test { white-space: nowrap; }
