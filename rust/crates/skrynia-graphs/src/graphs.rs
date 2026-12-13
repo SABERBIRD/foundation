@@ -945,6 +945,28 @@ impl Graph for SharedLabels {
 
 /// The graphs of the event question (the camera is already inside Time).
 pub fn event_graphs(outing: bool) -> Vec<Box<dyn Graph>> {
+    let mut out: Vec<Box<dyn Graph>> = vec![
+        Box::new(if outing {
+            Time::outing()
+        } else {
+            Time::plain()
+        }),
+        Box::new(Location),
+        Box::new(Picture::default()),
+        Box::new(Place),
+        Box::new(Colour),
+        Box::new(Device),
+    ];
+    // every field the archive reads, compared by its type, and the calendar at every scale
+    out.extend(crate::fields::field_graphs());
+    out.extend(crate::fields::calendar_graphs());
+    out.push(Box::new(Look::plain()));
+    out.push(Box::new(Kind));
+    out
+}
+
+/// The graphs as the Python app had them (kept so the port can still be checked against it).
+pub fn python_event_graphs(outing: bool) -> Vec<Box<dyn Graph>> {
     vec![
         Box::new(if outing {
             Time::outing()

@@ -449,7 +449,9 @@ fn trash_moving(
     let now = skrynia_store::now();
     for fid in &fids {
         let was: Option<Option<String>> = con
-            .query_row("SELECT trashed_at FROM files WHERE id=?", [fid], |r| r.get(0))
+            .query_row("SELECT trashed_at FROM files WHERE id=?", [fid], |r| {
+                r.get(0)
+            })
             .optional()?;
         let Some(was) = was else { continue };
         if restore {
@@ -473,7 +475,11 @@ fn trash_moving(
             if restore { "restore" } else { "trash" },
             "file",
             fid,
-            if how.is_empty() { json!({}) } else { json!({ "how": how }) },
+            if how.is_empty() {
+                json!({})
+            } else {
+                json!({ "how": how })
+            },
         )?;
     }
     if !fids.is_empty() {
@@ -646,7 +652,13 @@ pub fn set_flag(con: &Connection, lid: &str, flag: &str, on: bool) -> Result<boo
         ex.shift_remove(flag);
     }
     set_label_extra(con, lid, &ex)?;
-    log(con, "label-flag", "label", lid, json!({"flag": flag, "on": on}))?;
+    log(
+        con,
+        "label-flag",
+        "label",
+        lid,
+        json!({"flag": flag, "on": on}),
+    )?;
     Ok(on)
 }
 
@@ -959,7 +971,9 @@ pub fn review_finding(
         // the label keeps the card's short name, without the date: «Шрайк», not «Шрайк · 2–8 березня»
         let short = &group.name;
         let current: Option<String> = con
-            .query_row("SELECT name FROM label_details WHERE id=?", [&lid], |r| r.get(0))
+            .query_row("SELECT name FROM label_details WHERE id=?", [&lid], |r| {
+                r.get(0)
+            })
             .optional()?;
         if !short.is_empty() && current.as_deref() != Some(short.as_str()) {
             match rename(con, session, &lid, short) {
@@ -1023,17 +1037,54 @@ pub fn answer_finding(
         if !files.iter().all(|f| members.contains(f)) {
             return refuse("Вибери файли цієї пропозиції.");
         }
-        Ok(if files.is_empty() { group.members.clone() } else { files.to_vec() })
+        Ok(if files.is_empty() {
+            group.members.clone()
+        } else {
+            files.to_vec()
+        })
     };
     use crate::findings::Kind;
     use skrynia_graphs::labelcheck;
+    // every answer also teaches the graphs which files belong together (skrynia_graphs::weigh)
+    let carriers = |label: &str| -> Result<Vec<String>> {
+        let mut st = con.prepare(
+            "SELECT DISTINCT file_id FROM trusted_label_statements
+             WHERE label_id=? AND user_id=1 AND value>0 LIMIT 40",
+        )?;
+        let rows = st.query_map([label], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    };
+    let learned: Vec<skrynia_graphs::weigh::Answer> = match (
+        &group.kind,
+        group.label.as_deref(),
+        group.proposed_label.as_deref(),
+    ) {
+        (Kind::Extra, Some(l), _) => {
+            skrynia_graphs::weigh::answers_between(&chosen(group)?, &carriers(l)?, !yes)
+        }
+        (Kind::Merge | Kind::Split, _, _) => Vec::new(),
+        (_, _, Some(l)) => {
+            skrynia_graphs::weigh::answers_between(&chosen(group)?, &carriers(l)?, yes)
+        }
+        (_, _, None) if yes => skrynia_graphs::weigh::answers_within(&chosen(group)?, true),
+        _ => Vec::new(),
+    };
+    skrynia_graphs::weigh::remember(con, &learned)?;
     if matches!(group.kind, Kind::Extra | Kind::Merge | Kind::Split) {
         let label = group.label.clone().unwrap_or_default();
         labelcheck::count_answer(con, group.ask, yes)?;
         return match (&group.kind, yes) {
             // «Так»: the label comes off these files
             (Kind::Extra, true) => {
-                mark(con, session, &chosen(group)?, Target::Id(&label), "tag", -1, true)?;
+                mark(
+                    con,
+                    session,
+                    &chosen(group)?,
+                    Target::Id(&label),
+                    "tag",
+                    -1,
+                    true,
+                )?;
                 Ok(label)
             }
             // «Ні»: it stays, and these files are not asked about again
@@ -1052,9 +1103,14 @@ pub fn answer_finding(
                         |r| r.get(0),
                     )?)
                 };
-                let (src, tgt) = if size(&label)? >= size(&other)? { (other, label) } else { (label, other) };
+                let (src, tgt) = if size(&label)? >= size(&other)? {
+                    (other, label)
+                } else {
+                    (label, other)
+                };
                 let name = name.trim();
-                let (kept, _) = crate::labelops::merge(con, &src, &tgt, (!name.is_empty()).then_some(name))?;
+                let (kept, _) =
+                    crate::labelops::merge(con, &src, &tgt, (!name.is_empty()).then_some(name))?;
                 Ok(kept)
             }
             // «Ні»: two different labels, never asked again
@@ -1070,7 +1126,8 @@ pub fn answer_finding(
                     [a, b, ..] => [a.trim().to_owned(), b.trim().to_owned()],
                     _ => [old.clone(), name.trim().to_owned()],
                 };
-                let renames: Vec<bool> = wanted.iter().map(|n| !n.is_empty() && *n != old).collect();
+                let renames: Vec<bool> =
+                    wanted.iter().map(|n| !n.is_empty() && *n != old).collect();
                 if !renames.iter().any(|r| *r) {
                     return refuse("Введи назву для нової частини.");
                 }
@@ -1080,17 +1137,30 @@ pub fn answer_finding(
                         return refuse("Введи коротку назву мітки.");
                     }
                 }
-                let picked: std::collections::HashSet<String> = chosen(group)?.into_iter().collect();
+                let picked: std::collections::HashSet<String> =
+                    chosen(group)?.into_iter().collect();
                 let mut last = label.clone();
                 for (i, part) in group.sets.iter().enumerate().take(2) {
                     if !renames[i] {
                         continue;
                     }
-                    let part: Vec<String> = part.iter().filter(|f| picked.contains(*f)).cloned().collect();
+                    let part: Vec<String> = part
+                        .iter()
+                        .filter(|f| picked.contains(*f))
+                        .cloned()
+                        .collect();
                     if part.is_empty() {
                         continue;
                     }
-                    last = mark(con, session, &part, Target::Name(&wanted[i]), "tag", 1, false)?;
+                    last = mark(
+                        con,
+                        session,
+                        &part,
+                        Target::Name(&wanted[i]),
+                        "tag",
+                        1,
+                        false,
+                    )?;
                     mark(con, session, &part, Target::Id(&label), "tag", -1, true)?;
                 }
                 Ok(last)
@@ -1128,7 +1198,11 @@ pub fn answer_finding(
         return review_finding(con, session, key, "reject", &[]);
     }
     let current: String = con
-        .query_row("SELECT name FROM label_details WHERE id=?", [&proposed], |r| r.get(0))
+        .query_row(
+            "SELECT name FROM label_details WHERE id=?",
+            [&proposed],
+            |r| r.get(0),
+        )
         .unwrap_or_default();
     let name = name.trim();
     if name.is_empty() || name == current.trim() {
@@ -1138,7 +1212,11 @@ pub fn answer_finding(
     if !valid_name(&plain) {
         return refuse("Введи коротку назву мітки.");
     }
-    let chosen: Vec<String> = if files.is_empty() { group.members.clone() } else { files.to_vec() };
+    let chosen: Vec<String> = if files.is_empty() {
+        group.members.clone()
+    } else {
+        files.to_vec()
+    };
     let lid = mark(con, session, &chosen, Target::Name(name), "tag", 1, false)?;
     review_finding(con, session, key, "reject", &[])?;
     Ok(lid)

@@ -1196,7 +1196,7 @@ label left whole; a client's order label (files of many things) gets no card.
 - **His answers set how strict each check is**: many «Ні» to one kind of check make it ask less often.
 - Every check is a proposal; nothing changes until he answers.
 
-## Many signals, one rule for making them (the user, 15:37; recommendation awaiting his yes)
+## Many signals, one rule for making them (the user, 15:37; agreed 15:58, built 2026-12-13)
 
 The user: every metadata field (exposure, camera model, …) is its own graph, and this should have worked before; do
 not copy his examples as a hand-made list of graphs; one graph with several mechanisms, separate graphs, or both;
@@ -1212,9 +1212,9 @@ mechanism says "the same person", and together that is a hint.
   that type (Splink comparison levels; Deep Feature Synthesis): a category compares same / different / unknown with
   a rarity adjustment; a number compares same / near / far on a ratio; time compares closeness at several scales
   and the calendar cycles (time of day, day of week, day of year, step in years) as circular distances; a vector is
-  calibrated on random pairs of the archive; text compares same / same stem / next number / similar letters. A
-  cycle of period P votes only when the two times are more than half of P apart, so it never repeats plain
-  closeness. Weights are learned (from the archive first, then from his «Так/Ні»), so a useless comparison falls to
+  calibrated on random pairs of the archive; text compares same / same stem / next number / similar letters. (The
+  earlier idea that a cycle votes only when the two times are far apart is dropped: the user, 15:58, wants every
+  scale to vote; see the next section.) Weights are learned (from the archive first, then from his «Так/Ні»), so a useless comparison falls to
   about zero by itself.
 - **Recurring things** (birthdays, holidays, yearly trips) are found between groups of files, not single pairs:
   each group has a fingerprint (day of year, year, day of week, people, look, place); every comparison adds a weak
@@ -1223,3 +1223,45 @@ mechanism says "the same person", and together that is a hint.
   over all years (a person's name) says almost nothing about recurrence. What he sees is only a label proposal:
   these files seem to lack the label that the same kind of group carries in other years.
 - Sources and details: notes/graphs-approach.md, section 8.
+
+## All graphs vote, and three known methods put the votes together (the user, 15:58–16:07; built 2026-12-13)
+
+The user: every graph votes, one per metadata field, one per time scale, one per label; agreement between
+different witnesses rightly adds up (ten shots of one bag in one folder at one time are surely one set; a PNG edit
+or an unrelated note among them should come out as the odd one); no hand rules about which graph may vote; which
+graphs repeat each other is learned. He asked for the methods people already use and for all three combined: per
+field agreement (as record linkage does), fusion of several similarity graphs (as is done for patients with tests,
+scans and genes), and learning from his «Так/Ні».
+
+- **The combined design** follows Affinity Network Fusion (Ma & Zhang 2017, a simpler form of Similarity Network
+  Fusion, Wang et al., Nature Methods 2014): one similarity graph per view, fused with weights that are learned
+  from labelled examples, then a short walk over the fused graph's neighbours before the files are grouped.
+  In the archive:
+  1. **Each graph votes** as in Fellegi–Sunter record linkage (Splink): its vote at each level is log(how often
+     that level appears for files that belong together / for random files), learned from the archive. Votes add.
+  2. **Each vote counts by a share** between 0 and 1 (weighted naive Bayes, Zaidi et al., JMLR 2013). Before he
+     answers anything the share comes from the archive: a graph whose vote rises and falls with others' (same day,
+     same month, same season …) is the same witness heard again, so its share is 1 / (1 + its positive
+     correlations with the others). No graph is named in any rule.
+  3. **Shared neighbours** (the SNF/ANF step): each file keeps its ten closest files by the fused vote; a pair whose
+     neighbourhoods overlap gets support from a two-step walk. That support is one more graph, «спільні сусіди»,
+     with its own learned vote and share (as collective entity resolution adds neighbourhood similarity,
+     Bhattacharya & Getoor 2007).
+  4. **His answers** fit the shares by logistic regression, pulled toward the archive's own shares, as the dedupe
+     library learns field weights from a person's yes/no on pairs. Every «Так» / «Ні» on a label proposal is kept as
+     pairs of files (the file against a few files that carry the label; «add a label» to a group: pairs inside the
+     group). From ten answers on, they count.
+  5. **Graphs that vote almost the same on almost every pair** (correlation ≥ 0.95) are reported with the result:
+     either his labels lie on the same files, or the same data is read twice.
+- **New graphs:** exposure, aperture, ISO, focal length, white balance, flash, lens, exposure mode, metering and
+  exposure bias are now read from the camera's data; «формат» is split into file type, resolution and file size;
+  the calendar votes at every scale (hour of day, day of week, day of year, month, season, year, decade); each of
+  his labels on at least two files is a graph. Each field's comparison comes from its type (number: same / up to
+  1.2× / up to 2× / further; name: same and rare / same and common / different).
+- **On the test archive** (three simulated archives, notes/graphs-quality.md): the old eight graphs found shoots
+  with F1 95 but split nothing by day. With every graph and no answers the archive groups by day (F1 against
+  days 90, against whole shoots 60): many graphs together say "same day, same light", and only he can say whether
+  a three-day import is one set or three. With 150 of his answers it learns his meaning (F1 against shoots 88).
+  Pairs shown as surer than 99 %: 45 % before, 31 % now, and those are right 100 % of the time (98 % before). The
+  four label checks do not use these votes and are unchanged.
+- The old eight graphs and plain adding are kept only for the check against the Python program.

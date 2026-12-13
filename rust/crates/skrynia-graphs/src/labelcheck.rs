@@ -175,7 +175,9 @@ fn build(input: &Input, k: usize) -> Space {
             }
         }
     }
-    let threads = std::thread::available_parallelism().map_or(1, |p| p.get()).clamp(1, 8);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |p| p.get())
+        .clamp(1, 8);
     let chunk = n.div_ceil(threads).max(1);
     let mut near: Vec<Nearest> = vec![Vec::new(); n];
     std::thread::scope(|s| {
@@ -204,7 +206,12 @@ fn build(input: &Input, k: usize) -> Space {
             });
         }
     });
-    Space { v, reference, near, labels_of }
+    Space {
+        v,
+        reference,
+        near,
+        labels_of,
+    }
 }
 
 impl Space {
@@ -287,7 +294,14 @@ fn stats(space: &Space, input: &Input) -> BTreeMap<String, LabelStats> {
             .collect();
         nn.sort_by(|a, b| a.total_cmp(b));
         let spread = nn.get(nn.len() / 10).copied().unwrap_or(1.0);
-        out.insert(l.clone(), LabelStats { files, self_conf, spread });
+        out.insert(
+            l.clone(),
+            LabelStats {
+                files,
+                self_conf,
+                spread,
+            },
+        );
     }
     out
 }
@@ -298,12 +312,61 @@ const VISUAL: f64 = 0.5;
 /// Colour and variant words: two labels that differ by one of these are a colour variant of one model,
 /// a different classification that is never merged (his rule, 2026-12-12).
 const VARIANT_WORDS: &[&str] = &[
-    "чорний", "чорна", "чорне", "білий", "біла", "біле", "червоний", "червона", "червоне", "синій",
-    "синя", "синє", "зелений", "зелена", "зелене", "жовтий", "жовта", "жовте", "коричневий",
-    "коричнева", "коричневе", "сірий", "сіра", "сіре", "рудий", "руда", "руде", "бежевий", "бежева",
-    "помаранчевий", "помаранчева", "рожевий", "рожева", "фіолетовий", "фіолетова", "блакитний",
-    "блакитна", "black", "white", "red", "blue", "green", "yellow", "brown", "grey", "gray", "tan",
-    "beige", "orange", "pink", "purple", "вишивка", "мінімал", "шовкодрук", "embroidery",
+    "чорний",
+    "чорна",
+    "чорне",
+    "білий",
+    "біла",
+    "біле",
+    "червоний",
+    "червона",
+    "червоне",
+    "синій",
+    "синя",
+    "синє",
+    "зелений",
+    "зелена",
+    "зелене",
+    "жовтий",
+    "жовта",
+    "жовте",
+    "коричневий",
+    "коричнева",
+    "коричневе",
+    "сірий",
+    "сіра",
+    "сіре",
+    "рудий",
+    "руда",
+    "руде",
+    "бежевий",
+    "бежева",
+    "помаранчевий",
+    "помаранчева",
+    "рожевий",
+    "рожева",
+    "фіолетовий",
+    "фіолетова",
+    "блакитний",
+    "блакитна",
+    "black",
+    "white",
+    "red",
+    "blue",
+    "green",
+    "yellow",
+    "brown",
+    "grey",
+    "gray",
+    "tan",
+    "beige",
+    "orange",
+    "pink",
+    "purple",
+    "вишивка",
+    "мінімал",
+    "шовкодрук",
+    "embroidery",
 ];
 
 fn words(name: &str) -> Vec<String> {
@@ -319,11 +382,39 @@ fn latin(s: &str) -> String {
     let mut out = String::new();
     for c in s.to_lowercase().chars() {
         let t = match c {
-            'а' => "a", 'б' => "b", 'в' => "v", 'г' => "h", 'ґ' => "g", 'д' => "d", 'е' => "e",
-            'є' => "ye", 'ж' => "zh", 'з' => "z", 'и' => "y", 'і' => "i", 'ї' => "yi", 'й' => "y",
-            'к' => "k", 'л' => "l", 'м' => "m", 'н' => "n", 'о' => "o", 'п' => "p", 'р' => "r",
-            'с' => "s", 'т' => "t", 'у' => "u", 'ф' => "f", 'х' => "kh", 'ц' => "ts", 'ч' => "ch",
-            'ш' => "sh", 'щ' => "shch", 'ь' | '\'' | '’' => "", 'ю' => "yu", 'я' => "ya",
+            'а' => "a",
+            'б' => "b",
+            'в' => "v",
+            'г' => "h",
+            'ґ' => "g",
+            'д' => "d",
+            'е' => "e",
+            'є' => "ye",
+            'ж' => "zh",
+            'з' => "z",
+            'и' => "y",
+            'і' => "i",
+            'ї' => "yi",
+            'й' => "y",
+            'к' => "k",
+            'л' => "l",
+            'м' => "m",
+            'н' => "n",
+            'о' => "o",
+            'п' => "p",
+            'р' => "r",
+            'с' => "s",
+            'т' => "t",
+            'у' => "u",
+            'ф' => "f",
+            'х' => "kh",
+            'ц' => "ts",
+            'ч' => "ch",
+            'ш' => "sh",
+            'щ' => "shch",
+            'ь' | '\'' | '’' => "",
+            'ю' => "yu",
+            'я' => "ya",
             c if c.is_alphanumeric() => {
                 out.push(c);
                 continue;
@@ -400,14 +491,25 @@ pub fn name_likeness(a: &str, b: &str) -> f64 {
 
 /// Two names that differ by a colour or variant word: a variant, never merged.
 pub fn variant_apart(a: &str, b: &str) -> bool {
-    let (wa, wb): (BTreeSet<String>, BTreeSet<String>) =
-        (words(a).into_iter().collect(), words(b).into_iter().collect());
-    let only_a = wa.difference(&wb).any(|w| VARIANT_WORDS.contains(&w.as_str()));
-    let only_b = wb.difference(&wa).any(|w| VARIANT_WORDS.contains(&w.as_str()));
+    let (wa, wb): (BTreeSet<String>, BTreeSet<String>) = (
+        words(a).into_iter().collect(),
+        words(b).into_iter().collect(),
+    );
+    let only_a = wa
+        .difference(&wb)
+        .any(|w| VARIANT_WORDS.contains(&w.as_str()));
+    let only_b = wb
+        .difference(&wa)
+        .any(|w| VARIANT_WORDS.contains(&w.as_str()));
     only_a || only_b
 }
 
-fn missing(space: &Space, input: &Input, st: &BTreeMap<String, LabelStats>, strict: f64) -> Vec<Check> {
+fn missing(
+    space: &Space,
+    input: &Input,
+    st: &BTreeMap<String, LabelStats>,
+    strict: f64,
+) -> Vec<Check> {
     let n = input.looks.len();
     let mut out = Vec::new();
     // votes once per file
@@ -430,7 +532,9 @@ fn missing(space: &Space, input: &Input, st: &BTreeMap<String, LabelStats>, stri
             }
             // as close to the label's files as they are to each other: a shared background or place
             // alone keeps a file farther than that
-            let Some(c) = space.nearest_in(i, &s.files) else { continue };
+            let Some(c) = space.nearest_in(i, &s.files) else {
+                continue;
+            };
             if c < s.spread {
                 continue;
             }
@@ -459,11 +563,14 @@ fn overlap(a: &BTreeSet<usize>, b: &BTreeSet<usize>) -> f64 {
     a.intersection(b).count() as f64 / small as f64
 }
 
-
 /// Groups of a label's files that hang together by look: two files join when they are about as close
 /// as the label's files usually are to their nearest one. Largest first.
 fn clumps(space: &Space, files: &BTreeSet<usize>) -> Vec<Vec<usize>> {
-    let list: Vec<usize> = files.iter().copied().filter(|&f| space.v[f].is_some()).collect();
+    let list: Vec<usize> = files
+        .iter()
+        .copied()
+        .filter(|&f| space.v[f].is_some())
+        .collect();
     let n = list.len();
     if n < 2 {
         return vec![list];
@@ -478,7 +585,12 @@ fn clumps(space: &Space, files: &BTreeSet<usize>) -> Vec<Vec<usize>> {
     }
     // each file's nearest other file of the label; the label's usual closeness is their median
     let mut nn: Vec<f32> = (0..n)
-        .map(|i| (0..n).filter(|&j| j != i).map(|j| cos[i][j]).fold(f32::MIN, f32::max))
+        .map(|i| {
+            (0..n)
+                .filter(|&j| j != i)
+                .map(|j| cos[i][j])
+                .fold(f32::MIN, f32::max)
+        })
         .collect();
     nn.sort_by(|a, b| a.total_cmp(b));
     let bar = nn[n / 2] - 0.1;
@@ -528,7 +640,9 @@ fn outside_votes(space: &Space, part: &[usize]) -> HashMap<String, f64> {
                 best.truncate(K);
             }
         }
-        let Some(top) = best.first().map(|x| x.1) else { continue };
+        let Some(top) = best.first().map(|x| x.1) else {
+            continue;
+        };
         let mut sum = 0.0;
         let mut v: HashMap<&str, f64> = HashMap::new();
         for &(f, c) in &best {
@@ -565,14 +679,22 @@ fn named_apart(input: &Input, label: &str, a: &[usize], b: &[usize]) -> bool {
         part.iter().filter(|f| files.contains(f)).count() as f64 / part.len().max(1) as f64
     };
     let subs = sub_labels(input, label);
-    let own = |p: &[usize], q: &[usize]| subs.iter().any(|(_, f)| share(f, p) >= 0.6 && share(f, q) <= 0.1);
+    let own = |p: &[usize], q: &[usize]| {
+        subs.iter()
+            .any(|(_, f)| share(f, p) >= 0.6 && share(f, q) <= 0.1)
+    };
     own(a, b) && own(b, a)
 }
 
 /// Extra and split come from one picture of a label: its files fall into clumps by look. A small
 /// clump that the pictures around it call another label is an extra label on it; two large clumps
 /// that he has not told apart are a label to split.
-fn extra_and_split(space: &Space, input: &Input, st: &BTreeMap<String, LabelStats>, strict: [f64; 2]) -> Vec<Check> {
+fn extra_and_split(
+    space: &Space,
+    input: &Input,
+    st: &BTreeMap<String, LabelStats>,
+    strict: [f64; 2],
+) -> Vec<Check> {
     let mut out = Vec::new();
     for (l, s) in st {
         if s.files.len() < 5 {
@@ -586,11 +708,17 @@ fn extra_and_split(space: &Space, input: &Input, st: &BTreeMap<String, LabelStat
         // label the look can tell; a clump one of its own sub-labels names, a colour of a model, is
         // where it belongs)
         for part in parts[1..].iter().filter(|_| s.self_conf >= VISUAL) {
-            let named = subs.iter().any(|(_, f)| part.iter().filter(|x| f.contains(x)).count() * 10 >= part.len() * 6);
+            let named = subs
+                .iter()
+                .any(|(_, f)| part.iter().filter(|x| f.contains(x)).count() * 10 >= part.len() * 6);
             if named {
                 continue;
             }
-            let part: Vec<usize> = part.iter().copied().filter(|f| !kept.is_some_and(|k| k.contains(f))).collect();
+            let part: Vec<usize> = part
+                .iter()
+                .copied()
+                .filter(|f| !kept.is_some_and(|k| k.contains(f)))
+                .collect();
             if part.is_empty() || part.len() * 3 > s.files.len() {
                 continue;
             }
@@ -605,7 +733,10 @@ fn extra_and_split(space: &Space, input: &Input, st: &BTreeMap<String, LabelStat
                     // a label that rarely shares files with the rest of this one (a model and its
                     // colour are on the same files and never stand in for each other)
                     **p >= 0.5 + strict[0] * 0.4
-                        && input.yes.get(m.as_str()).is_some_and(|f| overlap(&rest, f) < 0.1)
+                        && input
+                            .yes
+                            .get(m.as_str())
+                            .is_some_and(|f| overlap(&rest, f) < 0.1)
                 })
                 .max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(a.0)));
             if let Some((m, p)) = instead {
@@ -623,15 +754,25 @@ fn extra_and_split(space: &Space, input: &Input, st: &BTreeMap<String, LabelStat
         }
         // split: two clumps of three in ten or more each, far apart, that he has not told apart
         let files: Vec<usize> = s.files.iter().copied().collect();
-        let Some((a, b, sil)) = two_means(space, &files) else { continue };
-        let (main, second) = if a.len() >= b.len() { (&a, &b) } else { (&b, &a) };
+        let Some((a, b, sil)) = two_means(space, &files) else {
+            continue;
+        };
+        let (main, second) = if a.len() >= b.len() {
+            (&a, &b)
+        } else {
+            (&b, &a)
+        };
         if sil < 0.25 + strict[1] * 0.3 {
             continue;
         }
         if second.len() * 10 < s.files.len() * 3 || second.len() < 3 {
             continue;
         }
-        if input.split_no.get(l).is_some_and(|&n| (s.files.len() as f64) < n as f64 * 1.2) {
+        if input
+            .split_no
+            .get(l)
+            .is_some_and(|&n| (s.files.len() as f64) < n as f64 * 1.2)
+        {
             continue;
         }
         if named_apart(input, l, main, second) {
@@ -649,7 +790,11 @@ fn extra_and_split(space: &Space, input: &Input, st: &BTreeMap<String, LabelStat
                     }
                 }
             }
-            if n == 0 { 0.0 } else { t / n as f64 }
+            if n == 0 {
+                0.0
+            } else {
+                t / n as f64
+            }
         };
         let within = mean_cos(main, main).min(mean_cos(second, second));
         let across = mean_cos(main, second);
@@ -671,7 +816,11 @@ fn extra_and_split(space: &Space, input: &Input, st: &BTreeMap<String, LabelStat
 /// Two clumps by look: k-means with two centres, started from the two files farthest apart, and the
 /// silhouette of the result (how much nearer each file is to its own clump than to the other).
 fn two_means(space: &Space, files: &[usize]) -> Option<(Vec<usize>, Vec<usize>, f64)> {
-    let ids: Vec<usize> = files.iter().copied().filter(|&f| space.v[f].is_some()).collect();
+    let ids: Vec<usize> = files
+        .iter()
+        .copied()
+        .filter(|&f| space.v[f].is_some())
+        .collect();
     let v: Vec<&Vec<f32>> = ids.iter().filter_map(|&f| space.v[f].as_ref()).collect();
     if v.len() < 6 {
         return None;
@@ -710,14 +859,30 @@ fn two_means(space: &Space, files: &[usize]) -> Option<(Vec<usize>, Vec<usize>, 
     let mut sil = 0.0;
     for i in 0..v.len() {
         let mean_to = |want: bool| {
-            let o: Vec<f64> = (0..v.len()).filter(|&j| j != i && side[j] == want).map(|j| d(i, j)).collect();
-            if o.is_empty() { 0.0 } else { o.iter().sum::<f64>() / o.len() as f64 }
+            let o: Vec<f64> = (0..v.len())
+                .filter(|&j| j != i && side[j] == want)
+                .map(|j| d(i, j))
+                .collect();
+            if o.is_empty() {
+                0.0
+            } else {
+                o.iter().sum::<f64>() / o.len() as f64
+            }
         };
         let (a, b) = (mean_to(side[i]), mean_to(!side[i]));
-        sil += if a.max(b) > 0.0 { (b - a) / a.max(b) } else { 0.0 };
+        sil += if a.max(b) > 0.0 {
+            (b - a) / a.max(b)
+        } else {
+            0.0
+        };
     }
     sil /= v.len() as f64;
-    let pick = |want: bool| -> Vec<usize> { (0..v.len()).filter(|&i| side[i] == want).map(|i| ids[i]).collect() };
+    let pick = |want: bool| -> Vec<usize> {
+        (0..v.len())
+            .filter(|&i| side[i] == want)
+            .map(|i| ids[i])
+            .collect()
+    };
     Some((pick(false), pick(true), sil))
 }
 
@@ -725,7 +890,8 @@ fn two_means(space: &Space, files: &[usize]) -> Option<(Vec<usize>, Vec<usize>, 
 /// under two names. Labels that are only related are never offered (his words, 2026-12-13).
 fn merge(input: &Input, strict: f64) -> Vec<Check> {
     let name = |l: &String| input.names.get(l).cloned().unwrap_or_default();
-    let labels: Vec<(&String, &BTreeSet<usize>)> = input.yes.iter().filter(|(_, f)| f.len() >= 2).collect();
+    let labels: Vec<(&String, &BTreeSet<usize>)> =
+        input.yes.iter().filter(|(_, f)| f.len() >= 2).collect();
     let bar = (0.9 + strict * 0.1).min(0.99);
     let mut out = Vec::new();
     for (x, (a, fa)) in labels.iter().enumerate() {
@@ -760,12 +926,19 @@ pub fn find(input: &Input) -> Vec<Check> {
     let s = |a: Ask| strictness(input.answers[a.index()]);
     let mut out = Vec::new();
     out.extend(missing(&space, input, &st, s(Ask::Missing)));
-    out.extend(extra_and_split(&space, input, &st, [s(Ask::Extra), s(Ask::Split)]));
+    out.extend(extra_and_split(
+        &space,
+        input,
+        &st,
+        [s(Ask::Extra), s(Ask::Split)],
+    ));
     out.extend(merge(input, s(Ask::Merge)));
     // one card per label and the label its files look like
     let mut joined: Vec<Check> = Vec::new();
     for c in out {
-        match joined.iter_mut().find(|j| j.ask == Ask::Extra && c.ask == Ask::Extra && j.label == c.label && j.other == c.other) {
+        match joined.iter_mut().find(|j| {
+            j.ask == Ask::Extra && c.ask == Ask::Extra && j.label == c.label && j.other == c.other
+        }) {
             Some(j) => {
                 j.files.extend(c.files.iter().copied());
                 if let Some(last) = j.sets.last_mut() {
@@ -784,7 +957,8 @@ pub fn find(input: &Input) -> Vec<Check> {
         .flat_map(|c| c.files.iter().map(|&f| (c.label.clone(), f)))
         .collect();
     for c in out.iter_mut().filter(|c| c.ask == Ask::Missing) {
-        c.files.retain(|f| !extra_pairs.contains(&(c.label.clone(), *f)));
+        c.files
+            .retain(|f| !extra_pairs.contains(&(c.label.clone(), *f)));
     }
     out.retain(|c| !c.files.is_empty());
     out
@@ -809,7 +983,9 @@ pub fn to_json(checks: &[Check], ids: &[String]) -> Value {
 fn meta_json(con: &rusqlite::Connection, key: &str) -> rusqlite::Result<Value> {
     use rusqlite::OptionalExtension;
     Ok(con
-        .query_row("SELECT value FROM meta WHERE key=?", [key], |r| r.get::<_, String>(0))
+        .query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
+            r.get::<_, String>(0)
+        })
         .optional()?
         .and_then(|v| serde_json::from_str(&v).ok())
         .unwrap_or(Value::Null))
@@ -819,7 +995,12 @@ fn meta_json(con: &rusqlite::Connection, key: &str) -> rusqlite::Result<Value> {
 fn by_label(v: &Value, index: &HashMap<String, usize>) -> BTreeMap<String, BTreeSet<usize>> {
     let mut out: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for (l, files) in v.as_object().into_iter().flatten() {
-        for f in files.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        for f in files
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
             if let Some(&i) = index.get(f) {
                 out.entry(l.clone()).or_default().insert(i);
             }
@@ -835,8 +1016,15 @@ pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<Str
         .prepare("SELECT id FROM files WHERE trashed_at IS NULL AND sensitive=0 ORDER BY id")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let index: HashMap<String, usize> = ids.iter().enumerate().map(|(i, f)| (f.clone(), i)).collect();
-    let mut input = Input { looks: vec![None; ids.len()], ..Input::default() };
+    let index: HashMap<String, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.clone(), i))
+        .collect();
+    let mut input = Input {
+        looks: vec![None; ids.len()],
+        ..Input::default()
+    };
     {
         let mut st = con.prepare("SELECT file_id, vec FROM embeddings WHERE model=?")?;
         let mut rows = st.query([crate::facts::clip_model_name()])?;
@@ -876,7 +1064,11 @@ pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<Str
         }
     }
     input.kept = by_label(&meta_json(con, "label_checks_kept")?, &index);
-    for pair in meta_json(con, "labels_distinct")?.as_array().into_iter().flatten() {
+    for pair in meta_json(con, "labels_distinct")?
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         let p: BTreeSet<String> = pair
             .as_array()
             .into_iter()
@@ -887,13 +1079,22 @@ pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<Str
             input.distinct.insert(p);
         }
     }
-    for (l, n) in meta_json(con, "label_checks_split_no")?.as_object().into_iter().flatten() {
-        input.split_no.insert(l.clone(), n.as_u64().unwrap_or(0) as usize);
+    for (l, n) in meta_json(con, "label_checks_split_no")?
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        input
+            .split_no
+            .insert(l.clone(), n.as_u64().unwrap_or(0) as usize);
     }
     let answers = meta_json(con, "label_checks_answers")?;
     for a in [Ask::Missing, Ask::Extra, Ask::Merge, Ask::Split] {
         let v = &answers[a.as_str()];
-        input.answers[a.index()] = [v[0].as_u64().unwrap_or(0) as u32, v[1].as_u64().unwrap_or(0) as u32];
+        input.answers[a.index()] = [
+            v[0].as_u64().unwrap_or(0) as u32,
+            v[1].as_u64().unwrap_or(0) as u32,
+        ];
     }
     Ok((input, ids))
 }
@@ -950,7 +1151,12 @@ pub fn count_answer(con: &rusqlite::Connection, ask: &str, yes: bool) -> skrynia
 }
 
 /// Add files to a meta map {label: [file ids]} (kept labels).
-pub fn remember(con: &rusqlite::Connection, key: &str, label: &str, files: &[String]) -> skrynia_store::Result<()> {
+pub fn remember(
+    con: &rusqlite::Connection,
+    key: &str,
+    label: &str,
+    files: &[String],
+) -> skrynia_store::Result<()> {
     let mut v = meta_json(con, key)?;
     if !v.is_object() {
         v = json!({});
@@ -963,12 +1169,19 @@ pub fn remember(con: &rusqlite::Connection, key: &str, label: &str, files: &[Str
         .collect();
     list.extend(files.iter().cloned());
     v[label] = json!(list);
-    con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", rusqlite::params![key, skrynia_store::dumps(&v)])?;
+    con.execute(
+        "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+        rusqlite::params![key, skrynia_store::dumps(&v)],
+    )?;
     Ok(())
 }
 
 /// «Не розділяти»: the label is not offered for a split again until it grows by a fifth.
-pub fn keep_whole(con: &rusqlite::Connection, label: &str, size: usize) -> skrynia_store::Result<()> {
+pub fn keep_whole(
+    con: &rusqlite::Connection,
+    label: &str,
+    size: usize,
+) -> skrynia_store::Result<()> {
     let mut v = meta_json(con, "label_checks_split_no")?;
     if !v.is_object() {
         v = json!({});
@@ -988,7 +1201,9 @@ mod tests {
     struct Rng(u64);
     impl Rng {
         fn new(seed: u64) -> Rng {
-            Rng(seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
+            Rng(seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407))
         }
         fn unit(&mut self) -> f64 {
             self.0 ^= self.0 << 13;
@@ -1034,16 +1249,25 @@ mod tests {
         let land = dir(&mut r, 64);
         let mut looks = Vec::new();
         for _ in 0..12 {
-            looks.push(Some(pic(&mut r, &[(&all, 0.25), (&studio, 0.2), (&bag, 0.3)])));
+            looks.push(Some(pic(
+                &mut r,
+                &[(&all, 0.25), (&studio, 0.2), (&bag, 0.3)],
+            )));
         }
         for _ in 0..12 {
-            looks.push(Some(pic(&mut r, &[(&all, 0.25), (&studio, 0.2), (&wallet, 0.3)])));
+            looks.push(Some(pic(
+                &mut r,
+                &[(&all, 0.25), (&studio, 0.2), (&wallet, 0.3)],
+            )));
         }
         // twenty landscapes on one background, never labelled
         for _ in 0..20 {
             looks.push(Some(pic(&mut r, &[(&all, 0.25), (&land, 0.5)])));
         }
-        let mut input = Input { looks, ..Input::default() };
+        let mut input = Input {
+            looks,
+            ..Input::default()
+        };
         input.yes.insert("bag".into(), set(0..9)); // 9, 10, 11 lack it
         input.yes.insert("wallet".into(), set(12..24));
         input.names.insert("bag".into(), "Сумка".into());
@@ -1079,12 +1303,23 @@ mod tests {
             }
             s..s + n
         };
-        let b = add(12, &[(&all, 0.2), (&studio, 0.2), (&shrike, 0.15), (&black, 0.2)], &mut r);
-        let rd = add(12, &[(&all, 0.2), (&studio, 0.2), (&shrike, 0.15), (&red, 0.2)], &mut r);
+        let b = add(
+            12,
+            &[(&all, 0.2), (&studio, 0.2), (&shrike, 0.15), (&black, 0.2)],
+            &mut r,
+        );
+        let rd = add(
+            12,
+            &[(&all, 0.2), (&studio, 0.2), (&shrike, 0.15), (&red, 0.2)],
+            &mut r,
+        );
         let g1 = add(10, &[(&all, 0.2), (&studio, 0.2), (&graham, 0.35)], &mut r);
         let g2 = add(10, &[(&all, 0.2), (&studio, 0.2), (&graham, 0.35)], &mut r);
         let d = add(10, &[(&all, 0.2), (&dacha, 0.55)], &mut r);
-        let mut input = Input { looks, ..Input::default() };
+        let mut input = Input {
+            looks,
+            ..Input::default()
+        };
         let mut black_files = set(b.clone());
         black_files.extend([g1.start, g1.start + 1]); // two Graham pictures wrongly «black»
         input.yes.insert("black".into(), black_files);
@@ -1097,15 +1332,29 @@ mod tests {
         let mut lump = set(d.clone());
         lump.extend(g2.start..g2.start + 6);
         input.yes.insert("lump".into(), lump);
-        for (k, v) in [("black", "Shrike чорний"), ("red", "Shrike червоний"), ("model", "Shrike"),
-                       ("g1", "Graham руда"), ("g2", "Грем руда"), ("lump", "Нове")] {
+        for (k, v) in [
+            ("black", "Shrike чорний"),
+            ("red", "Shrike червоний"),
+            ("model", "Shrike"),
+            ("g1", "Graham руда"),
+            ("g2", "Грем руда"),
+            ("lump", "Нове"),
+        ] {
             input.names.insert(k.into(), v.into());
         }
         let checks = find(&input);
         let of = |a: Ask| checks.iter().filter(|c| c.ask == a).collect::<Vec<_>>();
         let extra = of(Ask::Extra);
-        let off: BTreeSet<usize> = extra.iter().filter(|c| c.label == "black").flat_map(|c| c.files.clone()).collect();
-        assert_eq!(off, [g1.start, g1.start + 1].into_iter().collect(), "{checks:#?}");
+        let off: BTreeSet<usize> = extra
+            .iter()
+            .filter(|c| c.label == "black")
+            .flat_map(|c| c.files.clone())
+            .collect();
+        assert_eq!(
+            off,
+            [g1.start, g1.start + 1].into_iter().collect(),
+            "{checks:#?}"
+        );
         // Graham's two names are on different files: related, not one label, so never offered
         assert!(of(Ask::Merge).is_empty(), "{checks:#?}");
         let split = of(Ask::Split);
@@ -1120,13 +1369,30 @@ mod tests {
         // and a model whose only colour so far is red is on the same files, but it is a colour variant
         input.yes.insert("model2".into(), set(rd.clone()));
         input.names.insert("model2".into(), "Shrike".into());
-        let m: Vec<Check> = find(&input).into_iter().filter(|c| c.ask == Ask::Merge).collect();
-        assert!(m.iter().any(|c| c.label == "alias" && c.other.as_deref() == Some("red")), "{m:#?}");
-        assert!(!m.iter().any(|c| c.label == "model2" || c.other.as_deref() == Some("model2")), "{m:#?}");
+        let m: Vec<Check> = find(&input)
+            .into_iter()
+            .filter(|c| c.ask == Ask::Merge)
+            .collect();
+        assert!(
+            m.iter()
+                .any(|c| c.label == "alias" && c.other.as_deref() == Some("red")),
+            "{m:#?}"
+        );
+        assert!(
+            !m.iter()
+                .any(|c| c.label == "model2" || c.other.as_deref() == Some("model2")),
+            "{m:#?}"
+        );
         assert_eq!(m[0].sets.len(), 2);
         // «Це різні»: the pair is not asked again
-        input.distinct.insert(["alias".to_string(), "red".to_string()].into_iter().collect());
-        assert!(!find(&input).iter().any(|c| c.ask == Ask::Merge && c.label == "alias"));
+        input.distinct.insert(
+            ["alias".to_string(), "red".to_string()]
+                .into_iter()
+                .collect(),
+        );
+        assert!(!find(&input)
+            .iter()
+            .any(|c| c.ask == Ask::Merge && c.label == "alias"));
     }
 
     #[test]
