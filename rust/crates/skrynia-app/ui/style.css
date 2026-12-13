@@ -1311,3 +1311,17 @@ dialog.sheet .own { display: flex; flex-direction: column; gap: 4px; margin: 0 0
 /* a label chip's number of files, inside the chip */
 .tok.label.pick .n { margin-left: 6px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .tok.label.pick .n:empty { display: none; }
+
+/* a finding card in the list: a click selects it, as every list does */
+.finding.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.label-ask .ask-row > span { min-width: 72px; }
+
+/* 0.21: a merge or a split shows what is now and what will be, each set under its caption */
+.sets-head { margin: 18px 0 6px; font-size: 13px; letter-spacing: .02em; color: var(--muted, inherit); }
+.sets { display: grid; gap: 14px; }
+.sets.n2 { grid-template-columns: 1fr 1fr; }
+.set { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 12px; min-width: 0; }
+.set-cap { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; font-weight: 500; }
+.set-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.set-mark { display: block; margin: 4px 6px 2px; font-size: 12px; color: var(--accent); }
+@media (max-width: 760px) { .sets.n2 { grid-template-columns: 1fr; } }
