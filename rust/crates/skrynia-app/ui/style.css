@@ -404,3 +404,5 @@ label:has(> input[type=checkbox]) { display: flex; gap: 8px; align-items: flex-s
 .slice-list button:hover { background: var(--hover); filter: none; }
 .slice-list button.on { background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 700px) { .slices { grid-template-columns: 1fr; } }
+.file-labels .why { flex-basis: 100%; }
+.whence { margin-top: 12px; }

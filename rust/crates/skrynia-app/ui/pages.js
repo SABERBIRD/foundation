@@ -180,7 +180,7 @@ function currentTab() {
 }
 
 // One file in the view: what the search shows (media, text, speech) and below it the review part of the
-// old file page: labels by branch with their «так / ні / ×», the date, the trash and what is near.
+// old file page: the file's labels in one list with their «так / ні / ×», the date, the trash and what is near.
 function fileView(v, id) {
   const holder = el("article", { class: "detail file-page", id: "view-file" });
   const card = el("div", { class: "file-card" }, el("p", { class: "muted", text: "Збираю мітки файлу…" }));
@@ -230,15 +230,13 @@ async function fileCard(box, id, toast) {
       onclick: () => { showTab("folders"); loadFolders(cr.path); } }), " / "]),
     o.name));
   const copies = c.copies_in_trash.map((rel) => el("div", { class: "muted small" }, rel, " ", el("span", { class: "badge", text: "дубль, у кошику" })));
-  const branches = c.branches.map((b) => {
-    const items = b.labels.map(chip);
-    const extra = b.name === "Метадані" ? [origins, copies] : [];
-    if (b.folded) return el("details", { class: "lcat" }, el("summary", { text: `${b.name} (${b.labels.length})` }), items, extra);
-    return el("div", { class: "lcat" }, el("div", { class: "lcat-h", text: b.name }), items, extra);
-  });
-  if (!c.branches.some((b) => b.name === "Метадані") && (origins.length || copies.length)) {
-    branches.push(el("details", { class: "lcat" }, el("summary", { text: "Метадані" }), origins, copies));
-  }
+  // one list of the file's labels, alphabetically: labels have no types, so no groups
+  const seenF = new Set();
+  const fileLabels = c.branches.flatMap((b) => b.labels)
+    .filter((l) => !seenF.has(l.id) && seenF.add(l.id))
+    .sort((a, b) => a.shown.localeCompare(b.shown, "uk"));
+  const labelList = fileLabels.length ? el("div", { class: "chips file-labels" }, fileLabels.map(chip)) : null;
+  const whence = origins.length || copies.length ? el("div", { class: "whence" }, el("div", { class: "muted small", text: "Відкрити папку, звідки файл:" }), origins, copies) : null;
   const more = c.more.length ? el("details", {}, el("summary", { text: "Показати ще мітки" }), c.more.map((l) => [labelLink(l), " "])) : null;
 
   // + мітка
@@ -300,7 +298,7 @@ async function fileCard(box, id, toast) {
     el("div", { class: "row" }, trash,
       c.similar ? el("button", { class: "quiet", text: "Знайти схожі за виглядом", onclick: () => openView((v) => showSimilar(v, id), { open: (x) => fileView(x, id) }) }) : null),
     date, facts,
-    el("h3", { text: "Мітки" }), branches.length ? branches : el("p", { class: "muted", text: "Міток немає." }), more, adder,
+    el("h3", { text: "Мітки" }), labelList || el("p", { class: "muted", text: "Міток немає." }), more, adder, whence,
     line,
     el("h3", { text: "Поруч" }), near.length ? near : el("p", { class: "muted", text: "Нічого." }));
   labelNames();
@@ -368,12 +366,11 @@ async function loadLabels() {
   const chips = (list) => list.map((l) =>
     el("a", { class: `lchip${l.mine ? " mine" : ""}`, title: l.hidden ? "файли сховано звідусіль" : "", onclick: () => openLabel(l.id, { tab: "labels" }) },
       l.name, el("span", { class: "muted", text: ` ${l.files}${l.hidden ? " 🙈" : ""}` })));
-  const branches = r.branches.map((b) => {
-    const body = b.subs.map((sub) => el("div", { class: "lsub" }, sub.name ? el("span", { class: "muted", text: `${sub.name}: ` }) : null, chips(sub.labels)));
-    return b.folded
-      ? el("details", { class: "lcat" }, el("summary", { text: `${b.name} (${b.count})` }), body)
-      : el("div", { class: "lcat" }, el("h3", { text: b.name }), body);
-  });
+  // one alphabetical list, as in search: labels have no types, so no groups
+  const seen = new Set();
+  const all = r.branches.flatMap((b) => b.subs.flatMap((sub) => sub.labels))
+    .filter((l) => !seen.has(l.id) && seen.add(l.id))
+    .sort((a, b) => a.name.localeCompare(b.name, "uk"));
   const pairRow = (p, buttons) => {
     const row = el("div", { class: "group" },
       el("a", { text: p.a.name, onclick: () => openLabel(p.a.id, { tab: "labels" }) }), " і ",
@@ -384,7 +381,7 @@ async function loadLabels() {
   const answer = (p, act_, row) => change("label_pair", { a: p.a.id, b: p.b.id, act: act_ }, line, row).then(loadLabels).catch(() => {});
   fill(box, 
     el("h2", { text: "Мітки" }),
-    r.branches.length ? branches : el("p", { class: "muted", text: "Ще нема. Виділи файли й постав мітку." }),
+    all.length ? el("div", { class: "chips label-list" }, chips(all)) : el("p", { class: "muted", text: "Ще нема. Виділи файли й постав мітку." }),
     r.same.length ? [el("h3", { text: "Можливо, одне й те саме" }),
       el("p", { class: "muted", text: "Ці мітки стоять майже на тих самих файлах. Після об'єднання лишиться одна мітка зі спільною назвою." }),
       r.same.map((p) => pairRow(p, (row) => [
