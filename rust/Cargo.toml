@@ -25,3 +25,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 indexmap = "2"
 dunce = "1"
+ureq = { version = "2", default-features = false, features = ["tls", "native-certs"] }
+flate2 = "1"
+tar = "0.4"
+lzma-rs = "0.3"

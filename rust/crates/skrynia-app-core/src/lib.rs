@@ -22,6 +22,7 @@ use skrynia_store::{Archive, Writer};
 pub mod browse;
 pub mod device;
 pub mod dictate;
+pub mod install;
 pub mod merge;
 
 pub mod pages;

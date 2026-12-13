@@ -5,6 +5,8 @@
 //! nothing is fetched from the network: the user downloads the files and the window or `skrynia-rs
 //! setup` copies them in.
 
+pub mod fetch;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, device, pages, people, power, slices, story, Core};
+use skrynia_app_core::{browse, device, install, pages, people, power, slices, story, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -32,6 +32,8 @@ struct Opened {
 struct App {
     opened: Mutex<Option<Opened>>,
     dictation: Mutex<Option<Session>>,
+    /// The installs under way, each with its stop flag.
+    installing: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl App {
@@ -436,6 +438,66 @@ async fn setup_install(state: State<'_, App>, part: String, values: Option<Value
     Ok(out)
 }
 
+
+// ---- what the archive can do, installed at one press (the explicit setup step)
+
+/// Every feature with its state and download size.
+#[tauri::command]
+async fn features(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || Ok(install::list(&core.data))).await
+}
+
+/// Install a feature: `install` events carry `{key, done, total}` bytes while it downloads. The
+/// background work takes the new models at once.
+#[tauri::command]
+async fn feature_install(app: AppHandle, state: State<'_, App>, key: String) -> Res<Value> {
+    let core = state.core()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut busy = state.installing.lock().unwrap();
+        if busy.contains_key(&key) {
+            return Err("уже встановлюється".into());
+        }
+        busy.insert(key.clone(), Arc::clone(&stop));
+    }
+    let k = key.clone();
+    let emitter = app.clone();
+    let r = off(move || {
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        install::install(&core, &k, &stop, &mut |done, total| {
+            if last.elapsed().as_millis() >= 200 || done == total {
+                last = std::time::Instant::now();
+                let _ = emitter.emit("install", json!({ "key": k, "done": done, "total": total }));
+            }
+        })
+    })
+    .await;
+    state.installing.lock().unwrap().remove(&key);
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.installed();
+        o.work.reload_models();
+    }
+    if let Err(e) = &r {
+        // the details go to the log; the window says it in plain words
+        eprintln!("встановлення «{key}»: {e}");
+        if e == skrynia_setup::fetch::STOPPED {
+            return Err("stopped".into());
+        }
+        return Err("failed".into());
+    }
+    r
+}
+
+/// Stop an install under way (what was downloaded of it is thrown away).
+#[tauri::command]
+async fn feature_stop(state: State<'_, App>, key: String) -> Res<()> {
+    if let Some(s) = state.installing.lock().unwrap().get(&key) {
+        s.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(())
+}
+
 // ---- stories: a spoken or typed story about an import batch, and the proposal cards it guides
 
 #[tauri::command]
@@ -742,6 +804,9 @@ fn main() {
             page,
             act,
             setup_install,
+            features,
+            feature_install,
+            feature_stop,
             device_status,
             device_test,
             device_accept,

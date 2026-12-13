@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 skrynia-app-core = { path = "../skrynia-app-core" }
+skrynia-setup = { path = "../skrynia-setup" }
 tauri = { version = "2", features = ["protocol-asset"] }
 # the «+» button's system dialog for picking files
 tauri-plugin-dialog = "2"
