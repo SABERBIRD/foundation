@@ -321,7 +321,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 .filter(|v| !v.is_empty())
                 .collect();
             visits.sort();
-            if visits.len() < 2 {
+            if visits.len() < 2 || !separate_in_time(&visits, &files) || named_already(con, &visits)? {
                 continue;
             }
             let key = sha(&format!("series|{}", py_dumps(&visits)));
@@ -359,6 +359,44 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         });
     }
     Ok(Findings { files, groups })
+}
+
+/// A series is visits on different days: when two of them share a stretch of time (by the dates the
+/// files were taken; a date that is only when a file was copied does not count), they are one outing
+/// cut in two, not a series, and nothing is offered.
+fn separate_in_time(visits: &[Vec<String>], files: &HashMap<String, FileRow>) -> bool {
+    let mut spans: Vec<(String, String)> = visits
+        .iter()
+        .filter_map(|v| {
+            let mut t: Vec<&str> = v
+                .iter()
+                .filter_map(|f| files.get(f))
+                .filter(|r| !r.mtime_date)
+                .filter_map(|r| r.taken_at.as_deref())
+                .collect();
+            t.sort();
+            Some((t.first()?.to_string(), t.last()?.to_string()))
+        })
+        .collect();
+    spans.sort();
+    spans.windows(2).all(|w| w[0].1 < w[1].0)
+}
+
+/// The user has named it already: one of his labels is on nearly all of the series' files (nine in
+/// ten or more), so asking him to name it again would only ask for what he did.
+fn named_already(con: &Connection, visits: &[Vec<String>]) -> Result<bool> {
+    let all: Vec<&String> = visits.iter().flatten().collect();
+    let most: i64 = con.query_row(
+        "SELECT coalesce(max(n), 0) FROM (
+           SELECT COUNT(DISTINCT s.file_id) AS n FROM trusted_label_statements s
+           JOIN labels l ON l.id = s.label_id
+           JOIN json_each(?1) j ON j.value = s.file_id
+           WHERE s.value > 0 AND s.user_id = 1 AND (l.level = 'shared' OR l.author IS NULL OR l.author = 1)
+           GROUP BY s.label_id)",
+        [serde_json::to_string(&all).unwrap_or_default()],
+        |r| r.get(0),
+    )?;
+    Ok(most * 10 >= all.len() as i64 * 9)
 }
 
 /// Fewer files than this are not offered as an event.
@@ -482,6 +520,37 @@ mod tests {
             py_dumps(&[vec!["a".into(), "b".into()], vec!["c".into()]]),
             r#"[["a", "b"], ["c"]]"#
         );
+    }
+
+    #[test]
+    fn a_series_is_separate_days_he_has_not_named() {
+        let (_d, mut a, ids) = archive(4);
+        let series = |a: &mut skrynia_store::Archive, days: [&str; 4], source: &str| {
+            let visits = serde_json::json!({"groups": [{"visits": [[ids[0], ids[1]], [ids[2], ids[3]]], "found": "2026-01-01"}]});
+            a.write(|con| {
+                for (f, d) in ids.iter().zip(days) {
+                    con.execute("UPDATE files SET taken_at=?, date_source=? WHERE id=?", [d, source, f.as_str()])?;
+                }
+                con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fusion_series',?)", [visits.to_string()])?;
+                Ok(())
+            })
+            .unwrap();
+            collect(a.connection(), &HashSet::new()).unwrap().groups.values().any(|g| g.kind == Kind::Series)
+        };
+        let apart = ["2026-11-28T10:00:00", "2026-11-28T12:00:00", "2026-12-05T10:00:00", "2026-12-05T11:00:00"];
+        assert!(series(&mut a, apart, "exif"));
+        // the two parts share days (28→30 and 29→30): one outing cut in two, not a series
+        let overlap = ["2026-11-28T10:00:00", "2026-11-30T12:00:00", "2026-11-29T10:00:00", "2026-11-30T11:00:00"];
+        assert!(!series(&mut a, overlap, "exif"));
+        // dates that are only when the files were copied say nothing either way
+        assert!(series(&mut a, overlap, "mtime"));
+        // his own label on the files: nothing to ask him to name
+        a.write(|con| {
+            mark(con, None, &ids, Target::Name("Шрайк"), "tag", 1, false).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert!(!series(&mut a, apart, "exif"));
     }
 
     #[test]

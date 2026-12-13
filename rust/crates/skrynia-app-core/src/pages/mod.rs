@@ -302,8 +302,10 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
         }
         ordered.sort_by_key(|v| v.first().map(when).unwrap_or_default());
         for (i, v) in ordered.iter().enumerate() {
+            // the days the files were taken; a date that is only when a file was copied says nothing
             let mut dates: Vec<String> = v
                 .iter()
+                .filter(|fid| f.files.get(*fid).is_some_and(|r| !r.mtime_date))
                 .map(when)
                 .filter(|d| !d.is_empty())
                 .map(|d| d.chars().take(10).collect())
