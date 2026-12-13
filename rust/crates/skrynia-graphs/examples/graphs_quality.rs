@@ -1078,7 +1078,7 @@ fn debug_series(facts: &[Facts], truth: &[Truth]) {
 /// The fix for series, as the app now runs it.
 fn linked_groups(visits: &[series::Visit], members: &[Vec<usize>], _facts: &[Facts]) -> Vec<Vec<usize>> {
     let sizes: Vec<usize> = members.iter().map(Vec::len).collect();
-    series::linked(visits, &sizes, None).0
+    series::linked(visits, &sizes, None, true).0
 }
 
 /// The fix for «та сама річ», as the app now runs it.

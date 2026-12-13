@@ -222,7 +222,7 @@ fn period(from: Option<&str>, to: Option<&str>) -> Option<String> {
 /// is nothing sensible, and the user types one.
 fn suggest_name(con: &Connection, g: &findings::Group) -> String {
     let (existing, _) = same_name(con, &g.members);
-    let real = existing != "Та сама річ";
+    let real = !existing.is_empty();
     if g.proposed_label.is_some() {
         let own = findings::short_name(&g.name);
         // «Рюкзак 2» is «Рюкзак»: the next set of the same thing gets the same label
@@ -262,7 +262,7 @@ fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
          GROUP BY l.id",
     ) {
         Ok(st) => st,
-        Err(_) => return ("Та сама річ".into(), None),
+        Err(_) => return (String::new(), None),
     };
     let mut best: Option<(String, i64, f64)> = None;
     if let Ok(rows) = st.query_map([&ids], |r| {
@@ -305,7 +305,7 @@ fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
     }
     match stems.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))) {
         Some((stem, n)) if n * 2 >= members.len() => (stem, None),
-        _ => ("Та сама річ".into(), None),
+        _ => (String::new(), None),
     }
 }
 

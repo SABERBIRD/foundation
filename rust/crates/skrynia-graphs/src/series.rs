@@ -385,7 +385,8 @@ fn look_bar(visits: &[Visit]) -> f64 {
 }
 
 /// Visits that show the same thing (positions into `visits`; `sizes` is how many files each has; with
-/// `outing`, two visits of the same outing are never linked). Two visits are linked when their mean
+/// `outing`, two visits of the same outing are never linked; with `place`, being at the same place
+/// counts). Two visits are linked when their mean
 /// looks are each other's nearest (among the three nearest) and look alike more than the archive's own
 /// bar, or they were at the same place (≤300 m) and look alike (≥0.7), or they share a label of his
 /// that few visits carry. The calendar never decides. A group is a clique: every two visits in it are
@@ -394,6 +395,7 @@ pub fn linked(
     visits: &[Visit],
     sizes: &[usize],
     outing: Option<&[usize]>,
+    place: bool,
 ) -> (Vec<Vec<usize>>, BTreeMap<Pair, Edge>) {
     let n = visits.len();
     let bar = look_bar(visits);
@@ -433,11 +435,12 @@ pub fn linked(
             if nearest[a].contains(&b) && nearest[b].contains(&a) && c >= bar {
                 cues.insert("вигляд");
             }
-            let place = match (visits[a].gps, visits[b].gps) {
-                (Some(p), Some(q)) => graphs::km(p, q) <= 0.3,
-                _ => false,
-            };
-            if place && c >= 0.7 {
+            let same_place = place
+                && match (visits[a].gps, visits[b].gps) {
+                    (Some(p), Some(q)) => graphs::km(p, q) <= 0.3,
+                    _ => false,
+                };
+            if same_place && c >= 0.7 {
                 cues.insert("місце");
             }
             let label = visits[a].labels.intersection(&visits[b].labels).any(|l| rare(l));
@@ -490,8 +493,9 @@ pub fn linked(
     (found, edges)
 }
 
-/// «Та сама річ на різних зйомках»: whole parts of shoots (the event parts, two files or more), not
-/// single pictures, compared across shoots by the same rule as a series. Groups of positions into
+/// Files that show the same content in separate shoots: whole parts of shoots (the event parts, two
+/// files or more), not single pictures, compared across shoots by the same rule as the outings, but
+/// never by place: being at the same place says the background is the same, not what is in front of it. Groups of positions into
 /// `facts`, each spanning two shoots or more.
 pub fn same_thing_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
     let ev = crate::fusion::events(facts, true, false);
@@ -517,7 +521,7 @@ pub fn same_thing_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
         .map(|m| summarise(&m.iter().map(|i| &facts[*i]).collect::<Vec<_>>()))
         .collect();
     let sizes: Vec<usize> = parts.iter().map(Vec::len).collect();
-    let (found, _) = linked(&visits, &sizes, Some(&outings));
+    let (found, _) = linked(&visits, &sizes, Some(&outings), false);
     let mut out: Vec<Vec<usize>> = found
         .into_iter()
         .map(|g| {
@@ -593,7 +597,7 @@ fn compute_with(
         find(&visits)
     } else {
         let sizes: Vec<usize> = pieces.iter().map(Vec::len).collect();
-        linked(&visits, &sizes, None)
+        linked(&visits, &sizes, None, true)
     };
     let now = skrynia_store::now();
     let signature = |group: &Vec<Vec<String>>| {

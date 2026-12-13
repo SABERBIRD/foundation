@@ -196,12 +196,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             let g = pending.entry(lid.clone()).or_insert_with(|| Group {
                 key: String::new(),
                 name: r.get(1).unwrap_or_default(),
-                reason: if event {
-                    "Можлива подія"
-                } else {
-                    "Пропозиція мітки"
-                }
-                .into(),
+                reason: "Пропозиція мітки".into(),
                 updated: updated.clone(),
                 kind: if event { Kind::Event } else { Kind::Proposal },
                 members: Vec::new(),
@@ -288,8 +283,8 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 key.clone(),
                 Group {
                     key,
-                    name: "Та сама річ".into(),
-                    reason: "Збіг між зйомками".into(),
+                    name: String::new(),
+                    reason: "Схоже, пов'язані файли".into(),
                     updated,
                     kind: Kind::Same,
                     members,
@@ -339,8 +334,8 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 key.clone(),
                 Group {
                     key,
-                    name: "Можлива серія".into(),
-                    reason: format!("Окремих відвідувань: {}", visits.len()),
+                    name: String::new(),
+                    reason: "Схоже, пов'язані файли".into(),
                     updated: proposal["found"].as_str().unwrap_or("").to_owned(),
                     kind: Kind::Series,
                     members: visits.concat(),

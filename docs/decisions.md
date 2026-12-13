@@ -1134,6 +1134,18 @@ the 2026-12-09 entry «The archive reviews labels from time to time» and plan s
 - **Files that already share one of his labels get no grouping proposal** (no new label, no "event", "same thing"
   or "series" over them). The one question left about them is (1): add that label to the few that lack it.
 - **New groups are proposed only for files with no shared label**, compared as whole shoots, not single pictures.
-- **Combining graphs counts each kind of evidence once.** Graphs that all say "came in together" (time, folder,
-  format, camera, import) are one comparison, not separate votes; calibration comes from his «Так/Ні». Methods and
-  libraries: notes/graphs-approach.md.
+- **Time, folder, format and camera are separate graphs and stay separate** (the user, 15:16: «вони кажуть різні
+  речі»: a stretch of time, a place in the file system, a phone model). They say the same thing only on a pair that
+  came in one import, in one folder (his 99 photos). So the archive discounts a graph only on such a pair, where it
+  repeats the import (folder, format, camera, and a date that is only the copy date), never in general. Once his
+  «Так/Ні» answers are enough, the weights are learned from them (a small model over the graphs' votes, which
+  learns by itself which graphs repeat each other). Methods and libraries: notes/graphs-approach.md.
+- **Nothing but labels reaches him** (15:16): no «зйомка», «серія», «подія», «річ», «відвідування» on cards, in
+  titles, on the graph map or anywhere else he sees; graphs stay inside. He sees only: these files seem related,
+  add a label; this file seems to lack label X; this file seems to have an extra label X; join or split labels.
+  Restates «A proposal is only ever about a label» (14:28).
+- **Being in the same place never makes files "the same item"**: the item check (files that show the same content
+  in separate shoots) never uses place, so 20 landscapes from one spot are not offered as one item. Files from one
+  place on separate days may still be offered as related, with a label name taken from his labels or the file
+  names, never an item's name. Without his labels the archive cannot tell an item from its background, so the main
+  road to "the same item" is his labels (a file lacking X).

@@ -203,18 +203,16 @@ fn atlas(con: &Connection, dates: &[(String, String)]) -> Res<Arc<Atlas>> {
 
 // ---------------------------------------------------------------- votes
 
-/// The cap on one evidence family's vote on the map: several graphs that see the same thing (when and
-/// where the files came in; how they look) count about once, so the map does not shout ±99 because the
-/// same evidence was added five times.
-const FAMILY_CAP: f64 = 2.5;
-
-/// Which kind of evidence a graph gives: «came in together» (time, folder, format, camera, import),
-/// «look alike» (the same frame, colours, look, kind) or its own.
-fn evidence(g: &dyn Graph) -> &str {
+/// Graphs that only repeat «they came in together» on a pair that did come in one import, in one folder:
+/// there the folder, the format, the camera and a date that is only the copy date are consequences of
+/// that one import, not separate news, so on that pair they count as one (the strongest, plus a quarter
+/// of the rest). On every other pair each graph is its own witness and counts in full (the user,
+/// 2026-12-13: time, folder, format and camera say different things; they coincide only on an import).
+fn repeats_import(g: &dyn Graph, a: &Facts, b: &Facts) -> bool {
     match g.family() {
-        "time" | "location" | "format" | "device" | "arrival" => "together",
-        "picture" | "colour" | "look" | "kind" => "alike",
-        other => other,
+        "location" | "format" | "device" => true,
+        "time" => !(a.reliable() && b.reliable()),
+        _ => false,
     }
 }
 
@@ -224,7 +222,7 @@ fn shown(w: f64) -> f64 {
 }
 
 /// Votes for a graph that no question learned (a probe shown only on the map): how much more often each
-/// level is seen among pairs the «Одна зйомка» question finds together than among random pairs. The
+/// level is seen among pairs the time-and-place question finds together than among random pairs. The
 /// same m/u as a learned vote, estimated from the question's answer instead of learned with it.
 fn probe_votes(facts: &[Facts], g: &dyn Graph, q: &Asked, links: &[Pair]) -> Option<Vec<f64>> {
     const EPS: f64 = 1e-3;
@@ -337,7 +335,7 @@ impl Atlas {
                 link_set.extend(pairs.iter().copied());
                 asked.push(Asked {
                     key: "outing",
-                    label: "Одна зйомка",
+                    label: "Пов'язані часом і місцем",
                     weights: model.weights(),
                     model,
                     cutoff: 0.5,
@@ -348,7 +346,7 @@ impl Atlas {
                 link_set.extend(a.pairs.iter().copied());
                 asked.push(Asked {
                     key: "thing",
-                    label: "Та сама річ",
+                    label: "Схожі за вмістом",
                     weights: a.model.weights(),
                     model: a.model,
                     cutoff: a.cutoff,
@@ -412,9 +410,9 @@ impl Atlas {
     }
 
     /// Every view's score for some pairs (NaN where the view knows nothing about the pair). A single
-    /// graph shows the vote it has in the archive (learned by «Одна зйомка» or «Та сама річ», or for a
-    /// probe measured against them), never just its level's position; a question shows its verdict with
-    /// each kind of evidence counted about once.
+    /// graph shows the vote it has in the archive (learned by one of the two questions, or for a probe
+    /// measured against them), never just its level's position; a question shows its verdict, with
+    /// the graphs that only repeat one import counted once on such a pair.
     fn score(&self, pairs: &[Pair]) -> Vec<(String, Vec<f64>)> {
         let f = &self.facts;
         let rows = pairs.len();
@@ -477,26 +475,32 @@ impl Atlas {
             let cols = q.model.graphs.len();
             let total: Vec<f64> = (0..rows)
                 .map(|r| {
-                    let mut by: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                    let (a, b) = (&f[pairs[r].0], &f[pairs[r].1]);
+                    let one_import = graphs::Arrival.level(a, b) == Some(0);
+                    let (mut sum, mut known) = (0.0, false);
+                    let mut repeated: Vec<f64> = Vec::new();
                     for (c, g) in q.model.graphs.iter().enumerate() {
                         let l = lv.get(r, c);
-                        if l >= 0 {
-                            if let Some(w) = q.weights[c].get(l as usize) {
-                                by.entry(evidence(g.as_ref())).or_default().push(*w);
-                            }
+                        let Some(w) = (l >= 0).then(|| q.weights[c].get(l as usize)).flatten() else {
+                            continue;
+                        };
+                        known = true;
+                        if one_import && repeats_import(g.as_ref(), a, b) {
+                            repeated.push(*w);
+                        } else {
+                            sum += w;
                         }
                     }
-                    if by.is_empty() {
+                    if !known {
                         return f64::NAN;
                     }
-                    let sum: f64 = by
-                        .values()
-                        .map(|ws| {
-                            let strongest = ws.iter().copied().fold(0.0, |a: f64, w| if w.abs() > a.abs() { w } else { a });
-                            let rest: f64 = ws.iter().sum::<f64>() - strongest;
-                            (strongest + 0.25 * rest).clamp(-FAMILY_CAP, FAMILY_CAP)
-                        })
-                        .sum();
+                    if let Some(strongest) = repeated
+                        .iter()
+                        .copied()
+                        .max_by(|x, y| x.abs().total_cmp(&y.abs()))
+                    {
+                        sum += strongest + 0.25 * (repeated.iter().sum::<f64>() - strongest);
+                    }
                     // relative to this question's own boundary: neutral sits at its cut
                     shown(start + sum)
                 })
