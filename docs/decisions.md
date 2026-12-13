@@ -1176,3 +1176,50 @@ the 2026-12-09 entry «The archive reviews labels from time to time» and plan s
   place on separate days may still be offered as related, with a label name taken from his labels or the file
   names, never an item's name. Without his labels the archive cannot tell an item from its background, so the main
   road to "the same item" is his labels (a file lacking X).
+
+## The four label checks are built (2026-12-13)
+
+Built in the Rust core (crate skrynia-graphs, module labelcheck; cards in the findings page, answers in
+skrynia-review). Measured on the simulated archive, 3 seeds: missing label 100 % right, 89 % found, none on
+landscapes, screenshots or the party; extra label 4 of 4; merge 1 of 1 and none wrong; split 1 of 1 and the model
+label left whole; a client's order label (files of many things) gets no card.
+
+- **Missing label**: votes of the nearest labelled files by look. Proposed only when the vote is as strong as the
+  label usually is for its own files and the file is as close to the label's files as they are to each other, so
+  a shared background or place alone never proposes a label.
+- **Extra label**: a small clump of a label's files that looks like another label and not like the rest of its
+  own. A clump that one of his sub-labels already names is left alone.
+- **Merge**: only when the two labels hold nearly the same files (the user, 15:30). Never for a colour variant and
+  its model, never again for a pair he called different.
+- **Split**: only when the label falls into two clearly separate parts and his sub-labels do not already name them;
+  after his «Ні» it is not asked again until the label grows by a fifth.
+- **His answers set how strict each check is**: many «Ні» to one kind of check make it ask less often.
+- Every check is a proposal; nothing changes until he answers.
+
+## Many signals, one rule for making them (the user, 15:37; recommendation awaiting his yes)
+
+The user: every metadata field (exposure, camera model, …) is its own graph, and this should have worked before; do
+not copy his examples as a hand-made list of graphs; one graph with several mechanisms, separate graphs, or both;
+avoid specifying them by hand each time. And (his words, recorded as he asked): a birthday may be moved a month to
+a holiday; the date mechanism then says "different dates", the yearly mechanism says "one year apart", the people
+mechanism says "the same person", and together that is a hint.
+
+- **Found in the code:** exposure, aperture, ISO, focal length, white balance, lens and flash are not read from the
+  file at all (only time, camera, software, GPS, rotation); the «формат» graph mixes the file type and the
+  resolution; the calendar comparisons exist only in the series search, as a hand-made list of exact matches.
+- **Recommendation (not built until he agrees):** one graph per field, made automatically for every field the
+  archive reads. Inside each graph, the ways to compare come from the field's type, the same for every field of
+  that type (Splink comparison levels; Deep Feature Synthesis): a category compares same / different / unknown with
+  a rarity adjustment; a number compares same / near / far on a ratio; time compares closeness at several scales
+  and the calendar cycles (time of day, day of week, day of year, step in years) as circular distances; a vector is
+  calibrated on random pairs of the archive; text compares same / same stem / next number / similar letters. A
+  cycle of period P votes only when the two times are more than half of P apart, so it never repeats plain
+  closeness. Weights are learned (from the archive first, then from his «Так/Ні»), so a useless comparison falls to
+  about zero by itself.
+- **Recurring things** (birthdays, holidays, yearly trips) are found between groups of files, not single pairs:
+  each group has a fingerprint (day of year, year, day of week, people, look, place); every comparison adds a weak
+  vote and a missing one adds nothing, so a date moved by a month only loses one vote (as the Kodak recurring
+  events method scores its signature). A label packed into one week of one year is a clear sign; a label spread
+  over all years (a person's name) says almost nothing about recurrence. What he sees is only a label proposal:
+  these files seem to lack the label that the same kind of group carries in other years.
+- Sources and details: notes/graphs-approach.md, section 8.
