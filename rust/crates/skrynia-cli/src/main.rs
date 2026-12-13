@@ -34,6 +34,7 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
   skrynia-rs --data ПАПКА reparse                розібрати всі файли наново
   skrynia-rs --data ПАПКА duplicates             знайти дублікати (лише пропозиції)
   skrynia-rs --data ПАПКА suggest                пропозиції міток через графи
+  skrynia-rs --data ПАПКА label-checks           перевірка міток: бракує, зайва, злити, розділити
   skrynia-rs --data ПАПКА setup [--ffmpeg ФАЙЛ] [--onnxruntime ФАЙЛ]
                          [--ocr-det ФАЙЛ --ocr-rec ФАЙЛ --ocr-dict ФАЙЛ [--ocr-name НАЗВА]]
                          [--face-det ФАЙЛ --face-rec ФАЙЛ [--face-name НАЗВА]]
@@ -515,6 +516,21 @@ fn suggest(data: &Path) -> Res<()> {
             println!("Архів змінився під час обчислення; запусти ще раз.")
         }
     }
+    Ok(())
+}
+
+/// The four label checks, as the background step makes them (only questions; nothing is changed).
+fn label_checks(data: &Path) -> Res<()> {
+    let (writer, _reader) = open(data)?;
+    let started = Instant::now();
+    let n = writer
+        .submit(Priority::Background, |con| {
+            let checks = skrynia_graphs::labelcheck::review(con)?;
+            skrynia_graphs::labelcheck::store(con, &checks)
+        })
+        .wait()
+        .map_err(err)?;
+    println!("Питань про мітки: {n} ({:.1} с). Це лише питання, нічого не змінено.", started.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -1206,6 +1222,7 @@ fn main() -> ExitCode {
         "reparse" => reparse(&data),
         "duplicates" => duplicates(&data),
         "suggest" => suggest(&data),
+        "label-checks" => label_checks(&data),
         "setup" => setup(&data, &args),
         "playback" => playback_cmd(&data, &args),
         "ocr" => ocr_cmd(&data, &args),
