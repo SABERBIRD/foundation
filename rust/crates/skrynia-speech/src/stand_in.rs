@@ -42,8 +42,12 @@ pub fn tokenizer_json() -> String {
 
 /// The end token of [`tokenizer_json`].
 pub const END: u32 = 50257;
+/// `<|en|>` of [`tokenizer_json`].
+pub const EN: u32 = 50259;
 /// `<|uk|>` of [`tokenizer_json`].
 pub const UK: u32 = 50260;
+/// `<|ru|>` of [`tokenizer_json`].
+pub const RU: u32 = 50261;
 /// `<|nospeech|>` of [`tokenizer_json`].
 pub const NO_SPEECH: u32 = 50266;
 /// `<|0.00|>` of [`tokenizer_json`].
@@ -72,6 +76,9 @@ pub struct Scripted {
     pub windows: Vec<Said>,
     /// The language it finds.
     pub language: u32,
+    /// The language it finds in each window in turn, when it differs from window to window (the last one
+    /// again for any further windows); empty: always [`Scripted::language`].
+    pub languages: Vec<u32>,
     /// Windows read so far.
     pub encoded: usize,
     seen: Vec<u32>,
@@ -83,6 +90,7 @@ impl Scripted {
         Self {
             windows,
             language: UK,
+            languages: Vec::new(),
             encoded: 0,
             seen: Vec::new(),
             attempt: 0,
@@ -94,7 +102,12 @@ impl Scripted {
         let mut row = vec![0f32; VOCAB];
         let sure = if said.silent { 3.0 } else { 15.0 };
         if p == 0 {
-            row[self.language as usize] = 15.0;
+            let language = self
+                .languages
+                .get((self.encoded - 1).min(self.languages.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(self.language);
+            row[language as usize] = 15.0;
             row[NO_SPEECH as usize] = if said.silent { 20.0 } else { 0.0 };
             return row;
         }

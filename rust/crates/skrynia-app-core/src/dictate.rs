@@ -182,7 +182,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// Start the dictation core; `report` gets each event as JSON (`draft`, `final`, `error`).
+    /// Start the dictation core; `report` gets each event as JSON (`draft`, `final`, `language`,
+    /// `error`).
     pub fn start(
         fast: Engine,
         accurate: Option<Engine>,
@@ -209,6 +210,9 @@ impl Session {
                             report(json!({"event": "final", "phrase": segment_json(&seg)}));
                             s.lock().unwrap().finals.push(seg);
                         }
+                        Event::Language { code, chosen } => report(
+                            json!({"event": "language", "language": code, "chosen": chosen}),
+                        ),
                         Event::Error(e) => report(json!({"event": "error", "error": e})),
                         Event::Finished => break,
                     }
@@ -249,6 +253,12 @@ impl Session {
             json!({"event": "listening", "device": session.mic.as_ref().map(|m| m.name.clone())}),
         );
         Ok(session)
+    }
+
+    /// The user picked the language while speaking (`None`: let dictation find it). The phrase being
+    /// said is read again in it; finished phrases stay as they are.
+    pub fn set_language(&self, language: Option<String>) {
+        let _ = self.tx.send(Msg::Language(language.filter(|l| !l.is_empty())));
     }
 
     /// Something that feeds this session 16 kHz sound from any thread.
@@ -661,5 +671,30 @@ mod tests {
         ]);
         assert_eq!(t, "Привіт. Як справи?\n\nНова думка.\n");
         assert_eq!(text_of(&[]), "");
+    }
+
+    #[test]
+    fn a_language_picked_while_speaking_is_told() {
+        use skrynia_speech::stand_in::{tokenizer_json, tone, ts, Said, Scripted};
+        let says = |tokens: &[u32]| Said {
+            tries: vec![tokens.to_vec()],
+            silent: false,
+        };
+        let fast = Scripted::new(vec![says(&[ts(0.0), 0, ts(1.0)])]);
+        let tk = Tokenizer::from_json(&tokenizer_json()).unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = Arc::clone(&got);
+        let session = Session::start(Box::new(fast), None, tk, Options::default(), move |v| {
+            g.lock().unwrap().push(v)
+        });
+        session.feed(&tone(300.0, 1.5));
+        session.set_language(Some("en".into()));
+        session.feed(&tone(300.0, 0.5));
+        session.finish();
+        let got = got.lock().unwrap();
+        let told: Vec<&Value> = got.iter().filter(|v| v["event"] == "language").collect();
+        assert_eq!(told.len(), 1, "{got:?}");
+        assert_eq!(told[0]["language"], "en");
+        assert_eq!(told[0]["chosen"], true);
     }
 }

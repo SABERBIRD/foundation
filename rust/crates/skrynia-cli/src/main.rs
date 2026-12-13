@@ -757,6 +757,10 @@ fn dictate_cmd(data: &Path, args: &Args) -> Res<()> {
                 eprint!("\r\x1b[2K");
                 println!("[{}:{:02}] {}", t / 60, t % 60, s.text);
             }
+            Event::Language { code, chosen } => {
+                eprint!("\r\x1b[2K");
+                println!("Мова: {code}{}", if chosen { "" } else { " (знайдена)" });
+            }
             Event::Error(e) => println!("Помилка моделі: {e}"),
             Event::Finished => break,
         }

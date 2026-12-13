@@ -11,8 +11,12 @@
 //!   unbroken speech. A final replaces the draft of the same stretch; the draft of what follows comes
 //!   after it.
 //!
-//! The language is found on the first phrase (or given) and kept, so the text does not switch languages
-//! half way. [`Dictation`] does the work step by step and is tested on its own; [`spawn`] runs it on its
+//! The language: the user can pick one (then every phrase is read in it), or leave it to dictation, which
+//! finds it on each finished phrase, so speech that moves between Ukrainian, Russian and English is read in
+//! the language of each phrase. A phrase the model is unsure about keeps the language before it, and the
+//! drafts are read in the last language found, so the text does not flicker between languages. The user can
+//! change the language while speaking ([`Msg::Language`]): the phrase being said is read again in it.
+//! Each change is told as [`Event::Language`]. [`Dictation`] does the work step by step and is tested on its own; [`spawn`] runs it on its
 //! own thread with channels both ways, so the interface only ever sends samples and reads events.
 
 use std::sync::atomic::AtomicBool;
@@ -59,6 +63,9 @@ pub enum Event {
     Draft { start: f64, text: String },
     /// A finished phrase (times in seconds since dictation began); replaces the draft of its stretch.
     Final(Segment),
+    /// The language dictation reads in now: `code` ("uk", "ru", "en"…), `chosen` when the user picked it
+    /// (else dictation found it on the last phrase).
+    Language { code: String, chosen: bool },
     /// The model failed on a stretch of sound (that stretch is dropped, dictation goes on).
     Error(String),
     /// Dictation ended after [`Msg::Finish`] (or when the interface went away).
@@ -72,6 +79,9 @@ pub type Engine = Box<dyn SpeechEngine + Send>;
 const FRAME: usize = RATE * 30 / 1000;
 /// Sound kept before speech and after it (seconds).
 const PAD: f64 = 0.2;
+/// A phrase found in another language than the one before counts only when the model is at least this
+/// sure; else it is read in the language before (a short phrase can sound like a neighbouring language).
+const SURE: f32 = 0.5;
 
 fn secs(n: usize) -> f64 {
     n as f64 / RATE as f64
@@ -96,14 +106,23 @@ pub struct Dictation {
     /// New sound since the last draft, and where speech ended at that draft.
     since_draft: usize,
     drafted_to: usize,
+    /// The language the user picked (`None`: dictation finds it), and the one found on the last phrase.
+    chosen: Option<String>,
+    heard: Option<String>,
+    /// The language changed since it was last told.
+    tell_language: bool,
     stop: AtomicBool,
 }
 
 impl Dictation {
     /// `fast` gives the drafts; `accurate` the final text (the fast model, with second tries, when there
     /// is no other).
-    pub fn new(fast: Engine, accurate: Option<Engine>, tk: Tokenizer, opt: Options) -> Self {
+    pub fn new(fast: Engine, accurate: Option<Engine>, tk: Tokenizer, mut opt: Options) -> Self {
+        let chosen = opt.decode.language.take().filter(|l| !l.is_empty());
         Self {
+            heard: chosen.clone(),
+            tell_language: chosen.is_some(),
+            chosen,
             fast,
             accurate,
             tk,
@@ -120,7 +139,39 @@ impl Dictation {
 
     /// The language dictation reads in, once it is known.
     pub fn language(&self) -> Option<&str> {
-        self.opt.decode.language.as_deref()
+        self.chosen.as_deref().or(self.heard.as_deref())
+    }
+
+    /// The user picked a language (`None`: let dictation find it again). The phrase being said is read
+    /// again in it at once; what is already final stays as it is.
+    pub fn set_language(&mut self, language: Option<String>) -> Vec<Event> {
+        let language = language.filter(|l| !l.is_empty());
+        let mut out = Vec::new();
+        if language.is_some() {
+            self.heard.clone_from(&language);
+        }
+        if language != self.chosen || language.is_some() {
+            self.tell_language = true;
+        }
+        self.chosen = language;
+        self.tell(&mut out);
+        if self.speech.is_some() {
+            self.draft(&mut out);
+        }
+        out
+    }
+
+    fn tell(&mut self, out: &mut Vec<Event>) {
+        if !self.tell_language {
+            return;
+        }
+        self.tell_language = false;
+        if let Some(code) = self.language() {
+            out.push(Event::Language {
+                code: code.to_string(),
+                chosen: self.chosen.is_some(),
+            });
+        }
     }
 
     /// Hear more sound; what it changed.
@@ -160,6 +211,7 @@ impl Dictation {
                 }
             }
         }
+        self.tell(&mut out);
         out
     }
 
@@ -170,6 +222,7 @@ impl Dictation {
             let len = self.buf.len();
             self.finish_to(len, &mut out);
         }
+        self.tell(&mut out);
         out
     }
 
@@ -186,6 +239,12 @@ impl Dictation {
 
     fn read(&mut self, upto: usize, accurate: bool) -> Result<decode::Transcript, String> {
         let mut opt = self.opt.decode.clone();
+        // a finished phrase finds its own language unless the user picked one; drafts keep the last one
+        opt.language = if accurate {
+            self.chosen.clone()
+        } else {
+            self.chosen.clone().or_else(|| self.heard.clone())
+        };
         let engine: &mut dyn SpeechEngine = if accurate {
             match &mut self.accurate {
                 Some(e) => e.as_mut(),
@@ -195,23 +254,32 @@ impl Dictation {
             opt.temperatures = vec![0.0];
             self.fast.as_mut()
         };
-        match transcribe(
-            engine,
-            &self.tk,
-            &self.buf[..upto],
-            &opt,
-            &self.stop,
-            |_| {},
-        ) {
-            Ok(t) => {
-                if self.opt.decode.language.is_none() && accurate {
-                    self.opt.decode.language.clone_from(&t.language);
+        let sound = &self.buf[..upto];
+        let mut t = match transcribe(engine, &self.tk, sound, &opt, &self.stop, |_| {}) {
+            Ok(t) => t,
+            Err(decode::Error::Engine(e)) => return Err(e),
+            Err(decode::Error::Stopped) => return Err("зупинено".into()),
+        };
+        if accurate && self.chosen.is_none() {
+            let unsure = t.language_probability < SURE;
+            match (&self.heard, &t.language) {
+                // unsure of another language: read it again in the language before
+                (Some(before), Some(found)) if found != before && unsure => {
+                    opt.language = Some(before.clone());
+                    t = match transcribe(engine, &self.tk, sound, &opt, &self.stop, |_| {}) {
+                        Ok(t) => t,
+                        Err(decode::Error::Engine(e)) => return Err(e),
+                        Err(decode::Error::Stopped) => return Err("зупинено".into()),
+                    };
                 }
-                Ok(t)
+                (before, Some(found)) if before.as_deref() != Some(found.as_str()) => {
+                    self.heard = Some(found.clone());
+                    self.tell_language = true;
+                }
+                _ => {}
             }
-            Err(decode::Error::Engine(e)) => Err(e),
-            Err(decode::Error::Stopped) => Err("зупинено".into()),
         }
+        Ok(t)
     }
 
     fn draft(&mut self, out: &mut Vec<Event>) {
@@ -284,6 +352,8 @@ impl Dictation {
 pub enum Msg {
     /// 16 kHz mono samples, as they come from the microphone.
     Sound(Vec<f32>),
+    /// The user picked a language (`None`: dictation finds it again).
+    Language(Option<String>),
     /// The speaker stopped dictating: finish and end.
     Finish,
 }
@@ -295,17 +365,32 @@ pub fn spawn(mut d: Dictation) -> (Sender<Msg>, Receiver<Event>, JoinHandle<()>)
     let (outbox, to_ui) = mpsc::channel::<Event>();
     let handle = std::thread::spawn(move || {
         let send = |events: Vec<Event>| events.into_iter().all(|e| outbox.send(e).is_ok());
-        while let Ok(first) = inbox.recv() {
+        'listen: while let Ok(first) = inbox.recv() {
             let mut sound = Vec::new();
-            let mut finish = false;
             for m in std::iter::once(first).chain(inbox.try_iter()) {
                 match m {
                     Msg::Sound(s) => sound.extend(s),
-                    Msg::Finish => finish = true,
+                    // in order: the sound before the pick is read first, the pick then reads again what
+                    // is being said
+                    Msg::Language(l) => {
+                        if !sound.is_empty() && !send(d.push(&std::mem::take(&mut sound))) {
+                            break 'listen;
+                        }
+                        if !send(d.set_language(l)) {
+                            break 'listen;
+                        }
+                    }
+                    // the speaker stopped
+                    Msg::Finish => {
+                        if !sound.is_empty() {
+                            let _ = send(d.push(&sound));
+                        }
+                        break 'listen;
+                    }
                 }
             }
-            // the interface went away, or the speaker stopped
-            if (!sound.is_empty() && !send(d.push(&sound))) || finish {
+            // the interface went away
+            if !sound.is_empty() && !send(d.push(&sound)) {
                 break;
             }
         }
@@ -377,6 +462,11 @@ mod tests {
                 logprob: 0.0,
                 speaker: None,
             }),
+            // found on the first phrase
+            Event::Language {
+                code: "uk".into(),
+                chosen: false,
+            },
             Event::Draft {
                 start: cut,
                 text: "Як".into(),
@@ -416,14 +506,92 @@ mod tests {
             let ev = d.push(chunk);
             if i == 6 {
                 // 3.5 s: 1 s after speech stopped, the first phrase is final
-                assert!(matches!(ev.as_slice(), [Event::Final(_)]), "{ev:?}");
+                assert!(
+                    matches!(ev.as_slice(), [Event::Final(_), Event::Language { .. }]),
+                    "{ev:?}"
+                );
             }
             got.extend(ev);
         }
         got.extend(d.finish());
         assert!(close(&got, &expected()), "{got:#?}");
-        // the language of the first phrase is kept for the rest
+        // the second phrase is in the same language: not told again
         assert_eq!(d.language(), Some("uk"));
+    }
+
+    fn languages(got: &[Event]) -> Vec<(&str, bool)> {
+        got.iter()
+            .filter_map(|e| match e {
+                Event::Language { code, chosen } => Some((code.as_str(), *chosen)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_phrase_finds_its_own_language() {
+        let (fast, _) = engines();
+        let mut accurate = Scripted::new(vec![
+            says(&[ts(0.0), 0, 1, 2, ts(2.4)]),
+            says(&[ts(0.8), 3, 4, 5, ts(1.8)]),
+        ]);
+        // the second phrase is heard as English: not kept to the first one's language
+        accurate.languages = vec![crate::stand_in::UK, crate::stand_in::EN];
+        let mut d = Dictation::new(fast, Some(Box::new(accurate)), tk(), Options::default());
+        let mut got = Vec::new();
+        for chunk in sound() {
+            got.extend(d.push(&chunk));
+        }
+        got.extend(d.finish());
+        assert_eq!(languages(&got), [("uk", false), ("en", false)]);
+        assert_eq!(d.language(), Some("en"));
+    }
+
+    #[test]
+    fn a_language_picked_while_speaking_reads_the_phrase_again() {
+        let (fast, accurate) = engines();
+        let mut d = Dictation::new(fast, Some(accurate), tk(), Options::default());
+        let chunks = sound();
+        let mut got = Vec::new();
+        for chunk in &chunks[..3] {
+            got.extend(d.push(chunk));
+        }
+        let drafts = got.len();
+        // 1.5 s into the first phrase the user picks English
+        let ev = d.set_language(Some("en".into()));
+        assert!(
+            matches!(
+                ev.as_slice(),
+                [Event::Language { code, chosen: true }, Event::Draft { start, .. }]
+                    if code == "en" && *start == 0.0
+            ),
+            "{ev:?}"
+        );
+        got.extend(ev);
+        for chunk in &chunks[3..] {
+            got.extend(d.push(chunk));
+        }
+        got.extend(d.finish());
+        assert!(drafts > 0);
+        // a picked language is kept: the phrases do not change it
+        assert_eq!(languages(&got), [("en", true)]);
+        assert_eq!(d.language(), Some("en"));
+        // back to finding it: told at once, as the last language found
+        let ev = d.set_language(None);
+        assert_eq!(languages(&ev), [("en", false)]);
+    }
+
+    #[test]
+    fn a_language_given_at_the_start_is_told_with_the_first_words() {
+        let (fast, accurate) = engines();
+        let mut opt = Options::default();
+        opt.decode.language = Some("uk".into());
+        let mut d = Dictation::new(fast, Some(accurate), tk(), opt);
+        let mut got = Vec::new();
+        for chunk in sound() {
+            got.extend(d.push(&chunk));
+        }
+        assert_eq!(languages(&got), [("uk", true)]);
     }
 
     #[test]

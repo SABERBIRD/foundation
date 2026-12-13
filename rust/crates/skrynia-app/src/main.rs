@@ -372,6 +372,19 @@ async fn dictate_start(
     Ok(json!({"listening": true}))
 }
 
+/// The user picked the language while dictating (`None` or empty: let dictation find it); the phrase
+/// being said is read again in it.
+#[tauri::command]
+fn dictate_language(state: State<'_, App>, language: Option<String>) -> Res<()> {
+    match state.dictation.lock().unwrap().as_ref() {
+        Some(session) => {
+            session.set_language(language);
+            Ok(())
+        }
+        None => Err("диктування не йде".into()),
+    }
+}
+
 /// Stop dictating: the last phrase is finished, the recording and its text are saved.
 #[tauri::command]
 async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
@@ -805,6 +818,7 @@ fn main() {
             note_put,
             work_pause,
             dictate_start,
+            dictate_language,
             dictate_stop,
             dictate_rewrite,
             label_suggest,
