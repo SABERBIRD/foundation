@@ -557,7 +557,7 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 Vec::new()
             };
             let n = write(core, move |con| {
-                actions::trash(con, &strings(&a, "files"), restore)
+                actions::trash_how(con, &strings(&a, "files"), restore, s(&a, "how"))
             })?;
             let pairs: Vec<(String, String)> = files
                 .iter()

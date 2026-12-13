@@ -179,6 +179,7 @@ function goTo(name) {
   if (name === "folders-root") return openFolder("");
   showTab(name);
   freshen(name);
+  if (name === "dictate") readyToType();
 }
 
 for (const b of document.querySelectorAll("nav.pages button")) b.addEventListener("click", () => goTo(b.dataset.tab));
@@ -651,6 +652,7 @@ function selectionBar(scope, build, opts = {}) {
   };
   scope.addEventListener("selchange", draw);
   scope.addEventListener("click", (e) => { if (!e.target.closest(".hit, .selbar, button, input, a, select")) clearSelection(scope); });
+  scope._bar = bar;
   return bar;
 }
 
@@ -660,6 +662,67 @@ document.addEventListener("click", (e) => {
   if (!(t instanceof Element) || t.closest(".hit, .selbar, .toast-bar, #ql, button, input, textarea, select, a, label, summary, dialog, [contenteditable=true]")) return;
   document.querySelectorAll(".tab.on [data-selscope]").forEach((scope) => clearSelection(scope));
 });
+// The right-click menu is the same for every file, a photo, a note or a video, on every page: «Відкрити»,
+// «Відкрити в іншій програмі», then what the page's own bar offers for the selected files («У кошик»,
+// «Відновити», …). It replaces the browser's own menu, which differs for pictures and text and adds
+// things that are not Скриня's. In a text field the usual menu stays (copy, paste).
+let ctxMenu = null;
+function closeCtx() {
+  if (ctxMenu) ctxMenu.remove();
+  ctxMenu = null;
+}
+document.addEventListener("contextmenu", (e) => {
+  const t = e.target;
+  if (t.closest?.("input, textarea, [contenteditable=true]")) return;
+  e.preventDefault();
+  closeCtx();
+  const card = t.closest?.(".hit");
+  if (!card || !card._hit) return;
+  if (!card.classList.contains("on")) selectCard(card);
+  const scope = card.closest("[data-selscope]") || card.parentElement;
+  const ids = selectedIn(scope);
+  const items = [];
+  if (ids.length <= 1) {
+    items.push(["Відкрити", () => openCard(card)]);
+    items.push(["Відкрити в іншій програмі", () => invoke("open_outside", { id: card._hit.id }).catch((x) => toast(plain(x, "Не вдалося відкрити файл.")))]);
+  }
+  // the page's own actions, as its bar shows them now (one place decides what a page can do)
+  const bar = scope._bar;
+  const acts = bar ? [...bar.querySelectorAll(":scope > button:not(.selbar-x), :scope > .selbar-pick > button")] : [];
+  if (acts.length && items.length) items.push("-");
+  for (const b of acts) items.push([b.textContent.trim(), () => b.click(), { danger: /кошик/i.test(b.textContent) }]);
+  if (!items.length) return;
+  const list = el("div", { class: "omenu-list ctx", role: "menu" });
+  for (const it of items) {
+    if (it === "-") { list.append(el("hr")); continue; }
+    const [text, run, opt] = it;
+    list.append(el("button", { role: "menuitem", class: opt?.danger ? "danger" : "", text, onclick: () => { closeCtx(); run(); } }));
+  }
+  document.body.append(list);
+  const r = list.getBoundingClientRect();
+  list.style.left = `${Math.min(e.clientX, innerWidth - r.width - 8)}px`;
+  list.style.top = `${Math.min(e.clientY, innerHeight - r.height - 8)}px`;
+  ctxMenu = list;
+  list.querySelector("button")?.focus({ preventScroll: true });
+});
+document.addEventListener("mousedown", (e) => { if (ctxMenu && !ctxMenu.contains(e.target)) closeCtx(); }, true);
+// while the menu is open the keys are its own: Esc closes it, Enter or Space runs the item in focus,
+// the arrows move between the items; nothing reaches the page under it
+document.addEventListener("keydown", (e) => {
+  if (!ctxMenu) return;
+  const items = [...ctxMenu.querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") closeCtx();
+  else if (e.key === "Enter" || e.key === " ") { if (i >= 0) items[i].click(); else closeCtx(); }
+  else if (e.key === "ArrowDown") items[(i + 1) % items.length]?.focus();
+  else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length]?.focus();
+  else if (e.key !== "Tab") return closeCtx();
+  else return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+addEventListener("blur", closeCtx);
+addEventListener("scroll", closeCtx, true);
 
 // «Додати мітку…» in a selection bar: the button turns into a field; Enter puts the label on the files.
 function labelPicker(ids, done) {
@@ -1036,7 +1099,9 @@ function aboutFile(f, media = null, drawer = false) {
     drawer ? null : el("h3", { class: "about-name", text: f.name || "" }),
     el("dl", { class: "about" },
       rows.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
-      where ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
+      // a file in the bin lies in its hidden folder: the page says «Кошик» and leads there
+      where && /^\.trash(\/|$)/.test(f.place || "") ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: "Кошик", onclick: () => { closeQuickLook(); goTo("trash"); } }))]
+        : where ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
     f.labels.length || drawer ? [el("p", { class: "about-head", text: "Мітки" }),
       el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: l.name })), drawer ? add : null)] : null,
     f.description ? [el("p", { class: "about-head", text: "Що на фото" }), el("p", { class: "about-text", text: String(f.description).replace(/\]\(\/label\/\d+\)/g, "").replace(/\[/g, "") })] : null,
@@ -1902,14 +1967,15 @@ new ResizeObserver(() => {
     labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
       .then(() => { toast(`Мітку «${name}» поставлено`); changed(); })
       .catch((e) => toast(plain(e)))),
-    el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(hits) }),
+    el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(hits, "button") }),
   ], { changed: () => { loadSlices(); runTimer = later(runFilter, 200, runTimer); } });
   hits.before(bar);
 }
 
-// Delete or Backspace puts the selected files in the bin, as in Finder; a toast offers to put them back.
+// Delete (on a Mac also Cmd+Backspace, as in Finder) puts the selected files in the bin; a toast offers to
+// put them back. Backspace alone never does: on Windows it means «back».
 // A tile that only shows where the user also added a file (its bytes are kept in another folder) stays.
-async function trashSelected(scope) {
+async function trashSelected(scope, how) {
   const cards = [...scope.querySelectorAll(".hit.on")].filter((c) => c._hit?.id);
   const ids = [...new Set(cards.filter((c) => c._hit.copy_of == null).map((c) => c._hit.id))];
   if (!ids.length) {
@@ -1918,7 +1984,7 @@ async function trashSelected(scope) {
     return;
   }
   try {
-    await act("trash", { files: ids });
+    await act("trash", { files: ids, how });
   } catch (e) {
     return toast(plain(e));
   }
@@ -1939,14 +2005,14 @@ function afterTrash() {
   if (currentTab() === "view" && folderNow != null && document.querySelector(".tab.on .folder-files")) openFolder(folderNow);
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Delete" && e.key !== "Backspace") return;
+  if (e.key !== "Delete" && !(e.key === "Backspace" && e.metaKey && /Mac/.test(navigator.platform))) return;
   if (!$("ql").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true], dialog")) return;
   const tab = currentTab();
   if (tab !== "search" && tab !== "view") return;
   const scope = tab === "search" ? $("hits") : document.querySelector(".tab.on .folder-files");
   if (!scope?.querySelector(".hit.on")) return;
   e.preventDefault();
-  trashSelected(scope);
+  trashSelected(scope, "key");
 });
 
 $("drop-add").addEventListener("click", () => fabActions.files());
@@ -2530,12 +2596,28 @@ function heard(p, text) {
   return true;
 }
 
+// what a phrase holds with its line breaks: a typed note keeps its paragraphs (textContent drops them,
+// innerText is empty while the tab is hidden)
+function typedText(node) {
+  let out = "";
+  for (const c of node.childNodes) {
+    if (c.nodeType === 3) out += c.nodeValue;
+    else if (c.nodeName === "BR") out += "\n";
+    else {
+      const block = /^(DIV|P|LI)$/.test(c.nodeName);
+      if (block && out && !out.endsWith("\n")) out += "\n";
+      out += typedText(c);
+    }
+  }
+  return out;
+}
+
 // the text as it stands, with the user's edits: phrases more than 3 s apart start a new paragraph
 function dictationText() {
   let out = "";
   let last = null;
   for (const p of $("phrases").querySelectorAll(".seg")) {
-    const t = p.textContent.trim();
+    const t = typedText(p).trim();
     if (!t) continue;
     const start = Number(p.dataset.start);
     if (last !== null) out += start - last > 3 ? "\n\n" : " ";
@@ -2987,18 +3069,45 @@ async function addPaths(paths) {
   }
 }
 
+// an empty field to type a note in, with no time in a recording
+function typingRow() {
+  noteMode = true;
+  const p = phraseRow(0, 0, "", "");
+  p.previousSibling.remove();
+  p.dataset.placeholder = "Пиши тут, або натисни «Почати диктування» і говори";
+  return p;
+}
+
 // a typed note: opens at once, empty, with the cursor in it; it keeps itself as it is typed
 async function newTextNote() {
   await leaveNote(true);
   showTab("dictate");
-  noteMode = true;
   clearNote();
   $("dictate-line").textContent = "";
-  const p = phraseRow(0, 0, "", "");
-  p.previousSibling.remove(); // a typed note has no time in a recording
-  p.dataset.placeholder = "Пиши тут…";
-  p.focus();
+  typingRow().focus();
 }
+
+// The tab opened from the rail: when nothing is there yet (no recording, no note), the field is ready
+// to type in at once, as in a notes app.
+function readyToType() {
+  if (dictating || $("phrases").querySelector(".seg")) return;
+  clearNote();
+  typingRow().focus();
+}
+// a click on the empty part of the note puts the cursor at the end of its text
+$("phrases").addEventListener("mousedown", (e) => {
+  if (e.target !== $("phrases")) return;
+  const segs = $("phrases").querySelectorAll(".seg");
+  const last = segs[segs.length - 1];
+  if (!last) return;
+  e.preventDefault();
+  last.focus();
+  const r = document.createRange();
+  r.selectNodeContents(last);
+  r.collapse(false);
+  getSelection().removeAllRanges();
+  getSelection().addRange(r);
+});
 
 const fabActions = {
   files: async () => {
@@ -3144,7 +3253,7 @@ function openFolder(path) {
       labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
         .then(() => { toast(`Мітку «${name}» поставлено`); changed(); })
         .catch((e) => toast(plain(e)))),
-      el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(grid) }),
+      el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(grid, "button") }),
     ], { changed: () => loadSlices() }) : null;
     fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
       albums, bar, grid,
@@ -3269,3 +3378,64 @@ $("ql-stage").addEventListener("load", placeQlNav, true);
 $("ql-stage").addEventListener("loadedmetadata", placeQlNav, true);
 new MutationObserver(() => requestAnimationFrame(placeQlNav)).observe($("ql-stage"), { childList: true, subtree: true });
 new ResizeObserver(() => placeQlNav()).observe(document.querySelector(".ql-body"));
+
+// Zoom in the file view, as in Photos: the wheel (with or without Ctrl) or a pinch zooms at the pointer,
+// a double click zooms in there and out again, + and − zoom, 0 fits the picture back; a zoomed picture
+// is moved by dragging. Each new file opens fitted.
+{
+  const stage = $("ql-stage");
+  const z = { k: 1, x: 0, y: 0, img: null, drag: null };
+  const pic = () => stage.querySelector("img.ql-img");
+  const apply = () => {
+    if (!z.img) return;
+    z.img.style.transform = z.k === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.k})`;
+    stage.classList.toggle("zoomed", z.k > 1);
+  };
+  const reset = () => { z.k = 1; z.x = 0; z.y = 0; apply(); };
+  // zoom to `k`, keeping the point under (cx, cy) where it is
+  const zoomTo = (k, cx, cy) => {
+    const img = pic();
+    if (!img) return;
+    if (img !== z.img) { z.img = img; z.k = 1; z.x = 0; z.y = 0; }
+    k = Math.max(1, Math.min(8, k));
+    const r = stage.getBoundingClientRect();
+    const px = (cx ?? r.left + r.width / 2) - (r.left + r.width / 2);
+    const py = (cy ?? r.top + r.height / 2) - (r.top + r.height / 2);
+    z.x = px - ((px - z.x) * k) / z.k;
+    z.y = py - ((py - z.y) * k) / z.k;
+    z.k = k;
+    if (k === 1) { z.x = 0; z.y = 0; }
+    apply();
+  };
+  new MutationObserver(() => { z.img = pic(); z.k = 1; z.x = 0; z.y = 0; stage.classList.remove("zoomed"); }).observe(stage, { childList: true });
+  stage.addEventListener("wheel", (e) => {
+    if (!pic()) return;
+    e.preventDefault();
+    zoomTo(z.k * Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1)), e.clientX, e.clientY);
+  }, { passive: false });
+  stage.addEventListener("dblclick", (e) => {
+    if (!pic()) return;
+    zoomTo(z.k > 1 ? 1 : 2.5, e.clientX, e.clientY);
+  });
+  stage.addEventListener("pointerdown", (e) => {
+    if (z.k <= 1 || e.button !== 0) return;
+    z.drag = { x: e.clientX - z.x, y: e.clientY - z.y };
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add("dragging");
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!z.drag) return;
+    z.x = e.clientX - z.drag.x;
+    z.y = e.clientY - z.drag.y;
+    apply();
+  });
+  const drop = () => { z.drag = null; stage.classList.remove("dragging"); };
+  stage.addEventListener("pointerup", drop);
+  stage.addEventListener("pointercancel", drop);
+  document.addEventListener("keydown", (e) => {
+    if ($("ql").hidden || !pic() || e.target.closest?.("input, textarea, [contenteditable=true]")) return;
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomTo(z.k * 1.4); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomTo(z.k / 1.4); }
+    else if (e.key === "0") { e.preventDefault(); reset(); }
+  });
+}

@@ -1125,3 +1125,18 @@ body.marqueeing, body.marqueeing * { user-select: none; -webkit-user-select: non
 .selbar .selchip-btn:hover { background: var(--line); color: var(--text); }
 /* while files stay selected, a note (such as «Мітку прибрано · Повернути») shows above their bar */
 body:has(.tab.on .selbar:not([hidden])) .toast-bar { bottom: 92px; }
+/* the right-click menu of a file: the same for every kind of file, at the pointer */
+.omenu-list.ctx { position: fixed; top: 0; left: 0; z-index: 60; }
+/* Pictures take no pointer of their own: the tile or the viewer around them answers clicks, and the
+   browser's own image tools (its «Збільшити зображення: Ctrl, Ctrl» hint over a picture) never show. */
+.hit img, .thumb img, .cover img, .ql-img, .preview, .hero-img, .hero-sharp, .ql-frame img { pointer-events: none; -webkit-user-drag: none; }
+.ql-stage { overflow: hidden; }
+.ql-stage .ql-img { transform-origin: center center; transition: transform .08s ease-out; will-change: transform; }
+.ql-stage.zoomed { cursor: grab; }
+.ql-stage.dragging { cursor: grabbing; }
+.ql-stage.dragging .ql-img { transition: none; }
+/* in «Кошик»: who put the file there and when, over the top of its tile */
+.jgrid > .hit .trash-why { position: absolute; left: 6px; right: 6px; top: 6px; z-index: 2; margin: 0; font-size: 11.5px; line-height: 1.35;
+  background: rgba(0, 0, 0, .62); color: #fff; padding: 3px 7px; border-radius: 6px; width: fit-content; max-width: calc(100% - 12px); }
+.jgrid > .hit.on .trash-why { left: 34px; max-width: calc(100% - 40px); }
+.trash-group h3 { margin: 18px 0 8px; }

@@ -423,8 +423,15 @@ pub fn undrop(
 /// longer offered as a duplicate to remove). A file the user puts in the bin from a group of duplicates
 /// stays in that group (marked «ти обрав інший кадр»), so the group shows it under «Видалені».
 pub fn trash(con: &Connection, files: &[String], restore: bool) -> Result<usize> {
+    trash_how(con, files, restore, "")
+}
+
+/// [`trash`] that also writes in the journal how the user did it (`key` for the Delete key, `button`
+/// for «У кошик», `dups` from a group of duplicates), so the bin can tell him later who put a file
+/// there and how.
+pub fn trash_how(con: &Connection, files: &[String], restore: bool, how: &str) -> Result<usize> {
     let mut moved = skrynia_import::trash::Moved::new();
-    let r = trash_moving(con, files, restore, &mut moved);
+    let r = trash_moving(con, files, restore, how, &mut moved);
     if r.is_err() {
         moved.undo();
     }
@@ -435,6 +442,7 @@ fn trash_moving(
     con: &Connection,
     files: &[String],
     restore: bool,
+    how: &str,
     moved: &mut skrynia_import::trash::Moved,
 ) -> Result<usize> {
     let fids = file_ids(files);
@@ -465,7 +473,7 @@ fn trash_moving(
             if restore { "restore" } else { "trash" },
             "file",
             fid,
-            json!({}),
+            if how.is_empty() { json!({}) } else { json!({ "how": how }) },
         )?;
     }
     if !fids.is_empty() {

@@ -292,7 +292,7 @@ async function fileCard(box, id, toast) {
         c.trash_kept ? el("a", { text: "файл, що лишився", onclick: () => window.openFileView(c.trash_kept) }) : null, " ",
         el("button", { onclick: async () => { try { await change("restore", { files: [id] }, line); } catch { return; } again(); } }, icon("undo-2"), "Відновити"))
     : el("button", { class: "quiet",
-        onclick: async () => { try { await change("trash", { files: [id] }, line); } catch { return; } again({ text: "Файл у кошику." }); } }, icon("trash-2"), "У кошик");
+        onclick: async () => { try { await change("trash", { files: [id], how: "button" }, line); } catch { return; } again({ text: "Файл у кошику." }); } }, icon("trash-2"), "У кошик");
 
   let toastBox = null;
   if (toast) {
@@ -509,7 +509,7 @@ async function showLabelPage(v, id) {
       inVeto ? el("button", { text: `Повернути в «${l.name}»`, onclick: () => change("unmark", { files: ids, label: id }, line).then(after).catch(() => {}) }) : null,
       // «Прибрати» this label, or any other the files carry: the label chips in the bar
       labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(changed).catch(() => {})),
-      el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids }, line).then(after).catch(() => {}) }),
+      el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids, how: "button" }, line).then(after).catch(() => {}) }),
     ];
   }, { changed: again });
   const grid = (files) => gallery(files, false);
@@ -597,7 +597,7 @@ async function loadUnsure() {
       el("p", { class: "muted small", text: [d.exact ? "Однакові файли" : "Можлива версія", extra ? `зайве місце: ${bytesText(extra)}` : ""].filter(Boolean).join(" · ") }),
       el("div", { class: "hits" }, d.files.map((h) => {
         const t = tile(h, el("div", { class: "muted small facts", text: [h.size ? bytesText(h.size) : "", folder(h.lies || h.rel)].filter(Boolean).join(" · ") }),
-          el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group }, line, t).catch(() => {}) }));
+          el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group, how: "dups" }, line, t).catch(() => {}) }));
         return t;
       })),
     el("div", { class: "row group-actions" },
@@ -650,7 +650,7 @@ async function loadUnread() {
   const line = el("p", { class: "muted" });
   const bar = selectionBar(body, (ids, clear, changed) => [
     labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(changed).catch(() => {})),
-    el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids }, line).then(() => { clear(); loadUnread(); loadSideCounts(); }).catch(() => {}) }),
+    el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids, how: "button" }, line).then(() => { clear(); loadUnread(); loadSideCounts(); }).catch(() => {}) }),
   ], { changed: loadUnread });
   fill(body, r.files.length ? gallery(r.files, false) : null);
   fill(box,
@@ -742,7 +742,34 @@ async function loadFolders(path = folderPath) {
 
 // ---------------------------------------------------------------- «Кошик» and duplicates
 
-// «Кошик» as «Нещодавно видалені» in Photos: one list, newest first; select files to put them back.
+// «Кошик» as «Нещодавно видалені» in Photos: newest first, in groups by who put the files there (as the
+// journal tells it), each file with when and where it lay. Select files to put them back; the page keeps
+// its place: the restored files leave, the rest stay where they were.
+const TRASH_GROUPS = [
+  ["user", "Ти поклав сюди"],
+  ["folder", "Разом із папками, які ти прибрав з архіву"],
+  ["old-dups", "Стара версія Скрині прибрала як копії"],
+  ["unknown", "Не записано, хто поклав (старіша версія Скрині)"],
+];
+function trashGroup(o) {
+  if (!o) return "unknown";
+  return o.kind === "user" && !o.how ? "unknown" : o.kind;
+}
+// who put a file in the bin: a short line over its tile, and the whole story when the pointer rests on it
+function trashLine(f) {
+  const o = f.origin || {};
+  const at = o.at ? humanDate(o.at, { short: true }) : "";
+  const how = { key: ["Delete", "клавішею Delete"], button: ["«У кошик»", "кнопкою «У кошик»"], dups: ["як копію", "як зайву копію"] }[o.how];
+  let short = "", long = [];
+  if (o.kind === "user" && how) { short = `${how[0]} · ${at}`; long.push(`Ти поклав ${how[1]}, ${at}`); }
+  else if (o.kind === "folder") { short = `з папкою «${folderName(o.folder)}»`; long.push(`Разом із папкою «${folderName(o.folder)}», яку ти прибрав з архіву, ${at}`); }
+  else if (o.kind === "old-dups") { short = "стара версія"; long.push(f.why && f.why !== "у кошику" ? `Стара версія Скрині: ${f.why}` : "Стара версія Скрині прибрала як копію"); }
+  else if (at) { short = at; long.push(`У кошику з ${at}; хто поклав, не записано`); }
+  if (f.was && o.kind !== "folder") long.push(`лежав у «${folderName(f.was.replace(/[\\/][^\\/]*$/, ""))}»`);
+  if (o.restored) { short += short ? " · ↺" : "↺"; long.push(o.restored === 1 ? "ти вже раз його відновлював" : `ти вже відновлював його ${o.restored} рази`); }
+  return [short, long.join(" · ")];
+}
+
 async function loadTrash() {
   const box = $("trash");
   let r;
@@ -753,20 +780,41 @@ async function loadTrash() {
   }
   const line = el("p", { class: "muted" });
   const body = el("div", { "data-selscope": "" });
+  const count = el("p", { class: "muted" });
+  const recount = () => {
+    const n = body.querySelectorAll(".hit").length;
+    count.textContent = n ? "Файли лежать тут, доки ти їх не відновиш. Сама Скриня нічого сюди не кладе і кошик не очищає." : "";
+    for (const sec of body.querySelectorAll(".trash-group")) {
+      const k = sec.querySelectorAll(".hit").length;
+      sec.hidden = !k;
+      sec.firstChild.textContent = `${sec.dataset.title} (${k})`;
+    }
+    if (!n) fill(body, el("div", { class: "empty" }, icon("trash-2"), el("p", { class: "empty-title", text: "Кошик порожній" })));
+  };
+  // restoring takes the files out of the page in place: no reload, so the list does not jump
+  const restore = (ids, clear) => change("restore", { files: ids }, line).then(() => {
+    clear();
+    for (const c of [...body.querySelectorAll(".hit")]) if (ids.includes(c._hit?.id)) c.remove();
+    recount();
+    loadSideCounts();
+    toast(ids.length === 1 ? "Файл повернуто на місце" : `${filesText(ids.length)} повернуто на місце`);
+  }).catch(() => {});
   const bar = selectionBar(body, (ids, clear) => [
-    el("button", { text: "Відновити", onclick: () => change("restore", { files: ids }, line).then(() => { clear(); loadTrash(); loadSideCounts(); }).catch(() => {}) }),
+    el("button", { text: "Відновити", onclick: () => restore(ids, clear) }),
   ], { labels: false });
-  const g = r.files.length ? gallery(r.files, false) : null;
-  if (g) for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) {
-    const f = r.files[i];
-    if (f.was) t.append(el("div", { class: "muted small", text: `з «${folderName(f.was.replace(/[\\/][^\\/]*$/, ""))}»` }));
+  for (const [kind, title] of TRASH_GROUPS) {
+    const files = r.files.filter((f) => trashGroup(f.origin) === kind);
+    if (!files.length) continue;
+    const g = gallery(files, false);
+    for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) {
+      const [text, whole] = trashLine(files[i]);
+      if (text) t.append(el("div", { class: "trash-why", text }));
+      if (whole) t.title = whole;
+    }
+    body.append(el("section", { class: "trash-group", "data-title": title }, el("h3", { text: `${title} (${files.length})` }), g));
   }
-  fill(body, g);
-  fill(box,
-    el("h2", { text: "Кошик" }),
-    r.files.length ? el("p", { class: "muted", text: "Файли лежать тут, доки ти їх не відновиш. Сама Скриня кошик не очищає." }) : null,
-    line, bar,
-    r.files.length ? body : el("div", { class: "empty" }, icon("trash-2"), el("p", { class: "empty-title", text: "Кошик порожній" })));
+  fill(box, el("h2", { text: "Кошик" }), count, line, bar, body);
+  recount();
 }
 
 // One group per set of copies or similar shots, in three tabs. A group moves between them only by what
@@ -795,7 +843,7 @@ async function showDups(v, tab = dupsTab) {
     const t = tile(h,
       el("div", { class: "muted small facts", text: facts }),
       h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
-        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group }, line).then(again).catch(() => {}) }));
+        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group, how: "dups" }, line).then(again).catch(() => {}) }));
     if (h.trashed) t.classList.add("gone");
     return t;
   };

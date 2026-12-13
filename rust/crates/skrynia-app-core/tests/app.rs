@@ -564,6 +564,11 @@ fn bin_is_a_hidden_folder_in_the_space() {
         .map(|f| f["was"].as_str().unwrap())
         .collect();
     assert!(lies.contains(&"а/лист.txt") && lies.contains(&"б/лист.txt"), "{t}");
+    // and who put each file there: here the user, with no way written down
+    for f in t["files"].as_array().unwrap() {
+        assert_eq!(f["origin"]["kind"], "user", "{t}");
+        assert_eq!(f["origin"]["restored"], 0, "{t}");
+    }
     // back to where it lay; a second trash of a file already there changes nothing
     act("trash", &b);
     act("restore", &b);
@@ -584,6 +589,11 @@ fn bin_is_a_hidden_folder_in_the_space() {
         browse::folder(&core, "а").unwrap()["files"][0]["disk_name"],
         "лист (2).txt"
     );
+    // put back in with the Delete key: the bin says so, and that it was taken out before
+    skrynia_app_core::pages::act(&core, "trash", &serde_json::json!({"files": [b], "how": "key"})).unwrap();
+    let t = skrynia_app_core::pages::page(&core, "trash", &serde_json::json!({})).unwrap();
+    let o = &t["files"][0]["origin"];
+    assert_eq!((o["kind"].as_str(), o["how"].as_str(), o["restored"].as_i64()), (Some("user"), Some("key"), Some(1)), "{t}");
 }
 
 #[test]

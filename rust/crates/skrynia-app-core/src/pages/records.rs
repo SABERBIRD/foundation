@@ -305,6 +305,49 @@ fn dedupe_why(extra: Option<String>) -> String {
         .unwrap_or_else(|| "у кошику".into())
 }
 
+/// Who put a file in the bin and how, from the journal: `kind` is `user` (he put it there; `how` is
+/// `key`, `button` or `dups` when it was written down), `folder` (it lay only in a folder he took out of
+/// the archive; `folder` names it), `old-dups` (the old version of Скриня moved it out as a duplicate)
+/// or `unknown` (nothing in the journal, an older version). `at` is when, `restored` how many times he
+/// took it out of the bin before.
+fn trash_origin(con: &rusqlite::Connection, id: &str, old_dups: bool) -> Res<Value> {
+    use rusqlite::OptionalExtension;
+    let by_hand: Option<(i64, String, String)> = con
+        .query_row(
+            "SELECT id, at, coalesce(json_extract(data,'$.how'),'') FROM journal
+             WHERE action='trash' AND entity='file' AND entity_id=? ORDER BY id DESC LIMIT 1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let with_folder: Option<(i64, String, String)> = con
+        .query_row(
+            "SELECT j.id, j.at, j.entity_id FROM journal j, json_each(j.data,'$.trashed') t
+             WHERE j.action='forget-folder' AND t.value=? ORDER BY j.id DESC LIMIT 1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let restored: i64 = con
+        .query_row(
+            "SELECT COUNT(*) FROM journal WHERE action='restore' AND entity='file' AND entity_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let newest = |a: &Option<(i64, String, String)>| a.as_ref().map(|x| x.0).unwrap_or(-1);
+    Ok(match (&by_hand, &with_folder) {
+        (_, Some((_, at, folder))) if newest(&with_folder) > newest(&by_hand) => {
+            json!({"kind": "folder", "folder": folder, "at": at, "restored": restored})
+        }
+        (Some((_, at, how)), _) => json!({"kind": "user", "how": how, "at": at, "restored": restored}),
+        _ if old_dups => json!({"kind": "old-dups", "restored": restored}),
+        _ => json!({"kind": "unknown", "restored": restored}),
+    })
+}
+
 /// Files in the trash, newest first; `auto` keeps only the ones the archive put there as duplicates.
 /// The trash is never emptied by the archive.
 pub fn trash(core: &Core, args: &Value) -> Res<Value> {
@@ -334,6 +377,7 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
         let (now, before) = skrynia_import::trash::whereabouts(&con, &id).map_err(err)?;
         f["lies"] = json!(now);
         f["was"] = json!(before);
+        f["origin"] = trash_origin(&con, &id, f["why"].as_str() != Some("у кошику"))?;
     }
     Ok(json!({"auto": auto, "total": files.len(), "files": files, "folder": skrynia_import::trash::TRASH}))
 }
