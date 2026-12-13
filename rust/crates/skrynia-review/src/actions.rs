@@ -1010,6 +1010,7 @@ pub fn answer_finding(
     key: &str,
     yes: bool,
     name: &str,
+    names: &[String],
     files: &[String],
 ) -> Result<String> {
     let groups = crate::findings::collect(con, &crate::findings::hidden(con)?)?;
@@ -1061,16 +1062,38 @@ pub fn answer_finding(
                 crate::labelops::mark_distinct(con, &label, group.other.as_deref().unwrap_or(""))?;
                 Ok(String::new())
             }
-            // «Так»: these files get the new name and lose the old label
+            // «Так»: each part keeps the label or gets the name he gave it (`names`: the part that stays
+            // first, the new part second; a lone `name` names the new part)
             (Kind::Split, true) => {
-                let (plain, _) = parse_link(name)?;
-                if name.trim().is_empty() || !valid_name(&plain) {
-                    return refuse("Введи назву для цієї частини.");
+                let old = label_name(con, &label)?;
+                let wanted: [String; 2] = match names {
+                    [a, b, ..] => [a.trim().to_owned(), b.trim().to_owned()],
+                    _ => [old.clone(), name.trim().to_owned()],
+                };
+                let renames: Vec<bool> = wanted.iter().map(|n| !n.is_empty() && *n != old).collect();
+                if !renames.iter().any(|r| *r) {
+                    return refuse("Введи назву для нової частини.");
                 }
-                let part = chosen(group)?;
-                let new = mark(con, session, &part, Target::Name(name), "tag", 1, false)?;
-                mark(con, session, &part, Target::Id(&label), "tag", -1, true)?;
-                Ok(new)
+                for n in wanted.iter().filter(|n| !n.is_empty()) {
+                    let (plain, _) = parse_link(n)?;
+                    if !valid_name(&plain) {
+                        return refuse("Введи коротку назву мітки.");
+                    }
+                }
+                let picked: std::collections::HashSet<String> = chosen(group)?.into_iter().collect();
+                let mut last = label.clone();
+                for (i, part) in group.sets.iter().enumerate().take(2) {
+                    if !renames[i] {
+                        continue;
+                    }
+                    let part: Vec<String> = part.iter().filter(|f| picked.contains(*f)).cloned().collect();
+                    if part.is_empty() {
+                        continue;
+                    }
+                    last = mark(con, session, &part, Target::Name(&wanted[i]), "tag", 1, false)?;
+                    mark(con, session, &part, Target::Id(&label), "tag", -1, true)?;
+                }
+                Ok(last)
             }
             (Kind::Split, false) => {
                 let size = group.sets.iter().map(Vec::len).sum();
@@ -1263,4 +1286,17 @@ mod tests {
         assert_eq!(count(con, "SELECT COUNT(*) FROM labels WHERE name='Мурчик' AND json_extract(properties,'$.period.from')='2024-01-01'"), 1);
         assert_eq!(count(con, "SELECT COUNT(*) FROM files WHERE taken_at='2020-02-03T04:05:00' AND date_source='user'"), 1);
     }
+}
+
+/// A label's name as he sees it (his own name for it first).
+fn label_name(con: &Connection, id: &str) -> Result<String> {
+    Ok(con
+        .query_row(
+            "SELECT coalesce(pn.name, l.name) FROM labels l
+             LEFT JOIN personal_label_names pn ON pn.label_id = l.id AND pn.user_id = 1
+             WHERE l.id = ?1",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap_or_default())
 }

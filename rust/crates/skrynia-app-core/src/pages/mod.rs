@@ -285,6 +285,28 @@ fn add_ask(con: &Connection, card: &mut Value, g: &findings::Group, files: impl 
         findings::Kind::Extra if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set(&format!("схожі на «{b}»"), &g.sets[1])],
         _ => Vec::new(),
     };
+    // the same, as before / after (the window marks a file on one side by its id)
+    let union = |sets: &[Vec<String>]| -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        sets.iter().flatten().filter(|f| seen.insert(f.as_str())).cloned().collect()
+    };
+    let side = |id: Option<&String>, name: &str, list: &[String]| {
+        json!({"label_id": id, "name": name, "count": list.len(), "files": files(list)})
+    };
+    match g.kind {
+        findings::Kind::Merge if g.sets.len() == 2 => {
+            let (na, nb) = (g.sets[0].len(), g.sets[1].len());
+            let kept = if na >= nb { a.clone() } else { b.clone() };
+            card["before"] = json!([side(g.label.as_ref(), &a, &g.sets[0]), side(g.other.as_ref(), &b, &g.sets[1])]);
+            card["after"] = json!([side(None, &kept, &union(&g.sets))]);
+        }
+        findings::Kind::Split if g.sets.len() == 2 => {
+            card["before"] = json!([side(g.label.as_ref(), &a, &union(&g.sets))]);
+            card["after"] = json!([side(g.label.as_ref(), &a, &g.sets[0]), side(None, "", &g.sets[1])]);
+            card["names"] = json!([a.clone(), ""]);
+        }
+        _ => {}
+    }
     card["ask"] = json!(g.ask);
     card["about"] = about.unwrap_or(Value::Null);
     card["other"] = other.unwrap_or(Value::Null);
@@ -546,7 +568,7 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
             // the one answer to a proposal: «Так» with the label name as the user left it, or «Ні»
             let yes = a.get("yes").and_then(Value::as_bool).unwrap_or(false);
             let lid = write(core, move |con| {
-                actions::answer_finding(con, Some(session), s(&a, "key"), yes, s(&a, "name"), &strings(&a, "files"))
+                actions::answer_finding(con, Some(session), s(&a, "key"), yes, s(&a, "name"), &strings(&a, "names"), &strings(&a, "files"))
             })?;
             Ok(json!({"label": lid}))
         }
@@ -889,6 +911,63 @@ pub(crate) mod tests {
         assert!(page(&core, "finding", &json!({"key": key})).is_err());
         let left = page(&core, "findings", &json!({})).unwrap();
         assert!(left["groups"].as_array().unwrap().iter().all(|x| x["key"] != key));
+    }
+
+    #[test]
+    fn merge_and_split_cards_show_before_and_after() {
+        let (_d, core, ids) = archive(6);
+        let lab = |files: &[String], name: &str| -> String {
+            act(&core, "mark", &json!({"files": files, "name": name, "sign": 1})).unwrap()["label"]
+                .as_str().unwrap().to_owned()
+        };
+        let (left, right) = (ids[..3].to_vec(), ids[3..].to_vec());
+        let a = lab(&left, "Шрайк");
+        let b = lab(&left, "Shrike");
+        let c = lab(&ids, "Нове");
+        let checks = json!({"computed": "2026-12-13T16:00:00", "checks": [
+            {"ask": "merge", "label": a, "other": b, "files": left, "sets": [left, left], "score": 0.9},
+            {"ask": "split", "label": c, "other": null, "files": ids, "sets": [left, right], "score": 0.5},
+        ]});
+        core.writer()
+            .submit(Priority::User, move |con| {
+                con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('label_checks',?)", [checks.to_string()])?;
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        // the old window does not get them; the new one asks with checks: true
+        let old = page(&core, "findings", &json!({})).unwrap();
+        assert!(old["groups"].as_array().unwrap().iter().all(|g| g["ask"] != "merge" && g["ask"] != "split"));
+        let list = page(&core, "findings", &json!({"checks": true})).unwrap();
+        let card = |ask: &str| list["groups"].as_array().unwrap().iter().find(|g| g["ask"] == ask).cloned().unwrap();
+        let merge = card("merge");
+        assert_eq!(merge["about"]["name"], "Шрайк");
+        assert_eq!(merge["other"]["name"], "Shrike");
+        let one = page(&core, "finding", &json!({"key": merge["key"]})).unwrap();
+        assert_eq!(one["before"].as_array().unwrap().len(), 2);
+        assert_eq!(one["before"][0]["label_id"], a);
+        assert_eq!(one["after"].as_array().unwrap().len(), 1);
+        assert_eq!(one["after"][0]["count"], 3);
+        let split = card("split");
+        let one = page(&core, "finding", &json!({"key": split["key"]})).unwrap();
+        assert_eq!(one["before"][0]["count"], 6);
+        assert_eq!(one["after"][0]["count"], 3);
+        assert_eq!(one["after"][1]["count"], 3);
+        assert_eq!(one["names"], json!(["Нове", ""]));
+        // «Так» with two names: each part gets its own, the old label comes off both
+        assert!(act(&core, "answer_finding", &json!({"key": split["key"], "yes": true, "names": ["Нове", ""]})).is_err());
+        act(&core, "answer_finding", &json!({"key": split["key"], "yes": true, "names": ["Чорні", "Руді"]})).unwrap();
+        let con = core.reader().unwrap();
+        let count = |name: &str| -> i64 {
+            con.query_row(
+                "SELECT count(DISTINCT s.file_id) FROM applied_statements s JOIN labels l ON l.id=s.label_id
+                 WHERE l.name=? AND s.sign=1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!((count("Чорні"), count("Руді"), count("Нове")), (3, 3, 0));
     }
 
     #[test]
