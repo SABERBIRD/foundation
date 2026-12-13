@@ -1055,3 +1055,40 @@ the screen and scrolls away, and nothing says what a "подія" is here.
   the archive's folder, «Нові файли класти в» (where files he adds are put).
 - **One size for the buttons of a bar**: the round «+»/«×» button has the same backing and icon size as the
   buttons next to it.
+
+### Proposals from the archive (the user's test report, 14:28)
+
+The user: «якщо у нас всі мітки одного типу мітка, то прибери оці… Це та сама річ на різних зйомках, це серія
+відвідувань… Фотосесія чорного рюкзака. Так це подія? Ні… ми від подій відмовилися… Що з даними станеться, якщо я
+натисну «да» чи «ні»?»
+
+- **A proposal is only ever about a label.** «Знахідки» and every other place ask one of these and nothing else:
+  put a label on these files, take it off some, join two labels, or keep files apart. No proposal names a kind of
+  group: no «подія», «зйомка», «серія відвідувань», «та сама річ на різних зйомках», «відвідування». This follows
+  «Labels have no types (2026-12-12)»; the event engine may still group inside, but its words never reach the window.
+- **Every proposal says what «Так» and «Ні» do to his data**, in one line under the question, before he presses:
+  «Так — на 99 файлів стане мітка «Рюкзак». Ні — нічого не зміниться, і це більше не пропонуватиму.» If the
+  answer adds a label, the line names it.
+- **The label a proposal adds has a short name he can edit before «Так»**: an existing label of these files when
+  there is one, otherwise a short noun from what the files share («Рюкзак», a folder name). Never a long made-up
+  phrase like «Фотосесія чорного рюкзака», and never a name that would repeat as «…2», «…3» for the next set of
+  the same thing: the next set is offered the **same** label.
+- **No parts he cannot change.** A proposal does not show its files cut into «відвідування 1, 2, 3». If the files
+  really fall into separate parts, each part is its own proposal with its own label, or the parts are not shown.
+  What he sees is exactly what «Так» will write.
+- **His own labels win.** Files he already labelled are not re-split or re-asked under another name (2026-12-09:
+  only his labels vote).
+
+### The selection bar is the same everywhere
+
+The user, with 6 documents selected: «тільки кнопка «Додати мітку», а не «Прибрати мітку», а не «Видалити файли».
+На ПКМ теж нічого такого нема.»
+
+- **Every place that lets him select files shows one and the same bar**: «Вибрано N», the labels the selected files
+  carry with «×» each (and «+» for «3 з 5»), «Додати мітку…», «У кошик». A page may add its own buttons after these
+  («Так, лише вибрані», «Відновити»), never replace them. This restates the 2026-12-08 entry «Select many files
+  anywhere» and the 2026-12-13 bar entry, which the finding pages and others did not follow.
+- **When the selected files carry no label, the bar says so** («Міток немає») instead of showing nothing, so he
+  does not think removing was taken away.
+- **The right-click menu offers the same**: «Прибрати мітку ›» with the labels the selected files carry, «Додати
+  мітку…», «У кошик», besides «Відкрити».
