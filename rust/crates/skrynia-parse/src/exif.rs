@@ -194,6 +194,50 @@ pub struct Exif {
     /// Tags in the first directory and the EXIF directory together.
     pub tags: Option<usize>,
     pub orientation: u32,
+    /// How the picture was taken (exposure, aperture, ISO, lens …), by the names in [`SHOT`].
+    pub shot: Vec<(&'static str, ShotValue)>,
+}
+
+/// One camera setting: a number (seconds, f-number, millimetres, ISO) or a name (lens, mode).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShotValue {
+    Number(f64),
+    Name(String),
+}
+
+/// How a setting is stored in EXIF and what it becomes.
+#[derive(Clone, Copy)]
+enum Read {
+    /// A positive rational or integer, kept as a number.
+    Number,
+    /// Any value kept as its text (a mode, a lens name).
+    Name,
+    /// The lowest bit of a flag (flash fired or not).
+    Bit,
+}
+
+/// The camera settings the archive reads, each with its EXIF tag (all in the EXIF directory). Every one
+/// becomes a graph of its own by its type (number or name), with no further list.
+pub const SHOT: [(&str, u16); 11] = [
+    ("exposure", 33434),
+    ("aperture", 33437),
+    ("iso", 34855),
+    ("focal", 37386),
+    ("focal35", 41989),
+    ("white_balance", 41987),
+    ("flash", 37385),
+    ("lens", 42036),
+    ("exposure_program", 34850),
+    ("metering", 37383),
+    ("exposure_bias", 37380),
+];
+
+fn read_kind(name: &str) -> Read {
+    match name {
+        "exposure" | "aperture" | "iso" | "focal" | "focal35" => Read::Number,
+        "flash" => Read::Bit,
+        _ => Read::Name,
+    }
 }
 
 const EXIF_IFD: u16 = 0x8769;
@@ -313,6 +357,35 @@ pub fn read(buf: &[u8]) -> Exif {
     {
         out.gps = gps(&t, &g);
     }
+    for (name, tag) in SHOT {
+        let Some(e) = sub.get(tag) else { continue };
+        let value = match read_kind(name) {
+            Read::Number => t
+                .rationals(e)
+                .and_then(|v| v.first().copied())
+                .or_else(|| t.short(e).map(f64::from))
+                .filter(|x| x.is_finite() && *x > 0.0)
+                .map(ShotValue::Number),
+            Read::Bit => t
+                .short(e)
+                .map(|v| ShotValue::Name(if v & 1 == 1 { "так" } else { "ні" }.into())),
+            Read::Name => t
+                .text(e)
+                .map(|s| clean(Some(s)))
+                .filter(|s| !s.is_empty())
+                .or_else(|| t.short(e).map(|v| v.to_string()))
+                .or_else(|| {
+                    t.rationals(e)
+                        .and_then(|v| v.first().copied())
+                        .filter(|x| x.is_finite())
+                        .map(|x| format!("{}", (x * 100.0).round() / 100.0))
+                })
+                .map(ShotValue::Name),
+        };
+        if let Some(v) = value {
+            out.shot.push((name, v));
+        }
+    }
     out.tags = Some(ifd0.entries.len() + sub.entries.len());
     out.orientation = ifd0.get(0x0112).and_then(|e| t.short(e)).unwrap_or(1);
     out
@@ -407,5 +480,75 @@ mod tests {
         assert_eq!(e.taken.unwrap().to_string(), "2024-05-06 07:08:09");
         assert_eq!(e.orientation, 6);
         assert_eq!(e.tags, Some(4));
+    }
+
+    /// A TIFF with the first directory and the EXIF directory it points to.
+    fn tiff_with_sub(
+        first: &[(u16, u16, u32, Vec<u8>)],
+        sub: &[(u16, u16, u32, Vec<u8>)],
+    ) -> Vec<u8> {
+        fn dir(out: &mut Vec<u8>, at: usize, entries: &[(u16, u16, u32, Vec<u8>)]) {
+            let data_at = at + 2 + entries.len() * 12 + 4;
+            let mut values: Vec<u8> = Vec::new();
+            out.extend((entries.len() as u16).to_le_bytes());
+            for (tag, kind, count, data) in entries {
+                out.extend(tag.to_le_bytes());
+                out.extend(kind.to_le_bytes());
+                out.extend(count.to_le_bytes());
+                if data.len() <= 4 {
+                    let mut v = data.clone();
+                    v.resize(4, 0);
+                    out.extend(v);
+                } else {
+                    out.extend(((data_at + values.len()) as u32).to_le_bytes());
+                    values.extend(data);
+                }
+            }
+            out.extend(0u32.to_le_bytes());
+            out.extend(values);
+        }
+        let mut out = b"II*\0".to_vec();
+        out.extend(8u32.to_le_bytes());
+        let mut first = first.to_vec();
+        // the pointer's value is filled once the first directory's length is known
+        first.push((EXIF_IFD, 4, 1, 0u32.to_le_bytes().to_vec()));
+        let mut probe = Vec::new();
+        dir(&mut probe, 8, &first);
+        let sub_at = 8 + probe.len();
+        first.last_mut().unwrap().3 = (sub_at as u32).to_le_bytes().to_vec();
+        dir(&mut out, 8, &first);
+        dir(&mut out, sub_at, sub);
+        out
+    }
+
+    fn rational(n: u32, d: u32) -> Vec<u8> {
+        let mut v = n.to_le_bytes().to_vec();
+        v.extend(d.to_le_bytes());
+        v
+    }
+
+    #[test]
+    fn camera_settings() {
+        let buf = tiff_with_sub(
+            &[(272, 2, 5, b"X100\0".to_vec())],
+            &[
+                (33434, 5, 1, rational(1, 250)),
+                (33437, 5, 1, rational(28, 10)),
+                (34855, 3, 1, 400u16.to_le_bytes().to_vec()),
+                (41987, 3, 1, 1u16.to_le_bytes().to_vec()),
+                (37385, 3, 1, 0x19u16.to_le_bytes().to_vec()),
+                (42036, 2, 9, b"XF23mmF2\0".to_vec()),
+            ],
+        );
+        let e = read(&buf);
+        assert_eq!(e.camera.as_deref(), Some("X100"));
+        let get = |k: &str| e.shot.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+        assert_eq!(get("exposure"), Some(ShotValue::Number(0.004)));
+        assert_eq!(get("aperture"), Some(ShotValue::Number(2.8)));
+        assert_eq!(get("iso"), Some(ShotValue::Number(400.0)));
+        assert_eq!(get("white_balance"), Some(ShotValue::Name("1".into())));
+        assert_eq!(get("flash"), Some(ShotValue::Name("так".into())));
+        assert_eq!(get("lens"), Some(ShotValue::Name("XF23mmF2".into())));
+        assert_eq!(get("focal"), None);
     }
 }

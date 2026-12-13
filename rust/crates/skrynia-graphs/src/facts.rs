@@ -62,6 +62,15 @@ pub struct Facts {
     pub people: Option<bool>,
     /// Labels the user endorsed on this file (filled by the same-thing question only).
     pub user_labels: BTreeSet<String>,
+    /// How the picture was taken, as read from EXIF (exposure, aperture, ISO, lens …).
+    pub shot: BTreeMap<String, Field>,
+}
+
+/// One read value: a number or a name. Its type decides how a graph compares it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Field {
+    Number(f64),
+    Name(String),
 }
 
 impl Facts {
@@ -320,6 +329,22 @@ pub fn load(con: &Connection, options: &LoadOptions) -> Result<Vec<Facts>> {
             look,
             kind_pic,
             user_labels: BTreeSet::new(),
+            shot: ex
+                .get("shot")
+                .and_then(Value::as_object)
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|(k, v)| {
+                            let f = match v {
+                                Value::Number(n) => Field::Number(n.as_f64()?),
+                                Value::String(s) if !s.is_empty() => Field::Name(s.clone()),
+                                _ => return None,
+                            };
+                            Some((k.clone(), f))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             id,
         });
     }
@@ -378,6 +403,12 @@ pub fn load_with_user_labels(con: &Connection, user_id: i64) -> Result<Vec<Facts
         ..LoadOptions::default()
     };
     let mut facts = load(con, &options)?;
+    fill_user_labels(con, &mut facts, user_id)?;
+    Ok(facts)
+}
+
+/// Puts on each file the labels the user endorsed (their graphs vote in the event question too).
+pub fn fill_user_labels(con: &Connection, facts: &mut [Facts], user_id: i64) -> Result<()> {
     let mut endorsed: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut st = con.prepare(
         "SELECT s.file_id,s.label_id FROM trusted_label_statements s JOIN labels l ON l.id=s.label_id \
@@ -387,10 +418,10 @@ pub fn load_with_user_labels(con: &Connection, user_id: i64) -> Result<Vec<Facts
     while let Some(r) = rows.next()? {
         endorsed.entry(r.get(0)?).or_default().insert(r.get(1)?);
     }
-    for f in &mut facts {
+    for f in facts.iter_mut() {
         f.user_labels = endorsed.remove(&f.id).unwrap_or_default();
     }
-    Ok(facts)
+    Ok(())
 }
 
 #[cfg(test)]

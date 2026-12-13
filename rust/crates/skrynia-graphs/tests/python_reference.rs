@@ -113,6 +113,8 @@ fn sorted_groups(groups: impl IntoIterator<Item = Vec<String>>) -> Vec<Vec<Strin
 
 #[test]
 fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
+    // the Python program is the reference for the old way of adding votes
+    skrynia_graphs::weigh::use_reference(true);
     let Some(python) = python() else { return };
     // The one test in this file, so no other thread reads the environment meanwhile.
     std::env::set_var("SKRYNIA_FAKE_CLIP", "1");
@@ -182,7 +184,7 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
     let (model, levels) = fusion::learn(
         &all,
         &union,
-        graphs::event_graphs(false),
+        graphs::python_event_graphs(false),
         &by_rule,
         true,
         None,
@@ -207,7 +209,14 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
     );
 
     // events and outings
-    let events = fusion::events(&all, true, false);
+    let events = fusion::events_with(
+        &all,
+        true,
+        false,
+        Some(graphs::python_event_graphs(false)),
+        skrynia_graphs::weigh::Combine::SUM,
+        &[],
+    );
     assert_eq!(json!(events.groups), py["events"]["groups"], "event parts");
     assert_eq!(
         json!(events.sessions),
@@ -236,7 +245,14 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
             "support {id}"
         );
     }
-    let outings = fusion::events(&all, true, true);
+    let outings = fusion::events_with(
+        &all,
+        true,
+        true,
+        Some(graphs::python_event_graphs(true)),
+        skrynia_graphs::weigh::Combine::SUM,
+        &[],
+    );
     assert_eq!(
         json!(outings.groups),
         py["outings"]["groups"],
@@ -260,7 +276,13 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
 
     // the same-thing question
     let parents = fusion::label_parents(&con).unwrap();
-    let thing = fusion::same_thing().affinities(&things, &parents, false);
+    let thing = fusion::same_thing().affinities_with(
+        &things,
+        &parents,
+        false,
+        graphs::python_event_graphs(false),
+        skrynia_graphs::weigh::Combine::SUM,
+    );
     let py_thing = &py["same_thing"];
     assert_eq!(pairs(&thing.pairs), py_thing["pairs"]);
     same_table(
@@ -390,7 +412,8 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
     assert_eq!(why["file"], json!(first_file));
 
     // series over the outings
-    let found = series::compute_python(&con, &suggest::thing_revision(&con).unwrap(), &json!({})).unwrap();
+    let found =
+        series::compute_python(&con, &suggest::thing_revision(&con).unwrap(), &json!({})).unwrap();
     let ours: Vec<Value> = found["groups"]
         .as_array()
         .unwrap()

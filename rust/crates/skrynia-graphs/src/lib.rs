@@ -5,6 +5,7 @@
 #![allow(clippy::type_complexity, clippy::single_range_in_vec_init)]
 
 pub mod facts;
+pub mod fields;
 pub mod fusion;
 pub mod graphs;
 pub mod labelcheck;
@@ -12,3 +13,4 @@ pub mod numeric;
 pub mod rng;
 pub mod series;
 pub mod suggest;
+pub mod weigh;

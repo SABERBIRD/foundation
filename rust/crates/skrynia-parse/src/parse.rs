@@ -483,6 +483,20 @@ fn image_branch(
         }
     }
     extra.insert("quality".into(), quality);
+    if !e.shot.is_empty() {
+        let shot: Map<String, Value> = e
+            .shot
+            .iter()
+            .map(|(k, v)| {
+                let v = match v {
+                    crate::exif::ShotValue::Number(x) => json!(x),
+                    crate::exif::ShotValue::Name(s) => json!(s),
+                };
+                ((*k).to_string(), v)
+            })
+            .collect();
+        extra.insert("shot".into(), Value::Object(shot));
+    }
     if let Some(t) = e.taken {
         cands.push((t, "exif", true));
     }

@@ -100,10 +100,24 @@ pub struct Model {
     pub prior: f64,
     pub rounds: usize,
     pub pairs: usize,
+    /// How much of each graph's own vote counts (1 = all of it): less where other graphs already say
+    /// the same, learned from the archive and then from his answers (`decorrelate`, `teach`).
+    pub beta: Vec<f64>,
 }
 
 impl Model {
+    /// The votes as they count: each graph's own vote times its share.
     pub fn weights(&self) -> Vec<Vec<f64>> {
+        let mut w = self.raw_weights();
+        for (c, row) in w.iter_mut().enumerate() {
+            let b = self.beta.get(c).copied().unwrap_or(1.0);
+            row.iter_mut().for_each(|x| *x *= b);
+        }
+        w
+    }
+
+    /// Each graph's own vote, as if it were the only witness (log m / u).
+    pub fn raw_weights(&self) -> Vec<Vec<f64>> {
         weights_of(&self.graphs, &self.m, &self.u)
     }
 
@@ -120,7 +134,8 @@ impl Model {
             for (k, name) in g.levels().into_iter().enumerate() {
                 rows.push(
                     json!({"graph": g.name(), "level": name, "m": round(self.m[c][k], 7),
-                                 "u": round(self.u[c][k], 7), "vote": round(weights[c][k], 2)}),
+                                 "u": round(self.u[c][k], 7), "vote": round(weights[c][k], 2),
+                                 "share": round(self.beta.get(c).copied().unwrap_or(1.0), 4)}),
                 );
             }
         }
@@ -148,17 +163,20 @@ impl Model {
                 r,
             );
         }
-        let (mut m, mut u) = (Vec::new(), Vec::new());
+        let (mut m, mut u, mut beta) = (Vec::new(), Vec::new(), Vec::new());
         for g in &graphs {
             let mut mg = Vec::new();
             let mut ug = Vec::new();
+            let mut share = 1.0;
             for lv in g.levels() {
                 let r = by.get(&(g.name().to_string(), lv))?;
                 mg.push(r["m"].as_f64()?);
                 ug.push(r["u"].as_f64()?);
+                share = r.get("share").and_then(Value::as_f64).unwrap_or(1.0);
             }
             m.push(mg);
             u.push(ug);
+            beta.push(share);
         }
         Some(Model {
             graphs,
@@ -167,6 +185,7 @@ impl Model {
             prior,
             rounds: 0,
             pairs: 0,
+            beta,
         })
     }
 
@@ -603,6 +622,7 @@ pub fn learn(
         }
         trace.push(row);
     }
+    let beta = vec![1.0; graphs.len()];
     let model = Model {
         graphs,
         m,
@@ -610,6 +630,7 @@ pub fn learn(
         prior: lam,
         rounds,
         pairs: pairs.len(),
+        beta,
     };
     (model, l_all)
 }
@@ -1044,7 +1065,18 @@ pub fn learn_outing(
     by_rule: &Rules,
     trace: Option<&mut Trace>,
 ) -> (Model, Levels) {
-    let (mut model, levels) = learn(facts, pairs, event_graphs(true), by_rule, true, None, trace);
+    learn_outing_with(facts, pairs, event_graphs(true), by_rule, trace)
+}
+
+/// `learn_outing` with a given list of graphs (the first must be `Time`).
+pub fn learn_outing_with(
+    facts: &[Facts],
+    pairs: &[Pair],
+    graphs: Vec<Box<dyn Graph>>,
+    by_rule: &Rules,
+    trace: Option<&mut Trace>,
+) -> (Model, Levels) {
+    let (mut model, levels) = learn(facts, pairs, graphs, by_rule, true, None, trace);
     let inside = model.graphs[0]
         .as_any()
         .downcast_ref::<graphs::Time>()
@@ -1134,6 +1166,8 @@ pub struct Events {
     /// Mean probability of each member among its observed neighbours in the same outing.
     pub member_support: BTreeMap<String, f64>,
     pub model: Model,
+    /// Graphs that vote almost the same on almost every pair.
+    pub echoes: Vec<crate::weigh::Echo>,
     pub trace: Trace,
 }
 
@@ -1143,30 +1177,59 @@ impl Events {
                "outing": self.outing, "member_support": self.member_support,
                "weights": self.model.table(),
                "params": self.model.graphs.iter().map(|g| (g.name().to_string(), g.params())).collect::<serde_json::Map<_, _>>(),
-               "prior": self.model.prior, "trace": self.trace})
+               "prior": self.model.prior, "trace": self.trace,
+               "echoes": self.echoes.iter().map(|e| json!({"a": e.a, "b": e.b, "correlation": e.correlation, "pairs": e.pairs})).collect::<Vec<_>>()})
     }
 }
 
 /// Outings and their parts from the fused graphs (Python: `fusion.events` without a previous result;
 /// Rust always recomputes, see docs/rust-core.md).
 pub fn events(facts: &[Facts], monotone: bool, outing: bool) -> Events {
+    events_with(
+        facts,
+        monotone,
+        outing,
+        None,
+        crate::weigh::default_combine(),
+        &[],
+    )
+}
+
+/// `events` with a chosen list of graphs (`None` = every field, time scale and label of his), a way of
+/// combining their votes and his answers so far.
+pub fn events_with(
+    facts: &[Facts],
+    monotone: bool,
+    outing: bool,
+    list: Option<Vec<Box<dyn Graph>>>,
+    how: crate::weigh::Combine,
+    answers: &[crate::weigh::Answer],
+) -> Events {
     let mut trace: Trace = vec![json!({"step": "факти", "files": facts.len()})];
     let by_rule = graphs::candidates(facts, None);
     let pairs = graphs::union(&by_rule);
     trace.push(json!({"step": "пари-кандидати", "pairs": pairs.len()}));
-    let (model, l) = if outing {
-        learn_outing(facts, &pairs, &by_rule, Some(&mut trace))
+    let list = list.unwrap_or_else(|| {
+        let mut all = crate::weigh::base_graphs(outing);
+        if !crate::weigh::reference() {
+            all.extend(crate::fields::label_graphs(facts, &HashMap::new()));
+        }
+        all
+    });
+    let (mut model, mut l) = if outing {
+        learn_outing_with(facts, &pairs, list, &by_rule, Some(&mut trace))
     } else {
         learn(
             facts,
             &pairs,
-            event_graphs(false),
+            list,
             &by_rule,
             monotone,
             None,
             Some(&mut trace),
         )
     };
+    let echoes = crate::weigh::combine(&mut model, &mut l, facts, &pairs, how, answers);
     let p = model.score(&l);
     let gs = groups(facts, &pairs, &p, &model, 0.5, 2500);
     let largest = gs.iter().map(Vec::len).max().unwrap_or(0);
@@ -1230,6 +1293,7 @@ pub fn events(facts: &[Facts], monotone: bool, outing: bool) -> Events {
         outing,
         member_support,
         model,
+        echoes,
         trace,
     }
 }
@@ -1238,9 +1302,21 @@ pub fn events(facts: &[Facts], monotone: bool, outing: bool) -> Events {
 
 /// The graphs of a question: the event graphs with their same-thing variants, plus shared labels.
 pub fn question_graphs(parents: &BTreeMap<String, Vec<String>>) -> Vec<Box<dyn Graph>> {
-    let mut out = event_graphs(false);
-    out[2] = Box::new(graphs::Picture { thing: true });
-    out[6] = Box::new(graphs::Look::thing());
+    question_graphs_from(event_graphs(false), parents)
+}
+
+/// The same-thing variants of a given list of event graphs, plus shared labels.
+pub fn question_graphs_from(
+    mut out: Vec<Box<dyn Graph>>,
+    parents: &BTreeMap<String, Vec<String>>,
+) -> Vec<Box<dyn Graph>> {
+    for g in out.iter_mut() {
+        if g.as_any().is::<graphs::Picture>() {
+            *g = Box::new(graphs::Picture { thing: true });
+        } else if g.as_any().is::<graphs::Look>() {
+            *g = Box::new(graphs::Look::thing());
+        }
+    }
     out.push(Box::new(graphs::SharedLabels::new(parents.clone())));
     out
 }
@@ -1304,11 +1380,29 @@ impl Question {
         parents: &BTreeMap<String, Vec<String>>,
         omit_shared: bool,
     ) -> Affinities {
-        let mut graphs = question_graphs(parents);
+        self.affinities_with(
+            facts,
+            parents,
+            omit_shared,
+            crate::weigh::base_graphs(false),
+            crate::weigh::default_combine(),
+        )
+    }
+
+    /// `affinities` from a given list of event graphs, with a given way of combining their votes.
+    pub fn affinities_with(
+        &self,
+        facts: &[Facts],
+        parents: &BTreeMap<String, Vec<String>>,
+        omit_shared: bool,
+        base: Vec<Box<dyn Graph>>,
+        how: crate::weigh::Combine,
+    ) -> Affinities {
+        let mut graphs = question_graphs_from(base, parents);
         let by_rule = self.candidates(facts, &mut graphs, 8);
         let pairs = graphs::union(&by_rule);
         let mut trace = Trace::new();
-        let (model, mut levels) = learn(
+        let (mut model, mut levels) = learn(
             facts,
             &pairs,
             graphs,
@@ -1317,6 +1411,7 @@ impl Question {
             Some(self),
             Some(&mut trace),
         );
+        crate::weigh::combine(&mut model, &mut levels, facts, &pairs, how, &[]);
         let cutoff = self.cutoff(facts, &model, graphs::rule(&by_rule, "labels"));
         if let Some(last) = trace.last_mut() {
             last["cutoff"] = json!(cutoff);

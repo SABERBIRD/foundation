@@ -335,9 +335,11 @@ const DAY: f64 = 86_400.0;
 /// between them, are merged. A shoot spread over a few days and brought in at once stays whole.
 pub fn merge_import_pieces<'a>(mut pieces: Vec<Vec<&'a Facts>>) -> Vec<Vec<&'a Facts>> {
     let span = |g: &Vec<&Facts>| {
-        g.iter().filter_map(|f| f.t).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
-            (lo.min(t), hi.max(t))
-        })
+        g.iter()
+            .filter_map(|f| f.t)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+                (lo.min(t), hi.max(t))
+            })
     };
     pieces.sort_by(|a, b| span(a).0.total_cmp(&span(b).0));
     let arrival = |g: &Vec<&Facts>| -> Option<(i64, String)> {
@@ -443,7 +445,10 @@ pub fn linked(
             if same_place && c >= 0.7 {
                 cues.insert("місце");
             }
-            let label = visits[a].labels.intersection(&visits[b].labels).any(|l| rare(l));
+            let label = visits[a]
+                .labels
+                .intersection(&visits[b].labels)
+                .any(|l| rare(l));
             if label {
                 cues.insert("мітки");
             }
@@ -499,7 +504,11 @@ pub fn linked(
 /// `facts`, each spanning two shoots or more.
 pub fn same_thing_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
     let ev = crate::fusion::events(facts, true, false);
-    let index: HashMap<&str, usize> = facts.iter().enumerate().map(|(i, f)| (f.id.as_str(), i)).collect();
+    let index: HashMap<&str, usize> = facts
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id.as_str(), i))
+        .collect();
     let mut outing_of = vec![usize::MAX; ev.groups.len()];
     for (o, s) in ev.sessions.iter().enumerate() {
         for p in s {
@@ -509,10 +518,17 @@ pub fn same_thing_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
     let mut parts: Vec<Vec<usize>> = Vec::new();
     let mut outings: Vec<usize> = Vec::new();
     for (p, g) in ev.groups.iter().enumerate() {
-        let ix: Vec<usize> = g.iter().filter_map(|id| index.get(id.as_str()).copied()).collect();
+        let ix: Vec<usize> = g
+            .iter()
+            .filter_map(|id| index.get(id.as_str()).copied())
+            .collect();
         if ix.len() >= 2 {
             // a part outside every outing is an outing of its own
-            outings.push(if outing_of[p] == usize::MAX { usize::MAX - p } else { outing_of[p] });
+            outings.push(if outing_of[p] == usize::MAX {
+                usize::MAX - p
+            } else {
+                outing_of[p]
+            });
             parts.push(ix);
         }
     }

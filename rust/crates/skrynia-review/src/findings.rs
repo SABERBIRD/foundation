@@ -124,8 +124,9 @@ fn py_dumps(visits: &[Vec<String>]) -> String {
 pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     let mut files: HashMap<String, FileRow> = HashMap::new();
     {
-        let mut st =
-            con.prepare("SELECT id,ext,taken_at,sensitive,date_source FROM files WHERE trashed_at IS NULL")?;
+        let mut st = con.prepare(
+            "SELECT id,ext,taken_at,sensitive,date_source FROM files WHERE trashed_at IS NULL",
+        )?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
@@ -241,8 +242,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         // an event only from the dates files were copied or saved on is not an event: those dates say
         // when the files came, not when anything happened
         if g.kind == Kind::Event
-            && g
-                .members
+            && g.members
                 .iter()
                 .all(|m| files.get(m).is_none_or(|f| f.mtime_date))
         {
@@ -270,7 +270,11 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         lids.extend(g.also.iter().cloned());
         let mut members = g.members.clone();
         members.sort();
-        let key = sha(&format!("proposal|{}|{}", lids.join("+"), members.join("|")));
+        let key = sha(&format!(
+            "proposal|{}|{}",
+            lids.join("+"),
+            members.join("|")
+        ));
         groups.insert(key.clone(), Group { key, ..g });
     }
     let visible = |f: &String| files.get(f).is_some_and(|r| !r.sensitive);
@@ -300,7 +304,8 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 .unwrap_or(&computed)
                 .to_owned();
             let key = sha(&format!("Збіг між зйомками|{}", members.join("|")));
-            if dismissed.contains(&key) || named_already(con, &members, &updated, &mut completions)? {
+            if dismissed.contains(&key) || named_already(con, &members, &updated, &mut completions)?
+            {
                 continue;
             }
             groups.insert(
@@ -316,9 +321,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                     proposed_label: None,
                     label: None,
                     also: Vec::new(),
-                ask: "add",
-                other: None,
-                sets: Vec::new(),
+                    ask: "add",
+                    other: None,
+                    sets: Vec::new(),
                 },
             );
         }
@@ -349,7 +354,12 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             visits.sort();
             if visits.len() < 2
                 || !separate_in_time(&visits, &files)
-                || named_already(con, &visits.concat(), proposal["found"].as_str().unwrap_or(""), &mut completions)?
+                || named_already(
+                    con,
+                    &visits.concat(),
+                    proposal["found"].as_str().unwrap_or(""),
+                    &mut completions,
+                )?
             {
                 continue;
             }
@@ -370,9 +380,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                     proposed_label: None,
                     label: None,
                     also: Vec::new(),
-                ask: "add",
-                other: None,
-                sets: Vec::new(),
+                    ask: "add",
+                    other: None,
+                    sets: Vec::new(),
                 },
             );
         }
@@ -381,7 +391,10 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     // one «бракує мітки» card per label
     let mut joined: Vec<Group> = Vec::new();
     for g in completions {
-        match joined.iter_mut().find(|j| j.proposed_label == g.proposed_label) {
+        match joined
+            .iter_mut()
+            .find(|j| j.proposed_label == g.proposed_label)
+        {
             Some(j) => {
                 for m in g.members {
                     if !j.members.contains(&m) {
@@ -434,7 +447,11 @@ struct Said {
 }
 
 fn said(con: &Connection) -> Result<Said> {
-    let mut out = Said { yes: HashMap::new(), no: HashMap::new(), names: HashMap::new() };
+    let mut out = Said {
+        yes: HashMap::new(),
+        no: HashMap::new(),
+        names: HashMap::new(),
+    };
     let mut st = con.prepare(
         "SELECT s.file_id, s.label_id, s.value, coalesce(pn.name, l.name, '')
          FROM trusted_label_statements s JOIN labels l ON l.id = s.label_id
@@ -496,13 +513,24 @@ fn label_checks(
         let ask = c["ask"].as_str().unwrap_or("");
         let label = c["label"].as_str().unwrap_or("").to_owned();
         let other = c["other"].as_str().map(str::to_owned);
-        let found = c["found"].as_str().or(result["computed"].as_str()).unwrap_or("").to_owned();
+        let found = c["found"]
+            .as_str()
+            .or(result["computed"].as_str())
+            .unwrap_or("")
+            .to_owned();
         let has = said.yes.get(&label).unwrap_or(&empty);
-        let Some(name) = said.names.get(&label).cloned() else { continue };
+        let Some(name) = said.names.get(&label).cloned() else {
+            continue;
+        };
         if has.is_empty() {
             continue;
         }
-        let sets: Vec<Vec<String>> = c["sets"].as_array().into_iter().flatten().map(&ids).collect();
+        let sets: Vec<Vec<String>> = c["sets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(&ids)
+            .collect();
         let mut members = ids(&c["files"]);
         let (kind, reason, ask) = match ask {
             "missing" => {
@@ -543,7 +571,10 @@ fn label_checks(
                 (Kind::Merge, "Злити мітки", "merge")
             }
             "split" => {
-                if split_no.get(&label).is_some_and(|&n| (has.len() as f64) < n as f64 * 1.2) {
+                if split_no
+                    .get(&label)
+                    .is_some_and(|&n| (has.len() as f64) < n as f64 * 1.2)
+                {
                     continue;
                 }
                 members.retain(|f| has.contains(f));
@@ -556,7 +587,11 @@ fn label_checks(
         }
         let mut sorted = members.clone();
         sorted.sort();
-        let key = sha(&format!("check|{ask}|{label}|{}|{}", other.clone().unwrap_or_default(), sorted.join("|")));
+        let key = sha(&format!(
+            "check|{ask}|{label}|{}|{}",
+            other.clone().unwrap_or_default(),
+            sorted.join("|")
+        ));
         let sets = sets
             .into_iter()
             .map(|mut s| {
@@ -666,9 +701,9 @@ fn named_already(
             proposed_label: Some(lid),
             label: None,
             also: Vec::new(),
-                ask: "missing",
-                other: None,
-                sets: Vec::new(),
+            ask: "missing",
+            other: None,
+            sets: Vec::new(),
         });
     }
     Ok(true)
@@ -691,7 +726,12 @@ pub fn short_name(name: &str) -> String {
     let what = what.trim();
     // a name that is only a date in words («20–27 грудня 2023», «14 липня 2024»)
     let only_date = regex::Regex::new(r"^[\d\s–.-]+[\p{L}]*\s*\d{4}$").expect("date name");
-    if what.is_empty() || what.chars().all(|c| c.is_ascii_digit() || " .–-".contains(c)) || only_date.is_match(what) {
+    if what.is_empty()
+        || what
+            .chars()
+            .all(|c| c.is_ascii_digit() || " .–-".contains(c))
+        || only_date.is_match(what)
+    {
         String::new()
     } else {
         what.to_owned()
@@ -804,18 +844,38 @@ mod tests {
             let visits = serde_json::json!({"groups": [{"visits": [[ids[0], ids[1]], [ids[2], ids[3]]], "found": "2026-01-01"}]});
             a.write(|con| {
                 for (f, d) in ids.iter().zip(days) {
-                    con.execute("UPDATE files SET taken_at=?, date_source=? WHERE id=?", [d, source, f.as_str()])?;
+                    con.execute(
+                        "UPDATE files SET taken_at=?, date_source=? WHERE id=?",
+                        [d, source, f.as_str()],
+                    )?;
                 }
-                con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fusion_series',?)", [visits.to_string()])?;
+                con.execute(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES('fusion_series',?)",
+                    [visits.to_string()],
+                )?;
                 Ok(())
             })
             .unwrap();
-            collect(a.connection(), &HashSet::new()).unwrap().groups.values().any(|g| g.kind == Kind::Series)
+            collect(a.connection(), &HashSet::new())
+                .unwrap()
+                .groups
+                .values()
+                .any(|g| g.kind == Kind::Series)
         };
-        let apart = ["2026-11-28T10:00:00", "2026-11-28T12:00:00", "2026-12-05T10:00:00", "2026-12-05T11:00:00"];
+        let apart = [
+            "2026-11-28T10:00:00",
+            "2026-11-28T12:00:00",
+            "2026-12-05T10:00:00",
+            "2026-12-05T11:00:00",
+        ];
         assert!(series(&mut a, apart, "exif"));
         // the two parts share days (28→30 and 29→30): one outing cut in two, not a series
-        let overlap = ["2026-11-28T10:00:00", "2026-11-30T12:00:00", "2026-11-29T10:00:00", "2026-11-30T11:00:00"];
+        let overlap = [
+            "2026-11-28T10:00:00",
+            "2026-11-30T12:00:00",
+            "2026-11-29T10:00:00",
+            "2026-11-30T11:00:00",
+        ];
         assert!(!series(&mut a, overlap, "exif"));
         // dates that are only when the files were copied say nothing either way
         assert!(series(&mut a, overlap, "mtime"));
@@ -831,16 +891,33 @@ mod tests {
     #[test]
     fn a_group_he_named_asks_only_for_the_files_left() {
         let (_d, mut a, ids) = archive(10);
-        let groups = serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string();
+        let groups =
+            serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string();
         a.write(|con| {
-            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&groups])?;
-            mark(con, None, &ids[..9], Target::Name("Рюкзак"), "tag", 1, false).unwrap();
+            con.execute(
+                "INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)",
+                [&groups],
+            )?;
+            mark(
+                con,
+                None,
+                &ids[..9],
+                Target::Name("Рюкзак"),
+                "tag",
+                1,
+                false,
+            )
+            .unwrap();
             Ok(())
         })
         .unwrap();
         let f = collect(a.connection(), &HashSet::new()).unwrap();
         assert!(f.groups.values().all(|g| g.kind != Kind::Same));
-        let ask: Vec<&Group> = f.groups.values().filter(|g| g.kind == Kind::Proposal).collect();
+        let ask: Vec<&Group> = f
+            .groups
+            .values()
+            .filter(|g| g.kind == Kind::Proposal)
+            .collect();
         assert_eq!(ask.len(), 1);
         assert_eq!(ask[0].members, vec![ids[9].clone()]);
         assert_eq!(ask[0].name, "Рюкзак");
@@ -856,12 +933,34 @@ mod tests {
         // «ні» on the file left is remembered too: the group is not offered again
         let (_d, mut a, ids) = archive(10);
         a.write(|con| {
-            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string()])?;
-            mark(con, None, &ids[..9], Target::Name("Рюкзак"), "tag", 1, false).unwrap();
+            con.execute(
+                "INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)",
+                [
+                    &serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]})
+                        .to_string(),
+                ],
+            )?;
+            mark(
+                con,
+                None,
+                &ids[..9],
+                Target::Name("Рюкзак"),
+                "tag",
+                1,
+                false,
+            )
+            .unwrap();
             Ok(())
         })
         .unwrap();
-        let key = collect(a.connection(), &HashSet::new()).unwrap().groups.values().find(|g| g.kind == Kind::Proposal).unwrap().key.clone();
+        let key = collect(a.connection(), &HashSet::new())
+            .unwrap()
+            .groups
+            .values()
+            .find(|g| g.kind == Kind::Proposal)
+            .unwrap()
+            .key
+            .clone();
         a.write(|con| {
             review_finding(con, None, &key, "reject", &[]).unwrap();
             Ok(())
@@ -874,14 +973,24 @@ mod tests {
     #[test]
     fn a_dismissed_same_thing_stays_away() {
         let (_d, mut a, ids) = archive(2);
-        let groups = serde_json::json!({"computed": "2026-01-01", "groups": [[ids[0], ids[1]]]}).to_string();
+        let groups =
+            serde_json::json!({"computed": "2026-01-01", "groups": [[ids[0], ids[1]]]}).to_string();
         a.write(|con| {
-            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&groups])?;
+            con.execute(
+                "INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)",
+                [&groups],
+            )?;
             Ok(())
         })
         .unwrap();
         let f = collect(a.connection(), &HashSet::new()).unwrap();
-        let key = f.groups.values().find(|g| g.kind == Kind::Same).unwrap().key.clone();
+        let key = f
+            .groups
+            .values()
+            .find(|g| g.kind == Kind::Same)
+            .unwrap()
+            .key
+            .clone();
         a.write(|con| {
             crate::actions::dismiss_finding(con, &key).unwrap();
             Ok(())

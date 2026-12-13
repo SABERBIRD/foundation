@@ -159,7 +159,9 @@ pub fn run(writer: &Writer, stop: &AtomicBool) -> skrynia_store::Result<Value> {
     // the four label checks: a missing label, an extra one, two labels to merge, one to split
     let checks = skrynia_graphs::labelcheck::review(&open()?)?;
     let n = writer
-        .submit(Priority::Background, move |con| skrynia_graphs::labelcheck::store(con, &checks))
+        .submit(Priority::Background, move |con| {
+            skrynia_graphs::labelcheck::store(con, &checks)
+        })
         .wait()?;
     out.insert("label_checks".into(), json!(n));
     if stopped() {

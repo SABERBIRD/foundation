@@ -682,8 +682,17 @@ pub fn compare(con: &Connection, groups: &[Vec<String>]) -> Result<Value> {
 
 /// The heavy half of the regrouping: graphs and outings. Runs without the writer.
 pub fn compute(con: &Connection) -> skrynia_store::Result<fusion::Events> {
-    let all = facts::load(con, &LoadOptions::default())?;
-    Ok(fusion::events(&all, true, false))
+    let mut all = facts::load(con, &LoadOptions::default())?;
+    facts::fill_user_labels(con, &mut all, 1)?;
+    let answers = skrynia_graphs::weigh::answers(con);
+    Ok(fusion::events_with(
+        &all,
+        true,
+        false,
+        None,
+        skrynia_graphs::weigh::default_combine(),
+        &answers,
+    ))
 }
 
 /// Write the outings as events (in one writer job). Returns what changed.

@@ -133,3 +133,23 @@
 ## Як запустити
 
 `cd rust && cargo run --release -p skrynia-graphs --example graphs_quality` (≈3 с).
+
+## All graphs vote, three methods combined (2026-12-13, evening)
+
+`COMBINE=1 cargo run --release -p skrynia-graphs --example graphs_quality` (3 simulated archives, mean;
+camera settings are now simulated per light of a shoot day):
+
+| way | F1 shoots | precision | recall | F1 days | calibration error | pairs >99 % sure | of them right |
+|---|---|---|---|---|---|---|---|
+| A. old 8 graphs, votes added | 95 | 90 | 100 | 60 | 10 | 45 | 98 |
+| B. all graphs, votes added | 71 | 83 | 62 | 78 | 11 | 77 | 95 |
+| C. all graphs + shares from the archive | 60 | 82 | 48 | 90 | 8 | 19 | 100 |
+| D. C + shared neighbours (shipped) | 60 | 82 | 48 | 90 | 12 | 31 | 100 |
+| E. D + 40 answers | 60 | 82 | 48 | 90 | 9 | 29 | 100 |
+| F. D + 150 answers | 88 | 89 | 88 | 66 | 5 | 56 | 100 |
+| G. all graphs + neighbours, no shares | 70 | 81 | 62 | 77 | 14 | 79 | 95 |
+
+`ABLATE=1 COMBINE=1`: adding the camera settings or the day of week alone pulls the old graphs toward "same day,
+same light" (F1 shoots 95 → 58 / 73): with many fields the unsupervised learning takes "together" to mean "same
+day". Whether a three-day import is one set or three is his call; 150 answers move it back to shoots. Label
+checks (`LABEL_CHECKS=1`) are unchanged: missing 100 % / 89 %, extra, merge and split all right.
