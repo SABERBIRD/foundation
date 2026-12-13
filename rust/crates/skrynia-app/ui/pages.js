@@ -78,6 +78,8 @@ async function loadFindings() {
     const r = await page("findings", { sort: "date", page: findingsPage });
     findingsPage = r.page;
     list.replaceChildren(...r.groups.map(findingCard));
+    const sub = $("findings-sub");
+    if (sub) sub.textContent = r.total ? `Скриня помітила ${r.total} ${plural(r.total, "річ", "речі", "речей")}. Нічого не зміниться, поки ти не скажеш «Так».` : "";
     if (!r.groups.length) list.replaceChildren(el("div", { class: "empty" }, icon("sparkles"), el("p", { class: "empty-title", text: "Знахідок поки немає" }), el("p", { class: "muted", text: "Коли Скриня помітить події й схожі файли, вони з'являться тут." })));
     const n = $("n-findings");
     if (n) n.textContent = r.total ? String(r.total) : "";
@@ -106,12 +108,17 @@ function findingCard(g) {
   };
   const isEvent = g.kind === "event";
   const card = el("div", { class: `finding k-${g.kind}`, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
-    el("div", { class: "samples" }, g.samples.slice(0, 4).map((s) => el("span", {}, thumbOf(s)))),
-    el("strong", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
-    el("small", { text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
-    g.proposal ? el("div", { class: "finding-actions" },
-      el("button", { text: isEvent ? "Так, це подія" : "Так", onclick: (e) => answer("all", e) }),
-      el("button", { class: "quiet", text: "Ні", onclick: (e) => answer("reject", e) })) : null);
+    el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
+    el("div", { class: "finding-text" },
+      el("h3", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
+      el("p", { class: "muted", text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
+      g.proposal ? [
+        el("p", { class: "finding-q", text: isEvent ? "Це одна подія?" : g.kind === "series" ? "Це одна серія?"
+          : g.kind === "same" ? "Це одне й те саме?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?" }),
+        el("div", { class: "finding-actions" },
+          el("button", { class: "yes", text: "Так", onclick: (e) => answer("all", e) }),
+          el("button", { class: "no", text: "Ні", onclick: (e) => answer("reject", e) }))]
+        : el("div", { class: "finding-actions alone" }, el("button", { class: "no", text: "Переглянути", onclick: (e) => { e.stopPropagation(); open(); } }))));
   return card;
 }
 
@@ -501,11 +508,29 @@ async function showLabelPage(v, id) {
     l.near.length ? [el("h3", { text: "Поруч у часі" }), el("p", { class: "muted small", text: "Ці файли зроблено в той самий час, але мітки на них немає." }), grid(l.near)] : null,
     l.vetoed.length ? [el("h3", { text: `Позначено: не «${l.name}»` }), grid(l.vetoed)] : null);
 
+  // the top: the first picture as a big cover, the name over it, how many files and over which days
+  const all = l.sections.length ? l.sections.flatMap((s) => s.files) : l.files;
+  const days = all.map((h) => h.taken_at).filter(Boolean).sort();
+  const meta = [filesText(l.count), days.length ? dayRange(days[0], days[days.length - 1]) : "",
+    l.hidden || l.hidden_above ? "сховано з інших місць" : ""].filter(Boolean).join(" · ");
   fill(v,
-    backLink("← Назад"),
-    el("div", { class: "album-head" }, title, menu),
-    el("p", { class: "muted" }, filesText(l.count), l.hidden || l.hidden_above ? " · сховано з інших місць" : ""),
+    el("div", { class: "hero" + (all.some((h) => h.thumb) ? "" : " bare") },
+      cover(all),
+      el("button", { class: "hero-btn back", "aria-label": "Назад", title: "Назад", onclick: goBack }, icon("arrow-left")),
+      el("div", { class: "hero-more" }, menu),
+      el("div", { class: "hero-text" }, title, el("p", { class: "hero-meta", text: meta }))),
     line, bar, body);
+}
+
+// a label's cover: the first picture, at its own size where the window can show it, else its preview
+function cover(files) {
+  const h = files.find((f) => f.thumb);
+  if (!h) return null;
+  const img = el("img", { class: "hero-img", alt: "", decoding: "async" });
+  const own = h.path && /\.(jpe?g|png|webp|gif|avif)$/i.test(h.path);
+  img.src = convertFileSrc(own ? h.path : h.thumb);
+  if (own) img.onerror = () => { img.onerror = null; img.src = convertFileSrc(h.thumb); };
+  return img;
 }
 
 // ---------------------------------------------------------------- «Невпевнено»

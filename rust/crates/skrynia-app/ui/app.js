@@ -2803,5 +2803,6 @@ for (const b of document.querySelectorAll("nav.pages button")) {
     tip.hidden = false;
   });
   b.addEventListener("pointerleave", () => { $("rail-tip").hidden = true; });
+  b.addEventListener("pointerdown", () => { $("rail-tip").hidden = true; });
   b.setAttribute("aria-label", b.querySelector(".lbl")?.childNodes[0]?.textContent || "");
 }
