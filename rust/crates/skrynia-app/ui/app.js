@@ -100,19 +100,24 @@ function currentTab() {
 function showTab(name) {
   // leaving a note writes it (and a note left empty goes at once)
   if (name !== "dictate" && $("dictate").classList.contains("on") && typeof leaveNote === "function") leaveNote();
-  document.querySelectorAll("nav.pages button").forEach((x) => {
-    x.classList.toggle("on", x.dataset.tab === name);
-    if (x.dataset.tab === name) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
-  });
+  // «view» (a label, a folder, a finding) keeps the rail's mark on the page it was opened from
+  if (name !== "view") markRail(name);
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
   if (name !== "view") document.querySelectorAll(".tree-item.on").forEach((x) => x.classList.remove("on"));
   closeQuickLook();
 }
 
+function markRail(name) {
+  document.querySelectorAll("nav.pages button").forEach((x) => {
+    x.classList.toggle("on", x.dataset.tab === name);
+    if (x.dataset.tab === name) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+  });
+}
+
 // Open a page and load what it shows.
 function goTo(name) {
+  if (name === "folders-root") return openFolder("");
   showTab(name);
-  treeShown(false);
   if (name === "search") loadSlices();
   if (name === "people") loadPeople();
   if (name === "setup") loadSettings();
@@ -134,7 +139,6 @@ document.addEventListener("keydown", (e) => {
 function openSettings() {
   goTo("setup");
 }
-$("work-line").addEventListener("click", openSettings);
 
 // ---------------------------------------------------------------- the archive
 
@@ -309,8 +313,11 @@ listen("work", ({ payload: w }) => {
   // the people page follows the faces as they are found and grouped
   if ((w.step === "faces" || w.step === "groups" || w.idle) && $("people").classList.contains("on")) loadPeoplePaced();
   const line = workText(w);
-  $("work-line").textContent = line === "Усе розібрано" ? "" : line;
-  $("work-line").hidden = line === "Усе розібрано";
+  // the background work shows as a dot on «Параметри» (its name and tip say what is going on)
+  const busy = line !== "Усе розібрано";
+  $("work-line").textContent = busy ? line : "";
+  $("work-dot").hidden = !busy || !!w.paused;
+  document.querySelector('nav.pages button[data-tab="setup"]').dataset.tip = busy ? `Параметри · ${line}` : "Параметри";
   showWork();
   if (w.idle) countsTimer = later(loadSideCounts, 500, countsTimer);
   // a story's text is ready: show it and its cards
@@ -2262,11 +2269,6 @@ document.addEventListener("keydown", (e) => {
 // Folders open in place in the sidebar (the folders under them); a click also shows the folder at the right.
 const treeOpen = new Set();
 
-function treeShown(open) {
-  document.body.classList.toggle("tree-open", open);
-}
-$("tree-toggle").addEventListener("click", () => treeShown(!document.body.classList.contains("tree-open")));
-$("tree-backdrop").addEventListener("click", () => treeShown(false));
 
 async function treeList(dir, box) {
   let r;
@@ -2290,7 +2292,7 @@ async function treeList(dir, box) {
       row.classList.toggle("open", open);
       kids.hidden = !open;
       if (open) treeList(f.path, kids);
-      if (!onArrow) { treeShown(false); openFolder(f.path); }
+      if (!onArrow) openFolder(f.path);
     });
     if (treeOpen.has(f.path)) treeList(f.path, kids);
     rows.push(row, kids);
@@ -2311,6 +2313,7 @@ function openFolder(path) {
   document.querySelector(`.tree-item[data-path="${CSS.escape(path)}"]`)?.classList.add("on");
   const from = currentTab() === "view" ? (back.length ? back.pop() : { tab: "search" }) : { tab: currentTab() };
   folderNow = path;
+  markRail("folders-root");
   openView(async (v) => {
     let r;
     try {
@@ -2385,3 +2388,58 @@ function markFilters() {
 }
 document.querySelector("details.filters")?.addEventListener("input", markFilters);
 document.querySelector("details.filters")?.addEventListener("change", markFilters);
+
+// ---------------------------------------------------------------- the rail: two widths, switched by pulling its edge
+
+const RAIL_NARROW = 68, RAIL_WIDE = 216;
+function railWide(on) {
+  document.body.classList.toggle("rail-wide", on);
+  try { localStorage.setItem("rail", on ? "wide" : "narrow"); } catch (e) { /* stays for this run only */ }
+  if (typeof relayoutGrids === "function") relayoutGrids();
+}
+try { document.body.classList.toggle("rail-wide", localStorage.getItem("rail") === "wide"); } catch (e) { /* narrow */ }
+
+$("rail-edge").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  const edge = $("rail-edge"), ghost = $("rail-ghost");
+  edge.setPointerCapture(e.pointerId);
+  edge.classList.add("drag");
+  document.body.classList.add("rail-drag");
+  $("rail-tip").hidden = true;
+  const startX = e.clientX, from = document.body.classList.contains("rail-wide");
+  let wide = from, moved = false;
+  const move = (ev) => {
+    if (Math.abs(ev.clientX - startX) > 3) moved = true;
+    // the edge follows the pointer; the dashed outline shows which of the two widths a release gives
+    wide = ev.clientX > (RAIL_NARROW + RAIL_WIDE) / 2;
+    ghost.hidden = !moved;
+    ghost.style.width = `${wide ? RAIL_WIDE : RAIL_NARROW}px`;
+  };
+  const up = () => {
+    edge.removeEventListener("pointermove", move);
+    edge.removeEventListener("pointerup", up);
+    edge.removeEventListener("pointercancel", up);
+    edge.classList.remove("drag");
+    document.body.classList.remove("rail-drag");
+    ghost.hidden = true;
+    if (moved && wide !== from) railWide(wide);
+  };
+  edge.addEventListener("pointermove", move);
+  edge.addEventListener("pointerup", up);
+  edge.addEventListener("pointercancel", up);
+});
+// a double-click on the edge switches too, as a split view's divider does
+$("rail-edge").addEventListener("dblclick", () => railWide(!document.body.classList.contains("rail-wide")));
+
+// narrow: a button's name shows as a tip beside it
+for (const b of document.querySelectorAll("nav.pages button")) {
+  b.addEventListener("pointerenter", () => {
+    if (document.body.classList.contains("rail-wide") || document.body.classList.contains("rail-drag")) return;
+    const tip = $("rail-tip"), r = b.getBoundingClientRect();
+    tip.textContent = b.dataset.tip || b.querySelector(".lbl")?.childNodes[0]?.textContent || "";
+    tip.style.top = `${r.top + r.height / 2}px`;
+    tip.hidden = false;
+  });
+  b.addEventListener("pointerleave", () => { $("rail-tip").hidden = true; });
+  b.setAttribute("aria-label", b.querySelector(".lbl")?.childNodes[0]?.textContent || "");
+}
