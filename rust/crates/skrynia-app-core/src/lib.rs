@@ -13,7 +13,10 @@
 //! The window never waits on any of it: the shell runs each call off its own thread, writes go through
 //! the single writer with the user's first, and long work reports through events.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use rusqlite::Connection;
 use skrynia_import::import;
@@ -44,7 +47,14 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
 pub struct Core {
     pub data: PathBuf,
     writer: Writer,
+    /// Changes made outside the writer (label notes, slices, stories kept as files): see [`Core::touch`].
+    touched: AtomicU64,
+    /// Pages already read, each with the [`Core::generation`] it was read at (see [`Core::memo`]).
+    kept: Mutex<HashMap<String, (u64, serde_json::Value)>>,
 }
+
+/// How many read pages [`Core::memo`] keeps; past it the oldest are forgotten.
+const KEPT_PAGES: usize = 64;
 
 impl Core {
     /// The archive file of a data folder.
@@ -78,6 +88,8 @@ impl Core {
         Ok(Core {
             data: data.to_path_buf(),
             writer,
+            touched: AtomicU64::new(0),
+            kept: Mutex::new(HashMap::new()),
         })
     }
 
@@ -229,6 +241,46 @@ impl Core {
     }
 
     /// A reading connection of its own (reading never waits on writing).
+    /// A number that changes whenever anything the window shows may have changed: every write through
+    /// the writer, and every change kept outside the database ([`Core::touch`]). The window asks for it
+    /// to know which of its prepared pages are out of date.
+    pub fn generation(&self) -> u64 {
+        self.writer.generation() + self.touched.load(Ordering::SeqCst)
+    }
+
+    /// Note a change the writer does not see (a file of the data folder the user changed through the
+    /// window), so pages read before it are read again.
+    pub fn touch(&self) {
+        self.touched.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A page read once and kept while nothing changed: the same `key` at the same [`Core::generation`]
+    /// answers at once, without reading the archive again. Heavy pages (the findings, the face groups)
+    /// then cost nothing when the window opens them again or prepares them in the background.
+    pub fn memo(
+        &self,
+        key: &str,
+        read: impl FnOnce() -> Res<serde_json::Value>,
+    ) -> Res<serde_json::Value> {
+        let at = self.generation();
+        if let Some((g, v)) = self.kept.lock().unwrap().get(key) {
+            if *g == at {
+                return Ok(v.clone());
+            }
+        }
+        let v = read()?;
+        // a write that ended while the page was read makes it out of date at once
+        let mut kept = self.kept.lock().unwrap();
+        if kept.len() >= KEPT_PAGES {
+            kept.retain(|_, (g, _)| *g == at);
+            if kept.len() >= KEPT_PAGES {
+                kept.clear();
+            }
+        }
+        kept.insert(key.to_owned(), (at, v.clone()));
+        Ok(v)
+    }
+
     pub fn reader(&self) -> Res<Connection> {
         Archive::reader(Self::db(&self.data)).map_err(err)
     }
@@ -276,7 +328,10 @@ mod open_tests {
         core.writer()
             .submit(Priority::User, |con| {
                 skrynia_store::queue::enqueue(con, "parse", "abc", None, 10)?;
-                con.execute("UPDATE tasks SET state='running', started_at=datetime('now')", [])?;
+                con.execute(
+                    "UPDATE tasks SET state='running', started_at=datetime('now')",
+                    [],
+                )?;
                 Ok(())
             })
             .wait()
@@ -286,7 +341,9 @@ mod open_tests {
         let state: String = core
             .reader()
             .unwrap()
-            .query_row("SELECT state FROM tasks WHERE file_id='abc'", [], |r| r.get(0))
+            .query_row("SELECT state FROM tasks WHERE file_id='abc'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(state, "queued");
     }

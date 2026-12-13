@@ -11,6 +11,7 @@
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -41,6 +42,9 @@ struct Queues {
 struct Shared {
     queues: Mutex<Queues>,
     ready: Condvar,
+    /// Goes up by one after every job that changed the archive, before its caller hears the result, so a
+    /// read made after a write never takes an answer kept from before it ([`Writer::generation`]).
+    generation: Arc<AtomicU64>,
 }
 
 /// The result of a submitted write, delivered when its transaction has committed or rolled back.
@@ -76,6 +80,7 @@ impl Writer {
         let shared = Arc::new(Shared {
             queues: Mutex::new(Queues::default()),
             ready: Condvar::new(),
+            generation: Arc::new(AtomicU64::new(0)),
         });
         let worker = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -102,7 +107,9 @@ impl Writer {
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
         let (send, receive) = mpsc::channel();
+        let generation = Arc::clone(&self.shared.generation);
         let wrapped: Job = Box::new(move |con| {
+            let before = con.total_changes();
             let outcome = catch_unwind(AssertUnwindSafe(|| in_transaction(con, job)));
             let result = outcome.unwrap_or_else(|_| {
                 if !con.is_autocommit() {
@@ -110,6 +117,9 @@ impl Writer {
                 }
                 Err(Error::JobPanicked)
             });
+            if con.total_changes() != before {
+                generation.fetch_add(1, Ordering::SeqCst);
+            }
             let _ = send.send(result);
         });
         {
@@ -127,6 +137,12 @@ impl Writer {
         }
         self.shared.ready.notify_one();
         Pending(receive)
+    }
+
+    /// How many jobs have changed the archive since the writer started. Equal numbers mean nothing was
+    /// written in between, so a page read at one of them still holds.
+    pub fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::SeqCst)
     }
 
     /// Jobs still waiting: (user, background).

@@ -349,8 +349,16 @@ pub fn setup_install(core: &Core, part: &str, values: &Value) -> Res<String> {
 
 // ---------------------------------------------------------------- the two commands
 
-/// Read one page.
+/// Read one page. Pages read from the archive alone are kept until the archive changes
+/// ([`Core::memo`]), so opening one again, or the window preparing it while idle, costs nothing.
 pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
+    if name == "setup" {
+        return read_page(core, name, args);
+    }
+    core.memo(&format!("page:{name}:{args}"), || read_page(core, name, args))
+}
+
+fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
     match name {
         "findings" => findings_page(core, args),
         "finding" => finding(core, args),

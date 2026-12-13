@@ -65,6 +65,11 @@ fn face_view(con: &Connection, face: &Value) -> Value {
 /// The groups, each with its person's name (if the user named one), the hints "maybe …" with names, and
 /// its first `faces` faces ready to show.
 pub fn groups(core: &Core, faces: usize) -> Res<Value> {
+    // grouping every face is the slowest page there is: kept until the archive changes
+    core.memo(&format!("people:{faces}"), || read_groups(core, faces))
+}
+
+fn read_groups(core: &Core, faces: usize) -> Res<Value> {
     let con = core.reader()?;
     let g = people::groups(&con).map_err(err)?;
     let mut names = HashMap::new();

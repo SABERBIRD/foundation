@@ -46,6 +46,20 @@ impl App {
             .map(|o| Arc::clone(&o.core))
             .ok_or_else(|| "спершу відкрий архів".to_string())
     }
+
+    /// Pages kept from before a change are read again (see [`touched`]).
+    fn touch(&self) {
+        if let Ok(core) = self.core() {
+            core.touch();
+        }
+    }
+}
+
+/// A change the user made through the window that may live outside the database (a label's note, a
+/// slice, a story): pages kept from before it are read again ([`Core::touch`]).
+fn touched<T>(core: &Core, r: Res<T>) -> Res<T> {
+    core.touch();
+    r
 }
 
 /// Run a call off the window's thread.
@@ -269,6 +283,13 @@ async fn file(state: State<'_, App>, id: String) -> Res<Value> {
     .await
 }
 
+/// A number that changes whenever anything the window shows may have changed; the window asks for it
+/// (it costs nothing) to know which of the pages it prepared are out of date.
+#[tauri::command]
+fn generation(state: State<'_, App>) -> Option<u64> {
+    state.core().ok().map(|c| c.generation())
+}
+
 #[tauri::command]
 async fn people_groups(state: State<'_, App>, faces: Option<usize>) -> Res<Value> {
     let core = state.core()?;
@@ -278,13 +299,13 @@ async fn people_groups(state: State<'_, App>, faces: Option<usize>) -> Res<Value
 #[tauri::command]
 async fn name_group(state: State<'_, App>, number: usize, name: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || people::name_group(&core, number, &name)).await
+    off(move || touched(&core, people::name_group(&core, number, &name))).await
 }
 
 #[tauri::command]
 async fn not_person(state: State<'_, App>, number: usize, position: usize) -> Res<Value> {
     let core = state.core()?;
-    off(move || people::not_person(&core, number, position)).await
+    off(move || touched(&core, people::not_person(&core, number, position))).await
 }
 
 /// Import a folder in the background; `import` events tell how far it got and then the result.
@@ -449,7 +470,7 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
         .unwrap()
         .take()
         .ok_or("диктування не йде")?;
-    off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
+    off(move || touched(&core, session.stop(Some(&core.data.join(dictate::FOLDER))))).await
 }
 
 /// Save the user's edits of a dictation's text over the text it was saved with.
@@ -469,7 +490,9 @@ async fn dictate_rewrite(state: State<'_, App>, txt: String, text: String) -> Re
 async fn note_save(state: State<'_, App>, text: String) -> Res<String> {
     let core = state.core()?;
     off(move || {
-        dictate::save_note(&core.data.join(dictate::NOTES), &text).map(|p| p.display().to_string())
+        let saved = dictate::save_note(&core.data.join(dictate::NOTES), &text)
+            .map(|p| p.display().to_string());
+        touched(&core, saved)
     })
     .await
 }
@@ -479,7 +502,7 @@ async fn note_save(state: State<'_, App>, text: String) -> Res<String> {
 #[tauri::command]
 async fn note_put(state: State<'_, App>, txt: String, text: String) -> Res<bool> {
     let core = state.core()?;
-    off(move || dictate::put_note(&core.data.join(dictate::NOTES), Path::new(&txt), &text)).await
+    off(move || touched(&core, dictate::put_note(&core.data.join(dictate::NOTES), Path::new(&txt), &text))).await
 }
 
 // ---- the review pages (the old app's menu): one command reads a page, one makes a change
@@ -511,6 +534,7 @@ async fn setup_install(state: State<'_, App>, part: String, values: Option<Value
     if let Some(o) = state.opened.lock().unwrap().as_ref() {
         o.work.installed();
     }
+    state.touch();
     Ok(out)
 }
 
@@ -571,6 +595,7 @@ async fn feature_install(app: AppHandle, state: State<'_, App>, key: String) -> 
     })
     .await;
     state.installing.lock().unwrap().remove(&key);
+    state.touch();
     if let Some(o) = state.opened.lock().unwrap().as_ref() {
         o.work.installed();
         o.work.reload_models();
@@ -598,7 +623,7 @@ async fn describe_options(state: State<'_, App>) -> Res<Value> {
 #[tauri::command]
 async fn describe_choose(state: State<'_, App>, id: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || skrynia_app_core::describe::choose(&core, &id)).await
+    off(move || touched(&core, skrynia_app_core::describe::choose(&core, &id))).await
 }
 
 /// The user adds a model by its Hugging Face name: only its list of files is read; the error is a plain
@@ -606,7 +631,7 @@ async fn describe_choose(state: State<'_, App>, id: String) -> Res<Value> {
 #[tauri::command]
 async fn describe_add(state: State<'_, App>, name: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || skrynia_app_core::describe::add(&core, &name)).await
+    off(move || touched(&core, skrynia_app_core::describe::add(&core, &name))).await
 }
 
 /// Stop an install under way (what was downloaded of it is thrown away).
@@ -636,7 +661,7 @@ async fn story_get(state: State<'_, App>, name: String) -> Res<Value> {
 #[tauri::command]
 async fn story_write(state: State<'_, App>, batch: Option<i64>, text: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || story::write(&core, batch, &text)).await
+    off(move || touched(&core, story::write(&core, batch, &text))).await
 }
 
 /// Stop the dictation started with `dictate_start` and keep it as the story of `batch`: the recording
@@ -658,13 +683,14 @@ async fn story_stop(state: State<'_, App>, batch: Option<i64>) -> Res<Value> {
     if let Some(o) = state.opened.lock().unwrap().as_ref() {
         o.work.wake();
     }
+    state.touch();
     Ok(r)
 }
 
 #[tauri::command]
 async fn story_edit(state: State<'_, App>, name: String, body: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || story::edit(&core, &name, &body)).await
+    off(move || touched(&core, story::edit(&core, &name, &body))).await
 }
 
 #[tauri::command]
@@ -683,14 +709,14 @@ async fn story_accept(
     event_name: String,
 ) -> Res<Value> {
     let core = state.core()?;
-    off(move || story::accept(&core, &name, &key, &files, &event_name)).await
+    off(move || touched(&core, story::accept(&core, &name, &key, &files, &event_name))).await
 }
 
 /// «Ні» on a card: not offered again for this story.
 #[tauri::command]
 async fn story_decline(state: State<'_, App>, name: String, key: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || story::decline(&core, &name, &key)).await
+    off(move || touched(&core, story::decline(&core, &name, &key))).await
 }
 
 /// The power now and the setting «фонова робота й від батареї».
@@ -707,6 +733,7 @@ async fn power_set(state: State<'_, App>, on_battery: bool) -> Res<Value> {
     if let Some(o) = state.opened.lock().unwrap().as_ref() {
         o.work.wake();
     }
+    state.touch();
     Ok(r)
 }
 
@@ -757,6 +784,7 @@ async fn device_accept(state: State<'_, App>, jobs: Vec<String>) -> Res<Value> {
     if let Some(o) = state.opened.lock().unwrap().as_ref() {
         o.work.reload_models();
     }
+    state.touch();
     Ok(r)
 }
 
@@ -768,6 +796,7 @@ async fn device_choose(state: State<'_, App>, job: String, id: String) -> Res<Va
     if let Some(o) = state.opened.lock().unwrap().as_ref() {
         o.work.reload_models();
     }
+    state.touch();
     Ok(r)
 }
 
@@ -799,7 +828,7 @@ async fn label_info(state: State<'_, App>, id: String) -> Res<Value> {
 #[tauri::command]
 async fn label_alias_add(state: State<'_, App>, id: String, alias: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || slices::add_alias(&core, &id, &alias)).await
+    off(move || touched(&core, slices::add_alias(&core, &id, &alias))).await
 }
 
 #[tauri::command]
@@ -811,19 +840,19 @@ async fn label_twins(state: State<'_, App>) -> Res<Vec<Value>> {
 #[tauri::command]
 async fn label_merge(state: State<'_, App>, ids: Vec<String>) -> Res<Value> {
     let core = state.core()?;
-    off(move || slices::merge(&core, &ids)).await
+    off(move || touched(&core, slices::merge(&core, &ids))).await
 }
 
 #[tauri::command]
 async fn label_distinct(state: State<'_, App>, ids: Vec<String>) -> Res<()> {
     let core = state.core()?;
-    off(move || slices::distinct(&core, &ids)).await
+    off(move || touched(&core, slices::distinct(&core, &ids))).await
 }
 
 #[tauri::command]
 async fn label_alias_remove(state: State<'_, App>, id: String, alias: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || slices::remove_alias(&core, &id, &alias)).await
+    off(move || touched(&core, slices::remove_alias(&core, &id, &alias))).await
 }
 
 #[tauri::command]
@@ -857,13 +886,13 @@ async fn slice_save(
     over: Option<String>,
 ) -> Res<Value> {
     let core = state.core()?;
-    off(move || slices::save(&core, &name, &query, over.as_deref())).await
+    off(move || touched(&core, slices::save(&core, &name, &query, over.as_deref()))).await
 }
 
 #[tauri::command]
 async fn slice_rename(state: State<'_, App>, file: String, name: String) -> Res<Value> {
     let core = state.core()?;
-    off(move || slices::rename(&core, &file, &name)).await
+    off(move || touched(&core, slices::rename(&core, &file, &name))).await
 }
 
 #[tauri::command]
@@ -878,6 +907,7 @@ fn main() {
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             settings,
+            generation,
             open_archive,
             upgrade_archive,
             old_folders,
