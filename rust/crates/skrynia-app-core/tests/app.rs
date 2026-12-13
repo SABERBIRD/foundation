@@ -112,6 +112,39 @@ fn a_copy_of_the_real_archive_takes_no_imports() {
     assert!(e.contains("копія архіву"), "{e}");
 }
 
+/// An archive of the previous schema with old year/month folders: counted before it opens, then one
+/// press brings it up (a copy of the base first) and moves the files.
+#[test]
+fn a_schema_8_archive_is_brought_up_and_its_old_folders_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Моя Скриня");
+    let core = Core::open_or_create(&data).unwrap();
+    let loose = dir.path().join("з телефона");
+    std::fs::create_dir_all(&loose).unwrap();
+    std::fs::write(loose.join("старе фото.txt"), "по даті\n").unwrap();
+    core.import_paths(&[loose.join("старе фото.txt")], None, |_, _| {})
+        .unwrap();
+    drop(core);
+    {
+        let con = rusqlite::Connection::open(Core::db(&data)).unwrap();
+        con.execute_batch(
+            "DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
+             DROP VIEW finding_candidates; DROP TABLE previously_adopted_events; DROP TABLE label_aliases;
+             UPDATE meta SET value='8' WHERE key='schema_version';",
+        )
+        .unwrap();
+    }
+    assert!(Core::open(&data).err().unwrap().contains("«Оновити архів»"));
+    assert_eq!(Core::old_folders(&data), 1);
+    let up = Core::upgrade(&data).unwrap();
+    assert!(up["backup"].is_string(), "{up}");
+    let core = Core::open(&data).unwrap();
+    let done = core.to_root_run(|_, _| {}).unwrap();
+    assert_eq!(done["moved"], 1, "{done}");
+    assert!(data.join("Оригінали").join("старе фото.txt").is_file());
+    assert_eq!(Core::old_folders(&data), 0);
+}
+
 fn says(tokens: &[u32]) -> Said {
     Said {
         tries: vec![tokens.to_vec()],

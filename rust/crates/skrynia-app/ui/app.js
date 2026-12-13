@@ -165,7 +165,15 @@ async function openArchive(data, { create = false, trust } = {}) {
   } catch (e) {
     const s = String(e);
     if (s.includes("«Оновити архів»")) {
-      welcomeNote("Цей архів створила попередня версія Скрині.", el("button", { text: "Оновити", onclick: (ev) => upgradeArchive(ev, data) }));
+      // one press: a copy of the base, the upgrade, and the old year/month folders moved, if there are any
+      let old = 0;
+      try { old = await invoke("old_folders", { data }); } catch (err) { /* only the upgrade then */ }
+      if (old) {
+        welcomeNote(`Цей архів створила попередня версія Скрині. ${filesText(old)} у старих папках «рік/місяць» можна перекласти в головну папку під їхніми іменами.`,
+          el("button", { text: "Перекласти", onclick: (ev) => upgradeArchive(ev, data, true) }));
+      } else {
+        welcomeNote("Цей архів створила попередня версія Скрині.", el("button", { text: "Оновити", onclick: (ev) => upgradeArchive(ev, data) }));
+      }
     } else if (s.includes("немає архіву")) {
       welcomeNote("У цій папці ще немає архіву.", el("button", { text: "Створити тут", onclick: () => openArchive(data, { create: true }) }));
     } else {
@@ -177,13 +185,16 @@ async function openArchive(data, { create = false, trust } = {}) {
 }
 
 // An archive of the previous version: a copy of its base is made first, then it is brought up to date.
-async function upgradeArchive(ev, data) {
+async function upgradeArchive(ev, data, move = false) {
   ev.target.disabled = true;
-  ev.target.textContent = "Оновлюю…";
+  ev.target.textContent = move ? "Перекладаю…" : "Оновлюю…";
   try {
     await invoke("upgrade_archive", { data });
-    await openArchive(data, { trust: true });
+    if (move) toRootRunning = true; // the bar shows the move, not the offer
+    if (await openArchive(data, { trust: true }) && move) startToRoot();
+    else toRootRunning = false;
   } catch (e) {
+    toRootRunning = false;
     welcomeNote(plain(e, "Не вдалося оновити архів."));
   }
 }
@@ -248,6 +259,7 @@ async function checkToRoot(o) {
   bar.hidden = true;
   let s;
   try { s = await invoke("to_root_state"); } catch (e) { return; }
+  if (toRootRunning) return;
   if (s.copy || !(s.files || s.resume)) return;
   if (s.resume && o && o.work_ok) return startToRoot();
   fill(bar,

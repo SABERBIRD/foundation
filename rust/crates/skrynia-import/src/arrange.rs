@@ -269,6 +269,19 @@ impl State {
     }
 }
 
+/// How many files the database keeps in year/month folders, read from any version of the archive (it
+/// is asked before an archive of the previous schema is brought up).
+pub fn dated_files(con: &Connection) -> Result<usize> {
+    let (vid, _) = volume_path(con, None)?;
+    let mut st = con.prepare("SELECT rel_path FROM locations WHERE volume_id=?")?;
+    let n = st
+        .query_map([vid], |r| r.get::<_, String>(0))?
+        .filter_map(|r| r.ok())
+        .filter(|p| dated(p))
+        .count();
+    Ok(n)
+}
+
 pub fn state(con: &Connection) -> Result<State> {
     let (vid, root) = volume_path(con, None)?;
     let mut st = con.prepare("SELECT rel_path FROM locations WHERE volume_id=?")?;

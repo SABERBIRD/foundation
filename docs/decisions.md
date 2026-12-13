@@ -878,8 +878,9 @@ The user ran the one-time script «Перекласти в корінь» many t
   and `Оригінали` next to the archive holds the same files (sizes of the first few, content of one), the
   archive is pointed there when it opens. A copy whose recorded originals still exist elsewhere is refused in
   plain words, as before.
-- **Schema 8** gets the window's «Оновити» (a full copy of the base first), then the bar. The command line's
-  `to-root` does both itself. An older archive gets one plain sentence that it does not open here yet.
+- **Schema 8** is one press too: when such an archive has old year/month folders, the window says so and its
+  «Перекласти» makes a full copy of the base, brings the archive up and moves the files, with the same bar.
+  Without old folders it is the plain «Оновити». The command line's `to-root` does the same. An older archive gets one plain sentence that it does not open here yet.
 - Old files still go into one main folder under their own names, as decided. New files keep the folders they
   came from. The old Python app still files new imports by year and month, so the bar will come back if it is
   used to add files.

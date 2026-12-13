@@ -179,6 +179,14 @@ async fn upgrade_archive(data: String) -> Res<Value> {
     off(move || Core::upgrade(&path)).await
 }
 
+/// Files in old year/month folders of an archive not opened yet (one of the previous schema): its
+/// «Оновити» then moves them too.
+#[tauri::command]
+async fn old_folders(data: String) -> Res<usize> {
+    let path = PathBuf::from(data.trim());
+    off(move || Ok(Core::old_folders(&path))).await
+}
+
 /// The files still in the old year/month folders (see `Core::to_root_state`).
 #[tauri::command]
 async fn to_root_state(state: State<'_, App>) -> Res<Value> {
@@ -872,6 +880,7 @@ fn main() {
             settings,
             open_archive,
             upgrade_archive,
+            old_folders,
             to_root_state,
             to_root_run,
             overview,

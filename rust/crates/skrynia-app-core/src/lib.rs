@@ -105,6 +105,16 @@ impl Core {
         }))
     }
 
+    /// How many files of an archive (of this schema or the previous one) lie in old year/month folders,
+    /// read without opening it for work; 0 when that cannot be read.
+    pub fn old_folders(data: &Path) -> usize {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        Connection::open_with_flags(Self::db(data), flags)
+            .ok()
+            .and_then(|con| skrynia_import::arrange::dated_files(&con).ok())
+            .unwrap_or(0)
+    }
+
     /// Open the archive in a data folder, or make a new empty one there (with its originals inside it).
     pub fn open_or_create(data: &Path) -> Res<Core> {
         let path = Self::db(data);
