@@ -4,6 +4,7 @@
 //! - `work`: the background work's progress (reading files, text, faces, speech, video copies);
 //! - `import`: how far an import got, then its result;
 //! - `device`: the step of the device speed test in hand;
+//! - `to_root`: how far moving the old year/month folders to the archive's top got, then its result;
 //! - `dictation`: drafts and finished phrases while the user speaks (also while telling a story about an
 //!   import batch, which `story_stop` keeps as its own note).
 //!
@@ -12,7 +13,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -176,6 +177,51 @@ async fn open_archive(
 async fn upgrade_archive(data: String) -> Res<Value> {
     let path = PathBuf::from(data.trim());
     off(move || Core::upgrade(&path)).await
+}
+
+/// The files still in the old year/month folders (see `Core::to_root_state`).
+#[tauri::command]
+async fn to_root_state(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || core.to_root_state()).await
+}
+
+/// One press of «Перекласти»: the files of the old year/month folders go to the archive's top under
+/// their own names. Answers at once; the move reports through `to_root` events. The background work is
+/// held meanwhile (not paused for the user: it goes on as he left it afterwards). A second press while
+/// it runs does nothing.
+#[tauri::command]
+async fn to_root_run(app: AppHandle, state: State<'_, App>) -> Res<()> {
+    static MOVING: AtomicBool = AtomicBool::new(false);
+    let core = state.core()?;
+    if MOVING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.hold(true);
+    }
+    std::thread::spawn(move || {
+        let mut last: Option<std::time::Instant> = None;
+        let done = core.to_root_run(|d, n| {
+            // at most a few notes a second, and always the last one
+            if d == n || last.is_none_or(|t| t.elapsed().as_millis() >= 250) {
+                last = Some(std::time::Instant::now());
+                let _ = app.emit("to_root", json!({"done": d, "total": n}));
+            }
+        });
+        if let Some(o) = app.state::<App>().opened.lock().unwrap().as_ref() {
+            o.work.hold(false);
+        }
+        MOVING.store(false, Ordering::SeqCst);
+        let _ = app.emit(
+            "to_root",
+            match done {
+                Ok(v) => json!({"finished": v}),
+                Err(e) => json!({"error": e}),
+            },
+        );
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -826,6 +872,8 @@ fn main() {
             settings,
             open_archive,
             upgrade_archive,
+            to_root_state,
+            to_root_run,
             overview,
             search,
             search_page,

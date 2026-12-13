@@ -73,6 +73,8 @@ impl Core {
             .submit(Priority::User, skrynia_store::queue::requeue_interrupted)
             .wait()
             .map_err(err)?;
+        // an archive moved to another folder or disk: its originals are found next to it again
+        let _ = skrynia_import::arrange::fix_moved_originals(&writer, data);
         Ok(Core {
             data: data.to_path_buf(),
             writer,
@@ -163,40 +165,52 @@ impl Core {
     }
 
     fn check_volume(&self) -> Res<()> {
-        let (_, volume) = import::volume_path(&self.reader()?, None).map_err(err)?;
-        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        if !real(&volume).starts_with(real(&self.data)) {
-            return Err(format!(
-                "оригінали цього архіву лежать поза папкою даних ({}). Імпорт у копію справжнього \
-                 архіву писав би в справжні оригінали, тому тут він заборонений.",
-                volume.display()
-            ));
+        if !self.own_originals()? {
+            return Err("Оригінали цього архіву лежать в іншій папці: це копія архіву. Додавати файли \
+                        можна лише в самому архіві."
+                .into());
         }
         Ok(())
     }
 
-    /// The preview of moving the old year/month folders into the archive's top under the files' own
-    /// names: how many files, from which folders, which get ` (2)`. Changes nothing.
+    /// Whether the originals lie inside the data folder: a copy of an archive whose originals are
+    /// elsewhere must not move or add files there.
+    fn own_originals(&self) -> Res<bool> {
+        let (_, volume) = import::volume_path(&self.reader()?, None).map_err(err)?;
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        Ok(real(&volume).starts_with(real(&self.data)))
+    }
+
+    /// The files still in the old year/month folders: `{files, missing, resume, copy}`. `resume`: a run
+    /// was cut off or left files another program held, and goes on by itself; `copy`: the originals of
+    /// this archive lie elsewhere, so nothing moves here. Changes nothing.
+    pub fn to_root_state(&self) -> Res<serde_json::Value> {
+        let s = skrynia_import::arrange::state(&self.reader()?).map_err(err)?;
+        Ok(serde_json::json!({
+            "files": s.files,
+            "missing": s.missing,
+            "resume": s.resume(),
+            "copy": !self.own_originals()?,
+        }))
+    }
+
+    /// The names the files would get at the top (for the command line). Changes nothing.
     pub fn to_root_preview(&self) -> Res<serde_json::Value> {
-        self.check_volume()?;
         let plan = skrynia_import::arrange::plan_to_root(&self.reader()?).map_err(err)?;
         Ok(plan.to_json())
     }
 
-    /// Move them, on the user's word after the preview. `expected` is the number of files the preview
-    /// showed; if the archive changed since, nothing moves and the user is asked to look again. All or
-    /// nothing (see `skrynia_import::arrange::apply`).
-    pub fn to_root_apply(&self, expected: usize) -> Res<serde_json::Value> {
-        self.check_volume()?;
-        let plan = skrynia_import::arrange::plan_to_root(&self.reader()?).map_err(err)?;
-        if plan.moves.len() != expected {
-            return Err(format!(
-                "з часу перегляду архів змінився (тепер файлів до перекладання {}): подивись перелік ще раз",
-                plan.moves.len()
-            ));
+    /// Move the files of the old year/month folders to the archive's top under their own names, a group
+    /// at a time; a run cut off before is finished first (see `skrynia_import::arrange`). `progress`
+    /// gets (files done, files in all).
+    pub fn to_root_run(&self, progress: impl FnMut(usize, usize)) -> Res<serde_json::Value> {
+        if !self.own_originals()? {
+            return Err("Оригінали цього архіву лежать в іншій папці: це копія архіву. Перекласти \
+                        файли можна лише в самому архіві."
+                .into());
         }
-        let done = skrynia_import::arrange::apply(&self.writer, &plan).map_err(err)?;
-        Ok(serde_json::json!({"moved": done.moved, "folders_removed": done.folders_removed}))
+        let done = skrynia_import::arrange::run(&self.writer, progress).map_err(err)?;
+        Ok(done.to_json())
     }
 
     /// The single writer.
@@ -234,8 +248,8 @@ pub fn schema_message(found: i64, expected: i64) -> String {
         )
     } else {
         format!(
-            "архів має версію схеми {found}, а програма працює лише з версією {expected}. Старіший архів \
-             спершу треба перевести на мітки з UUID у Python-версії (migrate-labels)."
+            "цей архів створила дуже стара версія Скрині (схема {found}, а тут {expected}), тож тут він \
+             поки не відкривається."
         )
     }
 }

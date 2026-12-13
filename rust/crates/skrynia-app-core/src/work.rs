@@ -90,6 +90,9 @@ struct Signal {
     /// Paused by the user, or quitting: the queues stop after the file in hand.
     stop: AtomicBool,
     paused: AtomicBool,
+    /// Held for a while by the core itself (the files are being moved): like a pause, but not the
+    /// user's, so it is not shown as one.
+    hold: AtomicBool,
     quit: AtomicBool,
     /// The setup step installed a tool or a model: queue what was read before it.
     installed: AtomicBool,
@@ -134,6 +137,7 @@ impl Work {
             stop: AtomicBool::new(paused),
             reload: AtomicBool::new(false),
             paused: AtomicBool::new(paused),
+            hold: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             installed: AtomicBool::new(false),
             woken: Mutex::new(false),
@@ -160,7 +164,19 @@ impl Work {
     /// Go on; also tries again the steps whose model failed before (it may have been replaced).
     pub fn resume(&self) {
         self.signal.paused.store(false, Ordering::SeqCst);
-        self.signal.stop.store(false, Ordering::SeqCst);
+        self.signal
+            .stop
+            .store(self.signal.hold.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.signal.ring();
+    }
+
+    /// Hold the work after the file in hand while the files are moved (`true`), then let it go on as
+    /// the user left it (`false`).
+    pub fn hold(&self, on: bool) {
+        self.signal.hold.store(on, Ordering::SeqCst);
+        self.signal
+            .stop
+            .store(on || self.paused(), Ordering::SeqCst);
         self.signal.ring();
     }
 
@@ -398,6 +414,10 @@ impl Worker {
                 self.describe = Slot::Empty;
                 // queued again once the work runs (never while paused: then nothing is written)
                 self.queued = false;
+            }
+            if self.signal.hold.load(Ordering::SeqCst) {
+                self.signal.sleep(IDLE);
+                continue;
             }
             if self.signal.paused.load(Ordering::SeqCst) {
                 // «пауза» frees the computer: the description model leaves the card and the memory

@@ -59,7 +59,7 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
   skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
   skrynia-rs --data ПАПКА name НОМЕР ІМ'Я        назвати всі обличчя групи з цим номером (твоє рішення)
   skrynia-rs --data ПАПКА search СЛОВА           пошук
-  skrynia-rs --data ПАПКА to-root [--apply]      перекласти файли з папок рік/місяць у корінь архіву
+  skrynia-rs --data ПАПКА to-root [--preview]    перекласти файли з папок рік/місяць у корінь архіву
                                                  під їхніми іменами: без --apply лише показати, що буде
 
 Ctrl+C зупиняє роботу; незакінчений файл повернеться в чергу через 10 хвилин.";
@@ -352,45 +352,74 @@ fn run_parse(writer: &Writer, reader: &Connection, data: &Path, limit: Option<us
     Ok(())
 }
 
-/// `to-root`: the old year/month folders into the archive's top under the files' own names. Only shows
-/// what would move unless `--apply` is given; refused for a copy whose originals lie elsewhere.
+/// `to-root`: the files of the old year/month folders go to the archive's top under their own names, at
+/// once (`--preview` only shows the names). An archive of schema 8 is brought up first, with a full copy
+/// of its base next to it; an archive moved to another folder finds its originals again; a run cut off
+/// before is finished; files another program holds are left for the next run.
 fn to_root_cmd(data: &Path, args: &Args) -> Res<()> {
-    let (writer, reader) = open(data)?;
+    let path = db(data);
+    if path.is_file() {
+        if let Err(skrynia_store::Error::SchemaVersion { found, .. }) = Archive::open(&path) {
+            if found == skrynia_store::upgrade::PREVIOUS_VERSION {
+                println!("Архів створила попередня версія Скрині: спершу роблю копію бази й оновлюю його…");
+                skrynia_store::upgrade::upgrade(&path).map_err(err)?;
+            }
+        }
+    }
+    let (writer, _) = open(data)?;
+    if skrynia_import::arrange::fix_moved_originals(&writer, data).map_err(err)? {
+        println!("Архів перенесено в іншу папку: оригінали знайдено поруч із ним.");
+    }
+    let reader = Archive::reader(&path).map_err(err)?;
     let (_, volume) = import::volume_path(&reader, None).map_err(err)?;
     let inside = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if !inside(&volume).starts_with(inside(data)) {
-        return Err(format!(
-            "оригінали цього архіву лежать поза папкою даних ({}), тож тут їх не перекладаю.",
-            volume.display()
-        ));
+        return Err(
+            "оригінали цього архіву лежать в іншій папці: це копія архіву. Перекласти файли можна \
+             лише в самому архіві."
+                .into(),
+        );
     }
-    let plan = skrynia_import::arrange::plan_to_root(&reader).map_err(err)?;
-    if plan.moves.is_empty() {
-        println!("У папках рік/місяць файлів немає: перекладати нічого.");
-        return Ok(());
-    }
-    let preview = plan.to_json();
-    println!("До перекладання в корінь: {} файлів", plan.moves.len());
-    for f in preview["folders"].as_array().into_iter().flatten() {
-        println!("  {}: {}", f["folder"].as_str().unwrap_or(""), f["files"]);
-    }
-    let renamed = preview["renamed"].as_array().cloned().unwrap_or_default();
-    if !renamed.is_empty() {
-        println!("Ім'я вже зайняте, тож отримають номер ({}):", renamed.len());
-        for r in renamed.iter().take(30) {
-            println!("  {} → {}", r["from"].as_str().unwrap_or(""), r["to"].as_str().unwrap_or(""));
+    if args.rest.iter().any(|a| a == "--preview") {
+        let plan = skrynia_import::arrange::plan_to_root(&reader).map_err(err)?;
+        println!("До перекладання в корінь: {} файлів", plan.moves.len());
+        for m in plan.moves.iter().filter(|m| m.renamed).take(30) {
+            println!("  {} → {}", m.from, m.to);
         }
-    }
-    if !args.rest.iter().any(|a| a == "--apply") {
-        println!("Нічого не змінено. Щоб перекласти, додай --apply.");
         return Ok(());
     }
-    let done = skrynia_import::arrange::apply(&writer, &plan).map_err(err)?;
-    println!(
-        "Перекладено {} файлів, прибрано порожніх папок: {}.",
-        done.moved, done.folders_removed
-    );
+    let state = skrynia_import::arrange::state(&reader).map_err(err)?;
+    if state.files == 0 && !state.unfinished {
+        println!("Файлів у папках рік/місяць немає: перекладати нічого.");
+        return Ok(());
+    }
+    let mut last = Instant::now();
+    let done = skrynia_import::arrange::run(&writer, |d, n| {
+        if d == n || last.elapsed().as_millis() >= 500 {
+            last = Instant::now();
+            eprintln!("Перекладаю: {d} з {n}");
+        }
+    })
+    .map_err(err)?;
+    println!("{}", to_root_words(&done));
     Ok(())
+}
+
+/// What a run did, in plain words.
+fn to_root_words(done: &skrynia_import::arrange::Applied) -> String {
+    let mut s = format!("Готово. Перекладено файлів: {}.", done.moved);
+    if done.left == 1 {
+        s += " 1 файл був зайнятий іншою програмою, докладу його наступного разу.";
+    } else if done.left > 1 {
+        s += &format!(
+            " Зайнятих іншою програмою файлів: {}, докладу їх наступного разу.",
+            done.left
+        );
+    }
+    for f in &done.folders_kept {
+        s += &format!(" У папці {f} лишились твої файли.");
+    }
+    s
 }
 
 fn import_cmd(data: &Path, args: &Args) -> Res<()> {

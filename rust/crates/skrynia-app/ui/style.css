@@ -28,7 +28,15 @@ nav.sub button { background: none; border: 0; border-radius: 4px; padding: 4px 1
 nav.sub button:hover { background: var(--hover); }
 nav.sub button.on { background: var(--accent-soft); color: var(--accent); }
 .body-row { flex: 1; display: flex; min-height: 0; }
-main { flex: 1; overflow: hidden; min-width: 0; }
+main { flex: 1; overflow: hidden; min-width: 0; display: flex; flex-direction: column; }
+main > .tab { flex: 1; min-height: 0; height: auto; }
+.move-bar { flex: none; display: flex; align-items: center; gap: 14px; margin: 12px 24px 0; padding: 10px 14px; border-radius: var(--r-m); background: var(--accent-soft); color: var(--text); font-size: var(--fs-m); }
+.move-bar[hidden] { display: none; }
+.move-bar .move-text { flex: 1; min-width: 0; }
+.move-bar button { flex: none; }
+.move-meter { flex: none; width: 180px; height: 6px; appearance: none; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; }
+.move-meter::-webkit-progress-bar { background: transparent; }
+.move-meter::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
 .tab { display: none; height: 100%; overflow: auto; padding: 16px 24px 96px; }
 .tab.on { display: block; }
 #search.on { display: flex; flex-direction: column; }

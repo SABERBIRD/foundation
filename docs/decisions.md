@@ -849,3 +849,37 @@ choice», lets him take another model or add his own, and survives the models ch
   more, and a still-bad one is kept with a `мова` mark.
 - **The model leaves the card when idle.** It runs only while photos wait, on mains power (or with «працювати
   й від батареї»), and stops on pause, so games and other programs get the card back.
+
+## Moving the old year/month folders: one button in the window (2026-12-13)
+
+The user ran the one-time script «Перекласти в корінь» many times and it kept failing («задовбався його запускати
+250 раз»). He asked for one round that just works with one press. The critic's list is in
+`notes/ux-loop/flatten-critique.md` (project files).
+
+- **One button, in the window.** While the open archive has files in old year/month folders, a bar at the top of
+  the window says how many and offers «Перекласти». No path to type, no «так», no build. The bar shows
+  «Перекладаю: X з N» while it works, then what came of it, and is gone once nothing is left. The
+  `Перекласти в корінь (один раз).cmd` file now only opens Скриня.
+- **Nothing breaks if it is cut off.** The whole plan (each file and its new name) is written to `meta`
+  (`to_root_plan`, `to_root_at`; not a schema change) before the first file moves. Files move 300 at a time,
+  and each group's paths change in the database in one transaction right after. Every file is looked at where
+  it is now: at the old place (moved), already at the top with the same content (only the database follows;
+  this also mends an archive left half-moved by the earlier script), or gone (left as it was). The next
+  opening finishes a run that was cut off, by itself.
+- **A held file does not stop the rest.** A file another program holds is tried a few times, then left in its
+  folder. The answer says how many, and the next opening moves them without asking again (`meta` key
+  `to_root_wanted`).
+- **Names.** Own names first; only then ` (2)`, ` (3)`, never a number that is another file's own name.
+  Paths are matched by file id and volume, so `\` in old paths is no trouble.
+- **Folders.** `Thumbs.db`, `desktop.ini`, `.DS_Store` do not keep an emptied year/month folder. A folder with
+  anything else in it stays, and the answer names it («У папці 2025 › 03 лишились твої файли»).
+- **Background work** is held while files move (not shown as the user's pause) and goes on afterwards.
+- **An archive moved to another folder or disk** still names its old originals' folder. When that folder is gone
+  and `Оригінали` next to the archive holds the same files (sizes of the first few, content of one), the
+  archive is pointed there when it opens. A copy whose recorded originals still exist elsewhere is refused in
+  plain words, as before.
+- **Schema 8** gets the window's «Оновити» (a full copy of the base first), then the bar. The command line's
+  `to-root` does both itself. An older archive gets one plain sentence that it does not open here yet.
+- Old files still go into one main folder under their own names, as decided. New files keep the folders they
+  came from. The old Python app still files new imports by year and month, so the bar will come back if it is
+  used to add files.

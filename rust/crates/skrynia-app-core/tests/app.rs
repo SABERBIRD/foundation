@@ -109,7 +109,7 @@ fn a_copy_of_the_real_archive_takes_no_imports() {
         .wait()
         .unwrap();
     let e = core.import(dir.path(), |_, _| {}).unwrap_err();
-    assert!(e.contains("поза папкою даних"), "{e}");
+    assert!(e.contains("копія архіву"), "{e}");
 }
 
 fn says(tokens: &[u32]) -> Said {
@@ -419,13 +419,17 @@ fn new_files_go_where_chosen_by_their_names() {
         .iter()
         .any(|f| f["name"].as_str().unwrap().len() == 4));
 
-    // «Перекласти все в корінь»: the preview, then only the count the user saw is moved
-    let preview = core.to_root_preview().unwrap();
-    assert_eq!(preview["files"], 1, "{preview}");
-    assert!(core.to_root_apply(5).unwrap_err().contains("подивись"));
+    // «Перекласти»: the count, then one press moves them
+    let state = core.to_root_state().unwrap();
+    assert_eq!(state["files"], 1, "{state}");
+    assert_eq!(state["resume"], false, "{state}");
     assert!(!originals.join("старе.txt").exists());
-    let done = core.to_root_apply(1).unwrap();
+    let mut seen = Vec::new();
+    let done = core.to_root_run(|d, n| seen.push((d, n))).unwrap();
     assert_eq!(done["moved"], 1);
+    assert_eq!(done["left"], 0);
+    assert_eq!(seen.last(), Some(&(1, 1)));
+    assert_eq!(core.to_root_state().unwrap()["files"], 0);
     assert!(originals.join("старе.txt").is_file());
     let top = browse::folder(&core, "").unwrap();
     assert!(!top["folders"]

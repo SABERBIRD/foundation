@@ -230,9 +230,87 @@ function archiveOpened(o) {
   loadTree();
   loadSideCounts();
   loadFeatures();
+  checkToRoot(o);
   if (currentTab() === "setup") loadSettings();
   else goTo(currentTab() === "view" ? "search" : currentTab());
 }
+
+// ---------------------------------------------------------------- old year/month folders
+// Files of the old layout (folders by year and month) go to the archive's main folder under their own
+// names with one press, once. A move cut off before, or files another program held, go on by
+// themselves the next time the archive opens. The bar is there only while there is something to do.
+
+const nf = (n) => Number(n || 0).toLocaleString("uk-UA");
+
+async function checkToRoot(o) {
+  const bar = $("to-root");
+  if (toRootRunning) return;
+  bar.hidden = true;
+  let s;
+  try { s = await invoke("to_root_state"); } catch (e) { return; }
+  if (s.copy || !(s.files || s.resume)) return;
+  if (s.resume && o && o.work_ok) return startToRoot();
+  fill(bar,
+    el("span", { class: "move-text", text: `Старі папки «рік/місяць»: ${filesText(s.files)} можна перекласти в головну папку під їхніми іменами.` }),
+    el("button", { text: "Перекласти", onclick: startToRoot }));
+  bar.hidden = false;
+}
+
+let toRootRunning = false;
+
+async function startToRoot() {
+  toRootRunning = true;
+  showToRoot(0, 0);
+  try {
+    await invoke("to_root_run");
+  } catch (e) {
+    toRootRunning = false;
+    toRootDone(null, e);
+  }
+}
+
+function showToRoot(done, total) {
+  const bar = $("to-root");
+  const meter = el("progress", { class: "move-meter" });
+  if (total) { meter.max = total; meter.value = done; }
+  fill(bar,
+    el("span", { class: "move-text", text: total ? `Перекладаю: ${nf(done)} з ${nf(total)}` : "Перекладаю…" }),
+    meter);
+  bar.hidden = false;
+}
+
+function toRootDone(r, error) {
+  const bar = $("to-root");
+  const close = () => { bar.hidden = true; };
+  if (error) {
+    fill(bar,
+      el("span", { class: "move-text", text: plain(error, "Не вдалося перекласти файли. Вони лишились, де були.") }),
+      el("button", { class: "quiet", text: "Спробувати ще", onclick: startToRoot }));
+    bar.hidden = false;
+    return;
+  }
+  const words = [r.moved ? `Готово: перекладено ${filesText(r.moved)}.` : "Готово."];
+  if (r.left) words.push(r.left === 1 ? "1 файл був зайнятий іншою програмою, докладу його при наступному відкритті Скрині."
+    : `${filesText(r.left)} були зайняті іншою програмою, докладу їх при наступному відкритті Скрині.`);
+  for (const f of r.folders_kept || []) words.push(`У папці ${f} лишились твої файли.`);
+  fill(bar, el("span", { class: "move-text", text: words.join(" ") }), el("button", { class: "quiet", text: "Гаразд", onclick: close }));
+  bar.hidden = false;
+  // a clean finish goes by itself; one with something to say waits for «Гаразд»
+  if (!r.left && !(r.folders_kept || []).length) setTimeout(close, 6000);
+  invoke("overview").then((o) => (archive = o)).catch(() => {});
+  loadTree();
+  if (currentTab() === "search") runFilter();
+  else if (currentTab() === "folders" && typeof loadFolders === "function") loadFolders();
+}
+
+listen("to_root", ({ payload: p }) => {
+  if (p.finished || p.error) {
+    toRootRunning = false;
+    toRootDone(p.finished, p.error);
+  } else {
+    showToRoot(p.done, p.total);
+  }
+});
 
 // The pages that are only there when they have something: «Невпевнено», «Не розібрано»; and the count by «Знахідки».
 async function loadSideCounts() {
