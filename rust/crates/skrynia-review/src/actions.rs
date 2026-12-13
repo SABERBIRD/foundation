@@ -631,6 +631,25 @@ pub fn toggle_hidden(con: &Connection, lid: &str) -> Result<bool> {
     Ok(!hidden)
 }
 
+/// Set a label's «Чутливе» (`sensitive`) or «18+» (`nsfw`) on or off. Returns the new state.
+pub fn set_flag(con: &Connection, lid: &str, flag: &str, on: bool) -> Result<bool> {
+    if !["sensitive", "nsfw"].contains(&flag) {
+        return refuse("Такого перемикача мітки немає.");
+    }
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    let mut ex = lab.extra;
+    if on {
+        ex.insert(flag.into(), json!(1));
+    } else {
+        ex.shift_remove(flag);
+    }
+    set_label_extra(con, lid, &ex)?;
+    log(con, "label-flag", "label", lid, json!({"flag": flag, "on": on}))?;
+    Ok(on)
+}
+
 pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,

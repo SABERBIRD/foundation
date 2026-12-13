@@ -372,6 +372,8 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "folder" => records::folder(core, args),
         "trash" => records::trash(core, args),
         "dups" => records::dups(core),
+        "notes" => notes_page(core),
+        "hide_adult" => Ok(json!({"on": crate::slices::hide_adult(&core.reader()?)})),
         "file_card" => file::card(core, args),
         "similar" => file::similar(core, args),
         "stats" => graphs::stats(core),
@@ -383,6 +385,71 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         ),
         _ => Err(format!("невідома сторінка: {name}")),
     }
+}
+
+/// «Нотатки»: every note, newest first: the ones typed or dictated in Скриня (`<data>/Нотатки`,
+/// `<data>/Диктування`, kept as files there) and the archive's own text and Markdown files. Notes in the bin
+/// are not listed. A note of Скриня carries its text and `own: true` (the window can change it).
+fn notes_page(core: &Core) -> Res<Value> {
+    let mut own: Vec<(String, Value)> = Vec::new();
+    for dir in [crate::dictate::NOTES, crate::dictate::FOLDER] {
+        let Ok(rd) = std::fs::read_dir(core.data.join(dir)) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().is_none_or(|x| x != "txt") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&p) else { continue };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let meta = e.metadata().ok();
+            let when = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%dT%H:%M:%S").to_string())
+                .unwrap_or_default();
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let voice = p.with_extension("wav");
+            own.push((
+                when.clone(),
+                json!({
+                    "id": format!("note:{}", p.display()),
+                    "own": true,
+                    "name": name,
+                    "kind": "document",
+                    "ext": ".txt",
+                    "taken_at": when,
+                    "size": meta.map(|m| m.len()),
+                    "lines": text.trim().chars().take(320).collect::<String>(),
+                    "text": text,
+                    "note_path": p.display().to_string(),
+                    "voice": voice.exists().then(|| voice.display().to_string()),
+                }),
+            ));
+        }
+    }
+    let con = core.reader()?;
+    let mut st = con
+        .prepare(
+            "SELECT id, coalesce(added_at, taken_at, '') FROM files WHERE trashed_at IS NULL
+             AND lower(ext) IN ('.md','.txt','.markdown')",
+        )
+        .map_err(err)?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let when: HashMap<String, String> = rows.into_iter().collect();
+    let mut all: Vec<(String, Value)> = hits(&con, &ids)?
+        .into_iter()
+        .map(|h| (when.get(h["id"].as_str().unwrap_or("")).cloned().unwrap_or_default(), h))
+        .collect();
+    all.extend(own);
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(json!({"files": all.into_iter().map(|x| x.1).collect::<Vec<_>>()}))
 }
 
 /// One change the user made.
@@ -476,6 +543,23 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "hide_label" => {
             let hidden = write(core, move |con| actions::toggle_hidden(con, s(&a, "id")))?;
             Ok(json!({"hidden": hidden}))
+        }
+        "label_flag" => {
+            let on = a.get("on").and_then(Value::as_bool).unwrap_or(false);
+            let on = write(core, move |con| actions::set_flag(con, s(&a, "id"), s(&a, "flag"), on))?;
+            Ok(json!({"on": on}))
+        }
+        "hide_adult" => {
+            let on = a.get("on").and_then(Value::as_bool).unwrap_or(true);
+            write(core, move |con| {
+                con.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+                    [crate::slices::HIDE_ADULT_KEY, if on { "1" } else { "0" }],
+                )
+                .map(|_| ())
+                .map_err(Into::into)
+            })?;
+            Ok(json!({"on": on}))
         }
         "period" => {
             write(core, move |con| {
@@ -1200,5 +1284,47 @@ pub(crate) mod tests {
         assert_eq!(one["near"][0]["why"]["pairs"], 6, "{one}");
         assert_eq!(one["siblings"], 2);
         assert!(page(&core, "votes_part", &json!({"index": 999})).is_err());
+    }
+
+    #[test]
+    fn label_switches_and_notes_list() {
+        let (_d, core, ids) = archive(3);
+        act(&core, "mark", &json!({"files": [ids[0]], "name": "Море", "sign": 1})).unwrap();
+        let lid: String = core
+            .reader()
+            .unwrap()
+            .query_row("SELECT CAST(id AS TEXT) FROM labels WHERE name='Море'", [], |r| r.get(0))
+            .unwrap();
+        let all = || crate::slices::run(&core, &json!({"filter": {"all": []}}), 50, 0).unwrap()["total"].as_i64().unwrap();
+        let sea = || {
+            crate::slices::run(&core, &json!({"filter": {"all": [{"label": "Море", "id": lid}]}}), 50, 0).unwrap()["total"]
+                .as_i64()
+                .unwrap()
+        };
+        assert_eq!(all(), 3);
+        // «Показувати файли мітки скрізь» off: left out of «Усі файли», still there when the label is chosen
+        act(&core, "hide_label", &json!({"id": lid})).unwrap();
+        assert_eq!((all(), sea()), (2, 1));
+        act(&core, "hide_label", &json!({"id": lid})).unwrap();
+        // «18+»: hidden while «Ховати 18+» is on (on by default)
+        act(&core, "label_flag", &json!({"id": lid, "flag": "nsfw", "on": true})).unwrap();
+        let l = page(&core, "label", &json!({"id": lid})).unwrap();
+        assert_eq!((l["nsfw"].as_bool(), l["hide_adult"].as_bool()), (Some(true), Some(true)), "{l}");
+        assert_eq!((all(), sea()), (2, 1));
+        act(&core, "hide_adult", &json!({"on": false})).unwrap();
+        assert_eq!(all(), 3);
+        assert_eq!(page(&core, "hide_adult", &json!({})).unwrap()["on"], false);
+        // «Чутливе»: its files read as sensitive
+        act(&core, "label_flag", &json!({"id": lid, "flag": "sensitive", "on": true})).unwrap();
+        let f = crate::browse::file(&core, &ids[0]).unwrap();
+        assert_eq!(f["sensitive"], true, "{f}");
+        assert!(act(&core, "label_flag", &json!({"id": lid, "flag": "secret", "on": true})).is_err());
+        // «Нотатки»: a note typed in Скриня is listed with its text, beside the archive's text files
+        let dir = core.data.join(crate::dictate::NOTES);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Нотатка 2026-12-13 10-00.txt"), "Купити плівку\nі батарейки").unwrap();
+        let n = page(&core, "notes", &json!({})).unwrap();
+        let own = &n["files"][0];
+        assert_eq!((own["own"].as_bool(), own["text"].as_str()), (Some(true), Some("Купити плівку\nі батарейки")), "{n}");
     }
 }

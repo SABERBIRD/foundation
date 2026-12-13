@@ -352,6 +352,20 @@ pub fn member_sql(proposals: bool) -> String {
     )
 }
 
+/// The filter's condition with the files of its hidden labels left out.
+fn compiled(f: &Filter) -> Res<(String, Vec<Sql>)> {
+    let (mut cond, mut params) = compile(&f.cond, f.proposals)?;
+    if !f.hide.is_empty() {
+        let marks = vec!["?"; f.hide.len()].join(",");
+        cond = format!(
+            "({cond}) AND NOT EXISTS (SELECT 1 FROM file_labels hl WHERE hl.file_id=f.id AND hl.value>0
+             AND hl.label_id IN ({marks}))"
+        );
+        params.extend(f.hide.iter().map(|h| Sql::Text(h.clone())));
+    }
+    Ok((cond, params))
+}
+
 /// A condition as SQL over the file `f`, with its parameters. Every label must be resolved first.
 pub fn compile(c: &Cond, proposals: bool) -> Res<(String, Vec<Sql>)> {
     let mut params = Vec::new();
@@ -492,6 +506,9 @@ pub struct Filter {
     pub cond: Cond,
     pub proposals: bool,
     pub sort: Sort,
+    /// Labels whose files are left out (a label set not to show everywhere, 18+ while it is hidden). Not
+    /// part of a saved slice: the window works it out each time.
+    pub hide: Vec<String>,
 }
 
 impl Filter {
@@ -501,6 +518,7 @@ impl Filter {
             cond: Cond::from_json(v.get("filter").ok_or("у зрізі немає фільтра")?)?,
             proposals: v.get("proposals").and_then(Value::as_bool).unwrap_or(false),
             sort: Sort::parse(v.get("sort").and_then(Value::as_str)),
+            hide: Vec::new(),
         })
     }
 
@@ -521,7 +539,7 @@ pub struct Page {
 /// Run a resolved filter: files not in the trash, in its order.
 pub fn run(con: &Connection, f: &Filter, limit: usize, offset: usize) -> Res<Page> {
     register(con)?;
-    let (cond, params) = compile(&f.cond, f.proposals)?;
+    let (cond, params) = compiled(f)?;
     let base = format!("FROM files f WHERE f.trashed_at IS NULL AND {cond}");
     let total: i64 = con
         .query_row(
@@ -554,7 +572,7 @@ pub fn run(con: &Connection, f: &Filter, limit: usize, offset: usize) -> Res<Pag
 /// filter's order, with how many files each has: the headings of a grid and the years beside it.
 pub fn months(con: &Connection, f: &Filter) -> Res<Vec<(String, i64)>> {
     register(con)?;
-    let (cond, params) = compile(&f.cond, f.proposals)?;
+    let (cond, params) = compiled(f)?;
     let dir = match f.sort {
         Sort::Newest => "DESC",
         Sort::Oldest => "ASC",

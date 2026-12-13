@@ -55,20 +55,25 @@ class Window:
     def wait(self, cond_js, why, timeout=10, *args):
         end = time.time() + timeout
         while time.time() < end:
-            if self.js(cond_js, *args):
-                return
+            got = self.js(cond_js, *args)
+            if got:
+                return got
             time.sleep(0.2)
         raise Fail(why)
 
     def at(self, e):
         """The middle of the element on screen, after scrolling it into view if it is outside."""
-        return self.js("""const e=arguments[0];const r0=e.getBoundingClientRect();
-            if(r0.bottom<0||r0.top>innerHeight||r0.right<0||r0.left>innerWidth)e.scrollIntoView({block:'center',behavior:'instant'});
-            const r=e.getBoundingClientRect();return [Math.round(r.left+Math.min(r.width/2,r.width-2)),Math.round(r.top+Math.min(r.height/2,r.height-2))]""", e)
+        return self.js("""const e=arguments[0];
+            const mid=()=>{const r=e.getBoundingClientRect();return [Math.round(r.left+r.width/2),Math.round(r.top+Math.min(r.height/2,r.height-2))]};
+            let [x,y]=mid();const top=document.elementFromPoint(x,y);
+            if(x<0||y<0||x>=innerWidth||y>=innerHeight||!(top&&(top===e||e.contains(top)))){e.scrollIntoView({block:'center',behavior:'instant'});[x,y]=mid();}
+            return [x,y]""", e)
 
     def click(self, e, button=0, count=1, mods=()):
         """A real pointer click (or several) at the middle of the element, or at [x, y] in the window."""
         x, y = e if isinstance(e, (list, tuple)) else self.at(e)
+        if os.environ.get("UI_DEBUG"):
+            print("click at", x, y, self.js("return [innerWidth, innerHeight]"))
         acts = [{"type": "pointerMove", "origin": "viewport", "x": x, "y": y}]
         for _ in range(count):
             acts += [{"type": "pointerDown", "button": button}, {"type": "pointerUp", "button": button}]
@@ -88,6 +93,17 @@ class Window:
         self.call("POST", "/actions", {"actions": [{"type": "key", "id": "kbd", "actions": acts}]})
         self.call("DELETE", "/actions")
         time.sleep(0.3)
+
+    def keys(self, text):
+        """Type into whatever has the keyboard, key by key, as a person does. Small Latin letters only: after a
+        right click (S13) WebKitWebDriver sends Cyrillic keys as «Unidentified» and drops Shift (the
+        driver's keymap, not the app; a real keyboard is not affected)."""
+        acts = []
+        for ch in text:
+            acts += [{"type": "keyDown", "value": ch}, {"type": "keyUp", "value": ch}]
+        self.call("POST", "/actions", {"actions": [{"type": "key", "id": "kbd", "actions": acts}]})
+        self.call("DELETE", "/actions")
+        time.sleep(0.4)
 
     def type(self, e, text):
         self.call("POST", f"/element/{e[ELEM]}/value", {"text": text})
@@ -241,21 +257,89 @@ def s9(w):
 
 
 def s10(w):
-    """Add a label in the viewer: type, a visible «Додати», it shows at once; × takes it off."""
+    """Add a label in the viewer: type, a visible «Додати», it shows at once; × takes it off; Esc leaves the field."""
     home(w)
     w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"), count=2)
     w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
-    if not w.js("return !document.getElementById('ql-side').hidden"):
+    if w.js("return document.getElementById('ql-side').hidden"):
         w.click(w.find("#ql-info"))
-    add = w.find("#ql-side .add-label, #ql-side [data-act=add-label]", 5)
-    w.click(add)
-    field = w.find("#ql-side input", 5)
+    w.click(w.find("#ql-side .side-pick button", 5))
+    field = w.find("#ql-side .side-pick input", 5)
     w.type(field, "Tests")
-    btn = w.js("return [...document.querySelectorAll('#ql-side button')].find(b=>b.textContent.trim()==='Додати')||null")
-    check(btn, "у полі мітки немає видимої кнопки «Додати»")
-    w.click(btn)
-    w.wait("return [...document.querySelectorAll('#ql-side .label, #ql-side .chip')].some(x=>x.textContent.includes('Tests'))", "мітка не з'явилась одразу")
+    check(w.js("return [...document.querySelectorAll('#ql-side .side-pick button')].map(b=>b.textContent.trim()).join('|')") == "Додати|Скасувати",
+          "біля поля мітки немає «Додати» і «Скасувати»")
+    w.click(w.js("return [...document.querySelectorAll('#ql-side .side-pick button')].find(b=>b.textContent.trim()==='Додати')"))
+    w.wait("return [...document.querySelectorAll('#ql-side .labs .label')].some(x=>x.textContent.includes('Tests'))", "мітка не з'явилась одразу")
+    x = w.js("return [...document.querySelectorAll('#ql-side .labs .label')].find(x=>x.textContent.includes('Tests')).querySelector('button.x')")
+    check(x, "на мітці немає ×")
+    w.click(x)
+    w.wait("return ![...document.querySelectorAll('#ql-side .labs .label')].some(x=>x.textContent.includes('Tests'))", "× не прибрав мітку")
+    w.click(w.find("#ql-side .side-pick button", 5))
+    w.type(w.find("#ql-side .side-pick input", 5), "Zzz")
     w.key(KEY["esc"])
+    check(not w.js("return !!document.querySelector('#ql-side .side-pick input')"), "Esc не закрив поле мітки")
+    check(not w.js("return document.getElementById('ql').hidden"), "Esc у полі закрив увесь перегляд")
+    check(not w.js("return [...document.querySelectorAll('#ql-side .labs .label')].some(x=>x.textContent.includes('Zzz'))"), "Esc поставив мітку")
+    w.key(KEY["esc"])
+
+
+def s19(w):
+    """A label put on in the selection bar shows in the chip row at once (R1.6), with «#»."""
+    home(w)
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[2]"))
+    w.click(w.find("#search .selbar .selbar-pick > button", 5))
+    w.wait("return document.activeElement && document.activeElement.matches('#search .selbar input')", "поле мітки не отримало курсор")
+    w.keys("lis")
+    check(w.js("return document.querySelector('#search .selbar input').value") == "lis", "набране не потрапило в поле мітки")
+    w.key(KEY["enter"])
+    w.wait("return [...document.querySelectorAll('#search-top .tok.label')].some(x=>x.textContent.trim().startsWith('#lis'))",
+           "нова мітка не з'явилась у ряду чипів")
+
+
+def s30(w):
+    """The label page: reachable from the search (one label chosen), switches with a line each, other names in place."""
+    home(w)
+    chip = w.js("return [...document.querySelectorAll('#search-top .tok.label.pick')].find(x=>x.textContent.includes('Море'))")
+    check(chip, "немає чипа #Море над полем")
+    w.click(chip)
+    link = w.find(".label-page-link", 8)
+    w.click(link)
+    w.wait("return !!document.querySelector('#view .label-settings')", "сторінка мітки без налаштувань")
+    rows = w.js("return [...document.querySelectorAll('#view .label-settings .set-name')].map(x=>x.firstChild.textContent.trim())")
+    for want in ["Показувати файли мітки скрізь", "Чутливе", "18+", "Інші назви"]:
+        check(want in rows, f"на сторінці мітки немає «{want}»")
+    lines = w.js("return [...document.querySelectorAll('#view .label-settings .set-name small')].filter(x=>x.textContent.trim()).length")
+    check(lines >= 4, "не в кожного перемикача є пояснення")
+    w.type(w.find("#view .alias-edit input"), "Sea")
+    w.key(KEY["enter"])
+    w.wait("return [...document.querySelectorAll('#view .alias-chips .chip')].some(x=>x.textContent.toLowerCase().includes('sea'))", "інша назва не додалась")
+    title = w.find("#view .album-title")
+    size = w.js("return getComputedStyle(arguments[0]).fontSize", title)
+    w.click(title, count=2)
+    edit = w.find("#view .album-title-edit", 5)
+    check(w.js("return getComputedStyle(arguments[0]).fontSize", edit) == size, "при перейменуванні змінюється розмір шрифту")
+    w.key(KEY["esc"])
+    w.key(KEY["backspace"])
+
+
+def s21(w):
+    """From the viewer to a label page and Back: the viewer opens again on the same file."""
+    home(w)
+    t = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name.startsWith('море-'))")
+    w.click(t, count=2)
+    w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
+    name = w.js("return document.getElementById('ql-name').textContent")
+    if w.js("return document.getElementById('ql-side').hidden"):
+        w.click(w.find("#ql-info"))
+    link = w.find("#ql-side .labs .label a", 8)
+    w.click(link)
+    w.wait("return document.getElementById('ql').hidden && document.getElementById('view').classList.contains('on')", "мітка з перегляду не відкрила сторінку мітки")
+    w.key(KEY["backspace"])
+    w.wait("return !document.getElementById('ql').hidden", "«Назад» не повернув до перегляду")
+    check(w.js("return document.getElementById('ql-name').textContent") == name, "перегляд відкрився на іншому файлі")
+    w.key(KEY["esc"])
+    w.wait("return document.getElementById('ql').hidden", "Esc не закрив перегляд")
+    check(w.js("return document.getElementById('search').classList.contains('on')"), "після перегляду не та сторінка")
 
 
 def s11(w):
@@ -364,11 +448,29 @@ def s25(w):
 
 
 def s26(w):
+    """«Нотатки»: the list of every note, newest first; a typed note joins it; a double click opens a note."""
     home(w)
     w.tab("dictate")
-    w.wait("return document.querySelector('#dictate').innerText.length>10", "«Нотатки» порожні")
-    notes = w.js("return document.querySelectorAll('#dictate .note-row, #dictate .notes-list > *').length")
-    check(notes >= 2, f"у списку нотаток {notes}, а в архіві їх 2")
+    w.wait("return document.querySelectorAll('#notes-list .note-row').length>=3", "у списку «Усі нотатки» менше 3 нотаток архіву")
+    check(w.js("return document.activeElement && document.activeElement.matches('#phrases .seg')"), "поле нотатки не готове для набору")
+    w.js("window._kd=[];document.addEventListener('keydown',e=>_kd.push(e.key),true)")
+    w.keys("perevirka spysku notatok")
+    try:
+        w.wait("return [...document.querySelectorAll('#notes-list .note-title')].some(x=>x.textContent.includes('perevirka spysku'))",
+               "набрана нотатка не з'явилася в списку")
+    except Exception as e:
+        raise Fail(f"{e}; клавіші: {w.js('return _kd.join(\'\')')}; поле: «{w.js('return [...document.querySelectorAll(\'#phrases .seg\')].map(x=>x.textContent).join(\'/\')')}»; "
+                   f"список: {w.js('return [...document.querySelectorAll(\'#notes-list .note-title\')].slice(0,2).map(x=>x.textContent).join(\' / \')')}")
+    first = w.js("return document.querySelector('#notes-list .note-title').textContent")
+    check("perevirka spysku" in first, f"нова нотатка не перша в списку: «{first}»")
+    row = w.js("return [...document.querySelectorAll('#notes-list .note-row')].find(r=>r.textContent.includes('З архіву'))")
+    w.click(row)
+    check(w.js("return arguments[0].classList.contains('on')", row), "один клік не вибрав нотатку")
+    check(w.js("return document.getElementById('ql').hidden"), "один клік відкрив нотатку (має лише вибрати)")
+    w.click(row, count=2)
+    w.wait("return !document.getElementById('ql').hidden", "подвійний клік не відкрив нотатку з архіву")
+    w.key(KEY["esc"])
+    w.wait("return document.getElementById('ql').hidden", "Esc не закрив переглядач")
 
 
 def s27(w):
@@ -383,7 +485,8 @@ def s27(w):
     w.wait("return !document.querySelector('dialog[open]')", "Esc не закрив вікно")
     w.click(b)
     w.wait("return !!document.querySelector('dialog[open]')", "вікно не відкрилось удруге")
-    w.click(w.find("nav.pages button[data-tab=setup]"))
+    time.sleep(0.5)
+    w.click([30, 400])
     w.wait("return !document.querySelector('dialog[open]')", "клік поза вікном не закрив його")
 
 
@@ -399,11 +502,66 @@ def s28(w):
     check(not bad, "; ".join(bad))
 
 
+def pictures(w, out):
+    """The screens of this round, for the report (PICTURES=<folder> ./run.sh)."""
+    os.makedirs(out, exist_ok=True)
+    home(w)
+    # the selection bar and the right-click menu with «Прибрати мітку ›»
+    sea = w.js("return [...document.querySelectorAll('#hits .hit')].filter(h=>h._hit&&h._hit.name.startsWith('море-')).slice(0,2)")
+    w.click(sea[0])
+    w.click(sea[1], mods=(KEY["ctrl"],))
+    w.click(sea[1], button=2)
+    sub = w.js("return [...document.querySelectorAll('.ctx .ctx-subrow, .omenu-list .has-sub')][0]||null")
+    if sub:
+        w.click(sub)
+    time.sleep(0.4)
+    w.shot(f"{out}/07-selection-bar-and-menu.png")
+    w.key(KEY["esc"]); w.key(KEY["esc"])
+    # the viewer with its side panel
+    home(w)
+    w.click(w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name.startsWith('море-'))"), count=2)
+    w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
+    if w.js("return document.getElementById('ql-side').hidden"):
+        w.click(w.find("#ql-info"))
+    time.sleep(0.8)
+    w.shot(f"{out}/08-viewer-side-panel.png")
+    w.key(KEY["esc"])
+    # the label page with its settings
+    home(w)
+    w.click(w.js("return [...document.querySelectorAll('#search-top .tok.label.pick')].find(x=>x.textContent.includes('Море'))"))
+    w.click(w.find(".label-page-link", 8))
+    w.wait("return !!document.querySelector('#view .label-settings')", "сторінка мітки без налаштувань")
+    w.js("document.querySelector('#view .label-settings').scrollIntoView({block:'center'})")
+    time.sleep(0.6)
+    w.shot(f"{out}/09-label-page-settings.png")
+    w.key(KEY["backspace"])
+    # «Нотатки» with the list of every note
+    w.tab("dictate")
+    w.wait("return document.querySelectorAll('#notes-list .note-row').length>=3", "список нотаток порожній")
+    w.click(w.js("return document.querySelectorAll('#notes-list .note-row')[1]"))
+    w.shot(f"{out}/10-notes-list.png")
+    # the graph map
+    home(w)
+    w.js("goTo('overview')")
+    b = w.wait("return [...document.querySelectorAll('#overview nav.sub button')].find(x=>x.textContent.includes('Карта'))||null", "немає «Карта зв'язків»")
+    w.click(b)
+    time.sleep(1.2)
+    w.shot(f"{out}/11a-graph-map-building.png")
+    time.sleep(6)
+    w.shot(f"{out}/11-graph-map.png")
+    # «Ховати 18+» in Settings
+    w.tab("setup")
+    w.js("document.getElementById('hide-adult').closest('.set-row').scrollIntoView({block:'center'})")
+    time.sleep(0.4)
+    w.shot(f"{out}/12-settings-hide-adult.png")
+
+
+
 SCENARIOS = {"S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
-             "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S23": s23, "S25": s25,
-             "S26": s26, "S27": s27, "S28": s28}
+             "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
+             "S26": s26, "S19": s19, "S30": s30, "S27": s27, "S28": s28}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
-          "S19 (нова мітка в рядку чипів)", "S21 (назад/вперед)", "S22 (стовпчик років)", "S24 (відновлення з кошика)"]
+          "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)"]
 
 
 def main():
@@ -427,6 +585,9 @@ def main():
         w = Window(app)
         w.wait("return document.querySelectorAll('#hits .hit').length>0", "архів не відкрився", 40)
         setup(w)
+        if os.environ.get("PICTURES"):
+            pictures(w, os.environ["PICTURES"])
+            only = []
         for name in only:
             try:
                 SCENARIOS[name](w)

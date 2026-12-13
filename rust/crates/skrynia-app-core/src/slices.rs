@@ -294,7 +294,34 @@ pub fn remove_alias(core: &Core, id: &str, alias: &str) -> Res<Value> {
 fn resolved(core: &Core, con: &Connection, v: &Value) -> Res<Filter> {
     let mut f = Filter::from_json(v)?;
     f.cond.resolve(&index(core, con)?)?;
+    f.hide = hidden_labels(con, &f.cond.label_ids());
     Ok(f)
+}
+
+/// «Ховати 18+»: on until the user turns it off (docs/decisions.md item 15: "on by default").
+pub const HIDE_ADULT_KEY: &str = "hide_adult";
+
+pub fn hide_adult(con: &Connection) -> bool {
+    con.query_row("SELECT value FROM meta WHERE key=?", [HIDE_ADULT_KEY], |r| r.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .is_none_or(|v| v != "0")
+}
+
+/// The labels whose files a filter leaves out: those set not to show everywhere and, while «Ховати 18+» is
+/// on, those set «18+», with the labels under them. A label the filter names itself is not left out.
+fn hidden_labels(con: &Connection, named: &[String]) -> Vec<String> {
+    let adult = if hide_adult(con) { "OR json_extract(extra, '$.nsfw') = 1" } else { "" };
+    let sql = format!(
+        "WITH RECURSIVE h(id) AS (
+           SELECT id FROM label_details WHERE json_extract(extra, '$.hidden') = 1 {adult}
+           UNION SELECT l.id FROM label_details l JOIN h ON l.parent_id = h.id)
+         SELECT DISTINCT CAST(id AS TEXT) FROM h"
+    );
+    let Ok(mut st) = con.prepare(&sql) else { return Vec::new() };
+    st.query_map([], |r| r.get::<_, String>(0))
+        .map(|rows| rows.flatten().filter(|id| !named.contains(id)).collect())
+        .unwrap_or_default()
 }
 
 /// Run a filter (`{"filter": …, "proposals": false, "sort": "newest"}`): how many files it finds, a page

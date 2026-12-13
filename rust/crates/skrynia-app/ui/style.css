@@ -767,7 +767,8 @@ h2 { font-weight: 500; }
 #search-top .slice-chips { justify-content: center; margin: 10px 0 0; gap: 6px; flex-wrap: wrap; }
 #search-top .slice-chip, #search-top .slice-chips .tok.pick, #search-top .more-chip { min-height: 36px; padding: 5px 14px; border: 1px solid transparent; border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--panel) 72%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--text); font-size: 14px; font-weight: 500; }
-#search-top .slice-chip::before, #search-top .slice-chips .tok.pick::before { display: none; }
+#search-top .slice-chip.all::before, #search-top .slice-chips .tok.pick::before { display: none; }
+#search-top .slice-chip::before { width: 13px; height: 13px; margin-right: 2px; }
 #search-top .slice-chip:hover, #search-top .slice-chips .tok.pick:hover, #search-top .more-chip:hover { border-color: var(--line-strong); }
 #search-top .slice-chip.on, #search-top .slice-chips .tok.pick.on, #search-top .more-chip.on { background: var(--chipa); color: var(--chipai); border-color: transparent; }
 #search-top .more-panel { margin: 10px 0 0; border-radius: var(--r-f); box-shadow: var(--shadow); }
@@ -888,7 +889,10 @@ h2 { font-weight: 500; }
 .hero-text { position: absolute; left: 36px; right: 36px; bottom: 26px; z-index: 2; }
 .hero .album-title { margin: 0; font-size: 80px; line-height: 1; font-weight: 300; letter-spacing: -.035em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hero .album-title-edit { font-size: 48px; font-weight: 300; background: rgba(0,0,0,.35); color: #fff; border-color: rgba(255,255,255,.5); }
+/* renaming in place: the same size and font as the name, so nothing jumps */
+.hero .album-title-edit { font: inherit; font-size: 80px; line-height: 1; font-weight: 300; letter-spacing: -.035em;
+  margin: 0; padding: 0 4px; width: 100%; max-width: 100%; box-sizing: border-box; color: #fff;
+  background: rgba(0,0,0,.25); border: 0; border-radius: 6px; outline: 2px solid rgba(255,255,255,.55); outline-offset: 2px; }
 .hero-meta { margin: 10px 0 0; font-size: 16px; opacity: .85; }
 #view h3 { font-size: 22px; font-weight: 400; margin: 30px 0 12px; }
 
@@ -1210,3 +1214,100 @@ dialog.sheet .own { display: flex; flex-direction: column; gap: 4px; margin: 0 0
 #view .label-ask { margin: 10px 0 16px; }
 #view .label-ask .finding-actions { display: flex; gap: 10px; }
 #view .label-ask .finding-actions button { flex: none; min-width: 110px; }
+
+/* Round 2 (0.16/0.18): one way to put a label on files, in the selection bar and in the viewer:
+   the field with the labels that fit under it, «Додати» and «Скасувати». */
+.selbar-pick { position: relative; align-items: center; gap: 6px; }
+.pick-field { position: relative; display: inline-flex; }
+.selbar-pick input { width: 190px; padding: 6px 12px; border-radius: var(--r-pill); }
+.pick-list { position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 240px; z-index: 70; padding: 5px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.ql-side .pick-list, .pick-list.down { bottom: auto; top: calc(100% + 6px); }
+.pick-list[hidden] { display: none; }
+.pick-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.pick-row.hl, .pick-row:hover { background: var(--hover); }
+.pick-name { font-weight: 500; }
+.selbar-none { color: var(--muted); font-size: var(--fs-s); padding: 0 4px; }
+.selbar-labels:empty { display: none; }
+/* the right-click menu's «Прибрати мітку ›» */
+.omenu-list .has-sub { display: flex; align-items: center; justify-content: space-between; }
+.omenu-list .has-sub .ic { width: 14px; height: 14px; opacity: .6; }
+.omenu-list.ctx.sub { position: fixed; z-index: 61; }
+.ctx-none { margin: 6px 10px; }
+
+/* the graph map: a spinner while the core builds it, so it never looks stuck (0.14) */
+.spin { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border-radius: 50%;
+  border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.spin[hidden] { display: none; }
+.spin.big { width: 32px; height: 32px; border-width: 3px; margin: 0; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+.map-stage { position: relative; }
+.map-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); pointer-events: none; }
+.map-wait[hidden] { display: none; }
+
+/* Round 2 (0.17): the viewer's side holds all that «Усе про файл» held */
+.ql-side { overflow-y: auto; }
+.ql-side dl.about { grid-template-columns: 74px 1fr; }
+.ql-side dl.about .more-link { font-size: 13px; color: var(--accent); margin-left: 6px; cursor: pointer; }
+.side-labels { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.side-labels .labs { display: contents; }
+.labs .label a { color: inherit; cursor: pointer; text-decoration: none; }
+.labs .label a:hover { text-decoration: underline; }
+.labs .label .x { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -2px -6px -2px 0;
+  padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
+.labs .label .x .ic { width: 13px; height: 13px; }
+.labs .label .x:hover { background: var(--hover); color: var(--text); }
+.labs .label.unsure { border-style: dashed; }
+.labs .label.unsure::before { background: var(--warn, #e0a640); }
+.side-pick .label.add { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--line); background: none;
+  color: var(--muted); border-radius: var(--r-pill); padding: 6px 12px 6px 10px; font-size: 14px; }
+.side-pick .label.add:hover { color: var(--text); border-color: var(--line-strong); }
+.side-pick.picking { flex-wrap: wrap; width: 100%; }
+.side-pick input { width: 100%; min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--accent); }
+.side-pick .pick-field { flex: 1 1 100%; }
+.side-pick .pick-add { background: var(--accent); color: #0b1424; border: 0; border-radius: var(--r-pill); padding: 6px 14px; }
+.side-pick .pick-add:disabled { opacity: .45; }
+.side-pick > .quiet { background: none; border: 0; color: var(--muted); padding: 6px 8px; }
+.ql-side .about-text .label.inline { display: inline; padding: 1px 7px; margin: 0 1px; border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--text); font-size: 13px; border: 0; cursor: pointer; text-decoration: none; }
+.ql-side .about-text .label.inline::before { display: none; }
+.ql-side .date-edit { display: flex; flex-direction: column; gap: 6px; margin: -10px 0 18px; }
+.ql-side .date-edit .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.ql-side .date-edit input { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 8px; }
+.ql-side .date-edit button { text-align: left; }
+.side-near { margin-top: 18px; }
+.side-near details { margin-bottom: 10px; }
+.side-near summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.near-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 4px; margin-top: 8px; }
+.near-strip .ql-frame { width: auto; height: auto; aspect-ratio: 1; margin: 0; }
+.side-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+.side-actions button { display: flex; align-items: center; gap: 8px; justify-content: flex-start; background: none; border: 0;
+  color: var(--text); padding: 8px 6px; border-radius: 8px; font-size: 14px; }
+.side-actions button:hover { background: var(--hover); }
+.side-actions button.danger { color: #ff8a80; }
+.side-actions .ic { width: 16px; height: 16px; }
+
+/* «Усі нотатки» under the note */
+.notes-head { margin: 28px 0 8px; font-size: 15px; }
+.notes-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.note-row { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: default; outline: none; border-radius: 6px; }
+.note-row:hover { background: var(--hover); }
+.note-row.on { background: var(--accent-soft); }
+.note-row:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; }
+.note-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-meta { display: flex; gap: 10px; margin-top: 2px; white-space: nowrap; overflow: hidden; }
+.note-meta .note-rest { overflow: hidden; text-overflow: ellipsis; }
+.note-meta .note-from:empty { display: none; }
+
+/* the label page's settings in plain sight */
+.label-settings { margin: 18px 24px 6px; max-width: 760px; }
+.label-settings .label-set { display: flex; gap: 16px; padding: 12px 14px; border-top: 1px solid var(--line); }
+.label-settings .label-set .set-name { flex: 0 0 260px; }
+.label-settings .alias-edit { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.alias-chips .chip .x { background: none; border: 0; padding: 0 0 0 6px; cursor: pointer; color: var(--muted); }
+.label-page-link { margin-left: 12px; cursor: pointer; color: var(--accent); }
+
+/* a label chip's number of files, inside the chip */
+.tok.label.pick .n { margin-left: 6px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
+.tok.label.pick .n:empty { display: none; }

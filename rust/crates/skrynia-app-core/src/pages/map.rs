@@ -85,7 +85,7 @@ pub fn page(core: &Core, args: &Value) -> Res<Value> {
         layout = view.clone();
     }
     if !atlas.scores.contains_key(&view) || !atlas.scores.contains_key(&layout) {
-        return Err("Цей граф недоступний.".into());
+        return Err("Ця ознака недоступна.".into());
     }
     let fresh = s(args, "token") != atlas.token;
     let mut out = json!({"token": atlas.token});
@@ -353,7 +353,7 @@ impl Atlas {
                 });
             }
         }
-        let mut options = vec![json!({"id": SUMMARY, "label": "Усі графи", "group": "Збірні"})];
+        let mut options = vec![json!({"id": SUMMARY, "label": "Усі ознаки", "group": "Збірні"})];
         for q in &asked {
             options.push(json!({"id": q.key, "label": q.label, "group": "Збірні"}));
         }

@@ -97,11 +97,15 @@
             <div class="set-name">Працювати від батареї<small>Голосові нотатки розбираються завжди.</small></div>
             <div class="set-ctl"><label class="switch"><input type="checkbox" id="on-battery"><span></span></label></div>
           </div>
+          <div class="set-row">
+            <div class="set-name">Ховати 18+<small>Файли міток з позначкою «18+» не видно в «Усіх файлах», доки не вибереш саму мітку.</small></div>
+            <div class="set-ctl"><label class="switch"><input type="checkbox" id="hide-adult"><span></span></label></div>
+          </div>
         </div>
         <details class="set-dev">
           <summary>Для розробника</summary>
           <div class="set-list">
-            <div class="set-row link" data-go="overview"><div class="set-name">Огляд, голоси графів, карта зв'язків</div><i class="ic i-chevron-right"></i></div>
+            <div class="set-row link" data-go="overview"><div class="set-name">Огляд, голоси ознак, карта зв'язків</div><i class="ic i-chevron-right"></i></div>
             <div class="set-row link" data-go="journal"><div class="set-name">Журнал змін</div><i class="ic i-chevron-right"></i></div>
             <div class="set-row link" data-go="folders"><div class="set-name">Папки, звідки взято файли</div><i class="ic i-chevron-right"></i></div>
             <div class="set-row link" data-go="device"><div class="set-name">Пристрій і моделі</div><i class="ic i-chevron-right"></i></div>
@@ -122,7 +126,7 @@
           <h3 id="story-batch"></h3>
           <div id="story-strip" class="strip"></div>
           <div id="story-tell" hidden>
-            <button id="story-mic" class="big"><i class="ic i-mic"></i>Розкажи, що це за подія</button>
+            <button id="story-mic" class="big"><i class="ic i-mic"></i>Розкажи, що на цих файлах</button>
             <p id="story-line" class="muted"></p>
             <div id="story-live" class="phrases" hidden></div>
             <p id="story-draft" class="draft"></p>
@@ -231,6 +235,8 @@
       </div>
       <div id="phrases" class="phrases" data-empty="Натисни «Почати диктування» і говори. Текст з'явиться тут, і його одразу можна правити."></div>
       <p id="saved" class="muted small"></p>
+      <h3 class="notes-head">Усі нотатки</h3>
+      <div id="notes-list" class="notes-list" role="listbox" aria-label="Усі нотатки"></div>
     </section>
 
     <section id="device" class="tab">

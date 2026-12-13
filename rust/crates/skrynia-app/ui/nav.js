@@ -19,7 +19,7 @@ const TABS = {
   search: { title: "Усі файли", icon: "images", load: loadSearchTab },
   findings: { title: "Знахідки", icon: "sparkles", load: () => loadFindings(), shape: "rows", into: "findings-list", ready: true },
   people: { title: "Люди", icon: "users", load: () => loadPeople(), shape: "faces", into: "groups", ready: true },
-  dictate: { title: "Нотатки", icon: "notebook-pen" },
+  dictate: { title: "Нотатки", icon: "notebook-pen", load: () => loadNotes(), shape: "rows", into: "notes-list" },
   story: { title: "Розповіді", icon: "book-open", load: () => loadBatches(), shape: "list", into: "batch-list", ready: true },
   labels: { title: "Мітки", icon: "tag", load: () => loadLabels(), shape: "tiles", ready: true },
   unsure: { title: "Невпевнено", icon: "circle-help", load: () => loadUnsure(), shape: "rows", ready: true },
@@ -262,6 +262,13 @@ async function arrive(step) {
     const t = Date.now();
     await Promise.resolve(filling).catch(() => {});
     if (lastInput < t) putScroll(step.scroll);
+  }
+  // the viewer was open here when the user went on from it: it opens again on the same file
+  if (step.viewer && here() === step) {
+    const v = step.viewer;
+    step.viewer = null;
+    const grid = v.grid && v.grid.isConnected ? v.grid : [...document.querySelectorAll(".tab.on .hit")].find((c) => c._hit?.id === v.list[v.i]?.id)?.parentElement || null;
+    quickLook(v.list, v.i, grid);
   }
 }
 

@@ -334,7 +334,7 @@ pub fn label(core: &Core, args: &Value) -> Res<Value> {
                 .collect();
             if !rest.is_empty() {
                 sections.push(
-                    json!({"id": null, "name": "Без під-події", "files": hits(&con, &rest)?}),
+                    json!({"id": null, "name": "Без вкладеної мітки", "files": hits(&con, &rest)?}),
                 );
             }
         }
@@ -353,6 +353,10 @@ pub fn label(core: &Core, args: &Value) -> Res<Value> {
         "count": files.len(),
         "hidden": truthy(ex.get("hidden")),
         "hidden_above": anc_hidden,
+        "sensitive": truthy(ex.get("sensitive")),
+        "nsfw": truthy(ex.get("nsfw")),
+        "hide_adult": crate::slices::hide_adult(&con),
+        "can_flag": kind != "service",
         "doubt": ex.get("confidence").and_then(Value::as_f64).is_some_and(|c| c < 0.65),
         "can_rename": named,
         "can_kind": named,
@@ -367,9 +371,9 @@ pub fn label(core: &Core, args: &Value) -> Res<Value> {
         "auto_period": if event && parent.is_none() && truthy(period.get("auto")) { period.clone() } else { Value::Null },
         "can_merge": mergeable,
         "delete": if removable {
-            json!(if event && !mine { "Це не подія" } else { "Видалити мітку" })
+            json!(if event && !mine { "Прибрати цю мітку" } else { "Видалити мітку" })
         } else { Value::Null },
-        "delete_hint": if event { "архів запам'ятає й більше не збиратиме ці файли в подію; самі файли лишаться" }
+        "delete_hint": if event { "мітка зникне, а Скриня більше не пропонуватиме цим файлам спільну мітку; самі файли лишаться" }
                        else { "мітка зникне з усіх файлів; самі файли лишаться" },
         "files": if sections.is_empty() { json!(hits(&con, &files)?) } else { json!([]) },
         "sections": sections,
