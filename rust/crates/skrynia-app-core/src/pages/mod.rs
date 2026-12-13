@@ -146,6 +146,7 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
     let pages = ranked.len().div_ceil(PER_PAGE).max(1);
     let page = n(args, "page", 1).clamp(1, pages);
     let mut cards = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
     for g in ranked.iter().skip((page - 1) * PER_PAGE).take(PER_PAGE) {
         let count = g.members.len();
         let k = count.min(4);
@@ -164,14 +165,91 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
                 .filter(|r| !r.mtime_date)
                 .and_then(|r| r.taken_at.as_deref().map(|t| t.chars().take(10).collect::<String>()))
         };
+        // «та сама річ» gets a name one can tell apart: the label most of its files already have, or
+        // what its file names share; that label is what «Так» puts on all of them
+        let (name, hint) = if g.kind == findings::Kind::Same {
+            same_name(&con, &g.members)
+        } else {
+            (g.name.clone(), None)
+        };
+        // two cards never share a title
+        let used = seen.entry(name.clone()).or_default();
+        *used += 1;
+        let name = if *used > 1 { format!("{name} ({used})") } else { name };
         cards.push(
-            json!({"key": g.key, "name": g.name, "reason": g.reason, "updated": g.updated,
+            json!({"key": g.key, "name": name, "hint": hint, "reason": g.reason, "updated": g.updated,
                    "count": count, "kind": g.kind.as_str(), "samples": samples,
                    "from": day(g.members.first()), "to": day(g.members.last()),
                    "proposal": g.proposed_label.is_some(), "label": g.label}),
         );
     }
     Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
+}
+
+/// A name for a «та сама річ» group and the label to offer: the label at least half its files have
+/// (most files first), else the stem its file names share («shrike-03.jpg», «shrike-07.jpg» → «shrike»).
+fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
+    let ids = Value::from(members.to_vec()).to_string();
+    // Only names a person would give: own tags, events and folder names.
+    // A label must cover at least half of the group and be mostly about it
+    // (a broad import folder that also holds other things is no name).
+    let mut st = match con.prepare(
+        "SELECT l.name, count(DISTINCT s.file_id) n,
+                (SELECT count(DISTINCT s2.file_id) FROM applied_statements s2
+                  WHERE s2.label_id=l.id AND s2.sign=1) total
+         FROM applied_statements s
+         JOIN label_details l ON l.id=s.label_id
+         LEFT JOIN label_details p ON p.id=l.parent_id
+         WHERE s.sign=1 AND s.file_id IN (SELECT value FROM json_each(?1))
+           AND (l.type IN ('tag','event') OR (l.type='facet' AND p.name='Папка'))
+         GROUP BY l.id",
+    ) {
+        Ok(st) => st,
+        Err(_) => return ("Та сама річ".into(), None),
+    };
+    let mut best: Option<(String, i64, f64)> = None;
+    if let Ok(rows) = st.query_map([&ids], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    }) {
+        for (name, n, total) in rows.flatten() {
+            let n_us = n as usize;
+            if n_us * 2 < members.len() || n * 2 < total.max(1) {
+                continue;
+            }
+            let score = (n * n) as f64 / total.max(1) as f64;
+            if best.as_ref().map_or(true, |b| score > b.2 || (score == b.2 && name < b.0)) {
+                best = Some((name, n, score));
+            }
+        }
+    }
+    drop(st);
+    if let Some((label, n, _)) = best {
+        // Offer to put it on all only when some files still lack it.
+        let hint = ((n as usize) < members.len()).then(|| label.clone());
+        return (label, hint);
+    }
+    let mut stems: HashMap<String, usize> = HashMap::new();
+    for fid in members {
+        let rel: Option<String> = con
+            .query_row(
+                "SELECT rel_path FROM locations WHERE file_id=?1 ORDER BY rel_path LIMIT 1",
+                [fid],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(rel) = rel {
+            let file = rel.rsplit(['/', '\\']).next().unwrap_or(&rel);
+            let base = file.rsplit_once('.').map(|(b, _)| b).unwrap_or(file);
+            let stem = base.trim_end_matches(|c: char| c.is_ascii_digit() || " -_()".contains(c));
+            if stem.chars().count() >= 3 {
+                *stems.entry(stem.to_owned()).or_default() += 1;
+            }
+        }
+    }
+    match stems.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))) {
+        Some((stem, n)) if n * 2 >= members.len() => (stem, None),
+        _ => ("Та сама річ".into(), None),
+    }
 }
 
 fn finding(core: &Core, args: &Value) -> Res<Value> {
@@ -286,6 +364,10 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 )
             })?;
             Ok(json!({"label": lid}))
+        }
+        "dismiss_finding" => {
+            write(core, move |con| actions::dismiss_finding(con, s(&a, "key")))?;
+            Ok(json!({}))
         }
         "name_finding" => {
             let lid = write(core, move |con| {

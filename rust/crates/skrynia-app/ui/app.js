@@ -1387,32 +1387,35 @@ function justify(grid) {
     }
     row.forEach((c, i) => { c.style.width = `${ws[i]}px`; c.style.height = `${Math.round(h)}px`; });
   };
-  // the rows of one run of tiles are chosen together (as Google Photos does): every row fills the width
-  // and the sum of how far each row's height is from the aim is the smallest; a run too short to fill the
-  // width at a sane height (one or two pictures) stays at the aim height, from the left
+  // the rows of one run of tiles (one month) are chosen together, as Google Photos does: every row but the
+  // last fills the width at a height close to the aim; the last row may stay short, at the aim height from
+  // the left, so neighbouring rows never differ much in height
+  const band = Math.log(1.2);
   const flush = (tiles) => {
     const n = tiles.length;
     if (!n) return;
     const a = tiles.map((c) => (c._a = tileAspect(c._hit)));
-    const best = new Array(n + 1).fill(Infinity), from = new Array(n + 1).fill(0);
+    const best = new Array(n + 1).fill(Infinity), from = new Array(n + 1).fill(0), open = new Array(n + 1).fill(false);
     best[0] = 0;
     for (let i = 1; i <= n; i++) {
       let s = 0;
       for (let j = i - 1; j >= 0 && i - j <= 14; j--) {
         s += a[j];
-        const h = (W - JGAP * (i - j - 1)) / s;
-        if (h < H * 0.45 && i - j > 1) break;
-        const d = Math.log(h / H);
-        const c = best[j] + d * d * (h > H * 1.5 ? 6 : 1);
-        if (c < best[i]) { best[i] = c; from[i] = j; }
+        const gaps = JGAP * (i - j - 1);
+        if (i === n && s * H + gaps <= W && best[j] < best[i]) { best[i] = best[j]; from[i] = j; open[i] = true; }
+        const h = (W - gaps) / s;
+        if (h < H * 0.5 && i - j > 1) break;
+        const d = Math.abs(Math.log(h / H));
+        const c = best[j] + d * d * (d > band ? 20 : 1);
+        if (c < best[i]) { best[i] = c; from[i] = j; open[i] = false; }
       }
     }
     const rows = [];
-    for (let i = n; i > 0; i = from[i]) rows.unshift(tiles.slice(from[i], i));
+    for (let i = n; i > 0; i = from[i]) { const r = tiles.slice(from[i], i); r._open = open[i]; rows.unshift(r); }
     for (const r of rows) {
       const s = r.reduce((x, c) => x + c._a, 0);
       const h = (W - JGAP * (r.length - 1)) / s;
-      if (h > H * 1.5) { r._full = false; place(r, H); } else { r._full = true; place(r, h); }
+      if (r._open || h > H * 1.5) { r._full = false; place(r, H); } else { r._full = true; place(r, h); }
     }
   };
   let run = [];
@@ -1622,12 +1625,23 @@ async function showTwins(box, done) {
   };
   box.replaceChildren(...note,
     el("h3", { text: "Мітки з однаковою назвою" }),
-    ...groups.map((g) => el("div", { class: "twin" },
-      el("span", {}, el("strong", { text: g.name }), el("span", { class: "muted", text: ": " + g.labels.map((l) =>
-        (l.hint ? `${l.hint}, ` : "") + countText(l)).join("  |  ") })),
-      el("button", { text: "Об'єднати",
-        onclick: () => act("label_merge", g.labels.map((l) => l.id), `«${g.name}»: об'єднано в одну мітку.`) }),
-      el("button", { class: "quiet", text: "Це різні", onclick: () => act("label_distinct", g.labels.map((l) => l.id), `«${g.name}»: лишаються різними, більше не пропоную.`) }))));
+    // the same card as in «Знахідки»: each label's cover, the name, a short line per label, the question
+    el("div", { class: "findings" }, groups.map((g) => {
+      const covers = g.labels.filter((l) => l.thumb).slice(0, 2);
+      const short = (l) => [l.hint, filesText(l.files), l.proposed ? `ще ${l.proposed} у пропозиціях` : ""].filter(Boolean).join(" · ");
+      return el("div", { class: "finding k-twin" },
+        el("div", { class: "samples n" + Math.max(1, covers.length) },
+          covers.length ? covers.map((l) => el("span", {}, el("img", { src: convertFileSrc(l.thumb), alt: "", decoding: "async" })))
+            : el("span", {}, icon("tag"))),
+        el("div", { class: "finding-text" },
+          el("h3", { text: g.name }),
+          g.labels.map((l) => el("p", { class: "muted", text: short(l) })),
+          el("p", { class: "finding-q", text: "Це одна мітка?" }),
+          el("div", { class: "finding-actions" },
+            el("button", { class: "yes", text: "Об'єднати",
+              onclick: () => act("label_merge", g.labels.map((l) => l.id), `«${g.name}»: об'єднано в одну мітку.`) }),
+            el("button", { class: "no", text: "Це різні", onclick: () => act("label_distinct", g.labels.map((l) => l.id), `«${g.name}»: лишаються різними, більше не пропоную.`) }))));
+    })));
 }
 
 // One label: its words (aliases) and description; aliases are kept in the label's note.
@@ -2703,10 +2717,10 @@ function openFolder(path) {
     }
     const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
     const parts = path ? path.split("/") : [];
-    // the way back up shows only inside a folder; the top is «Архів», as the title says
-    const crumbs = parts.length ? el("nav", { class: "crumbs" },
-      el("a", { text: "Архів", onclick: () => openFolder("") }),
-      parts.slice(0, -1).map((name, i) => [icon("chevron-right"), el("a", { text: name, onclick: () => openFolder(parts.slice(0, i + 1).join("/")) })])) : null;
+    // the way back up shows only inside a folder, as in Photos: ‹ and the name of the folder above
+    const up = parts.slice(0, -1).join("/");
+    const crumbs = parts.length ? el("button", { class: "back-up", onclick: () => openFolder(up) },
+      icon("chevron-left"), parts.length > 1 ? parts[parts.length - 2] : "Архів") : null;
     // folders as albums, as on «Мітки»: the first picture inside, the name, how many files; a click opens it
     const albums = r.folders.length ? el("div", { class: "albums" }, r.folders.map((f) => el("div", { class: "album", tabindex: "0",
       onclick: () => openFolder(f.path), onkeydown: (e) => e.key === "Enter" && openFolder(f.path) },
@@ -2818,3 +2832,22 @@ for (const b of document.querySelectorAll("nav.pages button")) {
   b.addEventListener("pointerdown", () => { $("rail-tip").hidden = true; });
   b.setAttribute("aria-label", b.querySelector(".lbl")?.childNodes[0]?.textContent || "");
 }
+
+// the ‹ › of the file view sit inside the picture, 16 px from its edge, whatever its shape
+function placeQlNav() {
+  const body = document.querySelector(".ql-body");
+  if (!body || $("ql").hidden) return;
+  const pic = $("ql-stage").querySelector("img.ql-img, video, .ql-wait img");
+  const b = body.getBoundingClientRect();
+  let l = 20, r = 20;
+  if (pic && pic.offsetWidth) {
+    const p = pic.getBoundingClientRect();
+    if (p.width > 140) { l = Math.max(12, p.left - b.left + 16); r = Math.max(12, b.right - p.right + 16); }
+  }
+  $("ql-prev").style.left = `${Math.round(l)}px`;
+  $("ql-next").style.right = `${Math.round(r)}px`;
+}
+$("ql-stage").addEventListener("load", placeQlNav, true);
+$("ql-stage").addEventListener("loadedmetadata", placeQlNav, true);
+new MutationObserver(() => requestAnimationFrame(placeQlNav)).observe($("ql-stage"), { childList: true, subtree: true });
+new ResizeObserver(() => placeQlNav()).observe(document.querySelector(".ql-body"));

@@ -152,7 +152,19 @@ pub fn twins(core: &Core) -> Res<Vec<Value>> {
         for id in &ids {
             if let Some(t) = index.get(id) {
                 let (files, proposed) = counts(&con, id)?;
-                group.push(shown(t, None, files, proposed));
+                let mut v = shown(t, None, files, proposed);
+                // a cover for the card: the first of its files (or proposed files) with a picture
+                let cover = con
+                    .prepare("SELECT file_id FROM file_labels WHERE label_id=? AND value>0 ORDER BY updated_at LIMIT 12")
+                    .and_then(|mut st| {
+                        st.query_map([id], |r| r.get::<_, String>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()
+                    })
+                    .unwrap_or_default()
+                    .iter()
+                    .find_map(|f| crate::browse::thumb(&con, f));
+                v["thumb"] = json!(cover);
+                group.push(v);
             }
         }
         group.sort_by_key(|v| -v["files"].as_i64().unwrap_or(0));

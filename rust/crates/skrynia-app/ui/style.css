@@ -1039,3 +1039,26 @@ details.more:not(.filters)[open] > summary::before, .set-dev[open] > summary::be
 .omenu-list { min-width: 240px; }
 .omenu-list > * { white-space: nowrap; }
 .findings { grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); }
+/* file view: the ‹ › are whole round buttons inside the picture, seen on light photos and on black */
+.ql .ql-nav, .ql .ql-nav:disabled { background: rgba(20,20,22,.55) !important; box-shadow: 0 0 0 1px rgba(255,255,255,.22); backdrop-filter: blur(6px); transition: left .12s, right .12s; }
+.hero-img.soft { filter: blur(24px) brightness(.8); transform: scale(1.15); }
+.hero-sharp { position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); height: 100%; width: auto; max-width: 100%; object-fit: contain; }
+/* «+» lives where files are: hidden on settings, notes, people, stories, trash, findings and answers, and while files are selected */
+body:has(#setup.on, #device.on, #trash.on, #dictate.on, #people.on, #story.on, #dups.on, #unsure.on, #findings.on, #journal.on, #overview.on) .fab,
+body:has(.tab.on .selbar:not([hidden])) .fab { display: none; }
+/* a document tile reads at one size whatever the tile's size; the first line is its title */
+.page-face { font-size: 11.5px !important; line-height: 1.35 !important; }
+.page-face > span::first-line { font-weight: 600; }
+.finding.k-twin { height: 220px; }
+.finding.k-twin .finding-text .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding.k-twin .finding-q { font-size: 17px; }
+/* «Розповіді»: the two columns start at one line */
+#story .slices > aside > h3:first-child, #story .slice-main > h3:first-child { margin-top: 0; padding-top: 0; }
+#story .slices { align-items: flex-start; }
+/* «Параметри»: section names start where the page title starts */
+.set-head { margin-left: 0; }
+/* inside a folder: ‹ and the folder above, as in Photos */
+.back-up { display: inline-flex; align-items: center; gap: 2px; background: none; border: 0; padding: 4px 0; margin: 0 0 2px -4px;
+  color: var(--accent); font-size: 15px; cursor: pointer; }
+.back-up:hover { filter: none; text-decoration: underline; }
+.back-up .ic { width: 20px; height: 20px; }

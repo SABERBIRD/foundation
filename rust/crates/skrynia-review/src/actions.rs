@@ -973,6 +973,23 @@ pub fn name_finding(
     mark(con, session, &members, Target::Name(name), "tag", 1, false)
 }
 
+/// «Ні» on a found group that is not a proposal (the same thing, a series): it is not offered again
+/// while its files stay the same.
+pub fn dismiss_finding(con: &Connection, key: &str) -> Result<()> {
+    let groups = crate::findings::collect(con, &crate::findings::hidden(con)?)?;
+    let Some(group) = groups.groups.get(key) else {
+        return refuse("Склад групи змінився. Відкрий її знову.");
+    };
+    if group.proposed_label.is_some() || group.label.is_some() {
+        return refuse("Це пропозиція мітки: відповідай на неї «Ні».");
+    }
+    con.execute(
+        "INSERT OR REPLACE INTO meta VALUES(?, datetime('now'))",
+        params![format!("dismissed_finding:{key}")],
+    )?;
+    Ok(())
+}
+
 impl From<Error> for String {
     fn from(e: Error) -> String {
         e.to_string()

@@ -145,6 +145,7 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
         "width": row.get::<_, Option<i64>>(4)?,
         "height": row.get::<_, Option<i64>>(5)?,
         "sensitive": row.get::<_, i64>(6)? != 0,
+        "size": row.get::<_, Option<i64>>(7).ok().flatten(),
         "thumb": if kind == "image" {
             thumb(con, &id).or_else(|| {
                 let size: Option<i64> = row.get(7).ok().flatten();

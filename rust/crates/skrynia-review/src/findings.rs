@@ -251,6 +251,11 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         groups.insert(key.clone(), Group { key, ..g });
     }
     let visible = |f: &String| files.get(f).is_some_and(|r| !r.sensitive);
+    // groups the user answered «ні» on: not the same thing, not a series (a new file changes the key)
+    let dismissed: HashSet<String> = con
+        .prepare("SELECT substr(key, 19) FROM meta WHERE key GLOB 'dismissed_finding:*'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     if let Some(result) = meta(con, "fusion_same_thing")? {
         let computed = result["computed"].as_str().unwrap_or("").to_owned();
         for ids in result["groups"].as_array().into_iter().flatten() {
@@ -272,6 +277,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 .unwrap_or(&computed)
                 .to_owned();
             let key = sha(&format!("Збіг між зйомками|{}", members.join("|")));
+            if dismissed.contains(&key) {
+                continue;
+            }
             groups.insert(
                 key.clone(),
                 Group {
@@ -317,7 +325,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 continue;
             }
             let key = sha(&format!("series|{}", py_dumps(&visits)));
-            if named.contains(&format!("named_series:{key}")) {
+            if named.contains(&format!("named_series:{key}")) || dismissed.contains(&key) {
                 continue;
             }
             groups.insert(
@@ -474,6 +482,26 @@ mod tests {
             py_dumps(&[vec!["a".into(), "b".into()], vec!["c".into()]]),
             r#"[["a", "b"], ["c"]]"#
         );
+    }
+
+    #[test]
+    fn a_dismissed_same_thing_stays_away() {
+        let (_d, mut a, ids) = archive(2);
+        let groups = serde_json::json!({"computed": "2026-01-01", "groups": [[ids[0], ids[1]]]}).to_string();
+        a.write(|con| {
+            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&groups])?;
+            Ok(())
+        })
+        .unwrap();
+        let f = collect(a.connection(), &HashSet::new()).unwrap();
+        let key = f.groups.values().find(|g| g.kind == Kind::Same).unwrap().key.clone();
+        a.write(|con| {
+            crate::actions::dismiss_finding(con, &key).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let f = collect(a.connection(), &HashSet::new()).unwrap();
+        assert!(f.groups.values().all(|g| g.kind != Kind::Same));
     }
 
     #[test]

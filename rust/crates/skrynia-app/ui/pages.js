@@ -106,6 +106,20 @@ function findingCard(g) {
       toast(plain(e));
     }
   };
+  const away = async (name, args, ev) => {
+    ev.stopPropagation();
+    card.classList.add("gone");
+    try {
+      await act(name, args);
+      card.remove();
+      loadSideCounts();
+    } catch (e) {
+      card.classList.remove("gone");
+      toast(plain(e));
+    }
+  };
+  const named = (ev) => away("name_finding", { key: g.key, name: g.hint }, ev);
+  const dismiss = (ev) => away("dismiss_finding", { key: g.key }, ev);
   const isEvent = g.kind === "event";
   const card = el("div", { class: `finding k-${g.kind}`, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
     el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
@@ -114,17 +128,17 @@ function findingCard(g) {
       el("p", { class: "muted" }, filesText(g.count), g.name && dayRange(g.from, g.to) ? el("span", { class: "nw", text: dayRange(g.from, g.to) }) : null),
       el("p", { class: "finding-q", text: g.proposal
         ? (isEvent ? "Це одна подія?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?")
+        : g.hint ? `Поставити мітку «${g.hint}» на всі?`
         : g.kind === "same" ? "Це та сама річ на різних зйомках?" : g.kind === "series" ? "Це одна серія відвідувань?" : g.reason || "Подивитися, що знайдено?" }),
-      // a proposal is answered right here; the rest is answered on its own page, so the card opens it
-      g.proposal
-        ? el("div", { class: "finding-actions" },
-          el("button", { class: "yes", text: "Так", onclick: (e) => answer("all", e) }),
-          el("button", { class: "no", text: "Ні", onclick: (e) => answer("reject", e) }))
-        : el("div", { class: "finding-actions" }, el("button", { class: "no", text: "Переглянути", onclick: (e) => { e.stopPropagation(); open(); } }))));
+      // every card is answered right here: a proposal by itself; the same thing by its label, or on its
+      // page, where it gets a name; «Ні» puts it away until its files change
+      el("div", { class: "finding-actions" },
+        el("button", { class: "yes", text: "Так", onclick: (e) => (g.proposal ? answer("all", e) : g.hint ? named(e) : (e.stopPropagation(), openView((v) => showFinding(v, g.key, { name: true }), { tab: "findings" }))) }),
+        el("button", { class: "no", text: "Ні", onclick: (e) => (g.proposal ? answer("reject", e) : dismiss(e)) }))));
   return card;
 }
 
-async function showFinding(v, key) {
+async function showFinding(v, key, opts = {}) {
   let g;
   try {
     g = await page("finding", { key });
@@ -161,7 +175,8 @@ async function showFinding(v, key) {
       el("button", { text: "Так, лише вибрані", onclick: () => done("review_finding", { key, act: "selected", files: ids }, "Записую…") }),
     ]);
   } else if (g.can_name) {
-    const name = el("input", { maxlength: "165", placeholder: "Назва мітки", spellcheck: "false" });
+    const name = el("input", { maxlength: "165", placeholder: "Як це назвати?", spellcheck: "false" });
+    if (opts.name) setTimeout(() => name.focus(), 0);
     const put = () => name.value.trim() && done("name_finding", { key, name: name.value }, "Ставлю мітку…");
     name.addEventListener("keydown", (e) => e.key === "Enter" && put());
     actions = el("div", { class: "row actions" }, name, el("button", { text: `Поставити на ${filesText(g.count)}`, onclick: put }));
@@ -532,6 +547,15 @@ function cover(files) {
   const own = h.path && /\.(jpe?g|png|webp|gif|avif)$/i.test(h.path);
   img.src = convertFileSrc(own ? h.path : h.thumb);
   if (own) img.onerror = () => { img.onerror = null; img.src = convertFileSrc(h.thumb); };
+  // a picture smaller than the header is not stretched into blocks: it shows whole and sharp in the
+  // middle, over a blurred copy of itself
+  img.addEventListener("load", () => {
+    const w = img.clientWidth, hh = img.clientHeight;
+    if (!w || img.naturalWidth >= w * 0.9 && img.naturalHeight >= hh * 0.9) return;
+    if (img.nextElementSibling?.classList.contains("hero-sharp")) return;
+    img.classList.add("soft");
+    img.after(el("img", { class: "hero-sharp", alt: "", src: img.src }));
+  });
   return img;
 }
 
@@ -567,12 +591,19 @@ async function loadUnsure() {
           el("button", { class: "no", text: "Ні", onclick: sign(add ? -1 : 1) }))));
     return card;
   });
+  // the same look as on «Дублікати»: what kind of group, the room it takes; under each picture its size and folder
   const dups = u.dups.map((d) => {
     const card = el("div", { class: "group" });
-    card.append(el("div", { class: "hits" }, d.files.map((h) => {
-      const t = tile(h, el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group }, line, t).catch(() => {}) }));
-      return t;
-    })),
+    const sizes = d.files.map((h) => h.size || 0);
+    const extra = sizes.reduce((a, b) => a + b, 0) - Math.max(0, ...sizes);
+    const folder = (rel) => placeText(rel).replace(/^у папці /, "").replace(/^у головній папці$/, "Архів");
+    card.append(
+      el("p", { class: "muted small", text: [d.exact ? "Однакові файли" : "Можлива версія", extra ? `зайве місце: ${bytesText(extra)}` : ""].filter(Boolean).join(" · ") }),
+      el("div", { class: "hits" }, d.files.map((h) => {
+        const t = tile(h, el("div", { class: "muted small facts", text: [h.size ? bytesText(h.size) : "", folder(h.rel)].filter(Boolean).join(" · ") }),
+          el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group }, line, t).catch(() => {}) }));
+        return t;
+      })),
     el("div", { class: "row group-actions" },
       el("button", { class: "quiet", text: "Зберегти дублікати", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }),
       d.exact ? null : el("button", { class: "quiet", text: "Це не дублікати", onclick: () => change("not_dups", { group: d.group }, line, card).catch(() => {}) })));
@@ -746,6 +777,8 @@ async function loadTrash() {
 // set and learns from both answers); a new file in the group brings it back to «Пропозиції»; files in
 // the bin show under «Видалені» with where they were. The surest groups come first. No badges, no warnings.
 let dupsTab = "proposed";
+const capital = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+
 async function showDups(v, tab = dupsTab) {
   dupsTab = tab;
   const page_ = v.id === "dups";
@@ -785,8 +818,8 @@ async function showDups(v, tab = dupsTab) {
     const box = el("div", { class: "group" });
     for (const h of g.files) h._group = canAgree ? g.group : "";
     box.append(
-      el("p", { class: "muted small", text: [[...new Set(g.files.map((h) => h.how).filter(Boolean))].join(", "),
-        g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ") }),
+      el("p", { class: "muted small", text: capital([[...new Set(g.files.map((h) => h.how).filter(Boolean))].join(", "),
+        g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ")) }),
       el("div", { class: "hits" }, g.files.map(fileTile)),
       canAgree ? el("div", { class: "row group-actions" },
         el("button", { class: "quiet", text: "Зберегти дублікати", title: "Це копії, вони потрібні. Група перейде в «Погоджені».",
