@@ -817,3 +817,49 @@ h2 { font-weight: 500; }
 .selbar { left: calc(50% + var(--rail) / 2); border-radius: var(--r-pill); }
 /* «+» in the corner: the accent */
 .fab { background: var(--accent); color: var(--on-accent); }
+
+/* ── «Темна кімната»: a file on its own ─────────────────────────────── black in both themes, the picture
+   fills the middle, its neighbours in a strip under it, «Відомості» as a dark drawer at the right */
+.ql { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 56px minmax(0, 1fr) 78px;
+  background: #000; color: #f2f2f0; }
+.ql.info { grid-template-columns: minmax(0, 1fr) 340px; }
+.ql-bar { grid-column: 1; grid-row: 1; height: 56px; gap: 10px; padding: 0 12px 0 10px; }
+.ql-name { flex: none; max-width: 60%; text-align: left; padding: 0; font-size: 16px; font-weight: 400; }
+.ql-date { flex: 1; min-width: 0; color: #999; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ql-btn { color: #f2f2f0; border-radius: var(--r-pill); width: 40px; height: 40px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; }
+.ql-btn:hover, .ql-btn.on { background: rgba(255,255,255,.16); }
+.ql-body { grid-column: 1; grid-row: 2; position: relative; display: block; }
+.ql-stage { position: absolute; inset: 0 8px; padding: 0; }
+.ql-stage video, .ql-img { border-radius: 0; }
+.ql-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 44px; height: 44px; padding: 0;
+  border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; opacity: 1; display: inline-flex; align-items: center; justify-content: center; }
+.ql-nav.l { left: 20px; } .ql-nav.r { right: 20px; }
+.ql-nav:hover:not(:disabled) { background: rgba(0,0,0,.7); }
+.ql-nav .ic { width: 20px; height: 20px; }
+.ql-film { grid-column: 1; grid-row: 3; display: flex; justify-content: center; align-items: center; gap: 4px; overflow: hidden; padding: 0 12px; }
+.ql-frame { position: relative; flex: none; width: 54px; height: 54px; padding: 0; border: 0; border-radius: 0; overflow: hidden;
+  background: #1b1d20; opacity: .45; cursor: pointer; }
+.ql-frame:hover { opacity: .8; filter: none; }
+.ql-frame[aria-current] { opacity: 1; outline: 2px solid #fff; outline-offset: 2px; margin: 0 4px; }
+.ql-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ql-frame .tile-icon { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #ccc; }
+.ql-frame .tile-icon small { display: none; }
+/* the drawer keeps the dark tokens in the light theme too: it belongs to the black viewer */
+.ql-side { grid-column: 2; grid-row: 1 / -1; width: auto; border-radius: 0; padding: 22px; background: #16181b;
+  border-left: 1px solid #24272b; --text: #ecebe7; --muted: #9a9da3; --line: #2e3237; --line-strong: #4f545b;
+  --panel: #1d2024; --surf2: #24282d; --accent: #8ab4ff; --accent-soft: #22324f; --hover: rgba(255,255,255,.06); color: var(--text); }
+.about-ttl { display: flex; align-items: center; justify-content: space-between; margin: -8px -8px 18px 0; color: var(--muted); font-size: 13px; }
+.about-ttl .ql-btn { width: 32px; height: 32px; }
+.ql-side dl.about { grid-template-columns: 62px 1fr; gap: 10px 14px; font-size: 14px; margin-bottom: 20px; }
+.ql-side dl.about a { color: var(--text); }
+.ql-side .about-head { font-size: 12px; margin: 0 0 10px; }
+.labs { gap: 8px; }
+.labs .label, .labs .label-input { background: none; color: var(--text); border: 1px solid var(--line-strong); padding: 6px 12px 6px 10px;
+  margin: 0; gap: 7px; font-size: 14px; }
+.labs .label::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.labs .label.add { border-style: dashed; border-color: var(--line); color: var(--muted); cursor: pointer; }
+.labs .label.add::before { display: none; }
+.labs .label.add .ic { width: 14px; height: 14px; }
+.labs .label.add:hover { color: var(--text); border-color: var(--line-strong); filter: none; }
+.labs .label-input { border-radius: var(--r-pill); width: 150px; outline: none; border-color: var(--accent); }

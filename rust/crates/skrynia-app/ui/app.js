@@ -518,7 +518,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---- Quick Look
 
-const ql = { list: [], i: 0, grid: null, info: false, seq: 0 };
+const ql = { list: [], i: 0, grid: null, info: localStorage.getItem("ql-info") !== "off", seq: 0 };
 
 function quickLook(list, i, grid) {
   ql.list = list;
@@ -544,6 +544,8 @@ async function showQl(i) {
   const h = ql.list[i];
   const seq = ++ql.seq;
   $("ql-name").textContent = h.name;
+  $("ql-date").textContent = h.taken_at ? humanDate(h.taken_at, { time: false }) : "";
+  drawFilm();
   $("ql-prev").disabled = i === 0;
   $("ql-next").disabled = i === ql.list.length - 1;
   fill($("ql-stage"), el("div", { class: "ql-wait" }, picture(h)));
@@ -556,10 +558,8 @@ async function showQl(i) {
   }
   if (seq !== ql.seq) return;
   fill($("ql-stage"), stageOf(f));
-  $("ql-side").hidden = !ql.info;
-  $("ql-info").classList.toggle("on", ql.info);
-  if (ql.info) fill($("ql-side"), aboutFile(f));
   ql.file = f;
+  showInfo();
   // a video whose playable copy is being made: look again every two seconds while it is still shown
   if (f.play && f.play.waiting) {
     const again = async () => {
@@ -573,6 +573,26 @@ async function showQl(i) {
     };
     setTimeout(again, 2000);
   }
+}
+
+// «Відомості» at the right of a file: shown or hidden with I (remembered)
+function showInfo() {
+  $("ql").classList.toggle("info", ql.info);
+  $("ql-side").hidden = !ql.info;
+  $("ql-info").classList.toggle("on", ql.info);
+  if (ql.info && ql.file) fill($("ql-side"), aboutFile(ql.file, null, true));
+}
+
+// the strip under the picture: the neighbours in the grid, as squares; a click goes there
+function drawFilm() {
+  const from = Math.max(0, Math.min(ql.i - 6, ql.list.length - 13)), to = Math.min(ql.list.length, from + 13);
+  const film = $("ql-film");
+  if (ql.list.length < 2) return film.replaceChildren();
+  fill(film, ql.list.slice(from, to).map((h, k) => {
+    const b = el("button", { class: "ql-frame", "aria-label": h.name, title: h.name, onclick: () => showQl(from + k) }, picture(h));
+    if (from + k === ql.i) b.setAttribute("aria-current", "true");
+    return b;
+  }));
 }
 
 // What a file looks like on its own: the picture, the player, or the text.
@@ -635,21 +655,39 @@ function cannotShow(f, quiet) {
 }
 
 // What is known of a file, as Finder's «Відомості»: dates, size, where it lies, its labels.
-function aboutFile(f, media = null) {
+function aboutFile(f, media = null, drawer = false) {
   const rows = [];
   const own = f.taken_at && f.date_source && f.date_source !== "mtime";
-  if (own) rows.push(["Знято", humanDate(f.taken_at)]);
-  if (f.modified) rows.push(["Змінено", humanDate(f.modified)]);
-  rows.push(["Розмір", bytesText(f.size)]);
-  if (f.width) rows.push(["Розміри", `${f.width} × ${f.height}`]);
+  if (own) rows.push(["Дата", humanDate(f.taken_at, { time: false })]);
+  else if (f.modified) rows.push(["Змінено", humanDate(f.modified, { time: false })]);
+  if (f.width) rows.push(["Розмір", `${f.width} × ${f.height}`]);
+  rows.push(["Файл", bytesText(f.size)]);
   const where = f.place != null ? (f.place ? f.place.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ") : "Архів") : null;
+  // in the drawer: «+ Мітка» puts a label on this file, as the selection bar does for many
+  const add = el("button", { class: "label add", onclick: () => {
+    const input = el("input", { class: "label-input", placeholder: "Назва мітки", spellcheck: "false" });
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") input.replaceWith(add);
+      if (e.key === "Enter" && input.value.trim()) {
+        const name = input.value.trim();
+        act("mark", { files: [f.id], name, sign: 1 })
+          .then(async () => { f.labels.push({ name }); if (ql.file && ql.file.id === f.id) showInfo(); loadSlices(); })
+          .catch((err) => toast(plain(err)));
+      }
+    });
+    add.replaceWith(input);
+    input.focus();
+  } }, icon("plus"), "Мітка");
   return [
-    el("h3", { class: "about-name", text: f.name || "" }),
+    drawer ? el("div", { class: "about-ttl" }, el("span", { text: "Відомості" }),
+      el("button", { class: "ql-btn", "aria-label": "Сховати відомості", onclick: () => $("ql-info").click() }, icon("x"))) : null,
+    drawer ? null : el("h3", { class: "about-name", text: f.name || "" }),
     el("dl", { class: "about" },
       rows.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
-      where ? [el("dt", { text: "Де" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
-    f.labels.length ? [el("p", { class: "about-head", text: "Мітки" }),
-      el("div", { class: "chips" }, f.labels.map((l) => el("span", { class: "label", text: l.name })))] : null,
+      where ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
+    f.labels.length || drawer ? [el("p", { class: "about-head", text: "Мітки" }),
+      el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: l.name })), drawer ? add : null)] : null,
     f.ocr ? [el("p", { class: "about-head", text: "Текст на фото" }), el("p", { class: "about-text", text: String(f.ocr).slice(0, 4000) })] : null,
     speechBlock(f.speech, media),
     el("p", {}, el("a", { class: "more-link", text: "Усе про файл…", onclick: () => { const id = f.id; closeQuickLook(); window.openFileView(id); } })),
@@ -661,9 +699,8 @@ $("ql-prev").addEventListener("click", () => showQl(ql.i - 1));
 $("ql-next").addEventListener("click", () => showQl(ql.i + 1));
 $("ql-info").addEventListener("click", () => {
   ql.info = !ql.info;
-  $("ql-side").hidden = !ql.info;
-  $("ql-info").classList.toggle("on", ql.info);
-  if (ql.info && ql.file) fill($("ql-side"), aboutFile(ql.file));
+  try { localStorage.setItem("ql-info", ql.info ? "on" : "off"); } catch (e) { /* this run only */ }
+  showInfo();
 });
 document.addEventListener("keydown", (e) => {
   if ($("ql").hidden || e.target.closest?.("input, textarea")) return;

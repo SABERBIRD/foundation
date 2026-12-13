@@ -258,18 +258,22 @@
   </div>
 
   <!-- Quick Look: one file over the whole window; ← → go through the files, «i» shows what is known -->
+  <!-- a file on its own: the picture on black, its name and date once at the top, arrows, a strip of the
+       neighbours under it, and «Відомості» at the right (I shows or hides it) -->
   <div id="ql" class="ql" hidden>
     <div class="ql-bar">
-      <span id="ql-name" class="ql-name"></span>
-      <button id="ql-info" class="ql-btn" aria-label="Відомості" title="Відомості (I)"><i class="ic i-info"></i></button>
-      <button id="ql-close" class="ql-btn" aria-label="Закрити" title="Закрити (Esc)"><i class="ic i-x"></i></button>
+      <button id="ql-close" class="ql-btn round" aria-label="Назад" title="Назад (Esc)"><i class="ic i-arrow-left"></i></button>
+      <b id="ql-name" class="ql-name"></b>
+      <span id="ql-date" class="ql-date"></span>
+      <button id="ql-info" class="ql-btn round" aria-label="Відомості" title="Відомості (I)"><i class="ic i-info"></i></button>
     </div>
     <div class="ql-body">
-      <button id="ql-prev" class="ql-nav" aria-label="Попередній"><i class="ic i-chevron-left"></i></button>
+      <button id="ql-prev" class="ql-nav l" aria-label="Попередній"><i class="ic i-chevron-left"></i></button>
       <div id="ql-stage" class="ql-stage"></div>
-      <button id="ql-next" class="ql-nav" aria-label="Наступний"><i class="ic i-chevron-right"></i></button>
-      <aside id="ql-side" class="ql-side" hidden></aside>
+      <button id="ql-next" class="ql-nav r" aria-label="Наступний"><i class="ic i-chevron-right"></i></button>
     </div>
+    <div id="ql-film" class="ql-film"></div>
+    <aside id="ql-side" class="ql-side" hidden></aside>
   </div>
 
   <!-- the dialog a feature asks in before it downloads what it needs -->
