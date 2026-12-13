@@ -50,3 +50,10 @@ S27 Every field that opens in place can be left: Esc, «Скасувати», a 
 S28 Nothing shows paths, commands or "install X"; nothing is accepted or merged without a press.
 S29 A merge or split proposal shows before and after sets on one screen, captioned.
 S30 The label page shows its switches («Показувати файли мітки скрізь», «Чутливе», «18+») and «Інші назви» with a line each; the name is renamed in place.
+
+## Adding the same file twice
+S31 Adding a folder with a file whose name is taken in the target folder by other content: everything else is added; one window asks «Пропустити / Замінити / Зберегти обидва», both cards shown; «Зберегти обидва» gives `назва (2)`, the old file is untouched.
+S32 Adding a file that is byte-for-byte the one already in that folder: «Цей файл уже лежить тут», only «Пропустити / Зберегти обидва».
+S33 Adding a file whose content lies in another folder: «Такий самий файл уже є в архіві: Папка: …», «Не додавати / Зберегти копію / Додати посиланням»; a link shows in the folder as the file with an arrow mark, and the real file shows the same mark.
+S34 «Замінити» puts the old file in «Кошик», from where it can be put back.
+S35 Closing the question window adds nothing more and changes nothing; «Так само для решти» answers the rest of the same kind.

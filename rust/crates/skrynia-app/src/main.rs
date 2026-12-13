@@ -315,7 +315,7 @@ async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) ->
     let folder = PathBuf::from(folder.trim());
     let into = new_files_into(&app, &core);
     start_import(app, core, move |core, progress| {
-        core.import_into(&folder, Some(&into), progress)
+        core.add_paths(std::slice::from_ref(&folder), &into, progress)
     });
     Ok(())
 }
@@ -328,9 +328,34 @@ async fn import_paths(app: AppHandle, state: State<'_, App>, paths: Vec<String>)
     let paths: Vec<PathBuf> = paths.iter().map(|p| PathBuf::from(p.trim())).collect();
     let into = new_files_into(&app, &core);
     start_import(app, core, move |core, progress| {
-        core.import_paths(&paths, Some(&into), progress)
+        core.add_paths(&paths, &into, progress)
     });
     Ok(())
+}
+
+/// Both files of a clash found while adding, for the question the window asks (the new file's picture is
+/// let into the window's view for that).
+#[tauri::command]
+async fn import_question(app: AppHandle, state: State<'_, App>, question: Value) -> Res<Value> {
+    let core = state.core()?;
+    if let Some(src) = question["source"].as_str() {
+        let _ = app.asset_protocol_scope().allow_file(Path::new(src));
+    }
+    off(move || skrynia_app_core::conflicts::cards(&core, &question)).await
+}
+
+/// Do what the user chose for one clash: skip, replace, keep both, a copy, a link, or out of the bin.
+#[tauri::command]
+async fn import_answer(state: State<'_, App>, question: Value, choice: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || skrynia_app_core::conflicts::answer(&core, &question, &choice)).await
+}
+
+/// Take a copy or link the user made away from its folder; the file itself stays.
+#[tauri::command]
+async fn place_remove(state: State<'_, App>, place: String) -> Res<()> {
+    let core = state.core()?;
+    off(move || skrynia_app_core::conflicts::remove_place(&core, &place)).await
 }
 
 /// The archive's folder new files go to (the user's choice in «Налаштування», kept per archive); its top
@@ -958,6 +983,9 @@ fn main() {
             import_paths,
             new_files_folder,
             folder_list,
+            import_question,
+            import_answer,
+            place_remove,
             note_save,
             note_put,
             work_pause,

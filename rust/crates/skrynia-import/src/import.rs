@@ -126,6 +126,43 @@ pub struct ImportStats {
     pub projects: IndexMap<String, String>,
     pub skipped_regen_dirs: usize,
     pub seconds: f64,
+    /// Files not put in the archive yet because they clash with what is there (only when adding asks):
+    /// the window asks the user about each (docs/decisions.md, «The same file twice»).
+    pub questions: Vec<Question>,
+}
+
+/// A file that clashes with the archive, waiting for the user's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    /// `name`: the place has a file of other content; `same`: the place has this very file;
+    /// `elsewhere`: the content lies in another folder; `bin`: the content lies in the bin.
+    pub kind: &'static str,
+    /// The file to add, as found.
+    pub source: String,
+    pub name: String,
+    pub rel: String,
+    pub mtime: Option<f64>,
+    pub ctime: Option<f64>,
+    pub batch: i64,
+    /// Where it would go in the volume.
+    pub place: String,
+    pub new_id: String,
+    pub size: u64,
+    /// The file already there (for `name` from a file the archive does not know: empty).
+    pub existing: String,
+    /// Where that file lies.
+    pub existing_place: String,
+}
+
+impl Question {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "kind": self.kind, "source": self.source, "name": self.name, "rel": self.rel,
+            "mtime": self.mtime, "ctime": self.ctime, "batch": self.batch, "place": self.place,
+            "new_id": self.new_id, "size": self.size, "existing": self.existing,
+            "existing_place": self.existing_place,
+        })
+    }
 }
 
 impl ImportStats {
@@ -291,7 +328,7 @@ fn copy_hash(source: Source, tmp: &Path) -> io::Result<(String, u64)> {
     Ok((hex(&h.finalize()), size))
 }
 
-fn make_read_only(path: &Path) {
+pub(crate) fn make_read_only(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -475,6 +512,31 @@ fn record(
     Ok(is_new)
 }
 
+/// Remember where a copy of a file the archive already keeps came from (as an import does for it).
+#[allow(clippy::too_many_arguments)]
+pub fn add_origin(
+    con: &Connection,
+    fid: &str,
+    batch: i64,
+    path: &str,
+    rel: &str,
+    mtime: Option<f64>,
+    ctime: Option<f64>,
+) -> Result<()> {
+    let iso = |ts: Option<f64>| ts.filter(|t| *t != 0.0).and_then(pytime::iso_ts);
+    let inserted = con.execute(
+        "INSERT OR IGNORE INTO origins(file_id, batch_id, path, rel, mtime, ctime, parent_file_id, seen_at)
+         VALUES(?,?,?,?,?,?,NULL,?)",
+        params![fid, batch, path, rel, iso(mtime), iso(ctime), now()],
+    )?;
+    if inserted > 0 {
+        let mut data = Map::new();
+        data.insert("from".into(), path.into());
+        journal::log(con, "copy-seen", "file", &Value::from(fid), Some(&data), Some(batch), Some(1))?;
+    }
+    Ok(())
+}
+
 fn now_ts() -> f64 {
     let d = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -507,13 +569,23 @@ pub fn store(
     let tmp = vroot
         .join(".incoming")
         .join(format!("{}.part", uuid::Uuid::new_v4().simple()));
-    let outcome = store_with_tmp(writer, reader, source, origin, vid, &vroot, &tmp);
+    let outcome = store_with_tmp(writer, reader, source, origin, vid, &vroot, &tmp, false);
     if outcome.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    outcome
+    match outcome? {
+        Stored::Done(fid, new) => Ok((fid, new)),
+        Stored::Known(fid, _) => Ok((fid, false)),
+    }
 }
 
+enum Stored {
+    Done(String, bool),
+    /// Asking: the content is already in the archive; nothing was stored.
+    Known(String, u64),
+}
+
+#[allow(clippy::too_many_arguments)]
 fn store_with_tmp(
     writer: &Writer,
     reader: &Connection,
@@ -522,7 +594,8 @@ fn store_with_tmp(
     vid: i64,
     vroot: &Path,
     tmp: &Path,
-) -> Result<(String, bool)> {
+    ask: bool,
+) -> Result<Stored> {
     let (fid, size) = copy_hash(source, tmp)?;
     // where the date is read from: the source file, or the copy for bytes from memory
     let date_path = match source {
@@ -533,6 +606,10 @@ fn store_with_tmp(
         .query_row("SELECT 1 FROM files WHERE id=?", [&fid], |_| Ok(()))
         .optional()?
         .is_some();
+    if ask && known {
+        let _ = fs::remove_file(tmp);
+        return Ok(Stored::Known(fid, size));
+    }
     // reading the date can take a moment (EXIF, video atoms), so it is done here, not in the writer
     let date = if known {
         None
@@ -559,7 +636,7 @@ fn store_with_tmp(
             )
         })
         .wait()?;
-    Ok((fid, is_new))
+    Ok(Stored::Done(fid, is_new))
 }
 
 /// `_unreliable_mtime_folders`: folders where the file times are the time the files were copied, not
@@ -752,7 +829,7 @@ pub fn import_folder_into(
             ))
         })?;
     let text = root.to_string_lossy().into_owned();
-    import_sources(writer, data_dir, &text, &[root], into, progress)
+    import_sources(writer, data_dir, &text, &[root], into, false, progress)
 }
 
 /// Import files and folders picked together (dropped on the window or chosen in its file dialog) as one
@@ -765,6 +842,30 @@ pub fn import_paths(
     data_dir: &Path,
     paths: &[PathBuf],
     into: Option<&str>,
+    progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
+    import_paths_with(writer, data_dir, paths, into, false, progress)
+}
+
+/// [`import_paths`] as the window adds files: a file that clashes with the archive (its name is taken in
+/// the folder, or its content is already kept) is not put in yet but becomes a [`Question`] in the stats,
+/// for the user to answer (docs/decisions.md, «The same file twice»). `into` must be given.
+pub fn import_paths_asking(
+    writer: &Writer,
+    data_dir: &Path,
+    paths: &[PathBuf],
+    into: &str,
+    progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
+    import_paths_with(writer, data_dir, paths, Some(into), true, progress)
+}
+
+fn import_paths_with(
+    writer: &Writer,
+    data_dir: &Path,
+    paths: &[PathBuf],
+    into: Option<&str>,
+    ask: bool,
     progress: impl FnMut(Progress),
 ) -> Result<ImportStats> {
     let mut found = Vec::new();
@@ -796,7 +897,7 @@ pub fn import_paths(
             .to_string_lossy()
             .into_owned()
     };
-    import_sources(writer, data_dir, &text, &found, into, progress)
+    import_sources(writer, data_dir, &text, &found, into, ask, progress)
 }
 
 /// A folder of the volume for new files, as the user gave it: `/` between its parts, no `..`, nothing
@@ -825,6 +926,7 @@ fn import_sources(
     root_text: &str,
     sources: &[PathBuf],
     into: Option<&str>,
+    ask: bool,
     mut progress: impl FnMut(Progress),
 ) -> Result<ImportStats> {
     let into = match into {
@@ -899,6 +1001,7 @@ fn import_sources(
             batch,
             into.as_deref(),
             *whole_folder,
+            ask && into.is_some(),
             &mut entries,
         ) {
             Ok(Outcome::Unchanged) => stats.unchanged += 1,
@@ -907,6 +1010,7 @@ fn import_sources(
                 stats.bytes_new += size;
             }
             Ok(Outcome::Copy) => stats.copies += 1,
+            Ok(Outcome::Asked(q)) => stats.questions.push(q),
             Err(e) => {
                 // one broken file does not stop the import
                 stats.errors += 1;
@@ -954,6 +1058,11 @@ fn import_sources(
             stored.insert("loose".into(), json!(loose));
         }
     }
+    // a batch that asked shows no «та сама, що в …» tiles: the user answered for each such file
+    if ask {
+        stored.insert("asked".into(), json!(true));
+        stored.insert("questions".into(), json!(stats.questions.len()));
+    }
     let mut logged = stored.clone();
     logged.remove("error_list");
     writer
@@ -980,6 +1089,7 @@ enum Outcome {
     Unchanged,
     New(u64),
     Copy,
+    Asked(Question),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -992,6 +1102,7 @@ fn import_one(
     batch: i64,
     into: Option<&str>,
     whole_folder: bool,
+    ask: bool,
     entries: &mut Vec<(String, f64)>,
 ) -> Result<Outcome> {
     let meta = fs::metadata(p)?;
@@ -1032,22 +1143,77 @@ fn import_one(
             format!("{into}/{kept}")
         }
     });
-    let (_fid, new) = store(
-        writer,
-        reader,
-        Source::Path(p),
-        &Origin {
-            name: &name,
-            origin_path: path_text,
-            rel: &rel,
-            mtime: Some(mtime),
-            ctime: pytime::ctime(&meta),
-            batch_id: batch,
-            parent_file_id: None,
-            volume_id: None,
-            place: place.as_deref(),
-        },
-    )?;
+    let origin = Origin {
+        name: &name,
+        origin_path: path_text,
+        rel: &rel,
+        mtime: Some(mtime),
+        ctime: pytime::ctime(&meta),
+        batch_id: batch,
+        parent_file_id: None,
+        volume_id: None,
+        place: place.as_deref(),
+    };
+    if !ask {
+        let (_fid, new) = store(writer, reader, Source::Path(p), &origin)?;
+        return Ok(if new {
+            Outcome::New(meta.len())
+        } else {
+            Outcome::Copy
+        });
+    }
+    let place = place.clone().unwrap_or_default();
+    let (vid, vroot) = volume_path(reader, None)?;
+    let question = |kind, new_id: String, size, existing: String, existing_place: String| Question {
+        kind,
+        source: path_text.to_string(),
+        name: name.clone(),
+        rel: rel.clone(),
+        mtime: Some(mtime),
+        ctime: pytime::ctime(&meta),
+        batch,
+        place: place.clone(),
+        new_id,
+        size,
+        existing,
+        existing_place,
+    };
+    // the name is taken in that folder: the same file, or another one with its name
+    if let Some(there) = crate::places::taken(reader, vid, &vroot, &place)? {
+        let new_id = sha256_file(p)?;
+        let existing = match &there {
+            crate::places::Taken::Stray(disk) => sha256_file(disk).unwrap_or_default(),
+            t => t.file_id().unwrap_or_default().to_string(),
+        };
+        let kind = if existing == new_id { "same" } else { "name" };
+        let existing = match there {
+            crate::places::Taken::Stray(_) => String::new(),
+            _ => existing,
+        };
+        return Ok(Outcome::Asked(question(kind, new_id, meta.len(), existing, place.clone())));
+    }
+    let tmp = vroot
+        .join(".incoming")
+        .join(format!("{}.part", uuid::Uuid::new_v4().simple()));
+    let stored = store_with_tmp(writer, reader, Source::Path(p), &origin, vid, &vroot, &tmp, true);
+    if stored.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    let (fid, new) = match stored? {
+        Stored::Done(fid, new) => (fid, new),
+        Stored::Known(fid, size) => {
+            let (lies, trashed): (Option<String>, bool) = reader
+                .query_row(
+                    "SELECT (SELECT replace(rel_path,'\\','/') FROM locations WHERE file_id=f.id LIMIT 1),
+                            f.trashed_at IS NOT NULL FROM files f WHERE f.id=?",
+                    [&fid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+            let kind = if trashed { "bin" } else { "elsewhere" };
+            return Ok(Outcome::Asked(question(kind, fid.clone(), size, fid, lies.unwrap_or_default())));
+        }
+    };
+    let _ = fid;
     Ok(if new {
         Outcome::New(meta.len())
     } else {
@@ -1100,6 +1266,18 @@ pub fn check(con: &Connection, full: bool, mut progress: impl FnMut(usize)) -> R
         }
         if full && out.in_db % 200 == 0 {
             progress(out.in_db);
+        }
+    }
+    // copies and links the user made are known too
+    {
+        let mut st = con.prepare("SELECT id, path FROM volumes")?;
+        let vols = st
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (vid, vpath) in vols {
+            for p in crate::places::of_volume(con, vid)? {
+                known.insert(path_key(&PathBuf::from(&vpath).join(&p.rel_path)));
+            }
         }
     }
     let volumes: Vec<String> = con
@@ -1204,6 +1382,7 @@ pub fn copy_places(con: &Connection, volume_id: i64) -> Result<Vec<CopyPlace>> {
         .filter_map(|(b, v)| v.into_iter().max_by_key(|(_, n)| *n).map(|(p, _)| (b, p)))
         .collect();
     let mut loose: HashMap<i64, HashSet<String>> = HashMap::new();
+    let mut asked: HashSet<i64> = HashSet::new();
     {
         let mut st = con.prepare("SELECT id, stats FROM batches WHERE kind='import'")?;
         let rows = st
@@ -1211,6 +1390,9 @@ pub fn copy_places(con: &Connection, volume_id: i64) -> Result<Vec<CopyPlace>> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (id, stats) in rows {
             let stats = stats.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            if stats.as_ref().and_then(|v| v.get("asked")).and_then(Value::as_bool) == Some(true) {
+                asked.insert(id);
+            }
             if let Some(list) = stats.as_ref().and_then(|v| v.get("loose")).and_then(Value::as_array) {
                 loose.insert(id, list.iter().filter_map(Value::as_str).map(str::to_string).collect());
             }
@@ -1234,23 +1416,30 @@ pub fn copy_places(con: &Connection, volume_id: i64) -> Result<Vec<CopyPlace>> {
             .collect::<rusqlite::Result<_>>()?;
         v
     };
-    let mut by_file: HashMap<&str, Vec<(Option<String>, &str)>> = HashMap::new();
+    let mut by_file: HashMap<&str, Vec<(Option<String>, &str, bool)>> = HashMap::new();
     for (fid, batch, rel, at, path, n) in &rows {
         if *n > 1 {
             let by_name = loose.get(batch).is_some_and(|l| l.contains(path));
             let rel = if by_name { rel.rsplit('/').next().unwrap_or(rel) } else { rel.as_str() };
             let expected = folder.get(batch).map(|p| join_place(p, rel));
-            by_file.entry(fid.as_str()).or_default().push((expected, at.as_str()));
+            by_file
+                .entry(fid.as_str())
+                .or_default()
+                .push((expected, at.as_str(), asked.contains(batch)));
         }
     }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (fid, list) in by_file {
         let at = list[0].1;
-        if !list.iter().any(|(e, _)| e.as_deref() == Some(at)) {
+        if !list.iter().any(|(e, _, _)| e.as_deref() == Some(at)) {
             continue; // the file was moved (or renamed) since: nothing to say about the old places
         }
-        for (expected, _) in &list {
+        for (expected, _, was_asked) in &list {
+            // the user answered for that file himself (a copy, a link, or not to add it)
+            if *was_asked {
+                continue;
+            }
             let Some(place) = expected else { continue };
             if place == at || taken.contains(&place.to_lowercase()) || !seen.insert(place.to_lowercase()) {
                 continue;

@@ -509,10 +509,13 @@ listen("import", ({ payload: p }) => {
       : added ? `Додано: ${filesText(added)}`
       : copies ? "Ці файли вже є в архіві, їх видно в «Дублікатах»" : "Нових файлів немає";
     const tell = r.batch && added ? el("button", { class: "quiet", onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }, icon("mic"), "Розказати, що це") : null;
-    toast(text, tell);
+    const asked = (r.questions || []).length;
+    if (asked && !added && !copies) toast(asked === 1 ? "Один файл уже є в архіві: спитаю, що з ним зробити" : `${filesText(asked)} уже є в архіві: спитаю, що з ними зробити`);
+    else toast(text, tell);
     invoke("overview").then((o) => (archive = o)).catch(() => {});
     loadTree();
     if (currentTab() === "search") runFilter();
+    if (asked) askClashes(r.questions);
   } else {
     toast(`Додаю: ${p.done} з ${p.total}`);
   }
@@ -553,13 +556,111 @@ function tileFace(h) {
   return picture(h);
 }
 
+// ---------------------------------------------------------------- the same file twice
+// docs/decisions.md, «The same file twice»: what was added with no clash is in already; for every other
+// file one window asks, one file at a time, with both files side by side in the duplicates card format.
+// Nothing is chosen for him (no button stands out as the default, as in Windows' own question): closing the
+// window skips the rest, and the files he added stay where they were.
+const CLASH = {
+  name: { title: (q) => `У папці вже є файл «${q.name}»`, buttons: [["skip", "Пропустити"], ["replace", "Замінити"], ["both", "Зберегти обидва"]] },
+  same: { title: () => "Цей файл уже лежить тут", buttons: [["skip", "Пропустити"], ["both", "Зберегти обидва"]] },
+  elsewhere: { title: () => "Такий самий файл уже є в архіві", buttons: [["skip", "Не додавати"], ["copy", "Зберегти копію"], ["link", "Додати посиланням"]] },
+  bin: { title: () => "Такий самий файл лежить у Кошику", buttons: [["skip", "Пропустити"], ["restore", "Дістати з Кошика сюди"]] },
+};
+function clashWhy(q, c) {
+  const there = c.existing.folder === "Архів" ? "у головній папці архіву" : `у папці «${c.existing.folder}»`;
+  if (q.kind === "same") return "Вміст збігається байт у байт. «Пропустити» нічого не змінює; «Зберегти обидва» покладе тут другу копію з (2) у назві.";
+  if (q.kind === "elsewhere") return `Вміст збігається байт у байт, файл лежить ${there}. Копія займе ще ${bytesText(q.size)}; посилання місця не займає: Скриня покаже тут той самий файл зі стрілочкою.`;
+  if (q.kind === "bin") return "Вміст збігається байт у байт. Його можна дістати з Кошика й покласти сюди.";
+  const look = { same_picture: "Та сама картинка до крапки, різняться лише дані файлу.", similar: "Файли схожі на вигляд, але це не той самий файл.", different: "Це різні файли з однаковою назвою." }[c.look] || "Вміст різний, назва однакова.";
+  return `${look} «Замінити» покладе старий файл у Кошик; «Зберегти обидва» залишить його як є, а новий назве з (2).`;
+}
+function clashFacts(h, isNew) {
+  return {
+    name: h.name,
+    where: isNew ? `Звідки: папка «${h.from}»` : h.folder === "Кошик" ? "У Кошику" : `Папка: ${h.folder === "Архів" ? "головна папка архіву" : h.folder}`,
+    date: h.taken_at ? `Дата: ${humanDate(h.taken_at)}` : "Дата невідома",
+    size: bytesText(h.size),
+    pixels: h.width && h.height ? `${h.width} × ${h.height}` : "",
+  };
+}
+async function askClashes(questions) {
+  const todo = [...questions];
+  const done = { added: 0, skipped: 0 };
+  let same = null; // «Так само для решти»: [kind, choice]
+  const total = todo.length;
+  const finish = () => {
+    afterTrash();
+    if (done.added) toast(`Готово: ${done.added === 1 ? "один файл додано" : `додано ${filesText(done.added)}`}`);
+  };
+  const next = async () => {
+    const q = todo.shift();
+    if (!q) return finish();
+    if (same && same[0] === q.kind) return answer(q, same[1]).then(next);
+    let c;
+    try {
+      c = await invoke("import_question", { question: q });
+    } catch (e) {
+      toast(plain(e));
+      return next();
+    }
+    const left = todo.filter((x) => x.kind === q.kind).length;
+    const facts = [clashFacts(c.existing, false), clashFacts(c.new, true)];
+    const keys = ["name", "where", "date", "size", "pixels"].filter((k) => facts.some((f) => f[k]));
+    const differs = new Set(keys.filter((k) => k !== "where" && facts[0][k] !== facts[1][k]));
+    const fileBox = (h, f, label) => el("div", { class: "dup-file" },
+      el("p", { class: "muted clash-label", text: label }),
+      el("div", { class: "thumb" }, h.thumb ? picture(h) : el("span", { class: "noimg-face", text: (h.name || "").split(".").pop().toUpperCase() })),
+      el("ul", { class: "dup-facts" }, keys.map((k) => f[k] ? el("li", { class: (k === "name" ? "nm " : "") + (differs.has(k) ? "diff" : ""), text: f[k] }) : null)));
+    const all = left ? el("label", { class: "clash-all" }, el("input", { type: "checkbox" }), ` Так само для решти таких файлів (${left})`) : null;
+    const body = el("div", { class: "clash" },
+      el("p", { class: "clash-why", text: clashWhy(q, c) }),
+      el("div", { class: "dup-files clash-files" }, fileBox(c.existing, facts[0], "Уже в архіві"), fileBox(c.new, facts[1], "Новий")),
+      total > 1 ? el("p", { class: "muted", text: `Файл ${total - todo.length} з ${total}` }) : null,
+      all);
+    let chose = false;
+    const buttons = CLASH[q.kind].buttons.map(([id, text]) => el("button", { class: "quiet", text, onclick: async () => {
+      chose = true;
+      if (all?.querySelector("input").checked) same = [q.kind, id];
+      d.close();
+      await answer(q, id);
+      next();
+    } }));
+    const d = sheet(CLASH[q.kind].title(q), body, buttons.slice(1), { cancel: buttons[0].textContent });
+    d.classList.add("clash-sheet");
+    // the first button of the sheet («Пропустити» / «Не додавати») answers this file only
+    d.querySelector(".sheet-actions > button.quiet").replaceWith(el("button", { class: "quiet", text: buttons[0].textContent,
+      onclick: () => { chose = true; if (all?.querySelector("input").checked) same = [q.kind, "skip"]; d.close(); answer(q, "skip").then(next); } }));
+    // Esc or a click outside: nothing more is added
+    d.addEventListener("close", () => { if (!chose) { done.skipped += todo.length + 1; todo.length = 0; finish(); } });
+  };
+  const answer = async (q, choice) => {
+    if (choice === "skip") { done.skipped++; if (q.kind === "name" || q.kind === "bin") return; }
+    try {
+      await invoke("import_answer", { question: q, choice });
+      if (choice !== "skip") done.added++;
+    } catch (e) {
+      toast(plain(e, `Не вдалося з «${q.name}»`));
+    }
+  };
+  next();
+}
+
+function linkMark(h) {
+  const m = el("span", { class: "link-mark", title: h.place_kind === "link" ? `Посилання: сам файл лежить у папці «${h.kept}»` : "Цей файл є ще в іншій папці через посилання" });
+  m.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 11 11 5M6.5 5H11v4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return m;
+}
+
 function hitCard(h, list) {
   const card = el("div", { class: "hit", tabindex: "-1", "aria-label": h.name },
     el("div", { class: "thumb" }, tileFace(h)),
     h.duration ? el("span", { class: "dur" }, icon(h.kind === "audio" ? "mic" : "play"), clockText(h.duration)) : null,
     el("div", { class: "name", text: h.name }),
     // the same bytes the archive keeps in another folder: shown where the user put it, with where it is kept
-    h.copy_of != null ? el("div", { class: "sub", text: h.copy_here ? `та сама, що «${h.copy_name}»` : `та сама, що в «${h.copy_of ? h.copy_of.split("/").pop() : "Архів"}»` }) : null);
+    h.copy_of != null ? el("div", { class: "sub", text: h.copy_here ? `та сама, що «${h.copy_name}»` : `та сама, що в «${h.copy_of ? h.copy_of.split("/").pop() : "Архів"}»` }) : null,
+    // a file he keeps in more than one folder by a link: every place carries the same arrow, the real one too
+    h.linked ? linkMark(h) : null);
   if (h.copy_of != null) card.classList.add("copy");
   if (!h.thumb) card.classList.add(h.kind === "audio" ? "voice" : h.kind === "document" && h.lines ? "doc" : "noimg");
   card._hit = h;
@@ -2260,7 +2361,21 @@ new ResizeObserver(() => {
 // put them back. Backspace alone never does: on Windows it means «back».
 // A tile that only shows where the user also added a file (its bytes are kept in another folder) stays.
 async function trashSelected(scope, how) {
-  const cards = [...scope.querySelectorAll(".hit.on")].filter((c) => c._hit?.id);
+  let cards = [...scope.querySelectorAll(".hit.on")].filter((c) => c._hit?.id);
+  // a copy or link he made goes away from this folder only; the file itself stays where it lies
+  const made = cards.filter((c) => c._hit.place_kind);
+  for (const c of made) {
+    try { await invoke("place_remove", { place: c._hit.place }); } catch (e) { toast(plain(e)); }
+  }
+  if (made.length) {
+    cards = cards.filter((c) => !c._hit.place_kind);
+    if (!cards.length) {
+      toast(made.length === 1 ? (made[0]._hit.place_kind === "link" ? "Посилання прибрано, сам файл лишився" : "Копію прибрано, сам файл лишився") : "Копії й посилання прибрано, самі файли лишилися");
+      clearSelection(scope);
+      afterTrash();
+      return;
+    }
+  }
   const ids = [...new Set(cards.filter((c) => c._hit.copy_of == null).map((c) => c._hit.id))];
   if (!ids.length) {
     const c = cards[0]?._hit;

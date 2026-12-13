@@ -16,6 +16,7 @@ pub mod dups;
 pub mod import;
 pub mod media;
 pub mod names;
+pub mod places;
 pub mod pytime;
 pub mod sniff;
 pub mod trash;

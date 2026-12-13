@@ -20,7 +20,7 @@ pub const TRASH: &str = ".trash";
 
 /// Files moved by one action, to move back if the action fails after them.
 #[derive(Debug, Default)]
-pub struct Moved(Vec<(PathBuf, PathBuf)>);
+pub struct Moved(pub(crate) Vec<(PathBuf, PathBuf)>);
 
 impl Moved {
     pub fn new() -> Moved {
@@ -44,7 +44,7 @@ impl Moved {
 }
 
 /// `name (n).ext`
-fn numbered(name: &str, n: usize) -> String {
+pub(crate) fn numbered(name: &str, n: usize) -> String {
     match name.rfind('.') {
         Some(i) if i > 0 => format!("{} ({n}){}", &name[..i], &name[i..]),
         _ => format!("{name} ({n})"),

@@ -610,11 +610,99 @@ def pictures(w, out):
 
 
 
+# ---------------------------------------------------------------- adding the same file twice (S31–S35)
+CLASH_DIR = tempfile.mkdtemp(prefix="skrynia-clash-")
+
+
+def add_files(w, *files):
+    """Add files as the «+» button does, and wait until adding has finished."""
+    w.js("window._added=null;window.__TAURI__.event.listen('import',e=>{if(e.payload.finished||e.payload.error)window._added=e.payload});")
+    w.call("POST", "/execute/async", {"script": "const d=arguments[arguments.length-1];window.__TAURI__.core.invoke('import_paths',{paths:arguments[0]}).then(()=>d(1),(e)=>d(String(e)))", "args": [list(files)]})
+    return w.wait("return window._added", "додавання не закінчилось", 30)
+
+
+def src_file(folder, name, text):
+    d = os.path.join(CLASH_DIR, folder)
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, name)
+    open(p, "w").write(text)
+    return p
+
+
+def top_names(w):
+    return w.call("POST", "/execute/async", {"script": "const d=arguments[arguments.length-1];window.__TAURI__.core.invoke('folder_list',{dir:''}).then(r=>d(r.files.map(f=>[f.disk_name,f.place_kind||'',!!f.linked])),(e)=>d(String(e)))", "args": []})
+
+
+def clash_sheet(w):
+    w.wait("return !!document.querySelector('dialog.clash-sheet[open]')", "вікно з питанням не з'явилось", 15)
+    return w.js("const d=document.querySelector('dialog.clash-sheet[open]');return {title:d.querySelector('h3').textContent,buttons:[...d.querySelectorAll('.sheet-actions button')].map(b=>b.textContent),cards:d.querySelectorAll('.dup-file').length}")
+
+
+def press(w, text):
+    b = w.js("return [...document.querySelectorAll('dialog.clash-sheet[open] .sheet-actions button')].find(b=>b.textContent===arguments[0])||null", text)
+    check(b, f"немає кнопки «{text}»")
+    w.click(b)
+    w.wait("return !document.querySelector('dialog.clash-sheet[open]')", "вікно з питанням не закрилось", 15)
+    time.sleep(0.8)
+
+
+def s31(w):
+    """Same name, other content: «Пропустити / Замінити / Зберегти обидва»; «Зберегти обидва» gives (2)."""
+    home(w)
+    add_files(w, src_file("а", "план.txt", "Перший план\n"))
+    r = add_files(w, src_file("б", "план.txt", "Другий, новіший план\n"))
+    check(len(r["finished"]["questions"]) == 1, f"питань: {r}")
+    sh = clash_sheet(w)
+    check(sh["buttons"] == ["Пропустити", "Замінити", "Зберегти обидва"], f"кнопки: {sh['buttons']}")
+    check(sh["cards"] == 2, "немає двох карток файлів")
+    press(w, "Зберегти обидва")
+    names = [n for n, _, _ in top_names(w)]
+    check("план.txt" in names and "план (2).txt" in names, f"у папці: {names}")
+
+
+def s32(w):
+    """The very same file in that folder: only «Пропустити / Зберегти обидва»."""
+    home(w)
+    add_files(w, src_file("в", "план.txt", "Перший план\n"))
+    sh = clash_sheet(w)
+    check(sh["title"] == "Цей файл уже лежить тут", f"заголовок: {sh['title']}")
+    check(sh["buttons"] == ["Пропустити", "Зберегти обидва"], f"кнопки: {sh['buttons']}")
+    press(w, "Пропустити")
+
+
+def s33(w):
+    """Content in another folder: «Не додавати / Зберегти копію / Додати посиланням»; a link shows with an arrow."""
+    home(w)
+    add_files(w, src_file("г", "копія плану.txt", "Перший план\n"))
+    sh = clash_sheet(w)
+    check(sh["title"] == "Такий самий файл уже є в архіві", f"заголовок: {sh['title']}")
+    check(sh["buttons"] == ["Не додавати", "Зберегти копію", "Додати посиланням"], f"кнопки: {sh['buttons']}")
+    press(w, "Додати посиланням")
+    got = {n: (k, l) for n, k, l in top_names(w)}
+    check(got.get("копія плану.txt") == ("link", True), f"посилання: {got}")
+    check(got.get("план.txt", ("", False))[1], f"справжній файл без позначки: {got}")
+    w.js("openFolder('')")
+    w.wait("return document.querySelectorAll('.tab.on .hit .link-mark').length>=2", "у папці немає стрілочок посилання", 15)
+
+
+def s35(w):
+    """Closing the question adds nothing more."""
+    home(w)
+    before = top_names(w)
+    add_files(w, src_file("ґ", "план.txt", "Третій план, зовсім інший\n"))
+    clash_sheet(w)
+    w.key(KEY["esc"])
+    w.wait("return !document.querySelector('dialog.clash-sheet[open]')", "Esc не закрив вікно", 10)
+    time.sleep(0.5)
+    check(top_names(w) == before, "після Esc у папці щось змінилось")
+
+
 SCENARIOS = {"S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
-             "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28}
+             "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
+             "S31": s31, "S32": s32, "S33": s33, "S35": s35}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
-          "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)"]
+          "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)"]
 
 
 def main():

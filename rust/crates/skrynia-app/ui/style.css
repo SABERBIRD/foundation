@@ -1325,3 +1325,21 @@ dialog.sheet .own { display: flex; flex-direction: column; gap: 4px; margin: 0 0
 .set-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 .set-mark { display: block; margin: 4px 6px 2px; font-size: 12px; color: var(--accent); }
 @media (max-width: 760px) { .sets.n2 { grid-template-columns: 1fr; } }
+
+/* the same file twice: the question while adding (docs/decisions.md, «The same file twice») */
+dialog.sheet.clash-sheet { width: min(620px, 94vw); }
+.clash-why { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.clash-files { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.clash-files .dup-file { min-width: 0; }
+.clash-files .thumb { position: relative; height: 150px; border-radius: 8px; overflow: hidden; background: var(--hover, rgba(127,127,127,.12));
+  display: flex; align-items: center; justify-content: center; }
+.clash-files .thumb img { width: 100%; height: 100%; object-fit: contain; }
+.clash-label { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.noimg-face { font-size: 13px; font-weight: 600; color: var(--muted); }
+.clash-all { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 14px; }
+.clash-all input { width: auto; }
+/* a link's arrow, as on a Windows shortcut: on every place of the file, the real one too */
+.hit .link-mark { position: absolute; left: 6px; bottom: 6px; z-index: 2; width: 18px; height: 18px; border-radius: 4px;
+  background: rgba(255,255,255,.92); color: #222; box-shadow: 0 1px 3px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+.hit .link-mark svg { width: 13px; height: 13px; }
+.clash-files .dup-file, .clash-files .dup-file .thumb { width: auto; }

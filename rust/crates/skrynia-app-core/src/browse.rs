@@ -350,6 +350,30 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
             }
         }
     }
+    // copies and links he made (docs/decisions.md, «The same file twice»): shown in their folders as the
+    // file itself; every place of a linked file carries the same mark, the real one too
+    let mut made: std::collections::HashMap<String, String> = Default::default();
+    let mut linked: std::collections::HashSet<String> = Default::default();
+    for p in skrynia_import::places::of_volume(&con, vid).map_err(err)? {
+        if p.kind == "link" {
+            let trashed: bool = con
+                .query_row("SELECT trashed_at IS NOT NULL FROM files WHERE id=?", [&p.file_id], |r| r.get(0))
+                .unwrap_or(true);
+            if trashed {
+                continue;
+            }
+            linked.insert(p.file_id.clone());
+        }
+        let shown = p.shown().to_string();
+        let Some(rest) = shown.strip_prefix(prefix.as_str()) else { continue };
+        match rest.split_once('/') {
+            Some((sub, _)) => *folders.entry(sub.to_string()).or_default() += 1,
+            None => {
+                made.insert(rest.to_string(), p.kind.clone());
+                own.push((rest.to_string(), p.file_id));
+            }
+        }
+    }
     own.sort_by_key(|(name, _)| name.to_lowercase());
     let mut one = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
     let mut files = Vec::new();
@@ -359,6 +383,17 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
             h["copy_of"] = json!(kept);
             h["copy_name"] = json!(kept_name);
             h["copy_here"] = json!(*kept == prefix.trim_end_matches('/'));
+        }
+        if let Some(kind) = made.get(&name) {
+            h["place_kind"] = json!(kind);
+            h["place"] = json!(format!("{prefix}{name}"));
+            let kept: Option<String> = con
+                .query_row("SELECT replace(rel_path,'\\','/') FROM locations WHERE file_id=? LIMIT 1", [&id], |r| r.get(0))
+                .ok();
+            h["kept"] = json!(kept.map(|k| crate::conflicts::folder_words(&k)));
+        }
+        if linked.contains(&id) {
+            h["linked"] = json!(true);
         }
         h["disk_name"] = json!(name);
         files.push(h);

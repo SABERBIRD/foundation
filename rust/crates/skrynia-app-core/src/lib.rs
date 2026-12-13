@@ -23,6 +23,7 @@ use skrynia_import::import;
 use skrynia_store::{Archive, Priority, Writer};
 
 pub mod browse;
+pub mod conflicts;
 pub mod describe;
 pub mod device;
 pub mod dictate;
@@ -190,6 +191,23 @@ impl Core {
         Ok(stats_json(&s))
     }
 
+    /// Add files and folders as the window does: everything with no clash goes in, and each file that
+    /// clashes with the archive comes back as a question (`questions`) for [`conflicts::answer`].
+    pub fn add_paths(
+        &self,
+        paths: &[std::path::PathBuf],
+        into: &str,
+        progress: impl FnMut(usize, usize),
+    ) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let mut progress = progress;
+        let s = import::import_paths_asking(&self.writer, &self.data, paths, into, |p| {
+            tell(&mut progress, p)
+        })
+        .map_err(err)?;
+        Ok(conflicts::stats_with_questions(&s))
+    }
+
     fn check_volume(&self) -> Res<()> {
         if !self.own_originals()? {
             return Err("Оригінали цього архіву лежать в іншій папці: це копія архіву. Додавати файли \
@@ -313,7 +331,7 @@ fn tell(progress: &mut impl FnMut(usize, usize), p: import::Progress) {
     }
 }
 
-fn stats_json(s: &import::ImportStats) -> serde_json::Value {
+pub(crate) fn stats_json(s: &import::ImportStats) -> serde_json::Value {
     serde_json::json!({
         "batch": s.batch, "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
         "errors": s.errors, "error_list": s.error_list.iter().take(20).collect::<Vec<_>>(),

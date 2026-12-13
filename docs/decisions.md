@@ -1223,3 +1223,65 @@ mechanism says "the same person", and together that is a hint.
   over all years (a person's name) says almost nothing about recurrence. What he sees is only a label proposal:
   these files seem to lack the label that the same kind of group carries in other years.
 - Sources and details: notes/graphs-approach.md, section 8.
+
+## The same file twice: asking when adding, copies and links (the user, 2026-12-13 16:13)
+
+The user (his words, shortened): Скриня is a shell over an ordinary folder, so when he adds a photo that the archive
+already has, it asks as an ordinary system does: «Пропустити, замінити, зберегти обидва». The first file stays
+untouched; the second gets «(2)» in its name. If the files are only similar, it says they are similar and what
+differs. If two identical files lie in different folders, it asks him: keep one, or both; renaming makes no sense
+there, they already lie in different folders. A name clash happens only when he moves a file between folders. Use
+the copies and links decided before (the 2026-12-12 call: a copy is a real copy; a link is Скриня's own small file
+that Скриня shows as the file itself, every place of the file marked equally, the original too).
+
+**How others do it (checked 2026-12-13):**
+- Windows 8 and later: a short choice (replace / skip) and a detailed one that shows both files side by side with
+  picture, date and size, the newer and larger marked; no choice is made for the user, an unanswered file is
+  skipped and nothing is lost. «Keep both» names the new one `name (2)`. macOS Finder: Keep Both / Stop / Replace,
+  «Apply to all». GNOME Files: Skip / Replace, rename under «more», «Apply this action to all files».
+- Lightroom Classic skips suspected duplicates on import (same original name, capture time and size); Apple
+  Photos asks «Import / Don't import» for items already in the library; digiKam renames or asks; Immich shows
+  duplicates afterwards and the user picks what to keep, nothing goes on its own.
+- Obsidian silently adds a number when a note is moved into a folder with the same name. Git LFS keeps a small
+  text pointer (`oid sha256:…`, `size …`) in place of a file: the model for Скриня's own link.
+- Sources: learn.microsoft.com «Designing the Windows 8 file name collision experience»; helpx.adobe.com
+  Lightroom Classic import options; docs.immich.app duplicates utility; bugs.kde.org 389195;
+  forum.obsidian.md topic 5171.
+
+**The rule:**
+1. Adding a file runs as before for every file with no clash. The files with a clash are not put in the archive
+   yet; when adding ends, one window lists them, one question per file, with both files in the one card format
+   (name, folder in words, date, size, W×H, what differs marked). Nothing is chosen for him; closing the window
+   skips the rest, and nothing is lost: the source is only read.
+2. **The same name in that folder, other content** («Там уже є файл з такою назвою»; the card says «Схожі» and
+   what differs when the pictures look alike): «Пропустити» / «Замінити» / «Зберегти обидва». «Замінити» puts
+   the old file in the bin (it can be put back from «Кошик»), the new one takes its name. «Зберегти обидва»:
+   the old file stays untouched, the new one is `назва (2)`.
+3. **The same name, the same content** («Цей файл уже лежить тут»): «Пропустити» / «Зберегти обидва» (a
+   second copy, `назва (2)`). No «Замінити»: there is nothing to replace.
+4. **The same content in another folder of the archive** («Такий самий файл уже є в архіві: Папка: …»):
+   «Не додавати» (only the one already there stays) / «Зберегти копію» (a real second file in this folder) /
+   «Додати посиланням» (Скриня's link here, the file itself stays where it is). No renaming: the folders differ.
+5. **The same content waiting in the bin** («Такий самий файл лежить у Кошику»): «Пропустити» / «Дістати з
+   Кошика сюди» (the file leaves the bin and lies here, under this name).
+6. A «Так само для решти» switch answers the rest of the same kind the same way.
+7. **Moving inside the archive** (when moving between folders is built): the same question as rule 2 or 3 at the
+   moment of the clash. In Explorer the system asks by itself; Скриня never overwrites a file.
+
+**Copies and links:**
+- A copy is a real file on disk, read-only like every original, with its own name. The archive keeps one record of
+  the content and remembers every place (`extra_places`, a table added beside schema 9 without changing it).
+- A link is a small text file next to the others, named `назва.jpg.skrynia`, readable by a person: the first line
+  says it is Скриня's link, then `name`, `oid sha256:…`, `size`, `where` (the folder the file lies in). Скриня
+  shows it as the file itself and opens it as the file; outside Скриня it is a small text file and the real file
+  stays where it lay. Every place of a linked file carries the same small arrow mark, the real one too: the places
+  are equal in his eyes.
+- Removing a copy or a link from a folder removes only that place: a copy goes into the hidden bin folder on disk
+  (never emptied by itself), a link file is only a pointer. The real file stays.
+- Files added before this rule keep how they were shown («та сама, що в …»); only new additions ask.
+
+**Not decided yet (ask him before building):** what happens to links when the real file goes to the bin (the
+earlier proposal was that a link takes its place); links between spaces and devices.
+
+**For the «Дублікати» page (built by the page's own builder):** a copy or link he made on purpose is not a duplicate
+to clean: it belongs in «Погоджені» with «навмисна копія» / «посилання», never in «Пропозиції».
