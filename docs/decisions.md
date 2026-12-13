@@ -1119,6 +1119,33 @@ The user: «щось лагодиш одне, при цьому ламаючи �
   change to the window is checked against the whole list, not only against what it changed; a change that breaks
   a scenario is not pushed. As many scenarios as possible run as automatic window tests.
 
+### How a merge or split proposal looks (the user, 15:30)
+
+The user: «злити або розділити мітку зразу ж показувати, яка мітка була, які мітки пропонуються. І щоб прям наочно
+було видно, які частини файлів були разом, стануть окремо чи були окремо, стануть разом… на екрані два набори
+файлів… кожен набір підписаний окремо… Якщо у двох міток набори майже сходяться… поєднати в одну. Так не треба» (two
+different labels are not merged).
+
+- **One plain line says what is proposed**: «Розділити мітку «A» на «B» і «C»?» or «Злити «A» і «B» в одну?», with
+  «Так» and «Ні» and the line that says what each does to the files (addition c).
+- **Both file sets are on one screen at once**, side by side or one above the other, each with its caption:
+  - split: the label as it is now («A», all files) and the two proposed parts («B», «C»), each set showing its files;
+  - merge: the two labels as they are («A», «B») and the result («A», one set).
+  He sees which files were together and will be apart, or the reverse, without opening anything.
+- **The proposed names can be edited before «Так»**; for a merge he picks which name stays (2026-12-09 entry).
+- **Files that belong to only one side are marked** (in a merge: files only in «B»; in a split: files that fit
+  neither part), so the difference is visible, not only the counts.
+- **A merge is proposed only when the two labels hold nearly the same files.** Two labels on different files are
+  never offered as a merge (2026-12-09: «Merge only when two labels really repeat each other»); colour variants of
+  one model never are.
+- He can select some files in a set and answer for them only («Так, лише вибрані»), as on every proposal.
+
+### Words for what the archive compares (15:16)
+
+- The window never says «граф». Where it must speak of what the archive compares (the overview's «Голоси ознак»,
+  the map of links), it says «ознака» (time, place, camera, look) and «група файлів». See the entry below,
+  «Nothing but labels reaches him».
+
 ## The archive's job with labels: four checks, and nothing for files he already named (2026-12-13)
 
 The user (14:46): «скриня не повинна пропонувати групувати файли, які вже згруповані… Скриня повинна сама шукати,

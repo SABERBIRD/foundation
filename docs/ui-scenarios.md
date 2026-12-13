@@ -48,3 +48,5 @@ S26 «Нотатки»: the tab lists all notes; the field takes typing at once;
 ## Leaving and the core
 S27 Every field that opens in place can be left: Esc, «Скасувати», a click elsewhere, another tab.
 S28 Nothing shows paths, commands or "install X"; nothing is accepted or merged without a press.
+S29 A merge or split proposal shows before and after sets on one screen, captioned.
+S30 The label page shows its switches («Показувати файли мітки скрізь», «Чутливе», «18+») and «Інші назви» with a line each; the name is renamed in place.

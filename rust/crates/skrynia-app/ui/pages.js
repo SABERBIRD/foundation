@@ -73,7 +73,7 @@ function findingsSay(less = 0) {
   findingsTotal = Math.max(0, findingsTotal - less);
   const sub = $("findings-sub");
   const n = findingsTotal;
-  if (sub) sub.textContent = n ? `Скриня помітила ${n} ${plural(n, "річ", "речі", "речей")}. Нічого не зміниться, поки ти не скажеш «Так».` : "";
+  if (sub) sub.textContent = n ? `Скриня має ${n} ${plural(n, "пропозицію", "пропозиції", "пропозицій")} щодо міток. Нічого не зміниться, поки ти не скажеш «Так».` : "";
 }
 
 async function loadFindings() {
@@ -85,7 +85,7 @@ async function loadFindings() {
     list.replaceChildren(...r.groups.map(findingCard));
     findingsTotal = r.total;
     findingsSay();
-    if (!r.groups.length) list.replaceChildren(el("div", { class: "empty" }, icon("sparkles"), el("p", { class: "empty-title", text: "Знахідок поки немає" }), el("p", { class: "muted", text: "Коли Скриня помітить події й схожі файли, вони з'являться тут." })));
+    if (!r.groups.length) list.replaceChildren(el("div", { class: "empty" }, icon("sparkles"), el("p", { class: "empty-title", text: "Знахідок поки немає" }), el("p", { class: "muted", text: "Коли Скриня помітить файли, яким бракує мітки чи яким мітка зайва, питання з'являться тут." })));
     const n = $("n-findings");
     if (n) n.textContent = r.total ? String(r.total) : "";
     fill($("findings-pager"),
@@ -98,7 +98,7 @@ async function loadFindings() {
 
 // Every finding is one question about a label (docs 2026-12-13, 14:28): put the label, whose short name
 // can be changed first, on these files? Under it, one line says what «Так» and «Ні» do to the files.
-// No kinds of groups («подія», «серія») reach the window.
+// No kinds of groups reach the window: only labels.
 function labelAsk(g, { files = g.count, onYes, onNo, focus = false } = {}) {
   const name = el("input", { class: "ask-name", maxlength: "60", value: g.suggest || "", placeholder: "Назва мітки", spellcheck: "false", "aria-label": "Назва мітки" });
   const what = el("p", { class: "ask-what muted small" });
@@ -201,142 +201,16 @@ async function showFinding(v, key, opts = {}) {
 
 // ---------------------------------------------------------------- small pieces shared by the pages
 
-// A file tile with buttons of its own (the buttons do not open the file).
+// A file tile with buttons of its own (the buttons do not select or open it): a click selects it, a double
+// click opens it in the viewer with its neighbours, as every tile does.
 function tile(h, ...extra) {
-  return el("div", { class: "hit wide", onclick: (e) => openView((v) => fileView(v, h.id), { tab: currentTab() }, `file:${h.id}`) },
-    el("div", { class: "thumb" }, thumbOf(h)),
-    el("div", { class: "name", text: h.name }),
-    ...extra.map((x) => (x instanceof Node ? (x.addEventListener("click", (e) => e.stopPropagation()), x) : x)));
-}
-
-// One file in the view: what the search shows (media, text, speech) and below it the review part of the
-// old file page: the file's labels in one list with their «так / ні / ×», the date, the trash and what is near.
-function fileView(v, id) {
-  const holder = el("article", { class: "detail file-page", id: "view-file" });
-  const card = el("div", { class: "file-card" });
-  v.replaceChildren(backLink("← Назад"), holder, card);
-  openFile(id, null, "view-file");
-  fileCard(card, id);
-}
-window.openFileView = (id) => openView((v) => fileView(v, id), { tab: currentTab() }, `file:${id}`);
-
-async function fileCard(box, id, toast) {
-  let c;
-  try {
-    c = await page("file_card", { id });
-  } catch (e) {
-    note(box, plain(e), "error");
-    return;
+  const card = hitCard(h, null);
+  card.classList.add("wide");
+  for (const x of extra) {
+    if (x instanceof Node) { x.addEventListener("click", (e) => e.stopPropagation()); x.addEventListener("dblclick", (e) => e.stopPropagation()); }
+    if (x) card.append(x);
   }
-  const line = el("p", { class: "muted" });
-  const again = (t) => fileCard(box, id, t);
-  const labelLink = (l) => el("a", { text: l.shown, onclick: () => window.openLabel(l.id, { open: (x) => fileView(x, id) }) });
-  const drop = async (l, chip) => {
-    let r;
-    try { r = await change("drop", { files: [id], label: l.id }, line, chip); } catch { return; }
-    again({ text: `Прибрано «${l.shown}» з цього файлу.`, undo: { file: id, label: r.label, was: r.was } });
-  };
-  const yes = async (l, chip, review) => {
-    try { await change("mark", { files: [id], label: l.id, sign: 1, review }, line); } catch { return; }
-    again();
-  };
-  const chip = (l) => {
-    const c_ = el("span", { class: `lchip${l.doubts.length ? " unsure" : ""}`, title: l.doubts.join("; ") });
-    const q = l.ctl === "old" ? "Походження старої мітки невідоме" : l.doubts.length ? l.doubts.join("; ") : null;
-    fill(c_,
-      q ? el("span", { class: "q-inline", text: "?", title: q }) : null,
-      labelLink(l),
-      l.ctl === "old" ? [
-        el("button", { class: "x yes", title: "Підтвердити стару мітку", "aria-label": "Підтвердити стару мітку", onclick: () => yes(l, c_, true) }, icon("check")),
-        el("button", { class: "x no", text: "×", title: "Прибрати стару мітку", onclick: () => drop(l, c_) })] : null,
-      l.ctl === "ask" ? [
-        el("button", { class: "x yes", title: "так, правильно", "aria-label": "так, правильно", onclick: () => yes(l, c_, false) }, icon("check")),
-        el("button", { class: "x no", title: "ні, прибрати з цього файлу", "aria-label": "ні, прибрати з цього файлу", onclick: () => drop(l, c_) }, icon("x"))] : null,
-      l.ctl === "drop" ? el("button", { class: "x", text: "×", title: "прибрати з цього файлу", onclick: () => drop(l, c_) }) : null);
-    return [c_, l.doubts.length ? el("div", { class: "why", text: l.doubts.join("; ") }) : null];
-  };
-
-  // one list of the file's labels, alphabetically: labels have no types, so no groups
-  const seenF = new Set();
-  const fileLabels = c.branches.flatMap((b) => b.labels)
-    .filter((l) => l.kind !== "facet" && l.kind !== "date" && !seenF.has(l.id) && seenF.add(l.id))
-    .sort((a, b) => a.shown.localeCompare(b.shown, "uk"));
-  const labelList = fileLabels.length ? el("div", { class: "chips file-labels" }, fileLabels.map(chip)) : null;
-  const more = c.more.length ? el("details", {}, el("summary", { text: "Ще мітки" }), c.more.map((l) => [labelLink(l), " "])) : null;
-
-  // + мітка
-  const name = el("input", { maxlength: "165", placeholder: "Назва мітки", list: "label-names", spellcheck: "false" });
-  const add = async () => {
-    if (!name.value.trim()) return;
-    try { await change("mark", { files: [id], name: name.value, sign: 1 }, line); } catch { return; }
-    again();
-  };
-  name.addEventListener("keydown", (e) => e.key === "Enter" && add());
-  const adder = el("div", { class: "row addl" }, name, el("button", { class: "quiet", text: "Додати мітку", onclick: add }));
-
-  // the date: the user's own above EXIF and the name
-  const dt = el("input", { type: "datetime-local", value: (c.taken_at || "").slice(0, 16) });
-  const setDate = async (use, date = "") => {
-    try { await change("set_date", { id, use, date }, line); } catch { return; }
-    again({ text: "Дату змінено." });
-  };
-  const dateBox = el("div", { class: "row wrap date-edit", hidden: "" },
-    c.date_options.map((o) => el("button", { class: "quiet", text: `${o.label}: ${humanDate(o.date)}`, onclick: () => setDate(o.use) })),
-    dt, el("button", { text: "Зберегти", onclick: () => dt.value && setDate("custom", dt.value) }),
-    c.date_user ? el("button", { class: "quiet", text: "Як було", onclick: () => setDate("clear") }) : null);
-  const date = el("div", { class: "date-row" },
-    c.date_doubt ? el("p", { class: "warn small", text: c.date_doubt }) : null,
-    el("a", { class: "more-link", text: "Змінити дату…", onclick: () => { dateBox.hidden = !dateBox.hidden; } }),
-    dateBox);
-  const facts = [
-    c.duration ? `Тривалість: ${clock(c.duration)}` : null,
-    c.pages ? `Сторінок: ${c.pages}` : null,
-  ].filter(Boolean).map((t) => el("div", { class: "muted small", text: t }));
-
-  const trash = c.trashed_at
-    ? el("div", { class: "warn" }, `У кошику з ${when(c.trashed_at)}. `,
-        c.trash_kept ? el("a", { text: "файл, що лишився", onclick: () => window.openFileView(c.trash_kept) }) : null, " ",
-        el("button", { onclick: async () => { try { await change("restore", { files: [id] }, line); } catch { return; } again(); } }, icon("undo-2"), "Відновити"))
-    : el("button", { class: "quiet",
-        onclick: async () => { try { await change("trash", { files: [id], how: "button" }, line); } catch { return; } again({ text: "Файл у кошику." }); } }, icon("trash-2"), "У кошик");
-
-  let toastBox = null;
-  if (toast) {
-    toastBox = el("div", { class: "toast" }, toast.text, " ",
-      toast.undo ? el("button", { onclick: async () => {
-        try { await change("undrop", toast.undo, line); } catch { return; }
-        again();
-      } }, icon("undo-2"), "Повернути") : null);
-  }
-  const near = c.near.map((n) => {
-    const d = el("details", { class: "near" }, el("summary", {}, el("b", { text: n.title }), " ", el("span", { class: "badge", text: String(n.files.length) })), gallery(n.files, false));
-    d.open = n.open;
-    return d;
-  });
-  fill(box,
-    toastBox,
-    el("div", { class: "row" }, trash,
-      c.similar ? el("button", { class: "quiet", text: "Знайти схожі за виглядом", onclick: () => openView((v) => showSimilar(v, id), { open: (x) => fileView(x, id) }) }) : null),
-    date, facts,
-    el("h3", { text: "Мітки" }), labelList, more, adder,
-    line,
-    near.length ? [el("h3", { text: "Поруч" }), near] : null);
-  labelNames();
-}
-
-// Names of the labels for «+ мітка» (a datalist shared by the window), filled once.
-async function labelNames() {
-  if ($("label-names")) return;
-  const list = el("datalist", { id: "label-names" });
-  document.body.append(list);
-  try {
-    const r = await page("labels");
-    const names = new Set();
-    for (const b of r.branches) for (const s_ of b.subs) for (const l of s_.labels) names.add(l.name);
-    fill(list, [...names].sort().map((n) => el("option", { value: n })));
-  } catch {
-    list.remove();
-  }
+  return card;
 }
 
 async function showSimilar(v, id) {
@@ -449,28 +323,56 @@ async function showLabelPage(v, id) {
   };
   title.addEventListener("dblclick", rename);
 
-  // other names live in the label's note; they are shown and changed in a small sheet
+  // other names live in the label's note; they are shown and changed here on the page (docs: «Інші назви»
+  // under one plain line, edited in place, not in a popup)
   const otherNames = () => {
-    const chips = el("div", { class: "chips" });
+    const chips = el("div", { class: "chips alias-chips" });
     const err = el("p", { class: "error small" });
     const load = async () => {
       try {
         const info = await invoke("label_info", { id });
         chips.replaceChildren(...(info.aliases.length ? info.aliases.map((a) => el("span", { class: "chip" }, a.text,
-          a.in === "note" ? el("button", { text: "×", title: "Прибрати", onclick: () => invoke("label_alias_remove", { id, alias: a.text }).then(load) }) : null))
+          a.in === "note" ? el("button", { class: "x", text: "×", title: "Прибрати", "aria-label": `Прибрати «${a.text}»`,
+            onclick: () => invoke("label_alias_remove", { id, alias: a.text }).then(load).catch((e) => (err.textContent = plain(e))) }) : null))
           : [el("span", { class: "muted small", text: "Інших назв ще немає." })]));
       } catch (e) {
         err.textContent = plain(e);
       }
     };
-    const input = el("input", { placeholder: "Інша назва", spellcheck: "false" });
-    const add = () => input.value.trim() && invoke("label_alias_add", { id, alias: input.value }).then(() => { input.value = ""; load(); }).catch((e) => (err.textContent = plain(e)));
-    input.addEventListener("keydown", (e) => e.key === "Enter" && add());
-    sheet(`Інші назви «${l.name}»`,
-      [el("p", { class: "muted small", text: "Пошук знайде мітку й за цими назвами." }), chips, el("div", { class: "row" }, input, el("button", { class: "quiet", text: "Додати", onclick: add })), err]);
+    const input = el("input", { placeholder: "Додати іншу назву", spellcheck: "false", "aria-label": "Інша назва" });
+    const addBtn = el("button", { class: "quiet", text: "Додати", disabled: true });
+    input.addEventListener("input", () => (addBtn.disabled = !input.value.trim()));
+    const add = () => input.value.trim() && invoke("label_alias_add", { id, alias: input.value })
+      .then(() => { input.value = ""; addBtn.disabled = true; err.textContent = ""; load(); }).catch((e) => (err.textContent = plain(e)));
+    addBtn.onclick = add;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") add();
+      if (e.key === "Escape") { e.stopPropagation(); input.value = ""; addBtn.disabled = true; input.blur(); }
+    });
     load();
-    input.focus();
+    return el("div", { class: "label-set" },
+      el("div", { class: "set-name" }, "Інші назви", el("small", { text: "Слова, за якими теж знайдеться ця мітка. Їх бачиш лише ти." })),
+      el("div", { class: "alias-edit" }, chips, el("div", { class: "row" }, input, addBtn), err));
   };
+  // a switch with its one plain line, as in Settings
+  const flagRow = (name, hint, on, flip) => {
+    const box = el("input", { type: "checkbox", "aria-label": name });
+    box.checked = on;
+    box.addEventListener("change", () => flip(box.checked).catch(() => { box.checked = !box.checked; }));
+    return el("div", { class: "set-row" },
+      el("div", { class: "set-name" }, name, el("small", { text: hint })),
+      el("div", { class: "set-ctl" }, el("label", { class: "switch" }, box, el("span"))));
+  };
+  const flag = (f) => (on) => change("label_flag", { id, flag: f, on }, line).then(again);
+  const settings = () => !l.can_rename && !l.can_flag ? null : el("section", { class: "label-settings set-list" },
+    flagRow("Показувати файли мітки скрізь",
+      l.hidden ? "Вимкнено: у «Усіх файлах» їх не видно, доки не вибереш саму мітку."
+        : "Увімкнено: файли цієї мітки видно в «Усіх файлах» разом з іншими.",
+      !l.hidden, () => change("hide_label", { id }, line).then(again)),
+    l.can_flag ? flagRow("Чутливе", "Текст цих файлів прикритий, поки не натиснеш на нього.", l.sensitive, flag("sensitive")) : null,
+    l.can_flag ? flagRow("18+", l.hide_adult ? "Файли ховаються, поки в Параметрах увімкнено «Ховати 18+»."
+      : "Файли ховатимуться, коли в Параметрах увімкнеш «Ховати 18+».", l.nsfw, flag("nsfw")) : null,
+    l.can_rename ? otherNames() : null);
   // merge: only into a label that already exists, picked from the list; typing only filters it
   const mergeWith = () => {
     const input = el("input", { placeholder: "Знайти мітку", spellcheck: "false", role: "combobox", "aria-expanded": "true" });
@@ -521,19 +423,17 @@ async function showLabelPage(v, id) {
     const from = el("input", { type: "date", value: l.period?.from || "" });
     const to = el("input", { type: "date", value: l.period?.to || "" });
     let d;
-    d = sheet("Період мітки", [el("p", { class: "muted small", text: "Поза цими датами мітка сама на файли не ставиться." }),
+    d = sheet(`Коли діє мітка «${l.name}»`, [el("p", { class: "muted small", text: "Поза цими датами Скриня не пропонує цю мітку для файлів. Порожні поля: мітка діє завжди." }),
       el("div", { class: "row" }, el("span", { text: "з" }), from, el("span", { text: "по" }), to)],
       [el("button", { text: "Зберегти", onclick: () => { d.close(); run("period", { id, from: from.value, to: to.value }); } })]);
   };
   const menu = moreMenu([
     l.can_rename ? ["Перейменувати", rename] : null,
-    l.can_rename ? ["Інші назви…", otherNames] : null,
     l.can_merge ? ["Об'єднати з іншою міткою…", mergeWith] : null,
-    l.period ? ["Період…", period] : null,
+    l.period ? ["Коли діє мітка…", period] : null,
     l.folder ? [`Поставити на всі файли папки`, () => run("adopt", { id })] : null,
     l.project && !l.project.sure ? ["Це один проєкт", () => run("project", { id, yes: true })] : null,
     l.project ? ["Це просто папка", () => run("project", { id, yes: false })] : null,
-    [l.hidden ? "Показувати файли всюди" : "Сховати з усіх файлів", () => run("hide_label", { id })],
     l.delete ? "-" : null,
     l.delete ? [l.delete, () => { if (confirm(`${l.delete}? ${l.delete_hint}.`)) change("delete_label", { id }, line).then(goBack).catch(() => {}); }, { danger: true }] : null,
   ]);
@@ -549,11 +449,9 @@ async function showLabelPage(v, id) {
     return [
       inNear ? el("button", { text: `Додати до «${l.name}»`, onclick: () => change("mark", { files: ids, label: id, sign: 1 }, line).then(after).catch(() => {}) }) : null,
       inVeto ? el("button", { text: `Повернути в «${l.name}»`, onclick: () => change("unmark", { files: ids, label: id }, line).then(after).catch(() => {}) }) : null,
-      // «Прибрати» this label, or any other the files carry: the label chips in the bar
-      labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(changed).catch(() => {})),
-      el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids, how: "button" }, line).then(after).catch(() => {}) }),
     ];
-  }, { changed: again });
+  }, { changed: again, mark: (ids, name) => change("mark", { files: ids, name, sign: 1 }, line),
+    trash: (ids) => change("trash", { files: ids, how: "button" }, line).then(() => { clearSelection(body); again(); }).catch(() => {}) });
   const grid = (files) => gallery(files, false);
   fill(body,
     l.sections.length
@@ -574,7 +472,7 @@ async function showLabelPage(v, id) {
       el("button", { class: "hero-btn back", "aria-label": "Назад", title: "Назад", onclick: goBack }, icon("arrow-left")),
       el("div", { class: "hero-more" }, menu),
       el("div", { class: "hero-text" }, title, el("p", { class: "hero-meta", text: meta }))),
-    line, bar, body);
+    settings(), line, bar, body);
 }
 
 // a label's cover: the first picture, at its own size where the window can show it, else its preview
@@ -617,7 +515,7 @@ async function loadUnsure() {
   const questions = u.questions.filter((q) => q.file).map((q) => {
     const add = q.sign > 0;
     const sign = (s) => (e) => { e.stopPropagation(); change("mark", { files: [q.file.id], label: q.label, sign: s, review: true }, line, card).catch(() => {}); };
-    const card = el("div", { class: "finding k-q", tabindex: "0", onclick: () => openView((v) => fileView(v, q.file.id), { tab: "unsure" }) },
+    const card = el("div", { class: "finding k-q", tabindex: "0", ondblclick: () => window.openFileView(q.file.id) },
       el("div", { class: "samples n1" }, el("span", {}, thumbOf(q.file))),
       el("div", { class: "finding-text" },
         el("h3", { text: q.file.name }),
@@ -686,10 +584,8 @@ async function loadUnread() {
   }
   const body = el("div", { "data-selscope": "" });
   const line = el("p", { class: "muted" });
-  const bar = selectionBar(body, (ids, clear, changed) => [
-    labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(changed).catch(() => {})),
-    el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids, how: "button" }, line).then(() => { clear(); loadUnread(); loadSideCounts(); }).catch(() => {}) }),
-  ], { changed: loadUnread });
+  const bar = selectionBar(body, () => [], { changed: loadUnread, mark: (ids, name) => change("mark", { files: ids, name, sign: 1 }, line),
+    trash: (ids) => change("trash", { files: ids, how: "button" }, line).then(() => { clearSelection(body); loadUnread(); loadSideCounts(); }).catch(() => {}) });
   fill(body, r.files.length ? gallery(r.files, false) : null);
   fill(box,
     el("h2", { text: "Не вдалося прочитати" }),
@@ -762,7 +658,7 @@ async function loadFolders(path = folderPath) {
       change("forget_folder", { path: r.path }, line).then(() => loadFolders(r.path)).catch(() => (btn.disabled = false));
     } });
     forget = el("details", { class: "lcat", open: "" }, el("summary", { text: "Забути цю папку" }),
-      el("p", { class: "small", text: `Архів прибере лише те, що ці файли лежали в цій папці (і в її підпапках): папка перестане впливати на події, дати й мітки. Самі файли й інші їхні місця лишаються. ${r.summary.only_here} файлів, які лежали лише тут, підуть у кошик, як завжди. Скасувати можна в журналі («Повернути»).` }),
+      el("p", { class: "small", text: `Архів прибере лише те, що ці файли лежали в цій папці (і в її підпапках): папка перестане впливати на дати й пропозиції міток. Самі файли й інші їхні місця лишаються. ${r.summary.only_here} файлів, які лежали лише тут, підуть у кошик, як завжди. Скасувати можна в журналі («Повернути»).` }),
       el("label", { class: "row" }, sure, el("span", { text: "так, це тестова чи зайва папка" })), btn);
   }
   fill(box,
@@ -882,7 +778,7 @@ function dupProof(g) {
     else if (gap < 120) out.push(`${gap} с між кадрами`);
   }
   const how = new Set(g.files.map((h) => h.how).filter(Boolean));
-  if (!out.length) out.push(how.has("схожий кадр серії") ? "Кадри однієї серії, майже однакові на вигляд" : "Схоже, це інша версія того самого знімка");
+  if (!out.length) out.push(how.has("кадр поруч у часі") ? "Кадри, зняті один за одним, майже однакові на вигляд" : "Схоже, це інша версія того самого знімка");
   if (g.sure != null && g.sure < 1) out.push(`Скриня впевнена на ${Math.round(g.sure * 100)} %`);
   return out.join(". ") + ".";
 }
@@ -899,7 +795,7 @@ function dupCard(g, { acts = [], fileButton = null } = {}) {
     el("p", { class: "dup-proof", text: dupProof(g) }),
     el("div", { class: "dup-files" }, g.files.map((h, i) => {
       const t = el("div", { class: "dup-file" + (h.trashed ? " gone" : "") },
-        el("div", { class: "thumb", onclick: () => openView((v) => fileView(v, h.id), { tab: currentTab() }, `file:${h.id}`) }, thumbOf(h)),
+        el("div", { class: "thumb", title: "Відкрити", onclick: () => window.openFileView(h.id, g.files) }, thumbOf(h)),
         el("ul", { class: "dup-facts" }, keys.map((k) => facts[i][k] ? el("li", { class: (k === "name" ? "nm " : "") + (marked.has(k) ? "diff" : ""), text: facts[i][k], title: marked.has(k) ? "Цим файли групи відрізняються" : "" }) : null)));
       if (fileButton) t.append(fileButton(h, t));
       return t;
@@ -993,7 +889,7 @@ async function showDups(v, tab = dupsTab) {
     line,
     section("Дублікати", "Однакові файли: той самий вміст байт у байт або ті самі пікселі.",
       [...places.map(placeCard), ...same.map((g) => card(g, tab === "proposed"))], word),
-    section("Схожі", "Не однакові, але дуже схожі: зменшені копії, інші версії, кадри однієї серії.",
+    section("Схожі", "Не однакові, але дуже схожі: зменшені копії, інші версії, кадри, зняті один за одним.",
       similar.map((g) => card(g, tab === "proposed")), word));
 }
 
@@ -1007,7 +903,7 @@ function overviewNav(part) {
   const b = (text, key) => el("button", { class: key === part ? "on" : "", text, onclick: () => loadOverview(key) });
   const head = document.createDocumentFragment();
   head.append(el("h2", { text: "Огляд" }),
-    el("nav", { class: "sub" }, b("Статистика та імпорти", "stats"), b("Голоси графів", "votes"), b("Карта зв'язків", "map")));
+    el("nav", { class: "sub" }, b("Статистика та імпорти", "stats"), b("Голоси ознак", "votes"), b("Карта зв'язків", "map")));
   return head;
 }
 
@@ -1045,7 +941,7 @@ function voteWord(v) {
 }
 
 async function loadVotes(box, all = false) {
-  if (!box.childElementCount) note(box, "Збираю голоси графів…");
+  if (!box.childElementCount) note(box, "Збираю голоси ознак…");
   let r;
   try {
     r = await page("votes", { all });
@@ -1055,10 +951,10 @@ async function loadVotes(box, all = false) {
   const line = el("span", { class: "muted" });
   const again = el("button", { class: "quiet", text: "Перерахувати", onclick: async () => {
     again.disabled = true;
-    try { await change("regroup", {}, line); line.textContent = "Фонове групування перерахує події, коли дійде черга."; } catch { again.disabled = false; }
+    try { await change("regroup", {}, line); line.textContent = "Скриня перерахує групи файлів, коли дійде черга."; } catch { again.disabled = false; }
   } });
   if (r.empty) {
-    return fill(box, overviewNav("votes"), el("p", { class: "muted", text: r.asked ? "Події ще будуються у фоні." : "Подій із графів ще немає." }), el("div", { class: "row" }, again, line));
+    return fill(box, overviewNav("votes"), el("p", { class: "muted", text: r.asked ? "Групи файлів ще рахуються у фоні." : "Груп файлів ще немає." }), el("div", { class: "row" }, again, line));
   }
   const pause = r.pause ? (r.pause >= 3600 ? `${(r.pause / 3600).toFixed(1)} год` : `${Math.round(r.pause / 60)} хв`) : "—";
   let last = null;
@@ -1074,13 +970,13 @@ async function loadVotes(box, all = false) {
     " ", el("span", { class: "muted small", text: p.span }),
     strip(p.sample));
   fill(box, overviewNav("votes"),
-    el("p", { class: "muted", text: "Так фонове групування будує «Події». Зйомка: усе, що знято за один вихід; кадри з годинником ідуть підряд без паузи, довшої за " + pause + " (цю паузу система вивчила з твого архіву). Частини всередині: що саме знято; кожен граф голосує за пару файлів, а вагу голосу система теж вивчила сама. Жоден голос не певний на всі сто." }),
+    el("p", { class: "muted", text: "Так Скриня шукає файли, яким, можливо, потрібна спільна мітка. Група: файли з годинником ідуть підряд без паузи, довшої за " + pause + " (цю паузу Скриня вивчила з твого архіву). Частини всередині: що саме на файлах; кожна ознака голосує за пару файлів, а вагу голосу Скриня вивчає з твоїх відповідей. Жоден голос не певний на всі сто." }),
     el("div", { class: "row" }, again, el("span", { class: "muted small", text: `пораховано ${when(r.computed)}` }), line),
-    el("p", { text: `Файлів: ${r.files ?? "?"}. Пар для порівняння: ${r.pairs ?? "?"}. Зйомок: ${r.total}, частин у них: ${r.parts}.` }),
-    cmp.pairs_new ? el("p", { class: "muted small", text: `З пар у зйомках ${cmp.pairs_both} з ${cmp.pairs_new} разом і в попередніх подіях; з попередніх пар нові події зберегли ${cmp.pairs_both} з ${cmp.pairs_old}.` }) : null,
-    el("details", { class: "lcat" }, el("summary", { text: "Чого навчилась система: голос кожного графа" }),
-      el("table", {}, el("tr", {}, ["Граф", "Що він бачить у парі", "Голос", ""].map((t) => el("th", { text: t }))), weights)),
-    el("h3", { text: `Зйомки (${r.total})` }),
+    el("p", { text: `Файлів: ${r.files ?? "?"}. Пар для порівняння: ${r.pairs ?? "?"}. Груп: ${r.total}, частин у них: ${r.parts}.` }),
+    cmp.pairs_new ? el("p", { class: "muted small", text: `З пар у групах ${cmp.pairs_both} з ${cmp.pairs_new} були разом і минулого разу; з минулих пар нові групи зберегли ${cmp.pairs_both} з ${cmp.pairs_old}.` }) : null,
+    el("details", { class: "lcat" }, el("summary", { text: "Чого навчилась Скриня: голос кожної ознаки" }),
+      el("table", {}, el("tr", {}, ["Ознака", "Що він бачить у парі", "Голос", ""].map((t) => el("th", { text: t }))), weights)),
+    el("h3", { text: `Групи файлів (${r.total})` }),
     r.sessions.map((s_) => el("div", { class: "event" },
       el("b", { text: s_.span }), " ", el("span", { class: "badge", text: `${s_.count} файлів` }),
       s_.parts.length > 1 ? [" ", el("span", { class: "badge", text: `частин: ${s_.parts.length}` })] : null,
@@ -1100,11 +996,11 @@ function whyTable(ex, apart) {
       el("td", { class: `num ${g.vote > 0.3 ? "for" : g.vote < -0.3 ? "against" : "muted"}`, text: `${g.vote > 0 ? "+" : ""}${g.vote.toFixed(1)}` }));
   });
   return [
-    el("p", {}, `Пар: ${ex.pairs}. У середньому ці пари «з однієї зйомки» на `, el("b", { text: `${Math.round(ex.p_avg * 100)} %` }),
-      ` (щоб бути однією подією, треба в середньому ≥ 50 %) → `, el("b", { text: ex.p_avg >= 0.5 ? "разом" : "окремо" }),
+    el("p", {}, `Пар: ${ex.pairs}. У середньому ці пари «разом» на `, el("b", { text: `${Math.round(ex.p_avg * 100)} %` }),
+      ` (щоб бути однією групою, треба в середньому ≥ 50 %) → `, el("b", { text: ex.p_avg >= 0.5 ? "разом" : "окремо" }),
       `. Найсильніша пара: ${Math.round(ex.p_max * 100)} %.`),
-    el("table", {}, el("tr", {}, ["Граф", "Що бачить між ними", "Голос у середньому"].map((t) => el("th", { text: t }))),
-      el("tr", {}, el("td", {}, el("b", { text: "будь-які два файли" })), el("td", { class: "muted", text: "вихідна точка: два випадкові файли архіву майже ніколи не з однієї зйомки" }), el("td", { class: "num", text: `${ex.start > 0 ? "+" : ""}${ex.start.toFixed(1)}` })),
+    el("table", {}, el("tr", {}, ["Ознака", "Що бачить між ними", "Голос у середньому"].map((t) => el("th", { text: t }))),
+      el("tr", {}, el("td", {}, el("b", { text: "будь-які два файли" })), el("td", { class: "muted", text: "вихідна точка: два випадкові файли архіву майже ніколи не разом" }), el("td", { class: "num", text: `${ex.start > 0 ? "+" : ""}${ex.start.toFixed(1)}` })),
       rows),
   ];
 }
@@ -1115,11 +1011,11 @@ async function showVotesPart(v, index) {
   try {
     r = await page("votes_part", { index });
   } catch (e) {
-    return fill(v, backLink("← Голоси графів"), el("p", { class: "error", text: plain(e) }));
+    return fill(v, backLink("← Голоси ознак"), el("p", { class: "error", text: plain(e) }));
   }
-  fill(v, backLink("← Голоси графів"),
+  fill(v, backLink("← Голоси ознак"),
     el("h2", {}, r.span, " ", el("span", { class: "badge", text: `${r.count} файлів` })),
-    r.siblings > 1 ? el("p", { class: "muted", text: `Частина зйомки, де всього ${r.siblings} частин(и).` }) : null,
+    r.siblings > 1 ? el("p", { class: "muted", text: `Частина групи, де всього ${r.siblings} частин(и).` }) : null,
     gallery(r.files, false),
     el("h3", { text: "Чому ці файли разом" }), whyTable(r.why, false),
     el("h3", { text: "Сусідні частини (до доби від цієї): чому окремо" }),

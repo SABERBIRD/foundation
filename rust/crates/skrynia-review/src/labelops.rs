@@ -439,7 +439,7 @@ pub fn to_tag(con: &Connection, lid: &str) -> Result<String> {
         return refuse("Такої мітки вже немає.");
     };
     if !is_top_event(&ev) {
-        return refuse("Це не подія.");
+        return refuse("Ці файли й так не мають спільної мітки.");
     }
     let name = if is_mine(&ev.kind, &ev.extra) {
         ev.name.clone()

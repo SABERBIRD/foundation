@@ -84,7 +84,9 @@ fn fts_query(words: &str) -> String {
 
 pub(crate) const HIT: &str =
     "SELECT f.id, (SELECT rel FROM origins o WHERE o.file_id=f.id ORDER BY o.id LIMIT 1),
-    f.kind, f.taken_at, f.width, f.height, f.sensitive, f.size FROM files f";
+    f.kind, f.taken_at, f.width, f.height,
+    f.sensitive OR EXISTS (SELECT 1 FROM file_labels sl JOIN labels sx ON sx.id=sl.label_id
+        WHERE sl.file_id=f.id AND sl.value>0 AND sx.sensitive=1 AND sx.service=0), f.size FROM files f";
 
 /// A few files of an import batch (in the order they were taken), for its thumbnails.
 pub(crate) fn batch_sample(con: &Connection, batch: i64, n: usize) -> Vec<Value> {
@@ -398,7 +400,10 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
         i64,
     );
     let row: Option<Row> = con.query_row(
-            "SELECT kind, ext, size, taken_at, date_source, width, height, sensitive FROM files WHERE id=?",
+            "SELECT kind, ext, size, taken_at, date_source, width, height,
+             sensitive OR EXISTS (SELECT 1 FROM file_labels sl JOIN labels sx ON sx.id=sl.label_id
+                 WHERE sl.file_id=files.id AND sl.value>0 AND sx.sensitive=1 AND sx.service=0)
+             FROM files WHERE id=?",
             [fid],
             |r| {
                 Ok((

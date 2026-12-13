@@ -432,10 +432,19 @@ async function showPower() {
   try {
     const p = await invoke("power_state");
     $("on-battery").checked = p.on_battery;
+    $("hide-adult").checked = (await page("hide_adult")).on;
   } catch (e) {
     console.error(e);
   }
 }
+$("hide-adult").addEventListener("change", async (e) => {
+  try {
+    await act("hide_adult", { on: e.target.checked });
+  } catch (err) {
+    toast(plain(err));
+  }
+  showPower();
+});
 $("on-battery").addEventListener("change", async (e) => {
   try {
     await invoke("power_set", { onBattery: e.target.checked });
@@ -603,20 +612,32 @@ function selectionBar(scope, build, opts = {}) {
   const bar = el("div", { class: "selbar", hidden: true });
   const chips = el("span", { class: "selbar-labels" });
   let seq = 0, timer = null, dirty = false;
+  // the same on every page: «Вибрано N», the labels of the selected files, «Додати мітку…», «У кошик», then
+  // the page's own buttons. A page that shows files out of the archive (the bin) has only its own.
+  const own = opts.labels !== false;
+  const mark = opts.mark || ((ids, name) => act("mark", { files: ids, name, sign: 1 }));
+  const trash = opts.trash || (() => trashSelected(scope, "button"));
   function draw() {
     const ids = selectedIn(scope);
     bar.hidden = !ids.length;
     if (!ids.length) {
       seq++;
+      bar._labels = [];
       if (dirty) { dirty = false; if (opts.changed) opts.changed(); }
       return bar.replaceChildren();
     }
+    const picker = own ? labelPicker(ids, (name) => Promise.resolve(mark(ids, name))
+      .then(() => { toast(`Мітку «${name}» поставлено на ${filesText(ids.length)}`); changed(); opts.marked?.(); })
+      .catch((e) => toast(plain(e))), { skip: (bar._labels || []).filter((l) => l.count === ids.length).map((l) => l.name) }) : null;
+    bar._picker = picker;
     bar.replaceChildren(
       el("span", { class: "selbar-n", text: `Вибрано ${ids.length}` }),
-      opts.labels === false ? null : chips,
-      ...build(ids, () => clearSelection(scope), changed).filter(Boolean),
+      own ? chips : null,
+      picker,
+      own ? el("button", { class: "quiet selbar-trash", text: "У кошик", onclick: () => trash(ids) }) : null,
+      ...build(ids, () => clearSelection(scope), changed).filter(Boolean).map((b) => (b.classList?.add("selbar-own"), b)),
       el("button", { class: "selbar-x", title: "Зняти вибір", "aria-label": "Зняти вибір", onclick: () => clearSelection(scope) }, icon("x")));
-    if (opts.labels === false) return;
+    if (!own) return;
     // the labels come from the core a moment later; the bar never waits for them
     const n = ++seq;
     clearTimeout(timer);
@@ -625,11 +646,29 @@ function selectionBar(scope, build, opts = {}) {
       .catch(() => { if (n === seq) chips.replaceChildren(); }), scope._marquee ? 120 : 0);
   }
   function changed() { dirty = true; draw(); }
+  // take a label off the selected files; the toast puts it back
+  const unmark = (l) => {
+    const from = l.files.slice();
+    act("mark", { files: from, label: l.id, sign: -1 })
+      .then(() => {
+        const undo = el("button", { class: "quiet", onclick: () => {
+          $("toast").hidden = true;
+          act("unmark", { files: from, label: l.id }).then(changed).catch((err) => toast(plain(err)));
+        } }, icon("undo-2"), "Повернути");
+        toast(`Мітку «${l.name}» прибрано з ${filesText(from.length)}`, undo);
+        changed();
+      })
+      .catch((err) => toast(plain(err)));
+  };
+  bar._unmark = unmark;
   const drawLabels = (r, ids) => {
+    bar._labels = r.labels;
+    if (bar._picker) bar._picker.skip = r.labels.filter((l) => l.count === ids.length).map((l) => l.name);
+    if (!r.labels.length) return fill(chips, el("span", { class: "selbar-none", text: "Міток немає" }));
     fill(chips, r.labels.map((l) => {
       const some = l.count < ids.length;
       return el("span", { class: "selchip" + (some ? " some" : ""), title: some ? `Мітка «${l.name}» є на ${l.count} з ${ids.length} вибраних` : `Мітка «${l.name}» є на всіх вибраних` },
-        el("span", { class: "selchip-name", text: l.name }),
+        el("span", { class: "selchip-name", text: "#" + l.name }),
         some ? el("small", { text: `${l.count} з ${ids.length}` }) : null,
         some ? el("button", { class: "selchip-btn", title: "Поставити на решту вибраних", "aria-label": `Поставити «${l.name}» на решту`, onclick: (e) => {
           e.stopPropagation();
@@ -638,20 +677,7 @@ function selectionBar(scope, build, opts = {}) {
             .then(() => { toast(`Мітку «${l.name}» поставлено на ${filesText(rest.length)}`); changed(); })
             .catch((err) => toast(plain(err)));
         } }, icon("plus")) : null,
-        el("button", { class: "selchip-btn", title: "Прибрати з вибраних", "aria-label": `Прибрати «${l.name}»`, onclick: (e) => {
-          e.stopPropagation();
-          const from = l.files.slice();
-          act("mark", { files: from, label: l.id, sign: -1 })
-            .then(() => {
-              const undo = el("button", { class: "quiet", onclick: () => {
-                $("toast").hidden = true;
-                act("unmark", { files: from, label: l.id }).then(changed).catch((err) => toast(plain(err)));
-              } }, icon("undo-2"), "Повернути");
-              toast(`Мітку «${l.name}» прибрано з ${filesText(from.length)}`, undo);
-              changed();
-            })
-            .catch((err) => toast(plain(err)));
-        } }, icon("x")));
+        el("button", { class: "selchip-btn", title: "Прибрати з вибраних", "aria-label": `Прибрати «${l.name}»`, onclick: (e) => { e.stopPropagation(); unmark(l); } }, icon("x")));
     }));
   };
   scope.addEventListener("selchange", draw);
@@ -690,17 +716,51 @@ document.addEventListener("contextmenu", (e) => {
     items.push(["Відкрити", () => openCard(card)]);
     items.push(["Відкрити в іншій програмі", () => invoke("open_outside", { id: card._hit.id }).catch((x) => toast(plain(x, "Не вдалося відкрити файл.")))]);
   }
-  // the page's own actions, as its bar shows them now (one place decides what a page can do)
+  // then the same as the bar: «Прибрати мітку ›» (the labels the selected files carry), «Додати мітку…»,
+  // «У кошик», and the page's own buttons (one place decides what a page can do)
   const bar = scope._bar;
-  const acts = bar ? [...bar.querySelectorAll(":scope > button:not(.selbar-x), :scope > .selbar-pick > button")] : [];
-  if (acts.length && items.length) items.push("-");
-  for (const b of acts) items.push([b.textContent.trim(), () => b.click(), { danger: /кошик/i.test(b.textContent) }]);
+  if (bar && !bar.hidden) {
+    const labels = bar._labels || [];
+    const own = [...bar.querySelectorAll(":scope > .selbar-own")];
+    const trash = bar.querySelector(":scope > .selbar-trash");
+    if (items.length && (bar._picker || trash || own.length)) items.push("-");
+    if (bar._picker) {
+      items.push(["Прибрати мітку", null, { sub: labels.map((l) => ["#" + l.name + (l.count < ids.length ? ` (${l.count} з ${ids.length})` : ""), () => bar._unmark(l)]), empty: "Міток немає" }]);
+      items.push(["Додати мітку…", () => bar._picker.open()]);
+    }
+    if (trash) items.push(["У кошик", () => trash.click(), { danger: true }]);
+    for (const b of own) items.push([b.textContent.trim(), () => b.click()]);
+  }
   if (!items.length) return;
   const list = el("div", { class: "omenu-list ctx", role: "menu" });
   for (const it of items) {
     if (it === "-") { list.append(el("hr")); continue; }
     const [text, run, opt] = it;
-    list.append(el("button", { role: "menuitem", class: opt?.danger ? "danger" : "", text, onclick: () => { closeCtx(); run(); } }));
+    if (opt?.sub) {
+      // a submenu, as in Finder: it opens to the side on hover or → and closes with ←
+      const sub = el("div", { class: "omenu-list ctx sub", role: "menu", hidden: true });
+      if (!opt.sub.length) sub.append(el("p", { class: "muted small ctx-none", text: opt.empty }));
+      for (const [t, r] of opt.sub) sub.append(el("button", { role: "menuitem", text: t, onclick: () => { closeCtx(); r(); } }));
+      const row = el("div", { class: "ctx-subrow" });
+      const btn = el("button", { role: "menuitem", class: "has-sub", "aria-haspopup": "menu",
+        onclick: (e) => { e.stopPropagation(); show(); sub.querySelector("button")?.focus(); } }, text, icon("chevron-right"));
+      const show = () => {
+        list.querySelectorAll(".sub").forEach((x) => (x.hidden = x !== sub));
+        sub.hidden = false;
+        const r = btn.getBoundingClientRect();
+        const w = sub.offsetWidth || 200;
+        sub.style.left = `${r.right + w + 8 > innerWidth ? r.left - w - 4 : r.right + 4}px`;
+        sub.style.top = `${Math.min(r.top - 6, innerHeight - sub.offsetHeight - 8)}px`;
+      };
+      btn.addEventListener("mouseenter", show);
+      btn.addEventListener("keydown", (e) => { if (e.key === "ArrowRight") { e.preventDefault(); show(); sub.querySelector("button")?.focus(); } });
+      sub.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft") { e.preventDefault(); sub.hidden = true; btn.focus(); } });
+      row.append(btn, sub);
+      list.append(row);
+      continue;
+    }
+    list.append(el("button", { role: "menuitem", class: opt?.danger ? "danger" : "", text, onmouseenter: () => list.querySelectorAll(".sub").forEach((x) => (x.hidden = true)),
+      onclick: () => { closeCtx(); run(); } }));
   }
   document.body.append(list);
   const r = list.getBoundingClientRect();
@@ -714,8 +774,11 @@ document.addEventListener("mousedown", (e) => { if (ctxMenu && !ctxMenu.contains
 // the arrows move between the items; nothing reaches the page under it
 document.addEventListener("keydown", (e) => {
   if (!ctxMenu) return;
-  const items = [...ctxMenu.querySelectorAll("button")];
+  // the list the focus is in (the menu or its open submenu); → and ← are the submenu's own
+  const box = document.activeElement?.closest?.(".omenu-list") || ctxMenu;
+  const items = [...box.querySelectorAll(":scope > button, :scope > .ctx-subrow > button")];
   const i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") return;
   if (e.key === "Escape") closeCtx();
   else if (e.key === "Enter" || e.key === " ") { if (i >= 0) items[i].click(); else closeCtx(); }
   else if (e.key === "ArrowDown") items[(i + 1) % items.length]?.focus();
@@ -729,18 +792,71 @@ addEventListener("blur", closeCtx);
 addEventListener("scroll", closeCtx, true);
 
 // «Додати мітку…» in a selection bar: the button turns into a field; Enter puts the label on the files.
-function labelPicker(ids, done) {
-  const box = el("span", { class: "selbar-pick" });
-  const btn = el("button", { class: "quiet", text: "Додати мітку…", onclick: () => {
-    const input = el("input", { placeholder: "Назва мітки", spellcheck: "false" });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); box.replaceChildren(btn); }
-      if (e.key === "Enter" && input.value.trim()) done(input.value.trim());
-    });
-    box.replaceChildren(input);
-    input.focus();
-  } });
+// «Додати мітку…» wherever labels are put on files (the selection bar, the viewer): a field with the labels
+// that fit under it, «Додати» and «Скасувати». ↑↓ move in the list, Enter or Tab puts the highlighted label
+// (or the typed name, as a new label), Esc or «Скасувати» leaves it without a change. `done(name)` puts it on;
+// `opts.skip` names labels all the files already carry (not offered), `opts.text` the button's words.
+function labelPicker(ids, done, opts = {}) {
+  const box = el("span", { class: "selbar-pick" + (opts.cls ? " " + opts.cls : "") });
+  const btn = el("button", { class: opts.btnClass || "quiet", onclick: (e) => { e.stopPropagation(); open(); } },
+    opts.icon ? icon(opts.icon) : null, opts.text || "Додати мітку…");
   box.append(btn);
+  let seq = 0, hl = -1, found = [];
+  function open() {
+    const input = el("input", { placeholder: "Назва мітки", spellcheck: "false", "aria-label": "Назва мітки", autocomplete: "off" });
+    const list = el("div", { class: "pick-list", role: "listbox", hidden: true });
+    const add = el("button", { class: "pick-add", text: "Додати", disabled: true, onclick: (e) => { e.stopPropagation(); go(); } });
+    const cancel = el("button", { class: "quiet", text: "Скасувати", onclick: (e) => { e.stopPropagation(); close(); } });
+    const away = (e) => { if (!box.contains(e.target)) close(); };
+    const close = () => {
+      document.removeEventListener("pointerdown", away, true);
+      box.classList.remove("picking");
+      box.replaceChildren(btn);
+      opts.onClose?.();
+    };
+    const draw = () => {
+      list.hidden = !found.length;
+      list.replaceChildren(...found.map((l, i) => el("div", {
+        class: "pick-row" + (i === hl ? " hl" : ""), role: "option",
+        onpointerdown: (e) => { e.preventDefault(); hl = i; go(); } },
+        el("span", { class: "pick-name", text: "#" + l.name }), el("span", { class: "muted small", text: filesText(l.files || 0) }))));
+    };
+    const load = async () => {
+      const my = ++seq;
+      const text = input.value.trim().replace(/^#/, "");
+      add.disabled = !text;
+      if (!text) { found = []; hl = -1; return draw(); }
+      let r = [];
+      try { r = await invoke("label_suggest", { text, limit: 8 }); } catch { r = []; }
+      if (my !== seq) return;
+      const skip = new Set(box.skip || opts.skip || []);
+      const seen = new Set();
+      found = r.filter((l) => l.name && !skip.has(l.name) && !seen.has(l.name) && seen.add(l.name)).slice(0, 6);
+      // the first label that starts like the typed text is highlighted; otherwise Enter makes a new one
+      hl = found.findIndex((l) => l.name.toLowerCase().startsWith(text.toLowerCase()));
+      draw();
+    };
+    const go = () => {
+      const name = hl >= 0 && found[hl] ? found[hl].name : input.value.trim().replace(/^#/, "");
+      if (!name) return;
+      close();
+      done(name);
+    };
+    input.addEventListener("input", load);
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      else if (e.key === "Enter" || (e.key === "Tab" && hl >= 0)) { e.preventDefault(); go(); }
+      else if (e.key === "ArrowDown" && found.length) { e.preventDefault(); hl = (hl + 1) % found.length; draw(); }
+      else if (e.key === "ArrowUp" && found.length) { e.preventDefault(); hl = hl <= 0 ? found.length - 1 : hl - 1; draw(); }
+    });
+    box.classList.add("picking");
+    box.replaceChildren(el("span", { class: "pick-field" }, input, list), add, cancel);
+    document.addEventListener("pointerdown", away, true);
+    input.focus();
+    opts.onOpen?.();
+  }
+  box.open = open;
   return box;
 }
 
@@ -773,11 +889,14 @@ function sheet(title, body, buttons, { cancel = "Готово" } = {}) {
     el("h3", { text: title }), body,
     el("div", { class: "sheet-actions" }, el("button", { class: "quiet", text: cancel, onclick: () => d.close() }), ...(buttons || [])));
   d.addEventListener("close", () => d.remove());
-  d.addEventListener("pointerdown", (e) => {
-    if (e.target !== d) return;
+  // a press on the dimmed page around the sheet closes it (mouse, touch and pen)
+  const away = (e) => {
+    if (e.target !== d || !d.open) return;
     const r = d.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
-  });
+  };
+  d.addEventListener("pointerdown", away);
+  d.addEventListener("mousedown", away);
   document.body.append(d);
   d.showModal();
   return d;
@@ -785,7 +904,8 @@ function sheet(title, body, buttons, { cancel = "Готово" } = {}) {
 
 function openCard(card) {
   selectCard(card);
-  quickLook(card._list, card._list.indexOf(card._hit), card.parentElement);
+  const list = card._list || [...card.parentElement.querySelectorAll(":scope > .hit")].map((c) => c._hit).filter(Boolean);
+  quickLook(list, Math.max(0, list.indexOf(card._hit)), card.parentElement);
 }
 
 // Keys in a grid: arrows move the selection, Space or Enter opens the file.
@@ -958,9 +1078,28 @@ function closeQuickLook() {
   document.body.classList.remove("ql-open");
   // stop what plays
   $("ql-stage").replaceChildren();
-  const card = ql.grid && [...ql.grid.querySelectorAll(":scope > .hit")].find((c) => c._hit === ql.list[ql.i]);
+  // the file just seen is selected in the page it was opened from, which stays where it was scrolled
+  const h = ql.list[ql.i];
+  let grid = ql.grid;
+  if (grid && !grid.isConnected) grid = [...document.querySelectorAll(".tab.on .hit")].find((c) => c._hit?.id === h?.id)?.parentElement || null;
+  const card = grid && h && [...grid.querySelectorAll(":scope > .hit")].find((c) => c._hit === h || c._hit?.id === h.id);
   if (card) { selectCard(card); card.scrollIntoView({ block: "nearest" }); }
 }
+
+// Going from the viewer to another page (a label, a folder, similar files): Back from there opens the viewer
+// again on the same file, over the page it was opened from.
+function leaveViewer() {
+  if ($("ql").hidden) return;
+  const step = typeof here === "function" ? here() : null;
+  if (step) step.viewer = { list: ql.list, i: ql.i, grid: ql.grid };
+  closeQuickLook();
+}
+
+// One file by its id, in the viewer (from a list, a group or the map): ← → go through `list` when given.
+window.openFileView = (id, list) => {
+  const l = list && list.length ? list : [{ id, name: "" }];
+  quickLook(l, Math.max(0, l.findIndex((h) => h.id === id)), null);
+};
 
 async function showQl(i) {
   if (i < 0 || i >= ql.list.length) return;
@@ -983,6 +1122,7 @@ async function showQl(i) {
   if (seq !== ql.seq) return;
   fill($("ql-stage"), stageOf(f));
   ql.file = f;
+  if (!$("ql-name").textContent) $("ql-name").textContent = f.name || "";
   if (!$("ql-date").textContent && (f.taken_at || f.modified)) $("ql-date").textContent = humanDate(f.taken_at || f.modified, { time: false });
   showInfo();
   // a video whose playable copy is being made: look again every two seconds while it is still shown
@@ -1001,11 +1141,20 @@ async function showQl(i) {
 }
 
 // «Відомості» at the right of a file: shown or hidden with I (remembered)
-function showInfo() {
+function showInfo(fresh) {
   $("ql").classList.toggle("info", ql.info);
   $("ql-side").hidden = !ql.info;
   $("ql-info").classList.toggle("on", ql.info);
-  if (ql.info && ql.file) fill($("ql-side"), aboutFile(ql.file, null, true));
+  if (!ql.info || !ql.file) return;
+  if (!fresh) return fill($("ql-side"), fileSide(ql.file));
+  // after a change in the side (a label, the date): the file read again, the side drawn where it was scrolled
+  const id = ql.file.id, top = $("ql-side").scrollTop;
+  invoke("file", { id }).then((f) => {
+    if (!ql.file || ql.file.id !== id) return;
+    ql.file = f;
+    fill($("ql-side"), fileSide(f));
+    $("ql-side").scrollTop = top;
+  }).catch(() => {});
 }
 
 // the strip under the picture: the neighbours in the grid, as squares; a click goes there
@@ -1079,47 +1228,139 @@ function cannotShow(f, quiet) {
   return box;
 }
 
-// What is known of a file, as Finder's «Відомості»: dates, size, where it lies, its labels.
-function aboutFile(f, media = null, drawer = false) {
+// «Що на фото»: the model's words with the labels it named as chips. The words come as Markdown or wiki links
+// ([Шрайк](/label/…), [[Шрайк|Shrike]]); no bracket or address is ever shown.
+function describedText(text) {
+  const out = [];
+  const re = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]]*)\]\(([^)]*)\)/g;
+  let at = 0, m;
+  const plainText = (t) => t.replace(/[[\]]/g, "");
+  while ((m = re.exec(text))) {
+    if (m.index > at) out.push(plainText(text.slice(at, m.index)));
+    const name = (m[3] ?? m[2] ?? m[1] ?? "").trim();
+    const id = m[4] && /^\/?label\//.test(m[4]) ? m[4].replace(/^\/?label\//, "") : null;
+    if (name) out.push(el(id ? "a" : "span", { class: "label inline", text: "#" + name, onclick: id ? () => { leaveViewer(); window.openLabel(id, { tab: currentTab() }); } : null }));
+    at = re.lastIndex;
+  }
+  if (at < text.length) out.push(plainText(text.slice(at)));
+  return out;
+}
+
+// The viewer's side: everything known of the file and what can be done with it, for every kind of file.
+// (It is also what the old page «Усе про файл» showed: there is one place to look at a file now.)
+function fileSide(f) {
+  const id = f.id;
   const rows = [];
-  // one date, the same the header shows: when it was taken, or the best the archive knows
   const day = (ql.file === f && ql.list[ql.i] && ql.list[ql.i].taken_at) || f.taken_at || f.modified;
-  if (day) rows.push(["Дата", humanDate(day, { time: false })]);
-  if (f.width) rows.push(["Розмір", `${f.width} × ${f.height}`]);
-  rows.push(["Файл", bytesText(f.size)]);
-  const where = f.place != null ? (f.place ? f.place.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ") : "Архів") : null;
-  // in the drawer: «+ Мітка» puts a label on this file, as the selection bar does for many
-  const add = el("button", { class: "label add", onclick: () => {
-    const input = el("input", { class: "label-input", placeholder: "Назва мітки", spellcheck: "false" });
-    input.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Escape") input.replaceWith(add);
-      if (e.key === "Enter" && input.value.trim()) {
-        const name = input.value.trim();
-        act("mark", { files: [f.id], name, sign: 1 })
-          .then(async () => { f.labels.push({ name }); if (ql.file && ql.file.id === f.id) showInfo(); loadSlices(); })
-          .catch((err) => toast(plain(err)));
-      }
-    });
-    add.replaceWith(input);
-    input.focus();
-  } }, icon("plus"), "Мітка");
-  return [
-    drawer ? el("div", { class: "about-ttl" }, el("span", { text: "Відомості" }),
-      el("button", { class: "ql-btn", "aria-label": "Сховати відомості", onclick: () => $("ql-info").click() }, icon("x"))) : null,
-    drawer ? null : el("h3", { class: "about-name", text: f.name || "" }),
-    el("dl", { class: "about" },
-      rows.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
-      // a file in the bin lies in its hidden folder: the page says «Кошик» and leads there
-      where && /^\.trash(\/|$)/.test(f.place || "") ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: "Кошик", onclick: () => { closeQuickLook(); goTo("trash"); } }))]
-        : where ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
-    f.labels.length || drawer ? [el("p", { class: "about-head", text: "Мітки" }),
-      el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: l.name })), drawer ? add : null)] : null,
-    f.description ? [el("p", { class: "about-head", text: "Що на фото" }), el("p", { class: "about-text", text: String(f.description).replace(/\]\(\/label\/\d+\)/g, "").replace(/\[/g, "") })] : null,
+  const dateDd = el("dd", { text: day ? humanDate(day, { time: false }) : "невідома" });
+  rows.push([el("dt", { text: "Дата" }), dateDd]);
+  if (f.width) rows.push([el("dt", { text: "Пікселів" }), el("dd", { text: `${f.width} × ${f.height}` })]);
+  rows.push([el("dt", { text: "Розмір" }), el("dd", { text: bytesText(f.size) })]);
+  const extra = el("div", { class: "side-extra" });
+  const where = f.place != null ? (f.place ? f.place.split(/[\\/]/).filter(Boolean).join(" › ") : "Архів") : null;
+  if (where && /^\.trash(\/|$)/.test(f.place || "")) rows.push([el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: "Кошик", onclick: () => { leaveViewer(); goTo("trash"); } }))]);
+  else if (where) rows.push([el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: where, title: "Відкрити папку", onclick: () => { leaveViewer(); openFolder(f.place || ""); } }))]);
+
+  // the labels: name chips, × takes one off, a doubtful one asks «так / ні»; «+ Мітка» is the same picker as
+  // in the selection bar
+  const labs = el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: l.name })));
+  const line = el("p", { class: "muted small side-line" });
+  const again = () => { if (ql.file && ql.file.id === id) showInfo(true); loadSlices(); };
+  const picker = labelPicker([id], (name) => act("mark", { files: [id], name, sign: 1 })
+    .then(() => { toast(`Мітку «${name}» поставлено`); again(); })
+    .catch((e) => toast(plain(e))), { text: "Мітка", icon: "plus", btnClass: "label add", cls: "side-pick", skip: f.labels.map((l) => l.name) });
+
+  const body = [
+    el("div", { class: "about-ttl" }, el("span", { text: "Відомості" }),
+      el("button", { class: "ql-btn", "aria-label": "Сховати відомості", onclick: () => $("ql-info").click() }, icon("x"))),
+    el("dl", { class: "about" }, rows),
+    extra,
+    el("p", { class: "about-head", text: "Мітки" }),
+    el("div", { class: "side-labels" }, labs, picker),
+    line,
+    f.description ? [el("p", { class: "about-head", text: "Що на фото" }), el("p", { class: "about-text" }, describedText(String(f.description)))] : null,
     f.ocr ? [el("p", { class: "about-head", text: "Текст на фото" }), el("p", { class: "about-text", text: String(f.ocr).slice(0, 4000) })] : null,
-    speechBlock(f.speech, media),
-    el("p", {}, el("a", { class: "more-link", text: "Усе про файл…", onclick: () => { const id = f.id; closeQuickLook(); window.openFileView(id); } })),
+    speechBlock(f.speech, $("ql-stage").querySelector("video, audio")),
   ];
+  const near = el("div", { class: "side-near" });
+  const actions = el("div", { class: "side-actions" });
+  body.push(near, actions);
+
+  // what the page «Усе про файл» added: the date's doubt and «Змінити дату…», label doubts, what is near,
+  // «Знайти схожі», the bin. It comes a moment later; the side never waits for it.
+  page("file_card", { id }).then((c) => {
+    if (!ql.file || ql.file.id !== id) return;
+    const facts = [c.duration ? ["Тривалість", clock(c.duration)] : null, c.pages ? ["Сторінок", String(c.pages)] : null].filter(Boolean);
+    if (facts.length) body[1].append(...facts.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]).flat());
+    // the date: the user's own above what the file says
+    const dt = el("input", { type: "datetime-local", value: (c.taken_at || "").slice(0, 16) });
+    const setDate = (use, date = "") => act("set_date", { id, use, date })
+      .then(() => { toast("Дату змінено"); again(); }).catch((e) => toast(plain(e)));
+    const dateBox = el("div", { class: "date-edit", hidden: "" },
+      c.date_options.map((o) => el("button", { class: "quiet", text: `${o.label}: ${humanDate(o.date)}`, onclick: () => setDate(o.use) })),
+      el("div", { class: "row" }, dt, el("button", { text: "Зберегти", onclick: () => dt.value && setDate("custom", dt.value) }),
+        el("button", { class: "quiet", text: "Скасувати", onclick: () => { dateBox.hidden = true; } })),
+      c.date_user ? el("button", { class: "quiet", text: "Як було", onclick: () => setDate("clear") }) : null);
+    dateDd.append(" ", el("a", { class: "more-link", text: "Змінити", onclick: () => { dateBox.hidden = !dateBox.hidden; } }));
+    fill(extra, c.date_doubt ? el("p", { class: "warn small", text: c.date_doubt }) : null, dateBox);
+
+    // the file's labels with their doubts: «так» keeps a label, × takes it off (the toast puts it back)
+    const seen = new Set();
+    const mine = c.branches.flatMap((b) => b.labels)
+      .filter((l) => l.kind !== "facet" && l.kind !== "date" && !seen.has(l.id) && seen.add(l.id))
+      .sort((a, b) => a.shown.localeCompare(b.shown, "uk"));
+    picker.skip = mine.map((l) => l.shown);
+    fill(labs, mine.map((l) => {
+      const ask = l.ctl === "ask" || l.ctl === "old";
+      const chip = el("span", { class: "label" + (ask ? " unsure" : ""), title: ask ? (l.ctl === "old" ? "Звідки ця мітка, невідомо" : l.doubts.join("; ")) : "" },
+        el("a", { text: l.shown, title: "Сторінка мітки", onclick: () => { leaveViewer(); window.openLabel(l.id, { tab: currentTab() }); } }),
+        ask ? el("button", { class: "x yes", title: "Так, мітка правильна", "aria-label": `Так, «${l.shown}» правильна`, onclick: () => act("mark", { files: [id], label: l.id, sign: 1, review: l.ctl === "old" })
+          .then(again).catch((e) => toast(plain(e))) }, icon("check")) : null,
+        l.ctl === "drop" || ask ? el("button", { class: "x", title: "Прибрати з цього файлу", "aria-label": `Прибрати «${l.shown}»`, onclick: () => act("drop", { files: [id], label: l.id })
+          .then((r) => {
+            const undo = el("button", { class: "quiet", onclick: () => { $("toast").hidden = true; act("undrop", { file: id, label: r.label, was: r.was }).then(again).catch((e) => toast(plain(e))); } }, icon("undo-2"), "Повернути");
+            toast(`Мітку «${l.shown}» прибрано`, undo);
+            again();
+          }).catch((e) => toast(plain(e))) }, icon("x")) : null);
+      return chip;
+    }));
+    // what is near: the same event, the same letter, the same labels; a press opens the file here
+    fill(near, c.near.map((n) => {
+      const d = el("details", { class: "near" }, el("summary", {}, n.title, " ", el("span", { class: "badge", text: String(n.files.length) })),
+        el("div", { class: "near-strip" }, n.files.slice(0, 30).map((h, k) => el("button", { class: "ql-frame", title: h.name, "aria-label": h.name,
+          onclick: () => quickLook(n.files, k, null) }, picture(h)))));
+      d.open = n.open && n.files.length <= 12;
+      return d;
+    }));
+    const outside = el("button", { class: "quiet", onclick: () => invoke("open_outside", { id }).catch((e) => toast(plain(e, "Не вдалося відкрити файл."))) }, icon("external-link"), "Відкрити в іншій програмі");
+    const similar = c.similar ? el("button", { class: "quiet", onclick: () => { leaveViewer(); openView((v) => showSimilar(v, id), { tab: currentTab() }); } }, icon("images"), "Знайти схожі") : null;
+    const bin = c.trashed_at
+      ? el("button", { class: "quiet", onclick: () => act("restore", { files: [id] }).then(() => { toast("Файл повернуто на місце"); again(); afterTrash(); }).catch((e) => toast(plain(e))) }, icon("undo-2"), "Відновити")
+      : el("button", { class: "quiet danger", onclick: () => trashFromViewer(id) }, icon("trash-2"), "У кошик");
+    const again2 = f.apart ? el("button", { class: "quiet", onclick: () => act("dups_again", { file: id })
+      .then(() => { loadSideCounts(); toast("Готово. Якщо в цього файлу є дублі, вони вже в «Дублікатах»."); again(); })
+      .catch((e) => toast(plain(e))) }, icon("copy"), "Знову шукати дублі") : null;
+    fill(actions, similar, outside, again2, bin);
+  }).catch(() => {});
+  return body;
+}
+
+// «У кошик» in the viewer: the file goes, the viewer shows the next one, the toast brings it back.
+async function trashFromViewer(id) {
+  try { await act("trash", { files: [id], how: "button" }); } catch (e) { return toast(plain(e)); }
+  const i = ql.list.findIndex((h) => h.id === id);
+  const gone = ql.list[i];
+  ql.list = ql.list.filter((h) => h.id !== id);
+  ql.grid?.querySelectorAll(":scope > .hit").forEach((c) => { if (c._hit === gone) c.remove(); });
+  const undo = el("button", { class: "quiet", onclick: async () => {
+    $("toast").hidden = true;
+    try { await act("restore", { files: [id] }); } catch (e) { return toast(plain(e)); }
+    afterTrash();
+  } }, icon("undo-2"), "Повернути");
+  toast("Файл у кошику", undo);
+  afterTrash();
+  if (!ql.list.length) return closeQuickLook();
+  showQl(Math.min(i, ql.list.length - 1));
 }
 
 $("ql-close").addEventListener("click", closeQuickLook);
@@ -1139,19 +1380,6 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") { e.preventDefault(); showQl(ql.i + 1); }
   else if (e.key === "i" || e.key === "ш") $("ql-info").click();
 });
-
-function player(f) {
-  if (f.kind === "image" && f.path) return el("img", { class: "preview", src: convertFileSrc(f.path), alt: "" });
-  if (f.play && f.play.path) return el("video", { controls: "", src: convertFileSrc(f.play.path) });
-  if (f.play && f.play.waiting) return el("p", { class: "muted", text: "Готую відео до перегляду…" });
-  if (f.play && f.play.failed) return cannotShow(f);
-  if (f.kind === "audio" && f.path) {
-    const a = el("audio", { controls: "", src: convertFileSrc(f.path) });
-    a.addEventListener("error", () => a.replaceWith(cannotShow(f)));
-    return a;
-  }
-  return null;
-}
 
 function speechBlock(s, media) {
   if (!s || !s.segments || !s.segments.length) return null;
@@ -1173,29 +1401,6 @@ function speechBlock(s, media) {
       }));
   });
   return el("div", {}, el("p", { class: "about-head", text: "Сказане" }), paras);
-}
-
-// One file on its page: the picture or player, what is known of it, its text.
-async function openFile(id, card, target = "view-file") {
-  try {
-    const f = await invoke("file", { id });
-    const media = player(f);
-    // «…» holds what is rarely needed: here, taking back «Це не дублікати»
-    let menu = null;
-    menu = f.apart ? moreMenu([
-      ["Знову шукати дублі", () => act("dups_again", { file: f.id })
-        .then(() => { menu.remove(); loadSideCounts(); toast("Готово. Якщо в цього файлу є дублі, вони вже в «Дублікатах»."); })
-        .catch((e) => toast(plain(e)))],
-    ]) : null;
-    $(target).replaceChildren(...[
-      el("div", { class: "title-row" }, el("h2", { text: f.name || "" }), menu),
-      media,
-      aboutFile(f, media && (media.tagName === "VIDEO" || media.tagName === "AUDIO") ? media : null).slice(1, -1),
-      f.text ? [el("p", { class: "about-head", text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
-    ].flat(Infinity).filter((x) => x != null));
-  } catch (e) {
-    $(target).replaceChildren(el("p", { class: "error", text: plain(e, "Не вдалося відкрити файл.") }));
-  }
 }
 
 // ---------------------------------------------------------------- slices: the label filter
@@ -1432,7 +1637,8 @@ function render() {
 }
 
 function tokEl(tk, i) {
-  const s = el("span", { class: `tok ${tk.t}`, text: tokText(tk) });
+  // a label reads as «#Море» everywhere (the chip row, the field, the selection bar, the viewer)
+  const s = el("span", { class: `tok ${tk.t}`, text: (tk.t === "label" ? "#" : "") + tokText(tk) });
   s.dataset.i = i;
   if (tk.t === "op" && tk.v !== "не") s.title = "Клацни, щоб змінити на «" + (tk.v === "і" ? "або" : "і") + "»";
   if (tk.t === "unknown") s.title = "Такої мітки немає";
@@ -1729,6 +1935,10 @@ async function runFilter({ keep = false } = {}) {
     emptyArchive(everything && !r.total);
     // the count shows once something is chosen; «Усі файли» count by month in the headings
     $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? "" : `Знайдено ${r.total}`;
+    // one label chosen: its page (other names, switches) is one visible step away
+    const only = !complex && toks.length === 1 && toks[0].t === "label" && toks[0].id ? toks[0] : null;
+    if (only) $("slice-count").append(el("a", { class: "label-page-link", text: `Сторінка мітки #${only.name}`,
+      onclick: () => window.openLabel?.(only.id, { tab: "search" }) }));
     const box = $("hits");
     box.replaceChildren();
     box._lastMonth = null;
@@ -2040,12 +2250,9 @@ new ResizeObserver(() => {
 {
   const hits = $("hits");
   hits.dataset.selscope = "";
-  const bar = selectionBar(hits, (ids, clear, changed) => [
-    labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
-      .then(() => { toast(`Мітку «${name}» поставлено`); changed(); })
-      .catch((e) => toast(plain(e)))),
-    el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(hits, "button") }),
-  ], { changed: () => { loadSlices(); runTimer = later(runFilter, 200, runTimer); } });
+  // a new label shows in the chip row at once; the grid itself is read again once the selection is let go
+  const bar = selectionBar(hits, () => [], { changed: () => { loadSlices(); runTimer = later(runFilter, 200, runTimer); },
+    marked: () => loadSlices(false) });
   hits.before(bar);
 }
 
@@ -2217,10 +2424,12 @@ let fitTimer = null;
 
 // A label chip above the field or in «Ще…»: a press puts the label into the formula.
 function labelPick(l) {
+  // how many files: a small number inside the chip, not a tooltip that would cover the buttons under the row
   const chip = el("span", {
-    class: "tok label pick", role: "button", tabindex: "0", text: l.hint ? `${l.name} (${l.hint})` : l.name,
-    title: countText(l) + (l.twins && !l.hint ? " · є ще мітка з такою назвою" : ""),
-  });
+    class: "tok label pick", role: "button", tabindex: "0", text: "#" + (l.hint ? `${l.name} (${l.hint})` : l.name),
+    "aria-label": `${l.name}: ${countText(l)}`,
+  }, el("span", { class: "n", text: String(l.files ?? "") }));
+  if (l.twins && !l.hint) chip.title = "Є ще мітка з такою назвою";
   chip.dataset.label = l.id;
   chip.setAttribute("aria-pressed", "false");
   chip.addEventListener("click", () => addLabel(l));
@@ -2427,6 +2636,7 @@ function renameChip(chip, s) {
 // A slice chip: a press opens the slice (a second press goes back to «Усі файли»); «…» or a right click
 // has «Перейменувати» and «Видалити зріз»; a double-click renames in place, as before.
 function sliceChip(s) {
+  // a saved search: a magnifier before its name, so it is not taken for a label
   const chip = el("span", { class: "slice-chip", role: "button", tabindex: "0", title: s.description || "" }, el("span", { class: "sname", text: s.name }));
   chip.dataset.file = s.file;
   const menu = (x, y) => popMenu(x, y, [
@@ -2784,9 +2994,101 @@ async function keepNow() {
       await invoke("dictate_rewrite", { txt: savedTxt, text });
       $("saved").textContent = "Збережено";
     }
+    notesSoon();
   } catch (e) {
     $("saved").textContent = plain(e, "Не вдалося зберегти нотатку.");
   }
+}
+
+// ---- «Усі нотатки» under the note: every note, newest first (docs/decisions.md: «Нотатки» opens on the
+// list of the archive's notes). One click selects a note, a double click or Enter opens it: a note made in
+// Скриня opens here in the field, ready for typing; a note from the archive opens in the viewer.
+let notesTimer = null;
+function notesSoon() {
+  clearTimeout(notesTimer);
+  notesTimer = setTimeout(loadNotes, 400);
+}
+
+function noteTitle(h) {
+  const first = (h.text || h.lines || "").split("\n").map((x) => x.trim()).find(Boolean);
+  if (first) return first.length > 80 ? first.slice(0, 80) + "…" : first;
+  return (h.name || "").replace(/\.(txt|md|markdown)$/i, "");
+}
+
+function noteWhen(t) {
+  if (!t) return "";
+  const d = new Date(t);
+  if (isNaN(d)) return t.slice(0, 10);
+  const today = new Date();
+  const same = d.toDateString() === today.toDateString();
+  return same ? d.toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("uk-UA", { day: "numeric", month: "long", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+
+async function loadNotes() {
+  const box = $("notes-list");
+  let r;
+  try {
+    r = await page("notes");
+  } catch (e) {
+    note(box, plain(e), "error");
+    return;
+  }
+  const files = r.files || [];
+  const archived = files.filter((h) => !h.own);
+  const chosen = box.querySelector(".note-row.on")?.dataset.id;
+  const rows = files.map((h) => {
+    const rest = (h.text || h.lines || "").trim().split("\n").slice(1).join(" ").trim();
+    const row = el("div", { class: "note-row", role: "option", tabindex: "-1" },
+      el("div", { class: "note-title", text: noteTitle(h) }),
+      el("div", { class: "note-meta muted small" },
+        el("span", { text: noteWhen(h.taken_at) }),
+        el("span", { class: "note-from", text: h.own ? (h.voice ? "Голосова" : "") : "З архіву" }),
+        rest ? el("span", { class: "note-rest", text: rest }) : null));
+    row.dataset.id = h.id;
+    const pick = () => {
+      box.querySelectorAll(".note-row.on").forEach((x) => { x.classList.remove("on"); x.setAttribute("aria-selected", "false"); });
+      row.classList.add("on");
+      row.setAttribute("aria-selected", "true");
+      row.tabIndex = 0;
+      row.focus({ preventScroll: true });
+    };
+    const open = () => (h.own ? openOwnNote(h) : window.openFileView(h.id, archived));
+    row.addEventListener("click", pick);
+    row.addEventListener("dblclick", open);
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); open(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const next = e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+        next?.click();
+        next?.scrollIntoView({ block: "nearest" });
+      }
+    });
+    if (h.id === chosen) row.classList.add("on");
+    return row;
+  });
+  if (!rows.length) box.replaceChildren(el("p", { class: "muted", text: "Нотаток ще немає. Те, що ти напишеш або надиктуєш вище, з'явиться тут." }));
+  else box.replaceChildren(...rows);
+}
+
+// a note made in Скриня opens in the field with its text, the cursor at its end
+async function openOwnNote(h) {
+  await leaveNote(true);
+  clearNote();
+  $("dictate-line").textContent = "";
+  const p = typingRow();
+  p.textContent = h.text || "";
+  savedTxt = h.note_path;
+  // a dictated note is kept by writing over its text; a typed one the usual way
+  noteMode = !/[\\/]Диктування[\\/]/.test(h.note_path || "");
+  $("phrases").scrollIntoView({ block: "nearest" });
+  p.focus();
+  const range = document.createRange();
+  range.selectNodeContents(p);
+  range.collapse(false);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
 }
 
 // leaving the note (another tab, a new note, the window closing): what is typed is written now. Only a
@@ -2984,7 +3286,7 @@ $("story-mic").addEventListener("click", async () => {
       const s = await invoke("story_stop", { batch: story.batch });
       storyRecording = false;
       mic.classList.remove("on");
-      mic.replaceChildren(icon("mic"), "Розкажи, що це за подія");
+      mic.replaceChildren(icon("mic"), "Розкажи, що на цих файлах");
       $("story-draft").textContent = "";
       $("story-live").hidden = true;
       $("story-line").textContent = "";
@@ -2994,7 +3296,7 @@ $("story-mic").addEventListener("click", async () => {
   } catch (e) {
     storyRecording = false;
     mic.classList.remove("on");
-    mic.replaceChildren(icon("mic"), "Розкажи, що це за подія");
+    mic.replaceChildren(icon("mic"), "Розкажи, що на цих файлах");
     $("story-line").textContent = "";
     storyError(e);
   }
@@ -3052,7 +3354,7 @@ function storyView(s, editing) {
     s.waiting
       ? el("p", { class: "muted", text: "Розшифровую запис… Голосові нотатки йдуть у черзі першими." })
       : el("p", { class: "story-text", text: s.text || "(порожньо)" }),
-    s.events.length ? el("p", {}, "Події: ", s.events.map((n) => el("span", { class: "label", text: n }))) : null,
+    s.events.length ? el("p", {}, "Мітки: ", s.events.map((n) => el("span", { class: "label", text: n }))) : null,
     s.waiting ? null : el("button", { class: "quiet", text: "Редагувати", onclick: () => storyView(s, true) }));
 }
 
@@ -3098,10 +3400,10 @@ function card(p) {
   const ev = p.event || {};
   const named = p.kind === "join" && ev.label;
   let title;
-  if (p.kind === "together") title = p.told ? `Ці ${n} фото, про які ти розповідав, схожі на одну подію` : `Ці ${n} фото схожі на одну подію`;
-  else if (named) title = `${n} фото пасують до події «${ev.name}»`;
-  else title = `${n} фото пасують до давнішого виходу${ev.from ? ` ${ev.from}${ev.to && ev.to !== ev.from ? `–${ev.to}` : ""}` : ""} (${ev.files} фото, ще без назви)`;
-  const nameInput = named ? null : el("input", { placeholder: "Назва події", spellcheck: "false" });
+  if (p.kind === "together") title = p.told ? `Ці ${n} фото, про які ти розповідав, схоже, пов'язані: додати мітку?` : `Ці ${n} фото, схоже, пов'язані: додати мітку?`;
+  else if (named) title = `Бракує мітки #${ev.name} на ${n} фото`;
+  else title = `${n} фото пов'язані з ${ev.files} давнішими${ev.from ? ` (${ev.from}${ev.to && ev.to !== ev.from ? `–${ev.to}` : ""})` : ""}: додати їм спільну мітку?`;
+  const nameInput = named ? null : el("input", { placeholder: "Назва мітки", spellcheck: "false" });
   if (nameInput && p.name) nameInput.value = p.name;
   const line = el("p", { class: "muted small" });
   const node = el("div", { class: "card" },
@@ -3109,7 +3411,7 @@ function card(p) {
     p.why.length ? el("ul", {}, p.why.map((w) => el("li", { text: w }))) : null,
     el("div", { class: "photos" }, (p.photos || []).map((h) => photoTile(h, ticked))),
     n > (p.photos || []).length ? el("p", { class: "muted small", text: `і ще ${n - p.photos.length} (вони теж відмічені)` }) : null,
-    ev.photos && ev.photos.length ? el("div", { class: "old" }, el("p", { class: "muted small", text: named ? "Подія зараз:" : "Давніший вихід:" }),
+    ev.photos && ev.photos.length ? el("div", { class: "old" }, el("p", { class: "muted small", text: named ? "З міткою вже:" : "Давніші файли:" }),
       el("div", { class: "photos" }, ev.photos.map((h) => el("div", { class: "ph" },
         picture(h))))) : null,
     el("div", { class: "row" },
@@ -3119,7 +3421,7 @@ function card(p) {
         try {
           const r = await invoke("story_accept", { name: story.name, key: p.key, files: [...ticked], eventName: nameInput ? nameInput.value : "" });
           storyView(r.story, false);
-          showCards(r, `Додано ${r.accepted.files} фото до події «${r.accepted.name}».`);
+          showCards(r, `Додано мітку #${r.accepted.name} до ${r.accepted.files} фото.`);
         } catch (err) {
           line.textContent = String(err);
           e.target.disabled = false;
@@ -3212,9 +3514,21 @@ async function newTextNote() {
 // The tab opened from the rail: when nothing is there yet (no recording, no note), the field is ready
 // to type in at once, as in a notes app.
 function readyToType() {
-  if (dictating || $("phrases").querySelector(".seg")) return;
-  clearNote();
-  typingRow().focus();
+  const segs = $("phrases").querySelectorAll(".seg");
+  if (!dictating && !segs.length) {
+    clearNote();
+    typingRow().focus();
+    return;
+  }
+  // coming back to the tab: the cursor goes back into the note, at the end of its text
+  const last = segs[segs.length - 1];
+  if (!last || dictating && !noteMode) return;
+  last.focus();
+  const r = document.createRange();
+  r.selectNodeContents(last);
+  r.collapse(false);
+  getSelection().removeAllRanges();
+  getSelection().addRange(r);
 }
 // a click on the empty part of the note puts the cursor at the end of its text
 $("phrases").addEventListener("mousedown", (e) => {
@@ -3371,12 +3685,7 @@ function openFolder(path) {
       el("div", { class: "sub", text: filesText(f.files) })))) : null;
     const grid = files.length ? el("div", { class: "hits jgrid folder-files", "data-selscope": "" }, files.map((h) => hitCard(h, files))) : null;
     // selected files: labels on and off, or into the bin, as on «Усі файли» (the folder itself stays as it is)
-    const bar = grid ? selectionBar(grid, (ids, clear, changed) => [
-      labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
-        .then(() => { toast(`Мітку «${name}» поставлено`); changed(); })
-        .catch((e) => toast(plain(e)))),
-      el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(grid, "button") }),
-    ], { changed: () => loadSlices() }) : null;
+    const bar = grid ? selectionBar(grid, () => [], { changed: () => loadSlices() }) : null;
     fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
       albums, bar, grid,
       albums || grid ? null : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));

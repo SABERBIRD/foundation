@@ -303,7 +303,7 @@ fn join_fit(photos: &[&Photo], k: &Known, cues: &Cues) -> Option<(f64, Vec<Strin
     if let Some(label) = &k.label {
         if let Some((_, _, _, n)) = cues.labels().find(|(id, _, _, _)| id == label) {
             score += if n.loose { 0.7 } else { 0.9 };
-            why.push(format!("ти назвав подію «{name}»"));
+            why.push(format!("ти назвав мітку «{name}»"));
             tied = true;
         }
     }
@@ -409,7 +409,7 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
         if told {
             why.insert(0, "ти розповідав саме про ці фото".into());
         } else {
-            why.push("за часом, місцем і виглядом вони схожі на одну подію".into());
+            why.push("за часом, місцем і виглядом вони, схоже, пов'язані".into());
         }
         let key = format!(
             "together:{}",
@@ -683,7 +683,7 @@ mod tests {
             .find(|p| matches!(&p.offer, Offer::Join { key, .. } if key == "label:wedding"))
             .unwrap();
         assert!(wedding.files.contains(&"scan".to_string()));
-        assert!(wedding.why[0].contains("ти назвав подію"));
+        assert!(wedding.why[0].contains("ти назвав мітку"));
     }
 
     #[test]

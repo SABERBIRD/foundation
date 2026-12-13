@@ -20,6 +20,9 @@
   }
   const colours = Array.from({ length: 199 }, (_, i) => band(i - 99));
   const color = (v) => (v == null ? UNKNOWN : colours[Math.max(0, Math.min(198, 99 + v))]);
+  // what a graph is called on screen (the core keeps its own keys)
+  const SHOWN = { "що це": "тип файлу", "формат": "формат і розмір" };
+  const shownName = (t) => String(t ?? "").replace(/що це|формат(?! і розмір)/g, (m) => SHOWN[m] || m);
   const signed = (v) => (v == null ? "—" : v > 0 ? "+" + v : String(v).replace("-", "−"));
 
   // Kept between visits to the tab, so the map is not rebuilt each time.
@@ -28,11 +31,16 @@
 
   window.loadGraphMap = async function (box, nav) {
     const viewSel = el("select", { title: "Що показують кольори" });
-    const layoutSel = el("select", { title: "За яким графом розкладено точки" });
-    const status = el("span", { class: "muted", text: "Будую карту… На великому архіві це може тривати." });
+    const layoutSel = el("select", { title: "За якою ознакою розкладено точки" });
+    const statusText = el("span", { text: "Будую карту… На великому архіві це може тривати." });
+    const spin = el("span", { class: "spin", "aria-hidden": "true" });
+    const status = el("span", { class: "muted map-status" }, spin, statusText);
+    // the line under the bar: what the map does now; the spinner turns while the core works
+    const say = (text, busy = false) => { statusText.textContent = text; spin.hidden = !busy; wait.hidden = !busy || S.nodes.length > 0; };
+    const wait = el("div", { class: "map-wait" }, el("span", { class: "spin big" }), el("p", { text: "Будую карту…" }));
     const canvas = el("canvas", { class: "map-canvas", tabindex: "0" });
     const panel = el("div", { class: "map-panel" },
-      el("p", { class: "muted", text: "Наведи на точку, щоб побачити файл. Клацни, щоб зробити її опорною: тоді кольори покажуть, як усі інші файли пов'язані з нею." }));
+      el("p", { class: "muted", text: "Клацни точку, щоб побачити файл. Подвійний клік відкриває його. «Зробити опорною» показує кольорами, як усі інші файли пов'язані з нею." }));
     const tip = el("div", { class: "map-tip", hidden: "" });
     const clear = el("button", { class: "quiet", text: "Скинути опорну", disabled: "" });
     const legend = el("div", { class: "map-legend" },
@@ -48,7 +56,7 @@
         el("button", { class: "quiet", text: "Уся карта", onclick: () => { Object.assign(cam, { scale: 1, x: 0, y: 0 }); redraw(); } }),
         status),
       legend,
-      el("div", { class: "map-wrap" }, el("div", { class: "map-stage" }, canvas, tip), panel));
+      el("div", { class: "map-wrap" }, el("div", { class: "map-stage" }, canvas, tip, wait), panel));
 
     const ctx = canvas.getContext("2d");
     const cam = { scale: 1, x: 0, y: 0 };
@@ -109,7 +117,7 @@
       if (special) select.add(new Option("Як кольори", "active"));
       for (const o of list) {
         if (!groups.has(o.group)) { const g = el("optgroup", { label: o.group }); groups.set(o.group, g); select.append(g); }
-        groups.get(o.group).append(new Option(o.label, o.id));
+        groups.get(o.group).append(new Option(shownName(o.label), o.id));
       }
       select.value = value;
       if (!select.value) select.value = special ? "active" : "all";
@@ -119,12 +127,12 @@
       const mine = ++serial;
       S.view = viewSel.value || S.view;
       S.layoutView = layoutSel.value || S.layoutView;
-      status.textContent = S.token ? "Оновлюю…" : "Будую карту… На великому архіві це може тривати.";
+      say(S.token ? "Оновлюю…" : "Будую карту… На великому архіві це може тривати.", true);
       let r;
       try {
         r = await page("graph_map", { view: S.view, layout: S.layoutView, token: S.token, positions: S.layout });
       } catch (e) {
-        if (mine === serial) status.textContent = String(e);
+        if (mine === serial) say(plain(e));
         return;
       }
       if (mine !== serial || !canvas.isConnected) return;
@@ -138,7 +146,7 @@
       if (r.points) S.points = r.points;
       S.token = r.token; S.layout = r.layout;
       S.overview = { scores: r.scores, counts: r.counts, lines: r.lines };
-      status.textContent = S.nodes.length ? `Файлів: ${S.nodes.length} · ліній: ${r.lines.length}` : "На карті ще немає файлів.";
+      say(S.nodes.length ? `Файлів: ${S.nodes.length} · ліній: ${r.lines.length}` : "На карті ще немає файлів.");
       if (anchor) return focus(anchor);
       shown = S.overview;
       redraw();
@@ -148,21 +156,21 @@
       anchor = id; target = null;
       clear.disabled = false;
       const mine = ++serial;
-      status.textContent = "Порівнюю з усіма файлами…";
+      say("Порівнюю з усіма файлами…", true);
       try {
         const r = await page("graph_map", { action: "focus", view: S.view, token: S.token, anchor: id });
         if (mine !== serial) return;
         if (r.changed) return loadView();
         shown = { scores: r.scores, lines: r.lines };
-        status.textContent = `Опорна: ${S.nodes[S.indices.get(id)].name}`;
-      } catch (e) { if (mine === serial) status.textContent = String(e); }
+        say(`Опорна: ${S.nodes[S.indices.get(id)].name}`);
+      } catch (e) { if (mine === serial) say(plain(e)); }
       redraw();
       card(id);
     }
 
     function rows(list) {
       return el("table", { class: "map-rows" }, ...list.map((s) =>
-        el("tr", {}, el("td", { text: s.graph }), el("td", { class: "muted", text: s.level || "бракує даних" }),
+        el("tr", {}, el("td", { text: shownName(s.graph) }), el("td", { class: "muted", text: s.level || "бракує даних" }),
           el("td", { class: "num", style: `color:${color(s.score)}`, text: signed(s.score) }))));
     }
 
@@ -175,27 +183,28 @@
         el("p", { class: "muted", text: [n.date.replace("T", " "), (n.ext || "").toUpperCase()].filter(Boolean).join(" · ") }),
         preview,
         el("div", { class: "row" },
-          el("button", { class: "quiet", text: "Усе про файл", onclick: () => window.openFileView(id) }),
+          el("button", { class: "quiet", text: "Відкрити", onclick: () => window.openFileView(id) }),
           id !== anchor ? el("button", { class: "quiet", text: "Зробити опорною", onclick: () => focus(id) }) : el("span", { class: "muted", text: "Опорна точка" })));
       fill(panel, box);
       return box;
     }
 
     async function inspect(id) {
-      if (!anchor || id === anchor) return focus(id);
+      // a click shows the file; with an anchor chosen it also shows how the two are linked
+      if (!anchor || id === anchor) { target = id === anchor ? null : id; redraw(); card(id); return; }
       target = id; redraw();
       const box = card(id);
       try {
         const r = await page("graph_map", { action: "pair", view: S.view, token: S.token, anchor, target: id });
         if (r.changed) return loadView();
         if (target !== id) return;
-        const name = viewSel.selectedOptions[0]?.textContent || "Усі графи";
+        const name = viewSel.selectedOptions[0]?.textContent || "Усі ознаки";
         const score = r.scores[S.view];
         box.append(el("h4", { text: score == null ? "Для цієї пари бракує даних" : `${name} · ${signed(score)}` }),
           el("p", { class: "muted", text: `Відносно «${S.nodes[S.indices.get(anchor)].name}»` }),
-          el("details", S.view === "all" || S.view.startsWith("raw:") ? { open: "" } : {}, el("summary", { text: "Окремі графи" }), rows(r.signals)));
+          el("details", S.view === "all" || S.view.startsWith("raw:") ? { open: "" } : {}, el("summary", { text: "Окремі ознаки" }), rows(r.signals)));
         for (const [key, list] of Object.entries(r.questions)) {
-          const label = S.options.find((o) => o.id === key)?.label || key;
+          const label = shownName(S.options.find((o) => o.id === key)?.label || key);
           box.append(el("details", key === S.view ? { open: "" } : {}, el("summary", { text: `${label} · ${signed(r.scores[key])}` }), rows(list)));
         }
       } catch (e) { box.append(el("p", { class: "error", text: String(e) })); }
@@ -220,6 +229,7 @@
       if (drag && !moved) { const hit = nearest(e); if (hit) inspect(S.nodes[hit.i].id); }
       drag = null;
     });
+    canvas.addEventListener("dblclick", (e) => { const hit = nearest(e); if (hit) window.openFileView(S.nodes[hit.i].id); });
     canvas.addEventListener("pointerleave", () => { tip.hidden = true; });
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -230,7 +240,7 @@
       cam.x = ox - (ox - cam.x) * f; cam.y = oy - (oy - cam.y) * f; cam.scale = next;
       redraw();
     }, { passive: false });
-    clear.addEventListener("click", () => { anchor = target = null; clear.disabled = true; shown = S.overview; fill(panel); status.textContent = `Файлів: ${S.nodes.length}`; redraw(); });
+    clear.addEventListener("click", () => { anchor = target = null; clear.disabled = true; shown = S.overview; fill(panel); say(`Файлів: ${S.nodes.length}`); redraw(); });
     viewSel.addEventListener("change", loadView);
     layoutSel.addEventListener("change", loadView);
     new ResizeObserver(redraw).observe(canvas);

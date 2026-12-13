@@ -704,7 +704,7 @@ pub fn accept(
     } else if let Some(n) = &p.name {
         n.clone()
     } else {
-        return Err("дайте події назву".into());
+        return Err("дай мітці назву".into());
     };
     let story_name = story.name.clone();
     let files_n = all.len();

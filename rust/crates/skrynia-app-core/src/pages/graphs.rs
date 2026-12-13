@@ -1,4 +1,4 @@
-//! «Статистика та імпорти» and «Голоси графів»: what the archive holds, the last imports, and how the
+//! «Статистика та імпорти» and «Голоси ознак»: what the archive holds, the last imports, and how the
 //! fused graphs voted when the background grouping last built the events (the old app's `/archive`
 //! and `/fusion`). Nothing here changes the archive; «Перерахувати» only asks the background grouping.
 
@@ -50,7 +50,7 @@ pub fn stats(core: &Core) -> Res<Value> {
     let cards = json!([
         {"name": "Файлів", "value": count(&con, "SELECT COUNT(*) FROM files", [])?, "go": "search"},
         {"name": "Обсяг, ГБ", "value": format!("{:.2}", size as f64 / 1e9)},
-        {"name": "Подій", "value": count(&con, "SELECT COUNT(*) FROM label_details WHERE type='event'", [])?},
+        {"name": "Груп файлів", "value": count(&con, "SELECT COUNT(*) FROM label_details WHERE type='event'", [])?},
         {"name": UNCERTAIN, "value": count(&con, service, [UNCERTAIN])?, "go": "unsure"},
         {"name": UNPARSED, "value": count(&con, service, [UNPARSED])?, "go": "unread"},
         {"name": dups_name, "value": bytes_text(dup_bytes), "go": "dups"},
@@ -101,7 +101,7 @@ pub fn stats(core: &Core) -> Res<Value> {
     Ok(json!({"cards": cards, "kinds": kinds, "batches": batches}))
 }
 
-// ---------------------------------------------------------------- «Голоси графів»
+// ---------------------------------------------------------------- «Голоси ознак»
 
 /// The events the background grouping built last, as it stored them.
 fn stored(con: &Connection) -> Res<Option<Value>> {
@@ -366,7 +366,7 @@ fn day(s: &str) -> Option<NaiveDateTime> {
 /// a day) are apart.
 pub fn votes_part(core: &Core, args: &Value) -> Res<Value> {
     let con = core.reader()?;
-    let res = stored(&con)?.ok_or("Події ще не будувались: зачекай на фонове групування.")?;
+    let res = stored(&con)?.ok_or("Групи файлів ще не рахувались: зачекай, поки Скриня дійде до них у фоні.")?;
     let k = args
         .get("index")
         .and_then(Value::as_u64)
@@ -379,7 +379,7 @@ pub fn votes_part(core: &Core, args: &Value) -> Res<Value> {
         .map(ids_of)
         .collect();
     if k >= groups.len() {
-        return Err("Події вже перебудувались: відкрий «Голоси графів» знову.".into());
+        return Err("Групи файлів уже перераховані: відкрий «Голоси ознак» знову.".into());
     }
     let when = taken(&con)?;
     let all = facts::load(&con, &LoadOptions::default()).map_err(err)?;
@@ -395,7 +395,7 @@ pub fn votes_part(core: &Core, args: &Value) -> Res<Value> {
         event_graphs(outing),
         &res["params"],
     )
-    .ok_or("Ці події рахувала інша версія графів: натисни «Перерахувати».")?;
+    .ok_or("Ці групи рахувала інша версія Скрині: натисни «Перерахувати».")?;
     let me: Vec<String> = groups[k]
         .iter()
         .filter(|f| idx.contains_key(f.as_str()))
