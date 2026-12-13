@@ -32,7 +32,7 @@ function openView(builder, from) {
 }
 
 function backLink(text) {
-  return el("p", {}, el("a", { class: "back", text, onclick: goBack }));
+  return el("p", {}, el("a", { class: "back", onclick: goBack }, icon("arrow-left"), text.replace(/^← /, "")));
 }
 
 function goBack() {
@@ -83,9 +83,9 @@ async function loadFindings() {
     if (!r.groups.length) note(list, "Поки немає видимих міток. Після розбору файлів вони з'являться тут.");
     const pager = $("findings-pager");
     fill(pager, 
-      r.page > 1 ? el("button", { class: "quiet", text: "← Попередні", onclick: () => { findingsPage--; loadFindings(); } }) : null,
+      r.page > 1 ? el("button", { class: "quiet", onclick: () => { findingsPage--; loadFindings(); } }, icon("arrow-left"), "Попередні") : null,
       el("span", { class: "muted", text: `Сторінка ${r.page} з ${r.pages} · груп ${r.total}` }),
-      r.page < r.pages ? el("button", { class: "quiet", text: "Наступні →", onclick: () => { findingsPage++; loadFindings(); } }) : null);
+      r.page < r.pages ? el("button", { class: "quiet", onclick: () => { findingsPage++; loadFindings(); } }, "Наступні", icon("arrow-right")) : null);
   } catch (e) {
     note(list, String(e), "error");
   }
@@ -217,11 +217,11 @@ async function fileCard(box, id, toast) {
       q ? el("span", { class: "q-inline", text: "?", title: q }) : null,
       labelLink(l),
       l.ctl === "old" ? [
-        el("button", { class: "x yes", text: "✓", title: "Підтвердити стару мітку", onclick: () => yes(l, c_, true) }),
+        el("button", { class: "x yes", title: "Підтвердити стару мітку", "aria-label": "Підтвердити стару мітку", onclick: () => yes(l, c_, true) }, icon("check")),
         el("button", { class: "x no", text: "×", title: "Прибрати стару мітку", onclick: () => drop(l, c_) })] : null,
       l.ctl === "ask" ? [
-        el("button", { class: "x yes", text: "✓", title: "так, правильно", onclick: () => yes(l, c_, false) }),
-        el("button", { class: "x no", text: "✗", title: "ні, прибрати з цього файлу", onclick: () => drop(l, c_) })] : null,
+        el("button", { class: "x yes", title: "так, правильно", "aria-label": "так, правильно", onclick: () => yes(l, c_, false) }, icon("check")),
+        el("button", { class: "x no", title: "ні, прибрати з цього файлу", "aria-label": "ні, прибрати з цього файлу", onclick: () => drop(l, c_) }, icon("x"))] : null,
       l.ctl === "drop" ? el("button", { class: "x", text: "×", title: "прибрати з цього файлу", onclick: () => drop(l, c_) }) : null);
     return [c_, l.doubts.length ? el("div", { class: "why", text: l.doubts.join("; ") }) : null];
   };
@@ -278,17 +278,17 @@ async function fileCard(box, id, toast) {
     ? el("div", { class: "warn" }, `У кошику з ${when(c.trashed_at)}.`,
         c.trash_why ? ` Причина: ${c.trash_why}. ` : " ",
         c.trash_kept ? el("a", { text: "файл, що лишився", onclick: () => window.openFileView(c.trash_kept) }) : null, " ",
-        el("button", { text: "↩ Відновити", onclick: async () => { try { await change("restore", { files: [id] }, line); } catch { return; } again(); } }))
-    : el("button", { class: "quiet", text: "🗑 У кошик", title: "файл лишається на диску, можна відновити",
-        onclick: async () => { try { await change("trash", { files: [id] }, line); } catch { return; } again({ text: "Файл у кошику." }); } });
+        el("button", { onclick: async () => { try { await change("restore", { files: [id] }, line); } catch { return; } again(); } }, icon("undo-2"), "Відновити"))
+    : el("button", { class: "quiet", title: "файл лишається на диску, можна відновити",
+        onclick: async () => { try { await change("trash", { files: [id] }, line); } catch { return; } again({ text: "Файл у кошику." }); } }, icon("trash-2"), "У кошик");
 
   let toastBox = null;
   if (toast) {
     toastBox = el("div", { class: "toast" }, toast.text, " ",
-      toast.undo ? el("button", { text: "↩ Повернути", onclick: async () => {
+      toast.undo ? el("button", { onclick: async () => {
         try { await change("undrop", toast.undo, line); } catch { return; }
         again();
-      } }) : null);
+      } }, icon("undo-2"), "Повернути") : null);
   }
   const near = c.near.map((n) => {
     const d = el("details", { class: "near" }, el("summary", {}, el("b", { text: n.title }), " ", el("span", { class: "badge", text: String(n.files.length) })), gallery(n.files, false));
@@ -298,7 +298,7 @@ async function fileCard(box, id, toast) {
   fill(box,
     toastBox,
     el("div", { class: "row" }, trash,
-      c.similar ? el("button", { class: "quiet", text: "Знайти схожі за виглядом →", onclick: () => openView((v) => showSimilar(v, id), { open: (x) => fileView(x, id) }) }) : null),
+      c.similar ? el("button", { class: "quiet", text: "Знайти схожі за виглядом", onclick: () => openView((v) => showSimilar(v, id), { open: (x) => fileView(x, id) }) }) : null),
     date, facts,
     el("h3", { text: "Мітки" }), branches.length ? branches : el("p", { class: "muted", text: "Міток немає." }), more, adder,
     line,
@@ -519,15 +519,15 @@ async function loadUnsure() {
   }
   const line = el("p", { class: "muted" });
   const yesNo = (files, label, yes, no, gone) => [
-    el("button", { text: yes[0], onclick: () => change("mark", { files, label, sign: yes[1], review: true }, line, gone).catch(() => {}) }), " ",
-    el("button", { class: "quiet", text: no[0], onclick: () => change("mark", { files, label, sign: no[1], review: true }, line, gone).catch(() => {}) })];
+    el("button", { onclick: () => change("mark", { files, label, sign: yes[1], review: true }, line, gone).catch(() => {}) }, yes[2] ? icon(yes[2]) : null, yes[0]), " ",
+    el("button", { class: "quiet", onclick: () => change("mark", { files, label, sign: no[1], review: true }, line, gone).catch(() => {}) }, no[2] ? icon(no[2]) : null, no[0])];
 
   const questions = u.questions.filter((q) => q.file).map((q) => {
     const add = q.sign > 0;
     const card = el("div", { class: "group" }, el("strong", { text: add ? `Додати «${q.name}»?` : `Прибрати «${q.name}»?` }));
     card.append(tile(q.file),
       el("p", { class: "muted small" }, "Опорні файли з подібними зв'язками: ",
-        q.sources.map((x) => `${x.yes ? "✓" : "✗"} ${x.name || "файл недоступний"}`).join(" · ")),
+        q.sources.map((x, i) => [i ? ", " : "", icon(x.yes ? "check" : "x"), x.name || "файл недоступний"])),
       el("div", { class: "row" }, ...yesNo([q.file.id], q.label, ["Так", add ? 1 : -1], ["Ні", add ? -1 : 1], card)));
     return card;
   });
@@ -549,10 +549,10 @@ async function loadUnsure() {
       el("p", { class: "muted", text: "А в цих — ні:" }),
       el("div", { class: "hits" }, g.files.map((h) => {
         const t = tile(h, el("div", { class: "why small", text: h.why || "" }));
-        t.append(el("div", { class: "row" }, ...yesNo([h.id], g.id, ["✓ належить", 1], ["✗ ні", -1], t).map((b) => (b instanceof Node ? (b.addEventListener("click", (e) => e.stopPropagation()), b) : b))));
+        t.append(el("div", { class: "row" }, ...yesNo([h.id], g.id, ["належить", 1, "check"], ["ні", -1, "x"], t).map((b) => (b instanceof Node ? (b.addEventListener("click", (e) => e.stopPropagation()), b) : b))));
         return t;
       })),
-      el("div", { class: "row" }, ...yesNo(g.files.map((h) => h.id), g.id, ["✓ усі належать", 1], ["✗ жоден не належить", -1], card)));
+      el("div", { class: "row" }, ...yesNo(g.files.map((h) => h.id), g.id, ["усі належать", 1, "check"], ["жоден не належить", -1, "x"], card)));
     return card;
   });
   fill(box, 
@@ -612,10 +612,11 @@ async function loadJournal() {
     const cell = el("td", {});
     if (x.undone) fill(cell, el("span", { class: "label", text: "повернуто" }),
       x.skipped ? el("span", { class: "muted small", text: ` ${x.skipped} файлів ти вже змінював після, їх не чіпав` }) : null);
-    else if (x.can_undo) cell.append(el("button", { class: "quiet", text: "↩ Повернути", onclick: (e) => {
-      e.target.disabled = true;
-      change("undo", { id: x.id }, line).then(loadJournal).catch(() => (e.target.disabled = false));
-    } }));
+    else if (x.can_undo) cell.append(el("button", { class: "quiet", onclick: (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      change("undo", { id: x.id }, line).then(loadJournal).catch(() => (b.disabled = false));
+    } }, icon("undo-2"), "Повернути"));
     return el("tr", {},
       el("td", { class: "muted small", text: x.at }),
       el("td", { text: x.action }),
@@ -657,7 +658,7 @@ async function loadFolders(path = folderPath) {
       change("forget_folder", { path: r.path }, line).then(() => loadFolders(r.path)).catch(() => (btn.disabled = false));
     } });
     forget = el("details", { class: "lcat", open: "" }, el("summary", { text: "Забути цю папку" }),
-      el("p", { class: "small", text: `Архів прибере лише те, що ці файли лежали в цій папці (і в її підпапках): папка перестане впливати на події, дати й мітки. Самі файли й інші їхні місця лишаються. ${r.summary.only_here} файлів, які лежали лише тут, підуть у кошик, як завжди. Скасувати можна в журналі («↩ Повернути»).` }),
+      el("p", { class: "small", text: `Архів прибере лише те, що ці файли лежали в цій папці (і в її підпапках): папка перестане впливати на події, дати й мітки. Самі файли й інші їхні місця лишаються. ${r.summary.only_here} файлів, які лежали лише тут, підуть у кошик, як завжди. Скасувати можна в журналі («Повернути»).` }),
       el("label", { class: "row" }, sure, el("span", { text: "так, це тестова чи зайва папка" })), btn);
   }
   fill(box,
@@ -738,7 +739,7 @@ async function showDups(v, tab = dupsTab) {
       el("div", { class: "why small", text: facts }),
       el("div", { class: "muted small", text: where, title: where }),
       added ? el("div", { class: "muted small", text: added }) : null,
-      h.trashed ? el("button", { class: "quiet", text: "↩ Відновити", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) })
+      h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
         : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id] }, line).then(again).catch(() => {}) }));
     if (h.trashed) t.classList.add("gone");
     return t;

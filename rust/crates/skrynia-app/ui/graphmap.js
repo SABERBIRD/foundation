@@ -175,7 +175,7 @@
         el("p", { class: "muted", text: [n.date.replace("T", " "), (n.ext || "").toUpperCase()].filter(Boolean).join(" · ") }),
         preview,
         el("div", { class: "row" },
-          el("button", { class: "quiet", text: "Усе про файл →", onclick: () => window.openFileView(id) }),
+          el("button", { class: "quiet", text: "Усе про файл", onclick: () => window.openFileView(id) }),
           id !== anchor ? el("button", { class: "quiet", text: "Зробити опорною", onclick: () => focus(id) }) : el("span", { class: "muted", text: "Опорна точка" })));
       fill(panel, box);
       return box;

@@ -17,6 +17,11 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
+// A Lucide icon from icons/ (it takes the colour of the text around it).
+function icon(name) {
+  return el("i", { class: `ic i-${name}`, "aria-hidden": "true" });
+}
+
 // Replace an element's children, skipping the empty ones and flattening lists.
 function fill(target, ...kids) {
   target.replaceChildren(...kids.flat(Infinity).filter((x) => x != null && x !== false));
@@ -63,6 +68,15 @@ for (const b of document.querySelectorAll("nav.pages button")) {
     if (b.dataset.tab === "story") loadBatches();
   });
 }
+
+// chips and other spans that act as buttons answer Enter and Space from the keyboard, like buttons
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if ((e.key === "Enter" || e.key === " ") && t instanceof HTMLElement && t.getAttribute("role") === "button" && t.tagName !== "BUTTON") {
+    e.preventDefault();
+    t.click();
+  }
+});
 
 // «Налаштування» from anywhere (a shortcut button where a missing setting is the reason)
 function openSettings() {
@@ -233,7 +247,7 @@ listen("import", ({ payload: p }) => {
   } else if (p.finished) {
     const r = p.finished;
     const done = `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `;
-    const tell = () => (r.batch ? el("button", { text: "🎙 Розкажи, що це за подія", onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }) : null);
+    const tell = () => (r.batch ? el("button", { onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }, icon("mic"), "Розкажи, що це за подія") : null);
     fill($("import-line"), done, tell());
     toast(done, tell());
     invoke("overview").then(showOverview).catch(() => {});
@@ -318,7 +332,7 @@ async function openFile(id, card, target = "detail") {
         facesN ? [el("span", { text: "Облич" }), el("span", { text: String(facesN) })] : null,
         f.sensitive ? [el("span", { text: "Чутливе" }), el("span", { text: "так" })] : null),
       f.labels.length && target !== "view-file" ? el("p", {}, f.labels.map((l) => el("span", { class: "label", text: l.name }))) : null,
-      target !== "view-file" && window.openFileView ? el("p", {}, el("a", { text: "Усе про файл: мітки, дата, поруч →", onclick: () => window.openFileView(id) })) : null,
+      target !== "view-file" && window.openFileView ? el("p", {}, el("a", { text: "Усе про файл: мітки, дата, поруч", onclick: () => window.openFileView(id) })) : null,
       el("h3", { text: "Звідки" }),
       el("pre", { class: "muted", text: f.origins.join("\n") }),
       f.text ? [el("h3", { text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
@@ -899,9 +913,9 @@ function drawTop() {
     ...allLabels.filter((l) => l.files || l.proposed).map((l, i) => ({ use: used[`l:${l.id}`] || 0, kind: 1, i, make: () => labelPick(l) })),
   ].sort((a, b) => b.use - a.use || a.i - b.i || a.kind - b.kind);
   $("slice-chips").replaceChildren(
-    el("span", { class: "slice-chip all", text: "Усі файли", onclick: allFiles }),
+    el("span", { class: "slice-chip all", role: "button", tabindex: "0", text: "Усі файли", onclick: allFiles }),
     ...items.slice(0, 40).map((x) => x.make()),
-    el("span", { class: "more-chip", id: "more-chip", text: "Ще…", onclick: toggleMore }));
+    el("span", { class: "more-chip", id: "more-chip", role: "button", tabindex: "0", text: "Ще…", onclick: toggleMore }));
   fitTop();
   markChips();
 }
@@ -924,7 +938,7 @@ let fitTimer = null;
 // A label chip above the field or in «Ще…»: a press puts the label into the formula.
 function labelPick(l) {
   const chip = el("span", {
-    class: "tok label pick", text: l.hint ? `${l.name} (${l.hint})` : l.name,
+    class: "tok label pick", role: "button", tabindex: "0", text: l.hint ? `${l.name} (${l.hint})` : l.name,
     title: countText(l) + (l.twins && !l.hint ? " · є ще мітка з такою назвою" : ""),
   });
   chip.dataset.label = l.id;
@@ -1091,7 +1105,7 @@ function renameChip(chip, s) {
 }
 
 function sliceChip(s) {
-  const chip = el("span", { class: "slice-chip", text: s.name, title: s.description || "" });
+  const chip = el("span", { class: "slice-chip", role: "button", tabindex: "0", text: s.name, title: s.description || "" });
   chip.dataset.file = s.file;
   // in «Ще…» the panel closes a moment later, so a double-click can still rename
   let closing = null;
@@ -1423,8 +1437,8 @@ async function loadBatches() {
   $("batch-list").replaceChildren(...batches.map((b) => el("button", {
     class: b.id === story.batch ? "on" : "",
     onclick: () => selectBatch(b.id),
-    text: `${b.folder || "Імпорт"} · ${(b.started || "").slice(0, 10)} · ${b.files} файлів${b.stories.length ? " · 🎙" : ""}`,
-  })));
+    title: b.stories.length ? "є розповідь" : null,
+  }, `${b.folder || "Імпорт"} · ${(b.started || "").slice(0, 10)} · ${b.files} файлів`, b.stories.length ? icon("mic") : null)));
   if (!batches.length) $("batch-list").append(el("p", { class: "muted", text: "Імпортів ще не було." }));
   else if (story.batch == null) selectBatch(batches[0].id);
 }
@@ -1455,13 +1469,13 @@ $("story-mic").addEventListener("click", async () => {
       storyRecording = true;
       await invoke("dictate_start", { language: null });
       mic.classList.add("on");
-      mic.textContent = "⏹ Готово";
+      mic.replaceChildren(icon("square"), "Готово");
     } else {
       $("story-line").textContent = "Дочитую останню фразу й зберігаю…";
       const s = await invoke("story_stop", { batch: story.batch });
       storyRecording = false;
       mic.classList.remove("on");
-      mic.textContent = "🎙 Розкажи, що це за подія";
+      mic.replaceChildren(icon("mic"), "Розкажи, що це за подія");
       $("story-draft").textContent = "";
       $("story-live").hidden = true;
       $("story-line").textContent = "";
@@ -1471,7 +1485,7 @@ $("story-mic").addEventListener("click", async () => {
   } catch (e) {
     storyRecording = false;
     mic.classList.remove("on");
-    mic.textContent = "🎙 Розкажи, що це за подія";
+    mic.replaceChildren(icon("mic"), "Розкажи, що це за подія");
     $("story-line").textContent = "";
     storyError(e);
   }
@@ -1806,7 +1820,7 @@ function openFolder(path) {
     try {
       const r = await invoke("folder_list", { dir: path });
       const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
-      fill(v, backLink("← Назад"), el("h2", { text: path.split("/").pop() || "Архів" }),
+      fill(v, backLink("Назад"), el("h2", { text: path.split("/").pop() || "Архів" }),
         el("p", { class: "muted", text: `${path} · файлів тут: ${files.length}, папок: ${r.folders.length}` }),
         files.length ? gallery(files, false) : null);
     } catch (e) {
