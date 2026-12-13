@@ -998,6 +998,72 @@ pub fn answer_finding(
         return refuse("Склад пропозиції змінився. Відкрий її знову.");
     };
     let part = if files.is_empty() { "all" } else { "selected" };
+    let chosen = |group: &crate::findings::Group| -> Result<Vec<String>> {
+        let members: std::collections::HashSet<&String> = group.members.iter().collect();
+        if !files.iter().all(|f| members.contains(f)) {
+            return refuse("Вибери файли цієї пропозиції.");
+        }
+        Ok(if files.is_empty() { group.members.clone() } else { files.to_vec() })
+    };
+    use crate::findings::Kind;
+    use skrynia_graphs::labelcheck;
+    if matches!(group.kind, Kind::Extra | Kind::Merge | Kind::Split) {
+        let label = group.label.clone().unwrap_or_default();
+        labelcheck::count_answer(con, group.ask, yes)?;
+        return match (&group.kind, yes) {
+            // «Так»: the label comes off these files
+            (Kind::Extra, true) => {
+                mark(con, session, &chosen(group)?, Target::Id(&label), "tag", -1, true)?;
+                Ok(label)
+            }
+            // «Ні»: it stays, and these files are not asked about again
+            (Kind::Extra, false) => {
+                labelcheck::remember(con, "label_checks_kept", &label, &chosen(group)?)?;
+                Ok(String::new())
+            }
+            // «Так»: one label; the larger one stays, under his name if he wrote one
+            (Kind::Merge, true) => {
+                let other = group.other.clone().unwrap_or_default();
+                let size = |l: &str| -> Result<i64> {
+                    Ok(con.query_row(
+                        "SELECT COUNT(DISTINCT file_id) FROM trusted_label_statements
+                         WHERE label_id=? AND user_id=1 AND value>0",
+                        [l],
+                        |r| r.get(0),
+                    )?)
+                };
+                let (src, tgt) = if size(&label)? >= size(&other)? { (other, label) } else { (label, other) };
+                let name = name.trim();
+                let (kept, _) = crate::labelops::merge(con, &src, &tgt, (!name.is_empty()).then_some(name))?;
+                Ok(kept)
+            }
+            // «Ні»: two different labels, never asked again
+            (Kind::Merge, false) => {
+                crate::labelops::mark_distinct(con, &label, group.other.as_deref().unwrap_or(""))?;
+                Ok(String::new())
+            }
+            // «Так»: these files get the new name and lose the old label
+            (Kind::Split, true) => {
+                let (plain, _) = parse_link(name)?;
+                if name.trim().is_empty() || !valid_name(&plain) {
+                    return refuse("Введи назву для цієї частини.");
+                }
+                let part = chosen(group)?;
+                let new = mark(con, session, &part, Target::Name(name), "tag", 1, false)?;
+                mark(con, session, &part, Target::Id(&label), "tag", -1, true)?;
+                Ok(new)
+            }
+            (Kind::Split, false) => {
+                let size = group.sets.iter().map(Vec::len).sum();
+                labelcheck::keep_whole(con, &label, size)?;
+                Ok(String::new())
+            }
+            _ => unreachable!(),
+        };
+    }
+    if group.ask == "missing" {
+        labelcheck::count_answer(con, "missing", yes)?;
+    }
     let Some(proposed) = group.proposed_label.clone() else {
         if !yes {
             dismiss_finding(con, key)?;

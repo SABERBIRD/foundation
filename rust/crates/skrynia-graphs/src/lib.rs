@@ -7,6 +7,7 @@
 pub mod facts;
 pub mod fusion;
 pub mod graphs;
+pub mod labelcheck;
 pub mod numeric;
 pub mod rng;
 pub mod series;

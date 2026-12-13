@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use skrynia_graphs::facts::{name_sequence, Facts};
 use skrynia_graphs::fusion::{self, groups_with, learn, sessions, Levels, Model, Question};
 use skrynia_graphs::graphs::{self, candidates, event_graphs, union, Graph, Pair};
+use skrynia_graphs::labelcheck::{self, Ask};
 use skrynia_graphs::series;
 
 // ------------------------------------------------------------------ randomness
@@ -843,6 +844,10 @@ fn main() {
         return;
     }
     if std::env::var("DEBUG_SERIES").is_ok() { let (f, t, _) = archive(7); debug_series(&f, &t); return; }
+    if std::env::var("LABEL_CHECKS").is_ok() {
+        label_checks_report();
+        return;
+    }
     let seeds = [7u64, 11, 23];
     let verbose_seed = seeds[0];
     let mut ablation: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
@@ -1131,4 +1136,174 @@ fn merge_import_pieces(facts: &[Facts], members: Vec<Vec<usize>>) -> Vec<Vec<usi
     let index: HashMap<&str, usize> = facts.iter().enumerate().map(|(i, f)| (f.id.as_str(), i)).collect();
     let pieces: Vec<Vec<&Facts>> = members.iter().map(|m| m.iter().map(|i| &facts[*i]).collect()).collect();
     series::merge_import_pieces(pieces).into_iter().map(|g| g.into_iter().map(|f| index[f.id.as_str()]).collect()).collect()
+}
+
+// ------------------------------------------------------------------ the four label checks
+
+/// What he would have labelled, with the mistakes people make, and what the checks should find.
+struct Labelled {
+    input: labelcheck::Input,
+    /// (label, file) pairs that should be proposed as missing.
+    missing: BTreeSet<(String, usize)>,
+    /// (label, file) pairs he put on wrongly.
+    wrong: BTreeSet<(String, usize)>,
+    /// Labels that are one thing under two names.
+    same: BTreeSet<String>,
+    /// Labels that lump two things.
+    lumps: BTreeSet<String>,
+    /// For every label: the files it rightly belongs on.
+    right: BTreeMap<String, BTreeSet<usize>>,
+}
+
+fn label_archive(facts: &[Facts], truth: &[Truth], things: &[&str], seed: u64) -> Labelled {
+    let mut r = Rng(seed ^ 0x5eed);
+    let mut input = labelcheck::Input { looks: facts.iter().map(|f| f.look.clone()).collect(), ..Default::default() };
+    let mut right: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    let mut missing = BTreeSet::new();
+    let put = |input: &mut labelcheck::Input, l: &str, i: usize| {
+        input.yes.entry(l.to_string()).or_default().insert(i);
+    };
+    // Graham's two shoots got two names: «Грем руда» in May, the full name later
+    let graham_may: BTreeSet<usize> = (0..facts.len())
+        .filter(|&i| truth[i].thing == Some(3) && facts[i].folders.iter().any(|f| f.contains("травень")))
+        .collect();
+    let thing_label = |t: usize, i: usize| -> String {
+        if t == 3 && graham_may.contains(&i) { "Грем руда".into() } else { things[t].to_string() }
+    };
+    let model_of = |t: usize| match t { 0 | 1 => Some("Shrike"), 2 | 4 => Some("Mimi"), _ => None };
+    for i in 0..facts.len() {
+        let t = &truth[i];
+        if let Some(th) = t.thing {
+            let l = thing_label(th, i);
+            right.entry(l.clone()).or_default().insert(i);
+            if th == 3 {
+                right.entry("Грем руда".into()).or_default().insert(i);
+                right.entry(things[3].into()).or_default().insert(i);
+            }
+            let m = model_of(th);
+            if let Some(m) = m {
+                right.entry(m.into()).or_default().insert(i);
+            }
+            if r.unit() < 0.7 {
+                put(&mut input, &l, i);
+                if let Some(m) = m {
+                    put(&mut input, m, i);
+                }
+            } else {
+                missing.insert((l, i));
+                if let Some(m) = m {
+                    missing.insert((m.to_string(), i));
+                }
+            }
+        }
+        if t.series == Some(100) {
+            right.entry("дача".into()).or_default().insert(i);
+            if r.unit() < 0.7 { put(&mut input, "дача", i); } else { missing.insert(("дача".into(), i)); }
+        }
+    }
+    // a client's order: pictures of different things, nothing the look can tell
+    let products: Vec<usize> = (0..facts.len()).filter(|&i| truth[i].product).collect();
+    for _ in 0..15 {
+        let i = products[r.int(0, products.len() as u64 - 1) as usize];
+        put(&mut input, "Замовлення Петренка", i);
+        right.entry("Замовлення Петренка".into()).or_default().insert(i);
+    }
+    // four Graham pictures got the brown Mimi label by mistake
+    let mut wrong = BTreeSet::new();
+    let graham_late: Vec<usize> = (0..facts.len()).filter(|&i| truth[i].thing == Some(3) && !graham_may.contains(&i)).collect();
+    for &i in graham_late.iter().take(4) {
+        put(&mut input, things[2], i);
+        wrong.insert((things[2].to_string(), i));
+        // and they are not missing it
+    }
+    // one label lumped by mistake: the first dacha visit and eight pictures of the black Mimi wallet
+    let first_dacha = truth.iter().filter(|t| t.series == Some(100)).map(|t| t.shoot).min().unwrap();
+    let mut lump: BTreeSet<usize> = (0..facts.len()).filter(|&i| truth[i].shoot == first_dacha).collect();
+    lump.extend((0..facts.len()).filter(|&i| truth[i].thing == Some(4)).take(8));
+    for &i in &lump {
+        put(&mut input, "Нове", i);
+    }
+    right.insert("Нове".into(), lump);
+    // one label under two names: «Чорний Шрайк» put on nearly the same files as the full name
+    let black: Vec<usize> = input.yes[things[0]].iter().copied().collect();
+    for (k, &i) in black.iter().enumerate() {
+        if k % 25 != 0 {
+            put(&mut input, "Чорний Шрайк", i);
+        }
+    }
+    right.insert("Чорний Шрайк".into(), right[things[0]].clone());
+    for l in input.yes.keys().cloned().collect::<Vec<_>>() {
+        input.names.insert(l.clone(), l);
+    }
+    // a pair asked about only when he labelled both
+    // (Graham's two names are on different shoots: related, not one label, so not offered)
+    let same: BTreeSet<String> = ["Чорний Шрайк".to_string(), things[0].to_string()].into_iter().collect();
+    let lumps: BTreeSet<String> = ["Нове".to_string()].into_iter().collect();
+    Labelled { input, missing, wrong, same, lumps, right }
+}
+
+fn label_checks_report() {
+    let seeds = [7u64, 11, 23];
+    let mut sum: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for seed in seeds {
+        let (facts, truth, things) = archive(seed);
+        let lab = label_archive(&facts, &truth, &things, seed);
+        let t = std::time::Instant::now();
+        let checks = labelcheck::find(&lab.input);
+        let took = t.elapsed().as_secs_f64();
+        println!("Зерно {seed}: {} файлів, міток {}, перевірки за {took:.2} с", facts.len(), lab.input.yes.len());
+        // missing
+        let proposed: BTreeSet<(String, usize)> = checks.iter().filter(|c| c.ask == Ask::Missing)
+            .flat_map(|c| c.files.iter().map(|&f| (c.label.clone(), f))).collect();
+        let good = proposed.iter().filter(|(l, f)| lab.right.get(l).is_some_and(|s| s.contains(f))).count();
+        let p = good as f64 / proposed.len().max(1) as f64;
+        let rec = proposed.intersection(&lab.missing).count() as f64 / lab.missing.len().max(1) as f64;
+        let bad: Vec<String> = proposed.iter().filter(|(l, f)| !lab.right.get(l).is_some_and(|s| s.contains(f)))
+            .map(|(l, f)| format!("{l}→{}", match truth[*f].thing { Some(k) => things[k].to_string(), None => format!("не товар/{}", facts[*f].folders[0]) }))
+            .take(8).collect();
+        println!("  Бракує мітки: запропоновано {}, точність {:.0}%, знайдено {:.0}% з {} пропущених{}", proposed.len(), 100.0 * p, 100.0 * rec, lab.missing.len(),
+                 if bad.is_empty() { String::new() } else { format!("; хибні: {bad:?}") });
+        let on_unlabelled = proposed.iter().filter(|(_, f)| !truth[*f].product && truth[*f].series != Some(100)).count();
+        println!("    з них на пейзажах, скріншотах, вечірці: {on_unlabelled}");
+        sum.entry("missing.p").or_default().push(p);
+        sum.entry("missing.r").or_default().push(rec);
+        sum.entry("missing.bg").or_default().push(on_unlabelled as f64);
+        // extra
+        let ex: BTreeSet<(String, usize)> = checks.iter().filter(|c| c.ask == Ask::Extra)
+            .flat_map(|c| c.files.iter().map(|&f| (c.label.clone(), f))).collect();
+        let eg = ex.intersection(&lab.wrong).count();
+        println!("  Зайва мітка: запропоновано {}, правильних {eg} з {} помилок", ex.len(), lab.wrong.len());
+        for c in checks.iter().filter(|c| c.ask == Ask::Extra) {
+            println!("    «{}» на {} файлах, схожі на «{}»", c.label, c.files.len(), c.other.clone().unwrap_or_default());
+        }
+        sum.entry("extra.p").or_default().push(eg as f64 / ex.len().max(1) as f64);
+        sum.entry("extra.r").or_default().push(eg as f64 / lab.wrong.len().max(1) as f64);
+        // merge
+        let merges: Vec<(String, String)> = checks.iter().filter(|c| c.ask == Ask::Merge)
+            .map(|c| (c.label.clone(), c.other.clone().unwrap_or_default())).collect();
+        let mg = merges.iter().filter(|(a, b)| lab.same.contains(a) && lab.same.contains(b)).count();
+        println!("  Злити мітки: {merges:?} (правильних {mg} з 1)");
+        sum.entry("merge.right").or_default().push(mg as f64);
+        sum.entry("merge.wrong").or_default().push((merges.len() - mg) as f64);
+        // split
+        let splits: Vec<String> = checks.iter().filter(|c| c.ask == Ask::Split).map(|c| c.label.clone()).collect();
+        let sg = splits.iter().filter(|l| lab.lumps.contains(*l)).count();
+        println!("  Розділити мітку: {splits:?} (правильних {sg} з 1)");
+        sum.entry("split.right").or_default().push(sg as f64);
+        sum.entry("split.wrong").or_default().push((splits.len() - sg) as f64);
+        // client label: never asked from the look
+        let client = checks.iter().filter(|c| c.label == "Замовлення Петренка" || c.other.as_deref() == Some("Замовлення Петренка")).count();
+        println!("  Про мітку замовлення (вигляд її не знає): карток {client}");
+        sum.entry("client.cards").or_default().push(client as f64);
+        println!();
+    }
+    println!("СЕРЕДНЄ ЗА {} АРХІВАМИ:", seeds.len());
+    for (k, v) in &sum {
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        if k.ends_with(".p") || k.ends_with(".r") {
+            println!("  {k:<16} {:>5.1}%", 100.0 * m);
+        } else {
+            println!("  {k:<16} {m:>5.2}");
+        }
+    }
 }

@@ -137,10 +137,14 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
         "recent" => "recent",
         _ => "date",
     };
-    // «Знахідки» shows what waits for the user's answer; labels they already have live on «Мітки»
+    // «Знахідки» shows what waits for the user's answer; labels they already have live on «Мітки».
+    // Cards that take a label off, merge two or split one show only to a window that draws them
+    // (`checks: true`), so an older window never answers them as «поставити мітку».
+    let checks = args.get("checks").and_then(Value::as_bool).unwrap_or(false);
     let ranked: Vec<_> = findings::ranked(&f, order)
         .into_iter()
         .filter(|g| g.kind != findings::Kind::Label)
+        .filter(|g| checks || !is_check(g))
         .collect();
     let pages = ranked.len().div_ceil(PER_PAGE).max(1);
     let page = n(args, "page", 1).clamp(1, pages);
@@ -181,13 +185,20 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
             _ => name,
         };
         seen.entry(name.clone()).or_insert(when);
-        cards.push(
-            json!({"key": g.key, "name": name, "hint": hint, "reason": g.reason, "updated": g.updated,
+        let mut card = json!({"key": g.key, "name": name, "hint": hint, "reason": g.reason, "updated": g.updated,
                    "count": count, "kind": g.kind.as_str(), "samples": samples,
                    "from": from, "to": to,
-                   "proposal": g.proposed_label.is_some(), "label": g.label,
-                   "suggest": suggest_name(&con, g)}),
-        );
+                   "proposal": g.proposed_label.is_some(), "label": if is_check(g) { None } else { g.label.clone() },
+                   "suggest": suggest_name(&con, g)});
+        add_ask(&con, &mut card, g, |set| {
+            let k = set.len().min(4);
+            set.iter()
+                .take(k)
+                .map(|fid| json!({"id": fid, "thumb": crate::browse::thumb(&con, fid)}))
+                .collect::<Vec<_>>()
+                .into()
+        });
+        cards.push(card);
     }
     Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
 }
@@ -234,6 +245,63 @@ fn suggest_name(con: &Connection, g: &findings::Group) -> String {
         return own;
     }
     if real { existing } else { String::new() }
+}
+
+/// A card of the label checks that is not «поставити мітку»: take one off, merge two, split one.
+fn is_check(g: &findings::Group) -> bool {
+    matches!(g.kind, findings::Kind::Extra | findings::Kind::Merge | findings::Kind::Split)
+}
+
+/// A label's name as he sees it.
+fn label_name(con: &Connection, id: &str) -> String {
+    con.query_row(
+        "SELECT coalesce(pn.name, l.name, '') FROM labels l
+         LEFT JOIN personal_label_names pn ON pn.label_id = l.id AND pn.user_id = 1 WHERE l.id = ?",
+        [id],
+        |r| r.get(0),
+    )
+    .unwrap_or_default()
+}
+
+/// What a card asks and about which labels (docs/decisions.md, the four label checks): `ask` is add,
+/// missing, extra, merge or split; `about` the label it is about, `other` the second label (merge; for
+/// extra, the label the files look like); `sets` the file sets to show side by side, each with its
+/// caption. `files` gives each set's files (thumbnails on the list, all files on the card).
+fn add_ask(con: &Connection, card: &mut Value, g: &findings::Group, files: impl Fn(&[String]) -> Value) {
+    let about = g.proposed_label.as_ref().or(g.label.as_ref()).map(|id| {
+        let name = if g.kind == findings::Kind::Event { g.name.clone() } else { label_name(con, id) };
+        json!({"id": id, "name": name})
+    });
+    let other = g.other.as_ref().map(|id| json!({"id": id, "name": label_name(con, id)}));
+    let name_of = |v: &Option<Value>| v.as_ref().and_then(|x| x["name"].as_str()).unwrap_or("").to_owned();
+    let (a, b) = (name_of(&about), name_of(&other));
+    let set = |caption: &str, list: &[String]| json!({"caption": caption, "count": list.len(), "files": files(list)});
+    let sets: Vec<Value> = match g.kind {
+        // the two labels as they are; «Так» makes them one
+        findings::Kind::Merge if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set(&b, &g.sets[1])],
+        // the label as it stays and the part that would get its own name
+        findings::Kind::Split if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set("", &g.sets[1])],
+        // the label's own files and the ones it seems not to fit
+        findings::Kind::Extra if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set(&format!("схожі на «{b}»"), &g.sets[1])],
+        _ => Vec::new(),
+    };
+    card["ask"] = json!(g.ask);
+    card["about"] = about.unwrap_or(Value::Null);
+    card["other"] = other.unwrap_or(Value::Null);
+    card["sets"] = json!(sets);
+    if g.kind == findings::Kind::Merge {
+        // the name that stays: the label with more files (he can pick the other one)
+        let (na, nb) = (g.sets.first().map_or(0, Vec::len), g.sets.get(1).map_or(0, Vec::len));
+        card["suggest"] = json!(if na >= nb { a } else { b });
+    } else if is_check(g) {
+        card["suggest"] = json!("");
+    } else if g.ask == "missing" {
+        // the label it lacks, never another label the files happen to share
+        card["suggest"] = json!(a);
+    }
+    if is_check(g) {
+        card["can_name"] = json!(false);
+    }
 }
 
 fn label_exists(con: &Connection, name: &str) -> bool {
@@ -322,15 +390,20 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
             .filter(|r| !r.mtime_date)
             .and_then(|r| r.taken_at.as_deref().map(|t| t.chars().take(10).collect::<String>()))
     };
-    Ok(json!({
+    let mut card = json!({
         "from": day(g.members.first()), "to": day(g.members.last()),
         "key": g.key, "name": g.name, "reason": g.reason, "kind": g.kind.as_str(), "count": g.members.len(),
-        "proposal": g.proposed_label.is_some(), "label": g.label,
+        "proposal": g.proposed_label.is_some(), "label": if is_check(g) { None } else { g.label.clone() },
         "can_name": g.proposed_label.is_none() && g.label.is_none(),
         "suggest": suggest_name(&con, g),
         "files": hits(&con, &shown)?,
         "visits": [],
-    }))
+    });
+    add_ask(&con, &mut card, g, |set| {
+        let shown: Vec<String> = set.iter().take(SHOWN).cloned().collect();
+        hits(&con, &shown).map(Value::from).unwrap_or(Value::Null)
+    });
+    Ok(card)
 }
 
 // ---------------------------------------------------------------- the setup step

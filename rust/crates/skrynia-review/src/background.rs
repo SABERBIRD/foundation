@@ -1,6 +1,6 @@
 //! The archive's own grouping work, run by the window's background thread after files were read or the
-//! user changed labels: duplicates, events from the graphs, «та сама річ», series, label suggestions
-//! and derived labels. Every heavy computation reads on its own connection; only the short writes go
+//! user changed labels: duplicates, events from the graphs, «та сама річ», series, the four label
+//! checks, label suggestions and derived labels. Every heavy computation reads on its own connection; only the short writes go
 //! through the writer, on its background line, so the user's own changes always go first. Nothing here
 //! confirms anything: all it writes are proposals.
 
@@ -152,6 +152,16 @@ pub fn run(writer: &Writer, stop: &AtomicBool) -> skrynia_store::Result<Value> {
         .submit(Priority::Background, move |con| series::store(con, &s))
         .wait()?;
     out.insert("series".into(), json!({"groups": n, "stored": stored}));
+    if stopped() {
+        return Ok(Value::Object(out));
+    }
+
+    // the four label checks: a missing label, an extra one, two labels to merge, one to split
+    let checks = skrynia_graphs::labelcheck::review(&open()?)?;
+    let n = writer
+        .submit(Priority::Background, move |con| skrynia_graphs::labelcheck::store(con, &checks))
+        .wait()?;
+    out.insert("label_checks".into(), json!(n));
     if stopped() {
         return Ok(Value::Object(out));
     }

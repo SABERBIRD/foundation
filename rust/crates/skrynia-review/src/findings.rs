@@ -22,6 +22,12 @@ pub enum Kind {
     Same,
     /// A possible series of visits.
     Series,
+    /// One of his labels seems not to fit these files (`label`; `other` is what they look like).
+    Extra,
+    /// Two of his labels on nearly the same files (`label` and `other`).
+    Merge,
+    /// One of his labels covers two different things; `members` is the part to name apart.
+    Split,
 }
 
 impl Kind {
@@ -32,6 +38,9 @@ impl Kind {
             Kind::Event => "event",
             Kind::Same => "same",
             Kind::Series => "series",
+            Kind::Extra => "extra",
+            Kind::Merge => "merge",
+            Kind::Split => "split",
         }
     }
 }
@@ -53,6 +62,14 @@ pub struct Group {
     pub label: Option<String>,
     /// For event proposals shown as one card: the other proposed labels of the same files.
     pub also: Vec<String>,
+    /// What the card asks (docs/decisions.md, the four label checks): `add` (name related files),
+    /// `missing`, `extra`, `merge` or `split`.
+    pub ask: &'static str,
+    /// For extra and merge: the second label.
+    pub other: Option<String>,
+    /// The file sets to show side by side (merge: each label's files; split: what stays, what goes;
+    /// extra: the label's other files, these).
+    pub sets: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +175,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 proposed_label: None,
                 label: Some(lid.clone()),
                 also: Vec::new(),
+                ask: "add",
+                other: None,
+                sets: Vec::new(),
             });
             g.members.push(fid);
             let applied: String = r.get::<_, Option<String>>(4)?.unwrap_or_default();
@@ -204,6 +224,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 proposed_label: Some(lid.clone()),
                 label: None,
                 also: Vec::new(),
+                ask: "add",
+                other: None,
+                sets: Vec::new(),
             });
             if g.members.last() != Some(&fid) {
                 g.members.push(fid);
@@ -235,6 +258,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             continue;
         }
         g.key = sha(&format!("proposal|{lid}|{}", g.members.join("|")));
+        g.ask = "missing";
         groups.insert(g.key.clone(), g);
     }
     let mut completions: Vec<Group> = Vec::new();
@@ -292,6 +316,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                     proposed_label: None,
                     label: None,
                     also: Vec::new(),
+                ask: "add",
+                other: None,
+                sets: Vec::new(),
                 },
             );
         }
@@ -343,11 +370,32 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                     proposed_label: None,
                     label: None,
                     also: Vec::new(),
+                ask: "add",
+                other: None,
+                sets: Vec::new(),
                 },
             );
         }
     }
-    for mut g in completions {
+    label_checks(con, &files, &mut groups, &mut completions)?;
+    // one «бракує мітки» card per label
+    let mut joined: Vec<Group> = Vec::new();
+    for g in completions {
+        match joined.iter_mut().find(|j| j.proposed_label == g.proposed_label) {
+            Some(j) => {
+                for m in g.members {
+                    if !j.members.contains(&m) {
+                        j.members.push(m);
+                    }
+                }
+                if g.updated < j.updated {
+                    j.updated = g.updated;
+                }
+            }
+            None => joined.push(g),
+        }
+    }
+    for mut g in joined {
         g.members.retain(|f| visible(f));
         let lid = g.proposed_label.clone().unwrap_or_default();
         // the archive may already propose this label for these files: one card is enough
@@ -376,6 +424,169 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         });
     }
     Ok(Findings { files, groups })
+}
+
+/// His labels and his «ні»: label → files, for the checks to see what he has answered since they ran.
+struct Said {
+    yes: HashMap<String, HashSet<String>>,
+    no: HashMap<String, HashSet<String>>,
+    names: HashMap<String, String>,
+}
+
+fn said(con: &Connection) -> Result<Said> {
+    let mut out = Said { yes: HashMap::new(), no: HashMap::new(), names: HashMap::new() };
+    let mut st = con.prepare(
+        "SELECT s.file_id, s.label_id, s.value, coalesce(pn.name, l.name, '')
+         FROM trusted_label_statements s JOIN labels l ON l.id = s.label_id
+         LEFT JOIN personal_label_names pn ON pn.label_id = l.id AND pn.user_id = 1
+         WHERE s.user_id = 1 AND l.service = 0
+           AND (l.level = 'shared' OR l.author IS NULL OR l.author = 1)",
+    )?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let (f, l, v): (String, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        out.names.insert(l.clone(), r.get(3)?);
+        if v > 0.0 {
+            out.yes.entry(l).or_default().insert(f);
+        } else if v < 0.0 {
+            out.no.entry(l).or_default().insert(f);
+        }
+    }
+    Ok(out)
+}
+
+/// The four label checks the background found (meta `label_checks`, skrynia_graphs::labelcheck), as
+/// they stand now: a file he answered about since then is left out, a card with nothing left goes.
+fn label_checks(
+    con: &Connection,
+    files: &HashMap<String, FileRow>,
+    groups: &mut IndexMap<String, Group>,
+    completions: &mut Vec<Group>,
+) -> Result<()> {
+    let Some(result) = meta(con, "label_checks")? else {
+        return Ok(());
+    };
+    let said = said(con)?;
+    let distinct: HashSet<Vec<String>> = meta(con, "labels_distinct")?
+        .and_then(|v| serde_json::from_value::<Vec<Vec<String>>>(v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut p| {
+            p.sort();
+            p
+        })
+        .collect();
+    let kept: HashMap<String, HashSet<String>> = meta(con, "label_checks_kept")?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let split_no: HashMap<String, usize> = meta(con, "label_checks_split_no")?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let visible = |f: &String| files.get(f).is_some_and(|r| !r.sensitive);
+    let empty = HashSet::new();
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .filter(|f| visible(f))
+            .collect()
+    };
+    for c in result["checks"].as_array().into_iter().flatten() {
+        let ask = c["ask"].as_str().unwrap_or("");
+        let label = c["label"].as_str().unwrap_or("").to_owned();
+        let other = c["other"].as_str().map(str::to_owned);
+        let found = c["found"].as_str().or(result["computed"].as_str()).unwrap_or("").to_owned();
+        let has = said.yes.get(&label).unwrap_or(&empty);
+        let Some(name) = said.names.get(&label).cloned() else { continue };
+        if has.is_empty() {
+            continue;
+        }
+        let sets: Vec<Vec<String>> = c["sets"].as_array().into_iter().flatten().map(&ids).collect();
+        let mut members = ids(&c["files"]);
+        let (kind, reason, ask) = match ask {
+            "missing" => {
+                let no = said.no.get(&label).unwrap_or(&empty);
+                members.retain(|f| !has.contains(f) && !no.contains(f));
+                if members.is_empty() {
+                    continue;
+                }
+                completions.push(Group {
+                    key: String::new(),
+                    name,
+                    reason: "Бракує мітки".into(),
+                    updated: found,
+                    kind: Kind::Proposal,
+                    members,
+                    visits: Vec::new(),
+                    proposed_label: Some(label),
+                    label: None,
+                    also: Vec::new(),
+                    ask: "missing",
+                    other: None,
+                    sets: Vec::new(),
+                });
+                continue;
+            }
+            "extra" => {
+                let k = kept.get(&label).unwrap_or(&empty);
+                members.retain(|f| has.contains(f) && !k.contains(f));
+                (Kind::Extra, "Зайва мітка", "extra")
+            }
+            "merge" => {
+                let Some(o) = &other else { continue };
+                let mut pair = vec![label.clone(), o.clone()];
+                pair.sort();
+                if distinct.contains(&pair) || said.yes.get(o).is_none_or(HashSet::is_empty) {
+                    continue;
+                }
+                (Kind::Merge, "Злити мітки", "merge")
+            }
+            "split" => {
+                if split_no.get(&label).is_some_and(|&n| (has.len() as f64) < n as f64 * 1.2) {
+                    continue;
+                }
+                members.retain(|f| has.contains(f));
+                (Kind::Split, "Розділити мітку", "split")
+            }
+            _ => continue,
+        };
+        if members.is_empty() {
+            continue;
+        }
+        let mut sorted = members.clone();
+        sorted.sort();
+        let key = sha(&format!("check|{ask}|{label}|{}|{}", other.clone().unwrap_or_default(), sorted.join("|")));
+        let sets = sets
+            .into_iter()
+            .map(|mut s| {
+                if ask != "merge" {
+                    // what is asked about is the last set; the other set is the label's files without it
+                    s.retain(|f| has.contains(f));
+                }
+                s
+            })
+            .collect();
+        groups.insert(
+            key.clone(),
+            Group {
+                key,
+                name,
+                reason: reason.into(),
+                updated: found,
+                kind,
+                members,
+                visits: Vec::new(),
+                proposed_label: None,
+                label: Some(label),
+                also: Vec::new(),
+                ask,
+                other,
+                sets,
+            },
+        );
+    }
+    Ok(())
 }
 
 /// A series is visits on different days: when two of them share a stretch of time (by the dates the
@@ -447,7 +658,7 @@ fn named_already(
         completions.push(Group {
             key: String::new(),
             name,
-            reason: "Пропозиція мітки".into(),
+            reason: "Бракує мітки".into(),
             updated: updated.to_owned(),
             kind: Kind::Proposal,
             members: missing,
@@ -455,6 +666,9 @@ fn named_already(
             proposed_label: Some(lid),
             label: None,
             also: Vec::new(),
+                ask: "missing",
+                other: None,
+                sets: Vec::new(),
         });
     }
     Ok(true)
