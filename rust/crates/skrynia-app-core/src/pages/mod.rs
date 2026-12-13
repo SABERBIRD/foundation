@@ -185,7 +185,8 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
             json!({"key": g.key, "name": name, "hint": hint, "reason": g.reason, "updated": g.updated,
                    "count": count, "kind": g.kind.as_str(), "samples": samples,
                    "from": from, "to": to,
-                   "proposal": g.proposed_label.is_some(), "label": g.label}),
+                   "proposal": g.proposed_label.is_some(), "label": g.label,
+                   "suggest": suggest_name(&con, g)}),
         );
     }
     Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
@@ -215,6 +216,35 @@ fn period(from: Option<&str>, to: Option<&str>) -> Option<String> {
 
 /// A name for a «та сама річ» group and the label to offer: the label at least half its files have
 /// (most files first), else the stem its file names share («shrike-03.jpg», «shrike-07.jpg» → «shrike»).
+/// The short label name a finding offers, which the user can change before «Так»: a label most of its
+/// files already carry (so the next set of the same thing gets the same label, never «…2»), else the
+/// proposed label's name without numbers and dates, else what the file names share; empty when there
+/// is nothing sensible, and the user types one.
+fn suggest_name(con: &Connection, g: &findings::Group) -> String {
+    let (existing, _) = same_name(con, &g.members);
+    let real = existing != "Та сама річ";
+    if g.proposed_label.is_some() {
+        let own = findings::short_name(&g.name);
+        // «Рюкзак 2» is «Рюкзак»: the next set of the same thing gets the same label
+        let own = own.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_owned();
+        // an existing label of these files wins over a new name of the archive's
+        if real && label_exists(con, &existing) {
+            return existing;
+        }
+        return own;
+    }
+    if real { existing } else { String::new() }
+}
+
+fn label_exists(con: &Connection, name: &str) -> bool {
+    con.query_row(
+        "SELECT 1 FROM label_details d JOIN labels l ON l.id=d.id WHERE d.name=?1 AND l.service=0 LIMIT 1",
+        [name],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
 fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
     let ids = Value::from(members.to_vec()).to_string();
     // Only names a person would give: own tags, events and folder names.
@@ -285,39 +315,8 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
     let Some(g) = f.groups.get(s(args, "key")) else {
         return Err("Склад цієї групи змінився. Повернись до знахідок.".into());
     };
+    // one gallery: what «Так» writes is exactly what shows (no parts the user cannot change)
     let shown: Vec<String> = g.members.iter().take(SHOWN).cloned().collect();
-    let mut visits = Vec::new();
-    if !g.visits.is_empty() {
-        let mut ordered: Vec<Vec<String>> = g.visits.clone();
-        let when = |fid: &String| {
-            f.files
-                .get(fid)
-                .and_then(|r| r.taken_at.clone())
-                .unwrap_or_default()
-        };
-        for v in &mut ordered {
-            v.sort_by(|a, b| when(a).cmp(&when(b)).then(a.cmp(b)));
-        }
-        ordered.sort_by_key(|v| v.first().map(when).unwrap_or_default());
-        for (i, v) in ordered.iter().enumerate() {
-            // the days the files were taken; a date that is only when a file was copied says nothing
-            let mut dates: Vec<String> = v
-                .iter()
-                .filter(|fid| f.files.get(*fid).is_some_and(|r| !r.mtime_date))
-                .map(when)
-                .filter(|d| !d.is_empty())
-                .map(|d| d.chars().take(10).collect())
-                .collect();
-            dates.sort();
-            dates.dedup();
-            let date = match (dates.first(), dates.last()) {
-                (Some(a), Some(b)) if a != b => format!("{a} — {b}"),
-                (Some(a), _) => a.clone(),
-                _ => "Дата невідома".into(),
-            };
-            visits.push(json!({"title": format!("Відвідування {} · {date}", i + 1), "files": hits(&con, v)?}));
-        }
-    }
     let day = |m: Option<&String>| {
         m.and_then(|m| f.files.get(m))
             .filter(|r| !r.mtime_date)
@@ -328,8 +327,9 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
         "key": g.key, "name": g.name, "reason": g.reason, "kind": g.kind.as_str(), "count": g.members.len(),
         "proposal": g.proposed_label.is_some(), "label": g.label,
         "can_name": g.proposed_label.is_none() && g.label.is_none(),
-        "files": if visits.is_empty() { json!(hits(&con, &shown)?) } else { json!([]) },
-        "visits": visits,
+        "suggest": suggest_name(&con, g),
+        "files": hits(&con, &shown)?,
+        "visits": [],
     }))
 }
 
@@ -399,6 +399,14 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                     s(&a, "act"),
                     &strings(&a, "files"),
                 )
+            })?;
+            Ok(json!({"label": lid}))
+        }
+        "answer_finding" => {
+            // the one answer to a proposal: «Так» with the label name as the user left it, or «Ні»
+            let yes = a.get("yes").and_then(Value::as_bool).unwrap_or(false);
+            let lid = write(core, move |con| {
+                actions::answer_finding(con, Some(session), s(&a, "key"), yes, s(&a, "name"), &strings(&a, "files"))
             })?;
             Ok(json!({"label": lid}))
         }
@@ -700,6 +708,30 @@ pub(crate) mod tests {
             page(&core, "finding", &json!({"key": key})).is_err(),
             "the group changed"
         );
+    }
+
+    #[test]
+    fn a_finding_is_answered_with_the_name_the_user_left() {
+        let (_d, core, ids) = archive(5);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        skrynia_review::background::run(core.writer(), &stop).unwrap();
+        let list = page(&core, "findings", &json!({"sort": "large"})).unwrap();
+        let g = list["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "proposal").cloned().unwrap();
+        // the offered name is short and has no number at its end
+        let suggest = g["suggest"].as_str().unwrap();
+        assert!(!suggest.is_empty() && !suggest.ends_with(char::is_numeric), "{suggest}");
+        let key = g["key"].as_str().unwrap();
+        // «Так» with another name: that label goes on all five files, and the finding is gone
+        let lid = act(&core, "answer_finding", &json!({"key": key, "yes": true, "name": "Похід", "files": []})).unwrap()["label"]
+            .as_str().unwrap().to_owned();
+        let con = core.reader().unwrap();
+        let n: i64 = con
+            .query_row("SELECT count(DISTINCT file_id) FROM applied_statements WHERE label_id=? AND sign=1", [&lid], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n as usize, ids.len());
+        assert!(page(&core, "finding", &json!({"key": key})).is_err());
+        let left = page(&core, "findings", &json!({})).unwrap();
+        assert!(left["groups"].as_array().unwrap().iter().all(|x| x["key"] != key));
     }
 
     #[test]

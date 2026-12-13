@@ -22,7 +22,9 @@ const QUIET = new Set(["generation", "settings", "power_state", "device_status",
 let genAsked = null;
 
 // Ask the core for its generation (it costs nothing). Answers true when it moved on since last time.
-function refreshGen() {
+function refreshGen({ fresh = false } = {}) {
+  // after a change, a question already under way may have left before the change: ask once more after it
+  if (genAsked && fresh) return genAsked.then(() => refreshGen());
   if (genAsked) return genAsked;
   genAsked = coreInvoke("generation").then((g) => {
     const moved = g !== knownGen;
@@ -43,7 +45,7 @@ async function invoke(cmd, args = {}) {
       return await coreInvoke(cmd, args);
     } finally {
       // whatever this changed is seen by the next read
-      if (cmd !== "generation") await refreshGen();
+      if (cmd !== "generation") await refreshGen({ fresh: !QUIET.has(cmd) });
     }
   }
   const key = `${cmd} ${JSON.stringify(args)}`;

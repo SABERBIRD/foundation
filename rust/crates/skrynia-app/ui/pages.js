@@ -67,6 +67,15 @@ function gallery(files, pickable) {
 
 let findingsPage = 1;
 
+let findingsTotal = 0;
+// the line over the list, said again when an answer takes a finding away
+function findingsSay(less = 0) {
+  findingsTotal = Math.max(0, findingsTotal - less);
+  const sub = $("findings-sub");
+  const n = findingsTotal;
+  if (sub) sub.textContent = n ? `Скриня помітила ${n} ${plural(n, "річ", "речі", "речей")}. Нічого не зміниться, поки ти не скажеш «Так».` : "";
+}
+
 async function loadFindings() {
   const list = $("findings-list");
   if (!list.childElementCount) note(list, "");
@@ -74,8 +83,8 @@ async function loadFindings() {
     const r = await page("findings", { sort: "date", page: findingsPage });
     findingsPage = r.page;
     list.replaceChildren(...r.groups.map(findingCard));
-    const sub = $("findings-sub");
-    if (sub) sub.textContent = r.total ? `Скриня помітила ${r.total} ${plural(r.total, "річ", "речі", "речей")}. Нічого не зміниться, поки ти не скажеш «Так».` : "";
+    findingsTotal = r.total;
+    findingsSay();
     if (!r.groups.length) list.replaceChildren(el("div", { class: "empty" }, icon("sparkles"), el("p", { class: "empty-title", text: "Знахідок поки немає" }), el("p", { class: "muted", text: "Коли Скриня помітить події й схожі файли, вони з'являться тут." })));
     const n = $("n-findings");
     if (n) n.textContent = r.total ? String(r.total) : "";
@@ -87,55 +96,62 @@ async function loadFindings() {
   }
 }
 
-// One finding: its pictures, what it is, when, how many files; a proposal is answered right on the card.
-function findingCard(g) {
-  const open = () => openView((v) => showFinding(v, g.key), { tab: "findings" }, `finding:${g.key}`);
-  const answer = async (how, ev) => {
-    ev.stopPropagation();
-    card.classList.add("gone");
-    try {
-      await act("review_finding", { key: g.key, act: how, files: [] });
-      card.remove();
-      loadSideCounts();
-    } catch (e) {
-      card.classList.remove("gone");
-      toast(plain(e));
-    }
+// Every finding is one question about a label (docs 2026-12-13, 14:28): put the label, whose short name
+// can be changed first, on these files? Under it, one line says what «Так» and «Ні» do to the files.
+// No kinds of groups («подія», «серія») reach the window.
+function labelAsk(g, { files = g.count, onYes, onNo, focus = false } = {}) {
+  const name = el("input", { class: "ask-name", maxlength: "60", value: g.suggest || "", placeholder: "Назва мітки", spellcheck: "false", "aria-label": "Назва мітки" });
+  const what = el("p", { class: "ask-what muted small" });
+  const yes = el("button", { class: "yes", text: "Так" });
+  const no = el("button", { class: "no", text: "Ні" });
+  const say = () => {
+    const n = name.value.trim();
+    what.textContent = n
+      ? `Так — на ${filesText(files)} стане мітка «${n}». Ні — нічого не зміниться, і цього більше не пропоную.`
+      : `Введи коротку назву мітки. Ні — нічого не зміниться, і цього більше не пропоную.`;
+    yes.disabled = !n;
   };
-  const away = async (name, args, ev) => {
-    ev.stopPropagation();
-    card.classList.add("gone");
-    try {
-      await act(name, args);
-      card.remove();
-      loadSideCounts();
-    } catch (e) {
-      card.classList.remove("gone");
-      toast(plain(e));
-    }
-  };
-  const named = (ev) => away("name_finding", { key: g.key, name: g.hint }, ev);
-  const dismiss = (ev) => away("dismiss_finding", { key: g.key }, ev);
-  const card = el("div", { class: `finding k-${g.kind}`, "data-key": g.key, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
-    el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
-    el("div", { class: "finding-text" },
-      el("h3", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
-      el("p", { class: "muted" }, filesText(g.count), g.name && dayRange(g.from, g.to) ? el("span", { class: "nw", text: dayRange(g.from, g.to) }) : null),
-      el("p", { class: "finding-q", text: findingQuestion(g) }),
-      // every card is answered right here: a proposal by itself; the same thing by its label, or on its
-      // page, where it gets a name; «Ні» puts it away until its files change
-      el("div", { class: "finding-actions" },
-        el("button", { class: "yes", text: "Так", onclick: (e) => (g.proposal ? answer("all", e) : g.hint ? named(e) : (e.stopPropagation(), openView((v) => showFinding(v, g.key, { name: true }), { tab: "findings" }))) }),
-        el("button", { class: "no", text: "Ні", onclick: (e) => (g.proposal ? answer("reject", e) : dismiss(e)) }))));
-  return card;
+  name.addEventListener("input", say);
+  name.addEventListener("click", (e) => e.stopPropagation());
+  name.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter" && name.value.trim()) onYes(name.value.trim());
+    if (e.key === "Escape") name.blur();
+  });
+  yes.onclick = (e) => { e.stopPropagation(); onYes(name.value.trim()); };
+  no.onclick = (e) => { e.stopPropagation(); onNo(); };
+  if (focus) setTimeout(() => (g.suggest ? name.select() : name.focus()), 0);
+  say();
+  return { box: el("div", { class: "label-ask" },
+    el("p", { class: "finding-q" }, `Поставити мітку на ${filesText(files)}?`),
+    el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Мітка" }), name),
+    what,
+    el("div", { class: "finding-actions" }, yes, no)), name, yes, no };
 }
 
-// What Скриня asks about a finding, the same words on its card and on its page.
-function findingQuestion(g) {
-  return g.proposal
-    ? (g.kind === "event" ? "Це одна подія?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?")
-    : g.hint ? `Поставити мітку «${g.hint}» на всі?`
-    : g.kind === "same" ? "Це та сама річ на різних зйомках?" : g.kind === "series" ? "Це одна серія відвідувань?" : g.reason || "Подивитися, що знайдено?";
+function findingCard(g) {
+  const open = () => openView((v) => showFinding(v, g.key), { tab: "findings" }, `finding:${g.key}`);
+  const answer = async (yes, name) => {
+    card.classList.add("gone");
+    try {
+      await act("answer_finding", { key: g.key, yes, name: name || "", files: [] });
+      card.remove();
+      findingsSay(1);
+      loadSideCounts();
+      if (yes) toast(`Мітку «${name}» поставлено на ${filesText(g.count)}`);
+    } catch (e) {
+      card.classList.remove("gone");
+      toast(plain(e));
+    }
+  };
+  const ask = labelAsk(g, { onYes: (n) => answer(true, n), onNo: () => answer(false) });
+  const when = dayRange(g.from, g.to);
+  const card = el("div", { class: `finding`, "data-key": g.key, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
+    el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
+    el("div", { class: "finding-text" },
+      el("p", { class: "muted small", text: [filesText(g.count), when].filter(Boolean).join(", ") }),
+      ask.box));
+  return card;
 }
 
 async function showFinding(v, key, opts = {}) {
@@ -147,58 +163,40 @@ async function showFinding(v, key, opts = {}) {
     return;
   }
   const status = el("p", { class: "muted" });
-  const files = g.visits.length ? [] : g.files;
   const body = el("div", { "data-selscope": "" });
-  const done = async (name, args, saying) => {
+  const done = async (yes, name, files = []) => {
     status.className = "muted";
-    status.textContent = saying;
-    v.querySelectorAll(".actions button, .selbar button").forEach((b) => (b.disabled = true));
+    status.textContent = yes ? "Ставлю мітку…" : "";
+    v.querySelectorAll(".label-ask button, .selbar button").forEach((b) => (b.disabled = true));
     try {
-      await act(name, args);
+      await act("answer_finding", { key, yes, name: name || "", files });
       status.textContent = "";
       // the list stays where it was: only the answered finding leaves it
-      for (const c of $("findings-list").querySelectorAll(".finding")) if (c.dataset.key === key) c.remove();
+      for (const c of $("findings-list").querySelectorAll(".finding")) if (c.dataset.key === key) { c.remove(); findingsSay(1); }
       loadSideCounts();
+      if (yes) toast(`Мітку «${name}» поставлено на ${filesText(files.length || g.count)}`);
       goBack();
     } catch (e) {
       status.className = "error";
       status.textContent = plain(e);
-      v.querySelectorAll(".actions button, .selbar button").forEach((b) => (b.disabled = false));
+      v.querySelectorAll(".label-ask button, .selbar button").forEach((b) => (b.disabled = false));
     }
   };
-  let actions = null;
-  let bar = null;
-  if (g.proposal) {
-    actions = el("div", { class: "row actions" },
-      el("button", { text: g.kind === "event" ? "Так, це подія" : "Так", onclick: () => done("review_finding", { key, act: "all", files: [] }, "") }),
-      el("button", { class: "quiet", text: "Ні", onclick: () => done("review_finding", { key, act: "reject", files: [] }, "") }));
-    // part of it: select the files, as anywhere else, and answer for them only
-    bar = selectionBar(body, (ids) => [
-      el("button", { text: "Так, лише вибрані", onclick: () => done("review_finding", { key, act: "selected", files: ids }, "Записую…") }),
-    ], { changed: () => showFinding(v, key, opts) });
-  } else if (g.can_name) {
-    const name = el("input", { maxlength: "165", placeholder: "Як це назвати?", spellcheck: "false" });
-    if (opts.name) setTimeout(() => name.focus(), 0);
-    const put = () => name.value.trim() && done("name_finding", { key, name: name.value }, "Ставлю мітку…");
-    name.addEventListener("keydown", (e) => e.key === "Enter" && put());
-    actions = el("div", { class: "row actions" }, name, el("button", { text: `Поставити на ${filesText(g.count)}`, onclick: put }),
-      el("button", { class: "quiet", text: "Ні", title: "Прибрати цю знахідку, поки її файли не зміняться", onclick: () => done("dismiss_finding", { key }, "") }));
-    // only some of them: select the files and give the label to those
-    bar = selectionBar(body, (ids) => [
-      labelPicker(ids, (n) => done("mark", { files: ids, name: n, sign: 1 }, "Ставлю мітку…")),
-    ], { changed: () => showFinding(v, key, opts) });
-  } else if (g.label) {
-    actions = el("div", { class: "row actions" }, el("button", { class: "quiet", text: "Сторінка мітки", onclick: () => window.openLabel(g.label, { open: (x) => showFinding(x, key) }) }));
+  if (g.label && !g.proposal && !g.can_name) {
+    fill(v, backLink("← До знахідок"), el("h2", { text: g.name }),
+      el("button", { class: "quiet", text: "Сторінка мітки", onclick: () => window.openLabel(g.label, { open: (x) => showFinding(x, key) }) }), gallery(g.files, false));
+    return;
   }
-  fill(body,
-    g.visits.length ? null : gallery(files, false),
-    g.visits.map((vis) => [el("h3", { text: vis.title }), el("p", { class: "muted", text: filesText(vis.files.length) }), gallery(vis.files, false)]));
+  const ask = labelAsk(g, { onYes: (n) => done(true, n), onNo: () => done(false), focus: !!opts.name });
+  // only some of them: select the files and answer «Так» for those
+  const bar = selectionBar(body, (ids) => [
+    el("button", { text: "Так, лише вибраним", onclick: () => ask.name.value.trim() ? done(true, ask.name.value.trim(), ids) : ask.name.focus() }),
+  ], { changed: () => showFinding(v, key, opts) });
+  fill(body, gallery(g.files, false));
   fill(v,
     backLink("← До знахідок"),
-    el("h2", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
-    el("p", { class: "muted", text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
-    g.proposal || g.can_name ? el("p", { class: "finding-q", text: findingQuestion(g) }) : null,
-    actions, status, bar, body);
+    el("p", { class: "muted", text: [filesText(g.count), dayRange(g.from, g.to)].filter(Boolean).join(", ") }),
+    ask.box, status, bar, body);
 }
 
 // ---------------------------------------------------------------- small pieces shared by the pages

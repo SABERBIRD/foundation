@@ -1198,3 +1198,15 @@ dialog.sheet .own { display: flex; flex-direction: column; gap: 4px; margin: 0 0
 .dup-facts li.diff { color: var(--accent); }
 .dup-facts li.diff::before { content: "≠ "; }
 .dup-file > button { align-self: flex-start; }
+
+/* ---- a finding is one label question (pages.js labelAsk) */
+.label-ask { display: flex; flex-direction: column; gap: 6px; }
+.label-ask .finding-q { margin: 2px 0 0; font-weight: 500; }
+.label-ask .ask-row { display: flex; align-items: center; gap: 8px; }
+.label-ask .ask-name { flex: 1; min-width: 0; max-width: 320px; }
+.label-ask .ask-what { margin: 0; line-height: 1.4; }
+.finding .label-ask { padding: 0 10px; }
+.finding > .finding-text > p.muted.small { margin: 0 10px 2px; }
+#view .label-ask { margin: 10px 0 16px; }
+#view .label-ask .finding-actions { display: flex; gap: 10px; }
+#view .label-ask .finding-actions button { flex: none; min-width: 110px; }

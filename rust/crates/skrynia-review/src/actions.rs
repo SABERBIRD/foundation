@@ -981,6 +981,61 @@ pub fn name_finding(
     mark(con, session, &members, Target::Name(name), "tag", 1, false)
 }
 
+/// The one answer to a finding, as the window asks it: «Так» puts the label `name` (as the user left it)
+/// on the files (all of them, or `files`), «Ні» changes nothing and the finding is not offered again.
+/// When the user changed the proposed label's name, his name is what goes on the files (an existing
+/// label of that name is reused) and the archive's own proposal is answered «ні» for those files.
+pub fn answer_finding(
+    con: &Connection,
+    session: Option<&str>,
+    key: &str,
+    yes: bool,
+    name: &str,
+    files: &[String],
+) -> Result<String> {
+    let groups = crate::findings::collect(con, &crate::findings::hidden(con)?)?;
+    let Some(group) = groups.groups.get(key) else {
+        return refuse("Склад пропозиції змінився. Відкрий її знову.");
+    };
+    let part = if files.is_empty() { "all" } else { "selected" };
+    let Some(proposed) = group.proposed_label.clone() else {
+        if !yes {
+            dismiss_finding(con, key)?;
+            return Ok(String::new());
+        }
+        if files.is_empty() {
+            return name_finding(con, session, key, name);
+        }
+        let (plain, _) = parse_link(name)?;
+        if name.trim().is_empty() || !valid_name(&plain) {
+            return refuse("Введи коротку назву мітки.");
+        }
+        let members: std::collections::HashSet<&String> = group.members.iter().collect();
+        if !files.iter().all(|f| members.contains(f)) {
+            return refuse("Вибери файли цієї пропозиції.");
+        }
+        return mark(con, session, files, Target::Name(name), "tag", 1, false);
+    };
+    if !yes {
+        return review_finding(con, session, key, "reject", &[]);
+    }
+    let current: String = con
+        .query_row("SELECT name FROM label_details WHERE id=?", [&proposed], |r| r.get(0))
+        .unwrap_or_default();
+    let name = name.trim();
+    if name.is_empty() || name == current.trim() {
+        return review_finding(con, session, key, part, files);
+    }
+    let (plain, _) = parse_link(name)?;
+    if !valid_name(&plain) {
+        return refuse("Введи коротку назву мітки.");
+    }
+    let chosen: Vec<String> = if files.is_empty() { group.members.clone() } else { files.to_vec() };
+    let lid = mark(con, session, &chosen, Target::Name(name), "tag", 1, false)?;
+    review_finding(con, session, key, "reject", &[])?;
+    Ok(lid)
+}
+
 /// «Ні» on a found group that is not a proposal (the same thing, a series): it is not offered again
 /// while its files stay the same.
 pub fn dismiss_finding(con: &Connection, key: &str) -> Result<()> {
