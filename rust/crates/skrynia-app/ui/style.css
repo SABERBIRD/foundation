@@ -666,3 +666,9 @@ dialog.sheet input { width: 100%; box-sizing: border-box; }
 
 .ql-offer { display: flex; align-items: center; gap: 10px; justify-content: center; margin-top: 10px; }
 @media (max-width: 900px) { .selbar { left: 50%; max-width: calc(100vw - 24px); } }
+
+/* a page title with its «…» menu beside it (the file page) */
+.title-row { display: flex; align-items: center; gap: 6px; }
+.title-row h2 { margin-right: 2px; }
+/* the answers under a group of duplicates */
+.group-actions { margin-top: 8px; }

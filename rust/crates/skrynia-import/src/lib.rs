@@ -11,6 +11,7 @@
 
 pub mod arrange;
 pub mod dates;
+pub mod dupmodel;
 pub mod dups;
 pub mod import;
 pub mod media;

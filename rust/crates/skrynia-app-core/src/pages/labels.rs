@@ -362,7 +362,16 @@ pub fn unsure_page(core: &Core) -> Res<Value> {
     }
     let mut dups = Vec::new();
     for (g, fs) in &u.dups {
-        dups.push(json!({"group": g, "files": hits(&con, fs)?}));
+        // the same pixels in every file (nothing the search could have got wrong)
+        let exact: bool = con
+            .query_row(
+                "SELECT COUNT(*)>0 AND SUM(json_extract(value,'$.як')='копія')=COUNT(*)
+                 FROM label_statements WHERE label_id=? AND source='model' AND model=?",
+                rusqlite::params![g, skrynia_import::dups::MODEL],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        dups.push(json!({"group": g, "files": hits(&con, fs)?, "exact": exact}));
     }
     let mut labels = Vec::new();
     for l in &u.labels {

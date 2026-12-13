@@ -407,8 +407,11 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     let faces = step(&con, fid, skrynia_faces::job::KIND)
         .map(|f| f["faces"].clone())
         .unwrap_or(Value::Null);
+    // the user said this file is not a duplicate of some other («Знову шукати дублі» takes it back)
+    let apart = skrynia_import::dups::is_apart(&con, fid).map_err(err)?;
     Ok(json!({
         "id": fid,
+        "apart": apart,
         "name": origins.first().map(|r| r.rsplit(['/', '\\']).next().unwrap_or(r).to_string()),
         "origins": origins,
         "kind": kind,

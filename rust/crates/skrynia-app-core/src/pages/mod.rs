@@ -19,6 +19,9 @@ mod map;
 mod records;
 use skrynia_store::Priority;
 
+use skrynia_import::dupmodel::Model;
+use skrynia_import::dups;
+
 use crate::browse::{hit, HIT};
 use crate::{err, Core, Res};
 
@@ -65,6 +68,51 @@ pub fn hits(con: &Connection, ids: &[String]) -> Res<Vec<Value>> {
 }
 
 /// A user's change through the writer's user line: a refusal comes back as the user's message.
+/// One answer at a time reads and writes the duplicate model.
+static DUP_MODEL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn all_pairs(ids: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for i in 0..ids.len() {
+        for j in i + 1..ids.len() {
+            out.push((ids[i].clone(), ids[j].clone()));
+        }
+    }
+    out
+}
+
+/// Teach the duplicate model one answer about these pairs (1: copies, 0: different) and train it again.
+/// Learning only helps: a failure here never fails what the user did.
+fn learn_dups(core: &Core, pairs: &[(String, String)], y: f64) {
+    if pairs.is_empty() {
+        return;
+    }
+    let Ok(con) = core.reader() else {
+        return;
+    };
+    let ids: Vec<String> = pairs
+        .iter()
+        .flat_map(|(a, b)| [a.clone(), b.clone()])
+        .collect();
+    let Ok(infos) = skrynia_import::dupmodel::infos(&con, &ids) else {
+        return;
+    };
+    let with: Vec<_> = pairs
+        .iter()
+        .filter_map(|(a, b)| {
+            Some((
+                a.clone(),
+                b.clone(),
+                skrynia_import::dupmodel::features(infos.get(a)?, infos.get(b)?),
+            ))
+        })
+        .collect();
+    let _lock = DUP_MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = Model::load(&core.data);
+    m.answer(&with, y);
+    let _ = m.save(&core.data);
+}
+
 fn write<T: Send + 'static>(
     core: &Core,
     f: impl FnOnce(&Connection) -> skrynia_review::Result<T> + Send + 'static,
@@ -335,14 +383,73 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
             Ok(json!({}))
         }
         "keep_all" => {
+            // «Зберегти дублікати»: these are copies, kept on purpose
+            let members = dups::active_members(&core.reader()?, s(&a, "group")).map_err(err)?;
             write(core, move |con| actions::keep_all(con, s(&a, "group")))?;
+            learn_dups(core, &all_pairs(&members), 1.0);
             Ok(json!({}))
+        }
+        "not_dups" => {
+            // «Це не дублікати»: the detector was wrong; the files stay as they are
+            let members = write(core, move |con| {
+                Ok(dups::not_dups(con, s(&a, "group"))?)
+            })?;
+            learn_dups(core, &all_pairs(&members), 0.0);
+            Ok(json!({"files": members.len()}))
+        }
+        "dups_again" => {
+            // «Знову шукати дублі»: take back «Це не дублікати» for this file (or these files)
+            let mut files = strings(&a, "files");
+            if !s(&a, "file").is_empty() {
+                files.push(s(&a, "file").to_owned());
+            }
+            let fs = files.clone();
+            let changed = write(core, move |con| {
+                let mut any = false;
+                for f in &fs {
+                    any |= dups::search_again(con, f)?;
+                }
+                Ok(any)
+            })?;
+            {
+                let _lock = DUP_MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                let mut m = Model::load(&core.data);
+                let mut forgot = false;
+                for f in &files {
+                    forgot |= m.forget(f, Some(0.0));
+                }
+                if forgot {
+                    let _ = m.save(&core.data);
+                }
+            }
+            if changed {
+                dups::refresh(core.writer()).map_err(err)?;
+            }
+            Ok(json!({"changed": changed}))
         }
         "trash" | "restore" => {
             let restore = name == "restore";
+            let files = strings(&a, "files");
+            // a file put in the bin from a group of duplicates says the group was copies
+            let group = s(&a, "dup_group").to_owned();
+            let members = if !restore && !group.is_empty() {
+                dups::active_members(&core.reader()?, &group).map_err(err)?
+            } else {
+                Vec::new()
+            };
             let n = write(core, move |con| {
                 actions::trash(con, &strings(&a, "files"), restore)
             })?;
+            let pairs: Vec<(String, String)> = files
+                .iter()
+                .flat_map(|f| {
+                    members
+                        .iter()
+                        .filter(|o| !files.contains(o))
+                        .map(move |o| (f.clone(), o.clone()))
+                })
+                .collect();
+            learn_dups(core, &pairs, 1.0);
             Ok(json!({"files": n}))
         }
         "undo" => {
@@ -639,6 +746,83 @@ pub(crate) mod tests {
         act(&core, "restore", &json!({"files": [ids[2]]})).unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
         assert_eq!(d["totals"]["deleted"], 0, "{d}");
+    }
+
+    /// «Це не дублікати» takes a group away for good (the files stay), a later real copy of one of its
+    /// files makes a group with that file only, «Знову шукати дублі» takes the answer back, and every
+    /// answer is kept for the model in the service folder.
+    #[test]
+    fn not_duplicates_and_learning() {
+        let (dir, core, ids) = archive(3);
+        let ids2 = ids.clone();
+        core.writer()
+            .submit(Priority::User, move |con| {
+                // a and b: close dHash, same proportions (a possible version); c: the very pixels of a
+                let px = ["pa", "pb", "pc"];
+                let dh = ["0f0f0f0f0f0f0f0f", "0f0f0f0f0f0f0f0e", "f0f0f0f0f0f0f0f0"];
+                for (k, f) in ids2.iter().enumerate() {
+                    con.execute(
+                        "UPDATE files SET pixel_hash=?, dhash=?, width=4000, height=3000 WHERE id=?",
+                        params![px[k], dh[k], f],
+                    )?;
+                }
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        skrynia_import::dups::refresh(core.writer()).unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!(d["totals"]["proposed"], 1, "{d}");
+        let g = d["proposed"][0]["group"].as_str().unwrap().to_owned();
+        assert_eq!(d["proposed"][0]["exact"], false);
+        assert!(d["proposed"][0]["sure"].as_f64().unwrap() > 0.5, "{d}");
+
+        act(&core, "not_dups", &json!({"group": g})).unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(0), Some(0)), "{d}");
+        assert_eq!(d["bytes"], 0, "not counted as room taken");
+        let m = Model::load(dir.path());
+        assert_eq!((m.examples.len(), m.examples[0].y), (1, 0.0));
+        assert_eq!(crate::browse::file(&core, &ids[1]).unwrap()["apart"], true);
+        assert_eq!(crate::browse::file(&core, &ids[2]).unwrap()["apart"], false);
+        skrynia_import::dups::refresh(core.writer()).unwrap();
+        assert_eq!(page(&core, "dups", &json!({})).unwrap()["totals"]["proposed"], 0);
+
+        // a real copy of a: a group of a and the copy only, which the search cannot have got wrong
+        let c = ids[2].clone();
+        core.writer()
+            .submit(Priority::User, move |con| {
+                con.execute(
+                    "UPDATE files SET pixel_hash='pa', dhash='0f0f0f0f0f0f0f0f' WHERE id=?",
+                    [&c],
+                )?;
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        skrynia_import::dups::refresh(core.writer()).unwrap();
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!(d["totals"]["proposed"], 1, "{d}");
+        let mut got: Vec<&str> = d["proposed"][0]["files"].as_array().unwrap().iter()
+            .map(|f| f["id"].as_str().unwrap()).collect();
+        got.sort();
+        assert_eq!(got, vec![ids[0].as_str(), ids[2].as_str()]);
+        assert_eq!(d["proposed"][0]["exact"], true);
+
+        // taking the answer back: all three together again, and the answer forgotten
+        let back = act(&core, "dups_again", &json!({"file": ids[1]})).unwrap();
+        assert_eq!(back["changed"], true);
+        let d = page(&core, "dups", &json!({})).unwrap();
+        assert_eq!(d["proposed"][0]["files"].as_array().unwrap().len(), 3, "{d}");
+        assert!(Model::load(dir.path()).examples.is_empty());
+
+        // «Зберегти дублікати» and a file put in the bin from a group both say "copies"
+        let g = d["proposed"][0]["group"].as_str().unwrap().to_owned();
+        act(&core, "trash", &json!({"files": [ids[2]], "dup_group": g})).unwrap();
+        act(&core, "keep_all", &json!({"group": g})).unwrap();
+        let m = Model::load(dir.path());
+        assert_eq!(m.answers(), 2);
+        assert!(m.examples.iter().all(|e| e.y == 1.0));
     }
 
     #[test]

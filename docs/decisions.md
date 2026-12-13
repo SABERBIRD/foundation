@@ -787,3 +787,24 @@ The user, after updating and not seeing half of what was discussed: «мені �
 - **It has to look like one app**, not a pile of controls: familiar patterns, no extra buttons, one visual language
   across the pages (the user: «поки він не почне виглядати як додаток, а не як купа напханих елементів
   інтерфейсу»).
+
+## Near-duplicates: two answers, and the archive learns from them (2026-12-13)
+
+The user agreed to two separate answers on a group of similar files and to learning from them, without a button
+that resets the learning («Не треба скидати навчання, інше роби»).
+
+- **«Зберегти дублікати»**: these are copies, kept on purpose. The group goes to «Погоджені» and counts as
+  intentional duplicates (this is the old «Це навмисно»).
+- **«Це не дублікати»**: the search was wrong. The files stay as they are. The group leaves «Пропозиції», goes to
+  no other tab and takes no room in the figures. The exact set is remembered (`meta` key `dups_different`, not a
+  schema change) and never proposed together again: a later real copy of one of the files makes a group with
+  that file only. A toast can take it back at once; later «Знову шукати дублі» in a file's «…» menu does.
+  Files with the very same pixels get no such button.
+- **Learning.** Each pair of a group gets six features (how alike the files look, seconds between the shots, the
+  same camera, the ratio of file sizes, the ratio of pixel sizes, whether one was saved by another program). A
+  logistic regression turns them into how sure the archive is that the pair is a copy. «Зберегти дублікати» and
+  putting a file of a group in the bin teach "copies", «Це не дублікати» teaches "different"; it trains again
+  after every answer, on this user's answers only. Until 20 answers the hand-set default weights are used, which
+  keep every group the search finds. Only groups the model is sure enough about (≥ 0.5) are proposed, the surest
+  first. Answers and weights live in the hidden service folder, `.skrynia/dups/learning.json`. Nothing is ever
+  deleted or merged by itself.

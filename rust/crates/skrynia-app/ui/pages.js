@@ -536,10 +536,12 @@ async function loadUnsure() {
   const dups = u.dups.map((d) => {
     const card = el("div", { class: "group" });
     card.append(el("div", { class: "hits" }, d.files.map((h) => {
-      const t = tile(h, el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id] }, line, t).catch(() => {}) }));
+      const t = tile(h, el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group }, line, t).catch(() => {}) }));
       return t;
     })),
-    el("button", { text: "Це навмисно", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }));
+    el("div", { class: "row group-actions" },
+      el("button", { text: "Зберегти дублікати", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }),
+      d.exact ? null : el("button", { class: "quiet", text: "Це не дублікати", onclick: () => change("not_dups", { group: d.group }, line, card).catch(() => {}) })));
     return card;
   });
   const labels = u.labels.map((g) => {
@@ -706,8 +708,9 @@ async function loadTrash() {
 }
 
 // One group per set of copies or similar shots, in three tabs. A group moves between them only by what
-// the user does: «Це навмисно» → «Погоджені»; a new file in the group brings it back to «Пропозиції»;
-// files in the bin show under «Видалені» with where they were. No badges, no warnings.
+// the user does: «Зберегти дублікати» → «Погоджені»; «Це не дублікати» → gone (the archive remembers the
+// set and learns from both answers); a new file in the group brings it back to «Пропозиції»; files in
+// the bin show under «Видалені» with where they were. The surest groups come first. No badges, no warnings.
 let dupsTab = "proposed";
 async function showDups(v, tab = dupsTab) {
   dupsTab = tab;
@@ -729,14 +732,36 @@ async function showDups(v, tab = dupsTab) {
       el("div", { class: "muted small", text: where, title: where }),
       added ? el("div", { class: "muted small", text: added }) : null,
       h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
-        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id] }, line).then(again).catch(() => {}) }));
+        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group }, line).then(again).catch(() => {}) }));
     if (h.trashed) t.classList.add("gone");
     return t;
   };
-  const card = (g, canAgree) => el("div", { class: "group" },
-    el("p", { class: "muted small", text: [g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ") }),
-    el("div", { class: "hits" }, g.files.map(fileTile)),
-    canAgree ? el("button", { class: "quiet", text: "Це навмисно", onclick: () => change("keep_all", { group: g.group }, line).then(again).catch(() => {}) }) : null);
+  // «Це не дублікати»: the group goes at once; the toast can take it back, and so can «Знову шукати дублі»
+  // in the «…» menu of any of its files later
+  const notDups = (g, box) => change("not_dups", { group: g.group }, line, box).then(() => {
+    const ids = g.files.filter((h) => !h.trashed).map((h) => h.id);
+    const undo = el("button", { class: "quiet", onclick: async () => {
+      $("toast").hidden = true;
+      try { await act("dups_again", { files: ids }); } catch (e) { return toast(plain(e)); }
+      again();
+    } }, icon("undo-2"), "Повернути");
+    toast("Більше не пропоную ці файли як дублікати", undo);
+    again();
+  }).catch(() => {});
+  const card = (g, canAgree) => {
+    const box = el("div", { class: "group" });
+    for (const h of g.files) h._group = canAgree ? g.group : "";
+    box.append(
+      el("p", { class: "muted small", text: [g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ") }),
+      el("div", { class: "hits" }, g.files.map(fileTile)),
+      canAgree ? el("div", { class: "row group-actions" },
+        el("button", { class: "quiet", text: "Зберегти дублікати", title: "Це копії, вони потрібні. Група перейде в «Погоджені».",
+          onclick: () => change("keep_all", { group: g.group }, line, box).then(again).catch(() => {}) }),
+        // the same pixels in every file cannot be a mistake of the search
+        g.exact ? null : el("button", { class: "quiet", text: "Це не дублікати", title: "Це різні файли. Разом їх більше не запропоную.",
+          onclick: () => notDups(g, box) })) : null);
+    return box;
+  };
   const t = r.totals;
   const tabBtn = (id, text, n) => el("button", { class: id === tab ? "on" : "", text: `${text} (${n})`, onclick: () => showDups(v, id) });
   const lists = {
@@ -755,7 +780,7 @@ async function showDups(v, tab = dupsTab) {
     agreed: r.agreed.map((g) => card(g, false)),
     deleted: r.deleted.map((g) => card(g, false)),
   };
-  const empty = { proposed: "Пропозицій немає.", agreed: "Тут будуть групи, які ти позначиш «Це навмисно».", deleted: "У кошику немає файлів із дублікатів." };
+  const empty = { proposed: "Пропозицій немає.", agreed: "Тут будуть групи, які ти позначиш «Зберегти дублікати».", deleted: "У кошику немає файлів із дублікатів." };
   const room = r.bytes ? `Дублі займають ${bytesText(r.bytes)}${r.agreed_bytes ? `, з них навмисних ${bytesText(r.agreed_bytes)}` : ""}.` : "Дублі зайвого місця не займають.";
   const bin = r.bin_bytes ? ` У кошику з них лежить ще ${bytesText(r.bin_bytes)}.` : "";
   const shown = lists[tab];

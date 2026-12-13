@@ -99,7 +99,9 @@ fn action_ua(action: &str) -> &str {
         "rename" => "перейменування",
         "events-error" => "помилка перерахунку подій",
         "set-date" => "своя дата",
-        "keep-all" => "лишити всі",
+        "keep-all" => "зберіг дублікати",
+        "not-dups" => "це не дублікати",
+        "search-dups-again" => "знову шукати дублі",
         "delete-label" => "видалив мітку",
         "spread" => "мітку поставила система",
         "undo" => "повернуто",
@@ -446,16 +448,30 @@ pub fn dups(core: &Core) -> Res<Value> {
     }
     all.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| a.id.cmp(&b.id)));
 
+    // how sure the archive is about each group it would propose: a group below the threshold is not
+    // shown (and takes no room in the figures); the surest groups come first
+    let model = skrynia_import::dupmodel::Model::load(&core.data);
     let (mut bytes, mut agreed_bytes, mut bin_bytes) = (0i64, 0i64, 0i64);
     let (mut proposed, mut agreed, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut n_proposed, mut n_agreed) = (0usize, 0usize);
     for g in &all {
         let active: Vec<&Member> = g.members.iter().filter(|m| !m.trashed).collect();
         let ids: std::collections::HashSet<String> =
             active.iter().map(|m| m.id.clone()).collect();
         let is_agreed = active.len() >= 2 && agreed_sets.iter().any(|set| ids.is_subset(set));
+        // the same pixels in every file: nothing for the model to doubt
+        let exact = active.iter().all(|m| m.how == "та сама картинка");
+        let score = if active.len() >= 2 && !is_agreed && !exact {
+            let list: Vec<String> = active.iter().map(|m| m.id.clone()).collect();
+            let infos = skrynia_import::dupmodel::infos(&con, &list).map_err(err)?;
+            skrynia_import::dupmodel::group_score(&model, &infos, &list)
+        } else {
+            1.0
+        };
+        let shown = active.len() >= 2 && (is_agreed || score >= skrynia_import::dupmodel::THRESHOLD);
         let extra = active.iter().map(|m| m.size).sum::<i64>()
             - active.iter().map(|m| m.size).max().unwrap_or(0);
-        if active.len() >= 2 {
+        if shown {
             bytes += extra;
             if is_agreed {
                 agreed_bytes += extra;
@@ -489,35 +505,35 @@ pub fn dups(core: &Core) -> Res<Value> {
                 "files": files,
                 "extra_bytes": extra.max(0),
                 "one_folder": active.len() >= 2 && folders.len() == 1,
+                "exact": exact,
+                "sure": (score * 100.0).round() / 100.0,
             }))
         };
-        if active.len() >= 2 {
-            let tab = if is_agreed { &mut agreed } else { &mut proposed };
-            if tab.len() < DUP_GROUPS {
-                tab.push(render(true)?);
+        if shown {
+            if is_agreed {
+                n_agreed += 1;
+                if agreed.len() < DUP_GROUPS {
+                    agreed.push(render(true)?);
+                }
+            } else {
+                n_proposed += 1;
+                proposed.push((score, render(true)?));
             }
         }
         if gone > 0 && deleted.len() < DUP_GROUPS {
             deleted.push(render(false)?);
         }
     }
-    let count = |want: fn(usize, bool) -> bool| {
-        all.iter()
-            .filter(|g| {
-                let active: std::collections::HashSet<String> = g
-                    .members
-                    .iter()
-                    .filter(|m| !m.trashed)
-                    .map(|m| m.id.clone())
-                    .collect();
-                let ok = active.len() >= 2 && agreed_sets.iter().any(|s| active.is_subset(s));
-                want(active.len(), ok)
-            })
-            .count()
-    };
+    // surest first; `all` is newest first, and the sort keeps that order among equal scores
+    proposed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let proposed: Vec<Value> = proposed
+        .into_iter()
+        .take(DUP_GROUPS)
+        .map(|(_, v)| v)
+        .collect();
     let totals = json!({
-        "proposed": count(|n, ok| n >= 2 && !ok),
-        "agreed": count(|n, ok| n >= 2 && ok),
+        "proposed": n_proposed,
+        "agreed": n_agreed,
         "deleted": all.iter().filter(|g| g.members.iter().any(|m| m.trashed)).count(),
     });
     // the same file added in several folders: kept once, shown in each (browse::folder); listed here so

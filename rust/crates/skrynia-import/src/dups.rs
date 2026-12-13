@@ -196,13 +196,38 @@ impl Dsu {
     }
 }
 
-struct Linker {
+struct Linker<'a> {
     dsu: Dsu,
     how: HashMap<String, &'static str>,
+    /// Files the user said are not duplicates of each other: never put into one group.
+    apart: &'a Apart,
+    /// The files of each group by its root (kept only when `apart` has something).
+    members: HashMap<String, Vec<String>>,
 }
 
-impl Linker {
+impl Linker<'_> {
     fn link(&mut self, a: &str, b: &str, kind: &'static str) {
+        if !self.apart.is_empty() {
+            let (ra, rb) = (self.dsu.find(a), self.dsu.find(b));
+            if ra != rb {
+                let ma = self.members.remove(&ra).unwrap_or_else(|| vec![ra.clone()]);
+                let mb = self.members.remove(&rb).unwrap_or_else(|| vec![rb.clone()]);
+                let clash = ma.iter().any(|x| {
+                    self.apart
+                        .get(x)
+                        .is_some_and(|s| mb.iter().any(|y| s.contains(y)))
+                });
+                if clash {
+                    self.members.insert(ra, ma);
+                    self.members.insert(rb, mb);
+                    return;
+                }
+                self.dsu.union(a, b);
+                let mut all = ma;
+                all.extend(mb);
+                self.members.insert(self.dsu.find(a), all);
+            }
+        }
         self.dsu.union(a, b);
         for x in [a, b] {
             self.how.entry(x.to_string()).or_insert(kind);
@@ -212,6 +237,9 @@ impl Linker {
 
 /// CLIP vectors by file id.
 pub type Vectors = HashMap<String, Vec<f32>>;
+
+/// For each file, the files the user said are not its duplicates («Це не дублікати»).
+pub type Apart = HashMap<String, HashSet<String>>;
 
 fn dot(a: &[f32], b: &[f32]) -> f64 {
     let sum: f64 = a
@@ -237,6 +265,9 @@ pub struct Groups {
     pub groups: Vec<Vec<Member>>,
     /// How each file is related to its group: [`COPY`], [`VERSION`] or [`BURST`].
     pub how: HashMap<String, &'static str>,
+    /// How sure the archive is about each group ([`crate::dupmodel::group_score`]), in the order of
+    /// `groups`; empty when not worked out (then every group is asked about).
+    pub scores: Vec<f64>,
 }
 
 fn load_rows(con: &Connection) -> Result<Vec<Row>> {
@@ -296,12 +327,20 @@ fn load_vectors(con: &Connection) -> Result<Vectors> {
 /// `_groups`: the connected sets of "the same shot, or a frame of the same burst". `rows` in the order the
 /// archive lists them; the order decides which file a group is named after and how files are related.
 pub fn group_files(rows: &[Row], vecs: &Vectors) -> Groups {
+    group_files_apart(rows, vecs, &Apart::new())
+}
+
+/// [`group_files`], keeping apart the files the user said are not duplicates of each other: a group never
+/// holds such a pair, so a later real copy of one of them makes a new group with that file only.
+pub fn group_files_apart(rows: &[Row], vecs: &Vectors, apart: &Apart) -> Groups {
     let shots: HashMap<&str, Option<Shot>> =
         rows.iter().map(|r| (r.id.as_str(), shot(r))).collect();
     let shot_of = |id: &str| shots.get(id).and_then(Option::as_ref);
     let mut l = Linker {
         dsu: Dsu::default(),
         how: HashMap::new(),
+        apart,
+        members: HashMap::new(),
     };
 
     // 1. the same pixels
@@ -471,7 +510,11 @@ pub fn group_files(rows: &[Row], vecs: &Vectors) -> Groups {
                 .collect()
         })
         .collect();
-    Groups { groups, how: l.how }
+    Groups {
+        groups,
+        how: l.how,
+        scores: Vec::new(),
+    }
 }
 
 fn close_run(run: &[(f64, &str)], l: &mut Linker) {
@@ -489,7 +532,74 @@ fn close_run(run: &[(f64, &str)], l: &mut Linker) {
 pub fn find_groups(con: &Connection) -> Result<Groups> {
     let rows = load_rows(con)?;
     let vecs = load_vectors(con)?;
-    Ok(group_files(&rows, &vecs))
+    let apart = apart_map(&different_sets(con)?);
+    Ok(group_files_apart(&rows, &vecs, &apart))
+}
+
+/// [`find_groups`] with how sure the model is about each group.
+pub fn find_scored(con: &Connection, model: &crate::dupmodel::Model) -> Result<Groups> {
+    let mut found = find_groups(con)?;
+    let mut scores = Vec::with_capacity(found.groups.len());
+    for g in &found.groups {
+        let ids: Vec<String> = g.iter().map(|m| m.id.clone()).collect();
+        if ids.iter().all(|i| found.how.get(i).copied() == Some(COPY)) {
+            scores.push(1.0);
+            continue;
+        }
+        let infos = crate::dupmodel::infos(con, &ids)?;
+        scores.push(crate::dupmodel::group_score(model, &infos, &ids));
+    }
+    found.scores = scores;
+    Ok(found)
+}
+
+const DIFFERENT: &str = "dups_different";
+
+/// The sets of files the user said are not duplicates («Це не дублікати»), each as it was then.
+pub fn different_sets(con: &Connection) -> Result<Vec<Vec<String>>> {
+    let saved: Option<String> = con
+        .query_row("SELECT value FROM meta WHERE key=?", [DIFFERENT], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(match saved {
+        Some(s) => serde_json::from_str(&s)?,
+        None => Vec::new(),
+    })
+}
+
+fn save_different(con: &Connection, sets: &[Vec<String>]) -> Result<()> {
+    if sets.is_empty() {
+        con.execute("DELETE FROM meta WHERE key=?", [DIFFERENT])?;
+    } else {
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+            [DIFFERENT, &dumps(&json!(sets))],
+        )?;
+    }
+    Ok(())
+}
+
+/// Every pair inside one of `sets` is kept apart.
+pub fn apart_map(sets: &[Vec<String>]) -> Apart {
+    let mut out = Apart::new();
+    for set in sets {
+        for a in set {
+            for b in set {
+                if a != b {
+                    out.entry(a.clone()).or_default().insert(b.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the user said this file is not a duplicate of some other.
+pub fn is_apart(con: &Connection, file_id: &str) -> Result<bool> {
+    Ok(different_sets(con)?
+        .iter()
+        .any(|s| s.iter().any(|f| f == file_id)))
 }
 
 /// What a refresh did, in the Python form.
@@ -568,7 +678,7 @@ pub fn apply(con: &Connection, found: &Groups) -> Result<RefreshStats> {
     )?;
     let mut used: HashSet<String> = HashSet::new();
     let dismissed = dismissed_sets(con)?;
-    for group in &found.groups {
+    for (gi, group) in found.groups.iter().enumerate() {
         let mut members: Vec<&Member> = group.iter().collect();
         members.sort_by(|a, b| a.id.cmp(&b.id));
         // the name is the time of taking, not a file name (the user has no use for file names)
@@ -606,7 +716,14 @@ pub fn apply(con: &Connection, found: &Groups) -> Result<RefreshStats> {
                 kept.insert(m.id.clone());
             }
         }
-        propose(con, &lid, &kept, &dismissed)?;
+        // only a group the model is sure enough about is asked about
+        if found
+            .scores
+            .get(gi)
+            .is_none_or(|s| *s >= crate::dupmodel::THRESHOLD)
+        {
+            propose(con, &lid, &kept, &dismissed)?;
+        }
         let area = |m: &Member| m.width.unwrap_or(0.0) * m.height.unwrap_or(0.0);
         let main = members
             .iter()
@@ -674,7 +791,9 @@ pub fn apply(con: &Connection, found: &Groups) -> Result<RefreshStats> {
 /// that went to the trash as duplicates stay in (for the service page).
 pub fn refresh(writer: &Writer) -> Result<RefreshStats> {
     let reader = Archive::reader(writer.path())?;
-    let found = find_groups(&reader)?;
+    let data = writer.path().parent().unwrap_or(std::path::Path::new("."));
+    let model = crate::dupmodel::Model::load(data);
+    let found = find_scored(&reader, &model)?;
     drop(reader);
     writer
         .submit(Priority::Background, move |con| apply(con, &found))
@@ -745,4 +864,94 @@ pub fn keep_all(con: &Connection, label: &str) -> Result<()> {
         None,
         Some(1),
     )
+}
+
+/// The files of a group still in the archive.
+pub fn active_members(con: &Connection, label: &str) -> Result<Vec<String>> {
+    let mut members: Vec<String> = con
+        .prepare(
+            "SELECT DISTINCT fl.file_id FROM label_statements fl JOIN files f ON f.id=fl.file_id
+             WHERE fl.label_id=? AND f.trashed_at IS NULL",
+        )?
+        .query_map([label], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    members.sort();
+    Ok(members)
+}
+
+/// «Це не дублікати»: the detector was wrong. The files stay as they are; the set is remembered as
+/// different, so these files are never proposed together again (a later real copy of one of them makes
+/// a new group with that file only). The group leaves «Пропозиції» at once and goes to no other tab; its
+/// files in the bin, if any, still show under «Видалені». Returns the files of the set.
+pub fn not_dups(con: &Connection, label: &str) -> Result<Vec<String>> {
+    let members = active_members(con, label)?;
+    if members.len() < 2 {
+        return Ok(members);
+    }
+    let mut sets = different_sets(con)?;
+    if !sets.contains(&members) {
+        sets.push(members.clone());
+    }
+    let keep_from = sets.len().saturating_sub(2000);
+    save_different(con, &sets[keep_from..])?;
+    let unsure = uncertain(con)?;
+    con.execute(
+        "DELETE FROM label_statements WHERE label_id=? AND source='model' AND model='dups'
+         AND json_extract(value,'$.дублі')=?",
+        params![unsure, label],
+    )?;
+    for f in &members {
+        con.execute(
+            "DELETE FROM label_statements WHERE label_id=? AND file_id=? AND source='model'",
+            params![label, f],
+        )?;
+    }
+    let left = con
+        .query_row(
+            "SELECT 1 FROM label_statements WHERE label_id=? LIMIT 1",
+            [label],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !left {
+        con.execute("DELETE FROM label_details WHERE id=?", [label])?;
+    }
+    let mut data = Map::new();
+    data.insert("files".into(), json!(members));
+    journal::log(
+        con,
+        "not-dups",
+        "label",
+        &Value::from(label),
+        Some(&data),
+        None,
+        Some(1),
+    )?;
+    Ok(members)
+}
+
+/// «Знову шукати дублі»: take back «Це не дублікати» for this file. Returns whether anything changed;
+/// the groups come back with the next refresh.
+pub fn search_again(con: &Connection, file_id: &str) -> Result<bool> {
+    let sets = different_sets(con)?;
+    let left: Vec<Vec<String>> = sets
+        .iter()
+        .map(|s| s.iter().filter(|f| *f != file_id).cloned().collect::<Vec<_>>())
+        .filter(|s| s.len() >= 2)
+        .collect();
+    if left == sets {
+        return Ok(false);
+    }
+    save_different(con, &left)?;
+    journal::log(
+        con,
+        "search-dups-again",
+        "file",
+        &Value::from(file_id),
+        None,
+        None,
+        Some(1),
+    )?;
+    Ok(true)
 }

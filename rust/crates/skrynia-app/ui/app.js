@@ -696,8 +696,15 @@ async function openFile(id, card, target = "view-file") {
   try {
     const f = await invoke("file", { id });
     const media = player(f);
+    // «…» holds what is rarely needed: here, taking back «Це не дублікати»
+    let menu = null;
+    menu = f.apart ? moreMenu([
+      ["Знову шукати дублі", () => act("dups_again", { file: f.id })
+        .then(() => { menu.remove(); loadSideCounts(); toast("Готово. Якщо в цього файлу є дублі, вони вже в «Дублікатах»."); })
+        .catch((e) => toast(plain(e)))],
+    ]) : null;
     $(target).replaceChildren(...[
-      el("h2", { text: f.name || "" }),
+      el("div", { class: "title-row" }, el("h2", { text: f.name || "" }), menu),
       media,
       aboutFile(f, media && (media.tagName === "VIDEO" || media.tagName === "AUDIO") ? media : null).slice(1, -1),
       f.text ? [el("p", { class: "about-head", text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
