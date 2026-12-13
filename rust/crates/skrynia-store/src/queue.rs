@@ -113,6 +113,13 @@ pub fn requeue_stale(con: &Connection) -> Result<usize> {
     )?)
 }
 
+/// When an archive is opened, no work of this program is running yet, so every task still marked as
+/// running was cut off (the window was closed in the middle of it): it goes back to the queue at once.
+pub fn requeue_interrupted(con: &Connection) -> Result<usize> {
+    require_write(con)?;
+    Ok(con.execute("UPDATE tasks SET state='queued' WHERE state='running'", [])?)
+}
+
 /// Take a queued task to work on it; false when another worker took it first or it is gone.
 pub fn start(con: &Connection, id: i64) -> Result<bool> {
     require_write(con)?;

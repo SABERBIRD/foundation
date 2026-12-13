@@ -520,28 +520,65 @@ pub fn dups(core: &Core) -> Res<Value> {
         "agreed": count(|n, ok| n >= 2 && ok),
         "deleted": all.iter().filter(|g| g.members.iter().any(|m| m.trashed)).count(),
     });
+    // the same file added in several folders: kept once, shown in each (browse::folder); listed here so
+    // the user sees where it was added
+    let (vid, _) = skrynia_import::import::volume_path(&con, None).map_err(err)?;
+    let mut by_file: Vec<(String, String, Vec<String>)> = Vec::new();
+    for c in skrynia_import::import::copy_places(&con, vid).map_err(err)? {
+        match by_file.iter_mut().find(|(id, _, _)| *id == c.file_id) {
+            Some((_, _, v)) => v.push(c.place),
+            None => by_file.push((c.file_id, c.kept, vec![c.place])),
+        }
+    }
+    let exact: Vec<String> = by_file.iter().map(|(id, _, _)| id.clone()).collect();
+    let mut places = Vec::new();
+    for (f, (_, kept, also)) in hits(&con, &exact)?.into_iter().zip(&by_file) {
+        places.push(json!({"file": f, "kept": kept, "places": also}));
+    }
+    // a file added from several folders that lands in one place anyway (files laid out by date): the
+    // folders it came from, said by their names
     let mut st = con
         .prepare(
             "SELECT f.id FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NULL
-             GROUP BY f.id HAVING COUNT(o.id) > 1 ORDER BY COUNT(o.id) DESC LIMIT 300",
+             GROUP BY f.id HAVING COUNT(DISTINCT o.path) > 1 ORDER BY COUNT(o.id) DESC LIMIT 300",
         )
         .map_err(err)?;
-    let exact = st
+    let more: Vec<String> = st
         .query_map([], |r| r.get::<_, String>(0))
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    let mut places = Vec::new();
-    for (f, id) in hits(&con, &exact)?.into_iter().zip(&exact) {
+        .map_err(err)?
+        .into_iter()
+        .filter(|id| !exact.contains(id))
+        .collect();
+    for (f, id) in hits(&con, &more)?.into_iter().zip(&more) {
         let mut st = con
-            .prepare("SELECT rel FROM origins WHERE file_id=? ORDER BY mtime, id")
+            .prepare("SELECT path FROM origins WHERE file_id=? ORDER BY mtime, id")
             .map_err(err)?;
-        let rels = st
-            .query_map([id], |r| r.get::<_, Option<String>>(0))
+        let mut from: Vec<String> = Vec::new();
+        for p in st
+            .query_map([id], |r| r.get::<_, String>(0))
             .map_err(err)?
-            .collect::<rusqlite::Result<Vec<_>>>()
+            .flatten()
+        {
+            let dir = std::path::Path::new(&p)
+                .parent()
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !from.contains(&dir) {
+                from.push(dir);
+            }
+        }
+        let kept: Option<String> = con
+            .query_row(
+                "SELECT rel_path FROM locations WHERE file_id=? ORDER BY volume_id LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
             .map_err(err)?;
-        places.push(json!({"file": f, "places": rels.into_iter().flatten().collect::<Vec<_>>()}));
+        places.push(json!({"file": f, "kept": kept, "places": [], "from": from}));
     }
     Ok(json!({
         "totals": totals,

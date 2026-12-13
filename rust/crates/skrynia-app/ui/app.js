@@ -69,10 +69,18 @@ function humanDate(v, { time = true, short = false } = {}) {
   const hm = hasTime ? `, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}${hm}`;
 }
+// «1–8 березня 2025», «28 лютого – 3 березня 2025», «20 грудня 2023 – 3 січня 2024»: each part said once;
+// the year is left out for this year, as in humanDate's short form
 function dayRange(a, b) {
   if (!a) return "";
   if (!b || a.slice(0, 10) === b.slice(0, 10)) return humanDate(a, { time: false, short: true });
-  return `${humanDate(a, { time: false, short: true })} – ${humanDate(b, { time: false, short: true })}`;
+  const day = (v) => { const d = new Date(String(v).length <= 10 ? `${v}T00:00:00` : v); return isNaN(d) ? null : d; };
+  const x = day(a), y = day(b);
+  if (!x || !y) return `${humanDate(a, { time: false, short: true })} – ${humanDate(b, { time: false, short: true })}`;
+  const year = (d) => (d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`);
+  if (x.getFullYear() !== y.getFullYear()) return `${x.getDate()} ${MONTHS[x.getMonth()]} ${x.getFullYear()} – ${y.getDate()} ${MONTHS[y.getMonth()]} ${y.getFullYear()}`;
+  if (x.getMonth() !== y.getMonth()) return `${x.getDate()} ${MONTHS[x.getMonth()]} – ${y.getDate()} ${MONTHS[y.getMonth()]}${year(y)}`;
+  return `${x.getDate()}–${y.getDate()} ${MONTHS[y.getMonth()]}${year(y)}`;
 }
 function bytesText(n) {
   if (n == null) return "";
@@ -235,9 +243,10 @@ async function loadSideCounts() {
   try { side("unread", (await invoke("page", { name: "service", args: { name: "Вміст не розібрано" } })).total || 0); } catch (e) { side("unread", 0); }
   // «Дублікати» shows in the menu only while there are copies (as in Photos); no count, no badge
   try {
-    const t = (await invoke("page", { name: "dups", args: {} })).totals || {};
+    const d = await invoke("page", { name: "dups", args: {} });
+    const t = d.totals || {};
     const b = document.querySelector('nav.pages button[data-tab="dups"]');
-    if (b) b.hidden = !((t.proposed || 0) + (t.agreed || 0) + (t.deleted || 0));
+    if (b) b.hidden = !((t.proposed || 0) + (t.agreed || 0) + (t.deleted || 0) + (d.places || []).length);
   } catch (e) { /* the menu stays as it is */ }
 }
 
@@ -324,7 +333,10 @@ listen("import", ({ payload: p }) => {
   } else if (p.finished) {
     const r = p.finished;
     const added = r.new || 0;
-    const text = added ? `Додано: ${filesText(added)}` : r.copies ? "Ці файли вже є в архіві" : "Нових файлів немає";
+    const copies = r.copies || 0;
+    const text = added && copies ? `Додано ${filesText(added + copies)}. ${copies} з них ${copies === 1 ? "такий самий, як інший файл" : "такі самі, як інші файли"} архіву, їх видно в «Дублікатах»`
+      : added ? `Додано: ${filesText(added)}`
+      : copies ? "Ці файли вже є в архіві, їх видно в «Дублікатах»" : "Нових файлів немає";
     const tell = r.batch && added ? el("button", { class: "quiet", onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }, icon("mic"), "Розказати, що це") : null;
     toast(text, tell);
     invoke("overview").then((o) => (archive = o)).catch(() => {});
@@ -352,7 +364,10 @@ function picture(h) {
 function hitCard(h, list) {
   const card = el("div", { class: "hit", tabindex: "-1", title: h.name },
     el("div", { class: "thumb" }, picture(h)),
-    el("div", { class: "name", text: h.name }));
+    el("div", { class: "name", text: h.name }),
+    // the same bytes the archive keeps in another folder: shown where the user put it, with where it is kept
+    h.copy_of != null ? el("div", { class: "sub", text: h.copy_here ? `та сама, що «${h.copy_name}»` : `та сама, що в «${h.copy_of ? h.copy_of.split("/").pop() : "Архів"}»` }) : null);
+  if (h.copy_of != null) card.classList.add("copy");
   card._hit = h;
   card._list = list;
   card.addEventListener("click", (e) => { e.stopPropagation(); selectCard(card, e); });
@@ -528,6 +543,19 @@ async function showQl(i) {
   $("ql-info").classList.toggle("on", ql.info);
   if (ql.info) fill($("ql-side"), aboutFile(f));
   ql.file = f;
+  // a video whose playable copy is being made: look again every two seconds while it is still shown
+  if (f.play && f.play.waiting) {
+    const again = async () => {
+      if (seq !== ql.seq || $("ql").hidden) return;
+      let g;
+      try { g = await invoke("file", { id: h.id }); } catch (e) { return; }
+      if (seq !== ql.seq || $("ql").hidden) return;
+      if (g.play && g.play.waiting) return setTimeout(again, 2000);
+      ql.file = g;
+      fill($("ql-stage"), stageOf(g));
+    };
+    setTimeout(again, 2000);
+  }
 }
 
 // What a file looks like on its own: the picture, the player, or the text.
@@ -557,18 +585,32 @@ function stageOf(f) {
 
 // A file the window cannot show: its icon, and a way to open it where it can be.
 function cannotShow(f, quiet) {
-  const box = el("div", { class: "ql-msg" },
-    icon(KIND_ICON[f.kind] || "file"),
-    el("p", { text: quiet ? f.name || "" : "Не вдається відтворити" }),
-    el("button", { class: "quiet", text: "Відкрити в іншій програмі", onclick: () => invoke("open_outside", { id: f.id }).catch((e) => toast(plain(e, "Не вдалося відкрити файл."))) }));
-  // a video the window cannot play gets a copy it can once «Відео й звук» is installed: one line, one button
+  const outside = (cls) => el("button", { class: cls, text: "Відкрити в іншій програмі", onclick: () => invoke("open_outside", { id: f.id }).catch((e) => toast(plain(e, "Не вдалося відкрити файл."))) });
+  const text = el("p", { text: quiet ? f.name || "" : "Не вдається відтворити" });
+  const actions = el("div", { class: "ql-actions" }, outside("quiet"));
+  const box = el("div", { class: "ql-msg" }, icon(KIND_ICON[f.kind] || "file"), text, actions);
+  // a video the window cannot play gets a copy it can once «Відео й звук» is installed: one calm line,
+  // «Встановити» as the main button and the other program as a link under it; the install runs right here
   if (!quiet && f.kind === "video" && typeof featureOf === "function") {
     const offer = () => {
       const v = featureOf("video");
-      if (!v || v.state !== "available") return;
-      box.append(el("p", { class: "muted small ql-offer" },
-        `Щоб дивитися такі відео тут, встанови «${v.name}» (~${mbText(v.mb)}). `,
-        el("button", { class: "quiet", text: "Встановити", onclick: () => needFeature("video").then((ok) => ok && toast("Готово. Відкрий файл ще раз.")) })));
+      if (!v || (v.state !== "available" && !installing.has("video"))) return;
+      const progress = () => {
+        text.textContent = `Встановлюю «${v.name}»…`;
+        actions.replaceChildren(progressBar(installing.get("video")));
+        actions.firstChild.dataset.install = "video";
+        (featureWaiters.get("video") || featureWaiters.set("video", []).get("video")).push((ok) => {
+          if (ok && !$("ql").hidden && ql.file && ql.file.id === f.id) return showQl(ql.i);
+          if (!ok) draw(featureOf("video")?.error);
+        });
+      };
+      const draw = (error) => {
+        text.textContent = error || `Щоб дивитися відео тут, потрібне «${v.name}»\u00a0(~${mbText(v.mb)})`;
+        actions.replaceChildren(
+          el("button", { text: error ? "Спробувати ще раз" : "Встановити", onclick: () => { installFeature("video"); progress(); } }),
+          outside("link"));
+      };
+      if (installing.has("video")) progress(); else draw();
     };
     if (features.length) offer(); else loadFeatures().then(offer);
   }
@@ -1181,6 +1223,61 @@ function showPage(r, offset, query, seq) {
     if (seen.some((x) => x.isIntersecting)) { obs.disconnect(); load(); }
   }, { root: box, rootMargin: "400px" }).observe(more);
 }
+
+// «Усі файли» and what a search found: the same bar as in Photos while files are selected.
+{
+  const hits = $("hits");
+  hits.dataset.selscope = "";
+  const bar = selectionBar(hits, (ids, clear) => [
+    labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
+      .then(() => { clear(); toast(`Мітку «${name}» поставлено`); loadSlices(); runTimer = later(runFilter, 200, runTimer); })
+      .catch((e) => toast(plain(e)))),
+    el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(hits) }),
+  ]);
+  hits.before(bar);
+}
+
+// Delete or Backspace puts the selected files in the bin, as in Finder; a toast offers to put them back.
+// A tile that only shows where the user also added a file (its bytes are kept in another folder) stays.
+async function trashSelected(scope) {
+  const cards = [...scope.querySelectorAll(".hit.on")].filter((c) => c._hit?.id);
+  const ids = [...new Set(cards.filter((c) => c._hit.copy_of == null).map((c) => c._hit.id))];
+  if (!ids.length) {
+    const c = cards[0]?._hit;
+    if (c) toast(`Цей файл зберігається в «${c.copy_of ? c.copy_of.split("/").pop() : "Архів"}». Прибрати його можна там.`);
+    return;
+  }
+  try {
+    await act("trash", { files: ids });
+  } catch (e) {
+    return toast(plain(e));
+  }
+  clearSelection(scope);
+  cards.filter((c) => ids.includes(c._hit.id)).forEach((c) => c.remove());
+  const undo = el("button", { class: "quiet", onclick: async () => {
+    $("toast").hidden = true;
+    try { await act("restore", { files: ids }); } catch (e) { return toast(plain(e)); }
+    afterTrash();
+  } }, icon("undo-2"), "Повернути");
+  toast(ids.length === 1 ? "Файл у кошику" : `${filesText(ids.length)} у кошику`, undo);
+  afterTrash();
+}
+function afterTrash() {
+  loadTree();
+  loadSideCounts();
+  if (currentTab() === "search") runTimer = later(runFilter, 100, runTimer);
+  if (currentTab() === "view" && folderNow != null && document.querySelector(".tab.on .folder-grid")) openFolder(folderNow);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Delete" && e.key !== "Backspace") return;
+  if (!$("ql").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true], dialog")) return;
+  const tab = currentTab();
+  if (tab !== "search" && tab !== "view") return;
+  const scope = tab === "search" ? $("hits") : document.querySelector(".tab.on .folder-grid");
+  if (!scope?.querySelector(".hit.on")) return;
+  e.preventDefault();
+  trashSelected(scope);
+});
 
 $("drop-add").addEventListener("click", () => fabActions.files());
 
@@ -1800,7 +1897,14 @@ let storyRecording = false;
 function storyError(e) {
   $("story-error").textContent = e ? plain(e) : "";
 }
-const batchTitle = (b) => `Додано ${humanDate(b.started, { time: false, short: true })}: ${filesText(b.files)}`;
+// every file the user added counts, also one whose same bytes were already in the archive
+const batchAdded = (b) => Math.max(b.added || 0, b.files || 0);
+const batchTitle = (b) => `Додано ${humanDate(b.started, { time: false, short: true })}: ${filesText(batchAdded(b))}`;
+// the files of the batch whose same bytes the archive already keeps (from before or from this batch)
+const batchCopies = (b) => {
+  const n = b.stored == null ? 0 : batchAdded(b) - b.stored;
+  return n > 0 ? (n === 1 ? "1 з них такий самий, як інший файл архіву" : `${n} з них такі самі, як інші файли архіву`) : "";
+};
 
 async function tellAbout(batch) {
   showTab("story");
@@ -1820,7 +1924,7 @@ async function loadBatches() {
     class: b.id === story.batch ? "on" : "",
     onclick: () => selectBatch(b.id),
   }, el("span", { class: "batch-thumbs" }, (b.samples || []).slice(0, 3).map((h) => el("span", {}, picture(h)))),
-    el("span", { class: "batch-name" }, batchTitle(b), b.folder ? el("small", { text: b.folder }) : null),
+    el("span", { class: "batch-name" }, batchTitle(b), b.folder ? el("small", { text: b.folder }) : null, batchCopies(b) ? el("small", { text: batchCopies(b) }) : null),
     b.stories.length ? icon("mic") : null)));
   if (!batches.length) $("batch-list").append(el("p", { class: "muted", text: "Тут з'являться файли, які ти додаси." }));
   else if (story.batch == null) selectBatch(batches[0].id);
@@ -2194,10 +2298,12 @@ function loadTree() {
 
 // A folder as Finder shows it: its folders first, then its files, in one grid. A double-click goes into
 // a folder; the line above leads back up by the folders' names.
+let folderNow = null;
 function openFolder(path) {
   document.querySelectorAll(".tree-item.on").forEach((x) => x.classList.remove("on"));
   document.querySelector(`.tree-item[data-path="${CSS.escape(path)}"]`)?.classList.add("on");
   const from = currentTab() === "view" ? (back.length ? back.pop() : { tab: "search" }) : { tab: currentTab() };
+  folderNow = path;
   openView(async (v) => {
     let r;
     try {

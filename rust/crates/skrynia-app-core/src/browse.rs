@@ -89,7 +89,8 @@ pub(crate) const HIT: &str =
 /// A few files of an import batch (in the order they were taken), for its thumbnails.
 pub(crate) fn batch_sample(con: &Connection, batch: i64, n: usize) -> Vec<Value> {
     let Ok(mut st) = con.prepare(&format!(
-        "{HIT} WHERE f.batch_id=?1 AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id LIMIT ?2"
+        "{HIT} WHERE (f.batch_id=?1 OR f.id IN (SELECT file_id FROM origins WHERE batch_id=?1))
+           AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id LIMIT ?2"
     )) else {
         return Vec::new();
     };
@@ -267,11 +268,34 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
             None => own.push((rest.to_string(), id)),
         }
     }
+    // files the user put here whose same bytes the archive keeps in another folder: shown here too, so
+    // nothing they added is missing from the folder they put it in
+    let mut copies: std::collections::HashMap<String, (String, String)> = Default::default();
+    for c in import::copy_places(&con, vid).map_err(err)? {
+        let Some(rest) = c.place.strip_prefix(prefix.as_str()) else { continue };
+        match rest.split_once('/') {
+            Some((sub, _)) => *folders.entry(sub.to_string()).or_default() += 1,
+            None => {
+                let (kept, kept_name) = c
+                    .kept
+                    .rsplit_once('/')
+                    .map(|(d, n)| (d.to_string(), n.to_string()))
+                    .unwrap_or_else(|| (String::new(), c.kept.clone()));
+                copies.insert(rest.to_string(), (kept, kept_name));
+                own.push((rest.to_string(), c.file_id));
+            }
+        }
+    }
     own.sort_by_key(|(name, _)| name.to_lowercase());
     let mut one = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
     let mut files = Vec::new();
     for (name, id) in own {
         let mut h = one.query_row([&id], |r| hit(&con, r)).map_err(err)?;
+        if let Some((kept, kept_name)) = copies.get(&name) {
+            h["copy_of"] = json!(kept);
+            h["copy_name"] = json!(kept_name);
+            h["copy_here"] = json!(*kept == prefix.trim_end_matches('/'));
+        }
         h["disk_name"] = json!(name);
         files.push(h);
     }
@@ -353,6 +377,10 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
         .map(|d| d.as_secs());
     let play = match playback::serve(&con, &core.data, fid).map_err(err)? {
         Serve::Play { path, mime } => json!({"path": path.display().to_string(), "mime": mime}),
+        // a copy is needed and nothing can make one until «Відео й звук» is installed: say so, never wait
+        Serve::Waiting if skrynia_media::tools::Tools::locate(&core.data).ffmpeg_command().is_none() => {
+            json!({"failed": "потрібне «Відео й звук»", "needs": "video"})
+        }
         Serve::Waiting => json!({"waiting": true}),
         Serve::Failed(why) => json!({"failed": why}),
         Serve::NotVideo => Value::Null,

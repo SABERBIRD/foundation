@@ -385,3 +385,80 @@ fn the_users_write_is_not_held_up_by_an_import() {
     );
     assert_eq!(stats.new, 400);
 }
+
+/// Adding a folder in which some files are the same bytes loses nothing: every source file stays as it
+/// was, every one is recorded with where it came from, every stored file is on disk, and each copy's own
+/// place is known, so the folder it was put in can still show it.
+#[test]
+fn adding_copies_loses_no_file() {
+    let (dir, writer) = new_writer();
+    let src = dir.path().join("Тест");
+    let mut originals = Vec::new();
+    for i in 0..10 {
+        let p = src.join(format!("Шрайк/shrike_{i}.jpg"));
+        write(&p, &jpeg_with_exif(&format!("2025:03:0{} 10:00:00", i % 9 + 1), i as u8 + 1));
+        originals.push(p);
+    }
+    for i in 0..26 {
+        let p = src.join(format!("Говерла/IMG_{i}.txt"));
+        write(&p, format!("нотатка {i}").as_bytes());
+        originals.push(p);
+    }
+    // two copies: one of a photo into «Документи», one inside the same folder under another name
+    let copy = src.join("Документи/shrike_0.jpg");
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    fs::copy(&originals[0], &copy).unwrap();
+    originals.push(copy);
+    let copy2 = src.join("Говерла/IMG_0 (копія).txt");
+    fs::copy(&originals[10], &copy2).unwrap();
+    originals.push(copy2);
+    let before: Vec<Vec<u8>> = originals.iter().map(|p| fs::read(p).unwrap()).collect();
+    assert_eq!(originals.len(), 38);
+
+    let stats = import::import_folder_into(&writer, &dir.path().join("дані"), &src, Some(""), |_| {}).unwrap();
+    assert_eq!((stats.files, stats.errors), (38, 0));
+    assert_eq!(stats.new + stats.copies, 38, "every file is either stored or recorded as a copy");
+    assert_eq!((stats.new, stats.copies), (36, 2));
+
+    // the folder that was added is untouched
+    for (p, bytes) in originals.iter().zip(&before) {
+        assert_eq!(&fs::read(p).unwrap(), bytes, "{} changed", p.display());
+    }
+    let con = reader(&dir);
+    assert_eq!(one(&con, "SELECT COUNT(*) FROM origins"), "38");
+    // every stored file is on disk with its bytes
+    let (vid, root) = import::volume_path(&con, None).unwrap();
+    for r in rows(&con, "SELECT l.rel_path, f.size FROM locations l JOIN files f ON f.id=l.file_id") {
+        let on_disk = fs::metadata(root.join(&r[0])).unwrap().len();
+        assert_eq!(on_disk.to_string(), r[1], "{}", r[0]);
+    }
+    // the places of the two copies are known, each pointing at the one stored file
+    let places = import::copy_places(&con, vid).unwrap();
+    let mut got: Vec<(String, String)> = places.iter().map(|c| (c.place.clone(), c.kept.clone())).collect();
+    got.sort();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got.contains(&("Тест/Говерла/IMG_0 (копія).txt".into(), "Тест/Говерла/IMG_0.txt".into()))
+        || got.contains(&("Тест/Говерла/IMG_0.txt".into(), "Тест/Говерла/IMG_0 (копія).txt".into())), "{got:?}");
+    assert!(got.iter().any(|(p, k)| (p == "Тест/Шрайк/shrike_0.jpg" && k == "Тест/Документи/shrike_0.jpg")
+        || (p == "Тест/Документи/shrike_0.jpg" && k == "Тест/Шрайк/shrike_0.jpg")), "{got:?}");
+}
+
+/// A folder whose every file is already in the archive (added on its own) still shows where it was put.
+#[test]
+fn a_folder_of_only_copies_keeps_its_place() {
+    let (dir, writer) = new_writer();
+    let data = dir.path().join("дані");
+    let a = dir.path().join("Шрайк/shrike_0.jpg");
+    write(&a, &jpeg_with_exif("2025:03:01 10:00:00", 7));
+    let b = dir.path().join("Документи/shrike_0.jpg");
+    fs::create_dir_all(b.parent().unwrap()).unwrap();
+    fs::copy(&a, &b).unwrap();
+    import::import_folder_into(&writer, &data, a.parent().unwrap(), Some("Фото"), |_| {}).unwrap();
+    let s = import::import_folder_into(&writer, &data, b.parent().unwrap(), Some("Фото"), |_| {}).unwrap();
+    assert_eq!((s.new, s.copies), (0, 1));
+    let con = reader(&dir);
+    let (vid, _) = import::volume_path(&con, None).unwrap();
+    let got: Vec<(String, String)> =
+        import::copy_places(&con, vid).unwrap().into_iter().map(|c| (c.place, c.kept)).collect();
+    assert_eq!(got, vec![("Фото/Документи/shrike_0.jpg".to_string(), "Фото/Шрайк/shrike_0.jpg".to_string())]);
+}

@@ -53,7 +53,10 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
                (SELECT count(DISTINCT x.id) FROM (
                   SELECT id FROM files WHERE batch_id=b.id AND trashed_at IS NULL
                   UNION SELECT o.file_id FROM origins o JOIN files f ON f.id=o.file_id
-                    WHERE o.batch_id=b.id AND f.trashed_at IS NULL) x)
+                    WHERE o.batch_id=b.id AND f.trashed_at IS NULL) x),
+               (SELECT count(*) FROM origins o JOIN files f ON f.id=o.file_id
+                  WHERE o.batch_id=b.id AND f.trashed_at IS NULL),
+               (SELECT count(*) FROM files WHERE batch_id=b.id AND trashed_at IS NULL)
              FROM batches b WHERE b.kind='import' AND b.undone_at IS NULL ORDER BY b.id DESC LIMIT ?",
         )
         .map_err(err)?;
@@ -68,7 +71,8 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
                 .map(|n| n.to_string_lossy().into_owned());
             Ok(
                 json!({"id": id, "folder": name, "started": r.get::<_, String>(2)?,
-                      "finished": r.get::<_, Option<String>>(3)?, "files": r.get::<_, i64>(4)?}),
+                      "finished": r.get::<_, Option<String>>(3)?, "files": r.get::<_, i64>(4)?,
+                      "added": r.get::<_, i64>(5)?, "stored": r.get::<_, i64>(6)?}),
             )
         })
         .map_err(err)?

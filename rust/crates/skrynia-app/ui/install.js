@@ -7,7 +7,7 @@ const installing = new Map(); // key → {done, total}
 const featureWaiters = new Map(); // key → [resolve] for the dialogs waiting on an install
 
 function mbText(mb) {
-  return mb >= 1000 ? `${(mb / 1000).toLocaleString("uk-UA", { maximumFractionDigits: 1 })} ГБ` : `${Math.max(1, Math.round(mb))} МБ`;
+  return mb >= 1000 ? `${(mb / 1000).toLocaleString("uk-UA", { maximumFractionDigits: 1 })}\u00a0ГБ` : `${Math.max(1, Math.round(mb))}\u00a0МБ`;
 }
 
 async function loadFeatures() {
@@ -91,6 +91,7 @@ listen("install", ({ payload: p }) => {
   };
   fillBar(row);
   if ($("need").open && $("need").dataset.key === p.key) fillBar($("need"));
+  fillBar(document.querySelector(`[data-install="${p.key}"]`)?.parentElement);
 });
 
 // Ask before a page uses a feature that is not here yet. Resolves true when the feature is ready

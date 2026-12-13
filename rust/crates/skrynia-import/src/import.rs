@@ -939,7 +939,21 @@ fn import_sources(
         });
     }
     stats.seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-    let stored = stats.to_json();
+    let mut stored = stats.to_json();
+    // the archive folder new files went to: where each file of this batch belongs, also one whose same
+    // bytes were already kept elsewhere (copy_places)
+    if let Some(f) = &into {
+        stored.insert("into".into(), json!(f));
+        // files picked one by one go in by their own names, not under the folder they lay in
+        let loose: Vec<String> = work
+            .iter()
+            .filter(|(_, _, whole)| !whole)
+            .filter_map(|(_, p, _)| p.to_str().map(str::to_string))
+            .collect();
+        if !loose.is_empty() {
+            stored.insert("loose".into(), json!(loose));
+        }
+    }
     let mut logged = stored.clone();
     logged.remove("error_list");
     writer
@@ -1123,4 +1137,131 @@ pub fn origins_of(con: &Connection, file_id: &str) -> Result<Vec<String>> {
     let mut stmt = con.prepare("SELECT rel FROM origins WHERE file_id=? ORDER BY id")?;
     let rows = stmt.query_map([file_id], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A place where the user put a file that the archive keeps only once: the same bytes were added from
+/// two folders, so the second one was recorded as a copy, not written again. `kept` is where the one
+/// stored file lies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyPlace {
+    /// The place in the volume the copy would have had (`Фото/Шрайк/shrike_0.jpg`).
+    pub place: String,
+    pub file_id: String,
+    pub kept: String,
+}
+
+fn join_place(prefix: &str, rel: &str) -> String {
+    if prefix.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{prefix}/{rel}")
+    }
+}
+
+/// [`CopyPlace`]s of a volume. Only reads. A batch's folder is learned from the files it placed under their
+/// own names (`place = folder + origin.rel`); batches in the date layout have none and give no places. A
+/// copy is shown only when another origin of the same file is exactly where the file lies, so a file the
+/// user moved later shows no ghost at its old place.
+pub fn copy_places(con: &Connection, volume_id: i64) -> Result<Vec<CopyPlace>> {
+    use std::collections::HashMap;
+    let mut st = con.prepare(
+        "SELECT o.file_id, coalesce(o.batch_id, 0), o.rel, replace(l.rel_path, '\\', '/'), o.path,
+                (SELECT COUNT(*) FROM origins x WHERE x.file_id=o.file_id AND x.parent_file_id IS NULL)
+         FROM origins o JOIN files f ON f.id=o.file_id
+         JOIN locations l ON l.file_id=o.file_id AND l.volume_id=?1
+         WHERE f.trashed_at IS NULL AND o.parent_file_id IS NULL",
+    )?;
+    let rows: Vec<(String, i64, String, String, String, i64)> = st
+        .query_map([volume_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    // each batch's folder: the prefix most of its placed files have
+    let mut votes: HashMap<i64, HashMap<String, usize>> = HashMap::new();
+    for (_, batch, rel, at, _, _) in &rows {
+        let prefix = if at == rel {
+            Some(String::new())
+        } else {
+            at.strip_suffix(rel.as_str())
+                .and_then(|p| p.strip_suffix('/'))
+                .map(str::to_string)
+        };
+        if let Some(p) = prefix {
+            *votes.entry(*batch).or_default().entry(p).or_default() += 1;
+        }
+    }
+    // a batch of nothing but copies has no placed file to vote: its folder as the import recorded it,
+    // else (archives from before that was recorded) the folder most batches used
+    let mut all: HashMap<String, usize> = HashMap::new();
+    for v in votes.values() {
+        for (p, n) in v {
+            *all.entry(p.clone()).or_default() += n;
+        }
+    }
+    let usual = all.into_iter().max_by_key(|(_, n)| *n).map(|(p, _)| p);
+    let mut folder: HashMap<i64, String> = votes
+        .into_iter()
+        .filter_map(|(b, v)| v.into_iter().max_by_key(|(_, n)| *n).map(|(p, _)| (b, p)))
+        .collect();
+    let mut loose: HashMap<i64, HashSet<String>> = HashMap::new();
+    {
+        let mut st = con.prepare("SELECT id, stats FROM batches WHERE kind='import'")?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, stats) in rows {
+            let stats = stats.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            if let Some(list) = stats.as_ref().and_then(|v| v.get("loose")).and_then(Value::as_array) {
+                loose.insert(id, list.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            }
+            let into = stats.and_then(|v| v.get("into").and_then(Value::as_str).map(str::to_string));
+            match into {
+                Some(f) => {
+                    folder.insert(id, f);
+                }
+                None => {
+                    if let Some(u) = &usual {
+                        folder.entry(id).or_insert_with(|| u.clone());
+                    }
+                }
+            }
+        }
+    }
+    let taken: HashSet<String> = {
+        let mut st = con.prepare("SELECT lower(replace(rel_path, '\\', '/')) FROM locations WHERE volume_id=?")?;
+        let v = st
+            .query_map([volume_id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    let mut by_file: HashMap<&str, Vec<(Option<String>, &str)>> = HashMap::new();
+    for (fid, batch, rel, at, path, n) in &rows {
+        if *n > 1 {
+            let by_name = loose.get(batch).is_some_and(|l| l.contains(path));
+            let rel = if by_name { rel.rsplit('/').next().unwrap_or(rel) } else { rel.as_str() };
+            let expected = folder.get(batch).map(|p| join_place(p, rel));
+            by_file.entry(fid.as_str()).or_default().push((expected, at.as_str()));
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for (fid, list) in by_file {
+        let at = list[0].1;
+        if !list.iter().any(|(e, _)| e.as_deref() == Some(at)) {
+            continue; // the file was moved (or renamed) since: nothing to say about the old places
+        }
+        for (expected, _) in &list {
+            let Some(place) = expected else { continue };
+            if place == at || taken.contains(&place.to_lowercase()) || !seen.insert(place.to_lowercase()) {
+                continue;
+            }
+            out.push(CopyPlace {
+                place: place.clone(),
+                file_id: fid.to_string(),
+                kept: at.to_string(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.place.cmp(&b.place));
+    Ok(out)
 }

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use skrynia_import::import;
-use skrynia_store::{Archive, Writer};
+use skrynia_store::{Archive, Priority, Writer};
 
 pub mod browse;
 pub mod device;
@@ -66,9 +66,15 @@ impl Core {
             }
             e => err(e),
         })?;
+        let writer = Writer::start(archive);
+        // work cut off when the window closed goes back to the queue (it would never be done otherwise)
+        writer
+            .submit(Priority::User, skrynia_store::queue::requeue_interrupted)
+            .wait()
+            .map_err(err)?;
         Ok(Core {
             data: data.to_path_buf(),
-            writer: Writer::start(archive),
+            writer,
         })
     }
 
@@ -230,5 +236,33 @@ pub fn schema_message(found: i64, expected: i64) -> String {
             "архів має версію схеми {found}, а програма працює лише з версією {expected}. Старіший архів \
              спершу треба перевести на мітки з UUID у Python-версії (migrate-labels)."
         )
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    /// A file whose reading was cut off when the window closed is read after the next start.
+    #[test]
+    fn interrupted_work_goes_back_to_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_or_create(dir.path()).unwrap();
+        core.writer()
+            .submit(Priority::User, |con| {
+                skrynia_store::queue::enqueue(con, "parse", "abc", None, 10)?;
+                con.execute("UPDATE tasks SET state='running', started_at=datetime('now')", [])?;
+                Ok(())
+            })
+            .wait()
+            .unwrap();
+        drop(core);
+        let core = Core::open(dir.path()).unwrap();
+        let state: String = core
+            .reader()
+            .unwrap()
+            .query_row("SELECT state FROM tasks WHERE file_id='abc'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(state, "queued");
     }
 }

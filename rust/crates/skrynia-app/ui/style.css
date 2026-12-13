@@ -529,6 +529,12 @@ body.ql-open { overflow: hidden; }
 .ql-msg audio { width: min(480px, 70vw); }
 .ql-msg p { margin: 0; }
 .ql-msg button.quiet { color: #f2ece4; border-color: rgba(255,255,255,.4); }
+.ql-msg > p { max-width: 420px; font-size: 15px; line-height: 1.4; }
+.ql-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 240px; }
+.ql-actions .bar-track { width: 240px; }
+button.link { background: none; border: 0; padding: 2px 4px; color: var(--accent); }
+button.link:hover:not(:disabled) { text-decoration: underline; filter: none; }
+.ql-msg button.link { color: #d8cfc4; }
 .ql-wait .tile-icon .ic { width: 64px; height: 64px; }
 .ql-text { width: min(760px, 100%); max-height: 100%; overflow: auto; background: var(--panel); color: var(--text); padding: 20px 24px; border-radius: 8px; white-space: pre-wrap; font-family: inherit; font-size: 15px; line-height: 1.55; margin: 0; }
 .ql-side { width: 320px; flex: none; overflow: auto; background: var(--panel); color: var(--text); padding: 16px 18px; border-radius: 12px 0 0 0; }

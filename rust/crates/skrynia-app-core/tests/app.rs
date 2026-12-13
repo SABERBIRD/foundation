@@ -400,7 +400,11 @@ fn new_files_go_where_chosen_by_their_names() {
         .iter()
         .map(|f| f["disk_name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["план (2).txt", "план.txt"]);
+    // «копія.txt» has the bytes of «Похід/план.txt»: kept once, still shown where it was put
+    assert_eq!(names, vec!["копія.txt", "план (2).txt", "план.txt"]);
+    assert_eq!(top["files"][0]["copy_of"], "Похід");
+    assert_eq!(top["files"][0]["copy_name"], "план.txt");
+    assert!(top["files"][1].get("copy_of").is_none());
     let inner = browse::folder(&core, "Похід").unwrap();
     assert_eq!(inner["folders"][0]["path"], "Похід/день 2");
     assert_eq!(inner["files"][0]["disk_name"], "план.txt");

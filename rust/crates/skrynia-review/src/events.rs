@@ -149,7 +149,15 @@ pub fn human_date(lo: &NaiveDateTime, hi: &NaiveDateTime) -> String {
             lo.year()
         )
     } else {
-        format!("{} – {}", lo.format("%d.%m.%Y"), hi.format("%d.%m.%Y"))
+        format!(
+            "{} {} {} – {} {} {}",
+            lo.day(),
+            m(lo),
+            lo.year(),
+            hi.day(),
+            m(hi),
+            hi.year()
+        )
     }
 }
 
@@ -838,7 +846,7 @@ mod tests {
         );
         assert_eq!(
             human_date(&t("2019-12-31T10:00:00"), &t("2020-01-02T12:00:00")),
-            "31.12.2019 – 02.01.2020"
+            "31 грудня 2019 – 2 січня 2020"
         );
         assert_eq!(
             isoformat(&t("2024-05-01T10:01:02.5+02:00")),

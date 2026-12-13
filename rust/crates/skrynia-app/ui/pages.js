@@ -740,9 +740,18 @@ async function showDups(v, tab = dupsTab) {
   const t = r.totals;
   const tabBtn = (id, text, n) => el("button", { class: id === tab ? "on" : "", text: `${text} (${n})`, onclick: () => showDups(v, id) });
   const lists = {
-    proposed: [r.proposed.map((g) => card(g, true)),
-      r.places.length ? el("details", {}, el("summary", { class: "muted small", text: `Ще ${r.places.length} файлів прийшли з кількох місць, але зберігаються один раз і місця не займають` }),
-        r.places.map((p) => el("div", { class: "group placed" }, tile(p.file), el("div", { class: "muted small", text: p.places.map(placeText).join("\n"), style: "white-space: pre-line" })))) : null],
+    proposed: [
+      // the same file added in several folders: the archive keeps its bytes once, so it takes no room;
+      // each place it was added to still shows it (folder view marks it «та сама, що в …»)
+      r.places.length ? [el("h3", { text: "Однакові файли в різних папках" }),
+        el("p", { class: "muted small", text: "Ці файли додано в кілька папок. Архів зберігає кожен один раз, тому зайвого місця вони не займають. У кожній папці файл видно." }),
+        r.places.map((p) => {
+          return el("div", { class: "group placed" }, tile(p.file),
+            el("div", { class: "muted small", style: "white-space: pre-line",
+              text: [`зберігається ${placeText(p.kept)}`, ...p.places.map((x) => (placeText(x) === placeText(p.kept) ? `додано також як «${x.split(/[\\/]/).pop()}»` : `додано також ${placeText(x)}`)),
+                p.from && p.from.length ? `додано з папок ${p.from.map((x) => `«${x || "без назви"}»`).join(", ")}` : ""].filter(Boolean).join("\n") }));
+        })] : null,
+      r.places.length && r.proposed.length ? el("h3", { text: "Схожі файли" }) : null, r.proposed.map((g) => card(g, true))],
     agreed: r.agreed.map((g) => card(g, false)),
     deleted: r.deleted.map((g) => card(g, false)),
   };
@@ -754,7 +763,7 @@ async function showDups(v, tab = dupsTab) {
     page_ ? null : backLink("← Назад"),
     el("h2", { text: "Дублікати" }),
     el("p", { class: "muted", text: room + bin }),
-    el("nav", { class: "sub" }, tabBtn("proposed", "Пропозиції", t.proposed), tabBtn("agreed", "Погоджені", t.agreed), tabBtn("deleted", "Видалені", t.deleted)),
+    el("nav", { class: "sub" }, tabBtn("proposed", "Пропозиції", t.proposed + r.places.length), tabBtn("agreed", "Погоджені", t.agreed), tabBtn("deleted", "Видалені", t.deleted)),
     line,
     (Array.isArray(shown) ? shown.flat().filter(Boolean).length : shown) ? shown : el("p", { class: "muted", text: empty[tab] }));
 }
