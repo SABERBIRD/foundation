@@ -110,7 +110,8 @@ pub fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
         return None;
     }
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let u32_at =
+        |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     let mut at = 12;
     let mut format = None;
     while at + 8 <= bytes.len() {
@@ -118,7 +119,12 @@ pub fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
         let len = u32_at(at + 4) as usize;
         let body = at + 8;
         if id == b"fmt " && body + 16 <= bytes.len() {
-            format = Some((u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14)));
+            format = Some((
+                u16_at(body),
+                u16_at(body + 2),
+                u32_at(body + 4),
+                u16_at(body + 14),
+            ));
         } else if id == b"data" {
             let (pcm, channels, rate, bits) = format?;
             if pcm != 1 || bits != 16 || channels == 0 {
@@ -351,6 +357,66 @@ impl Feeder {
         }
         let _ = self.tx.send(Msg::Sound(sound.to_vec()));
     }
+}
+
+/// Write the user's own text (his edits of what was recognised, or of a note he typed) over a saved
+/// note's text. Only a `.txt` saved in one of `folders` (dictation's and typed notes') is written; a
+/// recording stays as it was.
+pub fn rewrite(folders: &[&Path], txt: &Path, text: &str) -> Res<()> {
+    let inside = |p: &Path| p.canonicalize().ok();
+    let parent = txt.parent().and_then(inside);
+    let ok = txt.extension().is_some_and(|e| e == "txt")
+        && txt.is_file()
+        && parent.is_some()
+        && folders.iter().any(|f| inside(f) == parent);
+    if !ok {
+        return Err("цей текст не з нотаток цього архіву".into());
+    }
+    std::fs::write(txt, text).map_err(err)
+}
+
+/// Where typed notes go (`<data>/Нотатки`).
+pub const NOTES: &str = "Нотатки";
+
+/// Save a note the user typed as `Нотатка <date time>.txt` in `folder`; returns its path.
+pub fn save_note(folder: &Path, text: &str) -> Res<PathBuf> {
+    if text.trim().is_empty() {
+        return Err("нотатка порожня".into());
+    }
+    std::fs::create_dir_all(folder).map_err(err)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
+    let mut path = folder.join(format!("Нотатка {stamp}.txt"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("Нотатка {stamp} ({n}).txt"));
+        n += 1;
+    }
+    std::fs::write(&path, text).map_err(err)?;
+    Ok(path)
+}
+
+/// Keep a typed note as the user leaves it, like a notes app: its text is written, and a note left
+/// empty is removed at once, so no empty «Нотатка …» file stays behind. Only a `Нотатка ….txt` in
+/// `folder` is touched (written again under the same name if it was removed while empty). Returns
+/// whether the file is there now.
+pub fn put_note(folder: &Path, txt: &Path, text: &str) -> Res<bool> {
+    let named = txt.extension().is_some_and(|e| e == "txt")
+        && txt
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("Нотатка "));
+    let inside = |p: &Path| p.canonicalize().ok();
+    let parent = txt.parent().and_then(inside);
+    if !named || parent.is_none() || parent != inside(folder) {
+        return Err("цей текст не з нотаток цього архіву".into());
+    }
+    if text.trim().is_empty() {
+        if txt.exists() {
+            std::fs::remove_file(txt).map_err(err)?;
+        }
+        return Ok(false);
+    }
+    std::fs::write(txt, text).map_err(err)?;
+    Ok(true)
 }
 
 /// Save a session's recording and text under a name of its time; returns both paths.

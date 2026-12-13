@@ -1,0 +1,506 @@
+//! «Вміст не розібрано» (and any other service label), «Журнал» with its undo, and «Папки».
+
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Value};
+use skrynia_labels::{UNCERTAIN, UNPARSED};
+use skrynia_review::{findings, folders};
+
+use super::{hits, s};
+use crate::{err, Core, Res};
+
+const SERVICE_FILES: i64 = 2000;
+
+/// The files of a service label with the reason for each («Вміст не розібрано» and the like).
+pub fn service(core: &Core, args: &Value) -> Res<Value> {
+    let name = match s(args, "name") {
+        "" => UNPARSED,
+        n => n,
+    };
+    if name == UNCERTAIN {
+        return Err("«Невпевнено» має свою сторінку.".into());
+    }
+    let con = core.reader()?;
+    let lid: Option<String> = con
+        .query_row(
+            "SELECT id FROM label_details WHERE type='service' AND name=?",
+            [name],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let intro = match name {
+        UNPARSED => {
+            "Формат поки не розбирається: файл збережено, він бере участь у пошуку й подіях за назвою, \
+             шляхом і метаданими. Коли з'явиться читач, розбереться сам."
+        }
+        _ => "",
+    };
+    let Some(lid) = lid else {
+        return Ok(json!({"name": name, "intro": intro, "total": 0, "files": []}));
+    };
+    let hidden = findings::hidden(&con).map_err(err)?;
+    let mut st = con
+        .prepare(
+            "SELECT f.id, fl.value FROM applied_statements fl JOIN files f ON f.id=fl.file_id
+             WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id LIMIT ?",
+        )
+        .map_err(err)?;
+    let rows = st
+        .query_map(params![lid, SERVICE_FILES], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut order: Vec<String> = Vec::new();
+    let mut why: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for (fid, value) in rows {
+        if hidden.contains(&fid) {
+            continue;
+        }
+        let v: Value = value
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        if !why.contains_key(&fid) {
+            order.push(fid.clone());
+        }
+        let list = why.entry(fid).or_default();
+        if let Some(text) = v
+            .get("чому")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            list.push(text.to_owned());
+        }
+    }
+    let mut files = hits(&con, &order)?;
+    for f in &mut files {
+        if let Some(w) = f["id"].as_str().and_then(|id| why.get(id)) {
+            f["why"] = json!(w.join(" · "));
+        }
+    }
+    Ok(json!({"name": name, "intro": intro, "total": order.len(), "files": files}))
+}
+
+// ---------------------------------------------------------------- «Журнал»
+
+fn action_ua(action: &str) -> &str {
+    match action {
+        "vision" => "модель зору",
+        "process" => "розбір",
+        "trash" => "у кошик",
+        "restore" => "з кошика",
+        "mark" => "мітка",
+        "unmark" => "зняв мітку",
+        "drop" => "прибрав мітку",
+        "undrop" => "повернув мітку",
+        "rename" => "перейменування",
+        "events-error" => "помилка перерахунку подій",
+        "set-date" => "своя дата",
+        "keep-all" => "лишити всі",
+        "delete-label" => "видалив мітку",
+        "spread" => "мітку поставила система",
+        "undo" => "повернуто",
+        "merge-auto" => "мітки злила система",
+        "merge" => "об'єднання міток",
+        "distinct" => "мітки різні",
+        "part-of" => "мітка — частина іншої",
+        "forget-folder" => "забув папку",
+        "hide-label" => "сховав файли мітки",
+        "unhide-label" => "знову показав файли мітки",
+        "pause" => "звільнив комп'ютер (пауза)",
+        "resume" => "рахувати далі",
+        other => other,
+    }
+}
+
+fn str_of<'a>(v: &'a Value, path: &[&str]) -> &'a str {
+    let mut cur = v;
+    for p in path {
+        cur = &cur[*p];
+    }
+    cur.as_str().unwrap_or("")
+}
+
+fn count_of(v: &Value, key: &str) -> usize {
+    v[key].as_array().map_or(0, Vec::len)
+}
+
+pub fn journal(core: &Core) -> Res<Value> {
+    let con = core.reader()?;
+    let mut st = con
+        .prepare("SELECT id, at, action, entity, entity_id, data FROM journal ORDER BY id DESC LIMIT 300")
+        .map_err(err)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, at, action, entity, entity_id, data)| {
+            let raw = data.unwrap_or_default();
+            let d: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+            let entity = entity.unwrap_or_default();
+            let entity_id = entity_id.unwrap_or_default();
+            let mut label = Value::Null;
+            let what = match action.as_str() {
+                "merge-auto" => {
+                    label = json!(entity_id);
+                    format!(
+                        "«{}» + «{}» → «{}» — {}",
+                        str_of(&d, &["src", "name"]),
+                        str_of(&d, &["tgt_name"]),
+                        str_of(&d, &["name"]),
+                        str_of(&d, &["чому"])
+                    )
+                }
+                "forget-folder" => format!(
+                    "«{entity_id}»: прибрано місць {}, у кошик {} файлів, що лежали лише там",
+                    count_of(&d, "rows"),
+                    count_of(&d, "trashed")
+                ),
+                "spread" => {
+                    label = json!(entity_id);
+                    format!(
+                        "«{}» на {} файлів — {}",
+                        str_of(&d, &["name"]),
+                        count_of(&d, "files"),
+                        str_of(&d, &["чому"])
+                    )
+                }
+                _ => raw.chars().take(300).collect(),
+            };
+            let undone = d.get("скасовано").filter(|u| !u.is_null());
+            json!({
+                "id": id,
+                "at": at.chars().take(19).collect::<String>().replace('T', " "),
+                "action": action_ua(&action),
+                "what_of": if entity == "folder" { entity.clone() } else {
+                    format!("{entity} {}", entity_id.chars().take(12).collect::<String>())
+                },
+                "text": what,
+                "label": label,
+                "undone": undone.is_some(),
+                "skipped": undone.and_then(|u| u.get("пропущено")).and_then(Value::as_i64).unwrap_or(0),
+                "can_undo": undone.is_none()
+                    && ["spread", "trash", "merge-auto", "forget-folder"].contains(&action.as_str()),
+            })
+        })
+        .collect();
+    Ok(json!({"rows": out}))
+}
+
+// ---------------------------------------------------------------- «Папки»
+
+pub fn folder(core: &Core, args: &Value) -> Res<Value> {
+    let pre = s(args, "path").trim_matches('/').to_owned();
+    let con = core.reader()?;
+    let subs = folders::children(&con, &pre).map_err(err)?;
+    let crumbs: Vec<Value> = if pre.is_empty() {
+        Vec::new()
+    } else {
+        folders::crumbs(&format!("{pre}/x"))
+            .into_iter()
+            .map(|(name, path)| json!({"name": name, "path": path}))
+            .collect()
+    };
+    let mut summary = Value::Null;
+    let mut only_here = Vec::new();
+    if !pre.is_empty() {
+        let s = folders::summary(&con, &pre).map_err(err)?;
+        let hidden = findings::hidden(&con).map_err(err)?;
+        let sample: Vec<String> = s
+            .only_here
+            .iter()
+            .filter(|f| !hidden.contains(*f))
+            .take(24)
+            .cloned()
+            .collect();
+        only_here = hits(&con, &sample)?;
+        summary = json!({"placements": s.placements, "files": s.files, "keep": s.keep,
+                         "only_here": s.only_here.len()});
+    }
+    Ok(json!({
+        "path": pre,
+        "name": pre.rsplit('/').next().unwrap_or(""),
+        "crumbs": crumbs,
+        "summary": summary,
+        "only_here": only_here,
+        "subs": subs.into_iter().map(|(name, n)| json!({
+            "name": name,
+            "path": if pre.is_empty() { name.clone() } else { format!("{pre}/{name}") },
+            "count": n,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+// ---------------------------------------------------------------- «Кошик» and duplicates
+
+fn dedupe_why(extra: Option<String>) -> String {
+    extra
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["dedupe"]["чому"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "у кошику".into())
+}
+
+/// Files in the trash, newest first; `auto` keeps only the ones the archive put there as duplicates.
+/// The trash is never emptied by the archive.
+pub fn trash(core: &Core, args: &Value) -> Res<Value> {
+    let auto = s(args, "source") == "auto";
+    let con = core.reader()?;
+    let sql = format!(
+        "SELECT id, extra FROM files WHERE trashed_at IS NOT NULL{} ORDER BY trashed_at DESC",
+        if auto {
+            " AND json_extract(extra,'$.dedupe') IS NOT NULL
+              AND coalesce(json_extract(extra,'$.dedupe.чому'),'') <> 'ти обрав інший кадр'"
+        } else {
+            ""
+        }
+    );
+    let mut st = con.prepare(&sql).map_err(err)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let mut files = hits(&con, &ids)?;
+    for (f, (id, extra)) in files.iter_mut().zip(rows) {
+        f["why"] = json!(dedupe_why(extra));
+        let (now, before) = skrynia_import::trash::whereabouts(&con, &id).map_err(err)?;
+        f["lies"] = json!(now);
+        f["was"] = json!(before);
+    }
+    Ok(json!({"auto": auto, "total": files.len(), "files": files, "folder": skrynia_import::trash::TRASH}))
+}
+
+const DUP_GROUPS: usize = 300;
+
+/// What one member of a group of duplicates is, for the page.
+struct Member {
+    id: String,
+    how: String,
+    trashed: bool,
+    why: String,
+    size: i64,
+    added: String,
+    lies: String,
+    was: Option<String>,
+}
+
+fn folder_of(rel: &str) -> &str {
+    rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+/// The duplicates page, one group per set of copies or similar shots, in three tabs: «Пропозиції»
+/// (the files of the group still in the archive, which the user has not said to keep as they are),
+/// «Погоджені» (groups he marked «Це навмисно»; the same group comes back to «Пропозиції» when a new
+/// file joins it) and «Видалені» (groups with files in the bin, with where they lie now and where they
+/// were). Newest first, in the groups and in each group. `bytes` is the room the extra files take (each
+/// group less its largest file), `agreed_bytes` the part of it in «Погоджені». Nothing here asks or warns.
+pub fn dups(core: &Core) -> Res<Value> {
+    let con = core.reader()?;
+    let agreed_sets = skrynia_import::dups::dismissed_sets(&con).map_err(err)?;
+    let mut st = con
+        .prepare(
+            "SELECT id FROM label_details WHERE type IN ('copies','similar') ORDER BY name DESC",
+        )
+        .map_err(err)?;
+    let groups = st
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut st = con
+        .prepare(
+            "SELECT f.id, fl.value, f.trashed_at IS NOT NULL, f.extra, f.size, f.added_at,
+                    (SELECT l.rel_path FROM locations l WHERE l.file_id=f.id ORDER BY l.volume_id LIMIT 1)
+             FROM applied_statements fl JOIN files f ON f.id=fl.file_id WHERE fl.label_id=?",
+        )
+        .map_err(err)?;
+    struct Group {
+        id: String,
+        members: Vec<Member>,
+        newest: String,
+    }
+    let mut all = Vec::new();
+    for g in &groups {
+        let rows = st
+            .query_map([g], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                ))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut members = Vec::new();
+        for (id, value, trashed, extra, size, added, rel) in rows {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let how = value
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v["як"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let was = if trashed {
+                skrynia_import::trash::whereabouts(&con, &id)
+                    .map_err(err)?
+                    .1
+            } else {
+                None
+            };
+            members.push(Member {
+                how: match how.as_str() {
+                    "копія" => "та сама картинка",
+                    "версія" => "можлива версія",
+                    "серія" => "схожий кадр серії",
+                    _ => "",
+                }
+                .into(),
+                why: if trashed { dedupe_why(extra) } else { String::new() },
+                id,
+                trashed,
+                size,
+                added,
+                lies: rel.unwrap_or_default().replace('\\', "/"),
+                was,
+            });
+        }
+        members.sort_by(|a, b| b.added.cmp(&a.added).then_with(|| a.id.cmp(&b.id)));
+        let newest = members.first().map(|m| m.added.clone()).unwrap_or_default();
+        all.push(Group {
+            id: g.clone(),
+            members,
+            newest,
+        });
+    }
+    all.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| a.id.cmp(&b.id)));
+
+    let (mut bytes, mut agreed_bytes, mut bin_bytes) = (0i64, 0i64, 0i64);
+    let (mut proposed, mut agreed, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
+    for g in &all {
+        let active: Vec<&Member> = g.members.iter().filter(|m| !m.trashed).collect();
+        let ids: std::collections::HashSet<String> =
+            active.iter().map(|m| m.id.clone()).collect();
+        let is_agreed = active.len() >= 2 && agreed_sets.iter().any(|set| ids.is_subset(set));
+        let extra = active.iter().map(|m| m.size).sum::<i64>()
+            - active.iter().map(|m| m.size).max().unwrap_or(0);
+        if active.len() >= 2 {
+            bytes += extra;
+            if is_agreed {
+                agreed_bytes += extra;
+            }
+        }
+        let gone = g.members.iter().filter(|m| m.trashed).count();
+        bin_bytes += g.members.iter().filter(|m| m.trashed).map(|m| m.size).sum::<i64>();
+        let render = |only_active: bool| -> Res<Value> {
+            let chosen: Vec<&Member> = g
+                .members
+                .iter()
+                .filter(|m| !only_active || !m.trashed)
+                .collect();
+            let ids: Vec<String> = chosen.iter().map(|m| m.id.clone()).collect();
+            let mut files = hits(&con, &ids)?;
+            for (f, m) in files.iter_mut().zip(&chosen) {
+                f["how"] = json!(m.how);
+                f["trashed"] = json!(m.trashed);
+                f["size"] = json!(m.size);
+                f["added_at"] = json!(m.added);
+                f["lies"] = json!(m.lies);
+                if m.trashed {
+                    f["why"] = json!(m.why);
+                    f["was"] = json!(m.was);
+                }
+            }
+            let folders: std::collections::HashSet<&str> =
+                active.iter().map(|m| folder_of(&m.lies)).collect();
+            Ok(json!({
+                "group": g.id,
+                "files": files,
+                "extra_bytes": extra.max(0),
+                "one_folder": active.len() >= 2 && folders.len() == 1,
+            }))
+        };
+        if active.len() >= 2 {
+            let tab = if is_agreed { &mut agreed } else { &mut proposed };
+            if tab.len() < DUP_GROUPS {
+                tab.push(render(true)?);
+            }
+        }
+        if gone > 0 && deleted.len() < DUP_GROUPS {
+            deleted.push(render(false)?);
+        }
+    }
+    let count = |want: fn(usize, bool) -> bool| {
+        all.iter()
+            .filter(|g| {
+                let active: std::collections::HashSet<String> = g
+                    .members
+                    .iter()
+                    .filter(|m| !m.trashed)
+                    .map(|m| m.id.clone())
+                    .collect();
+                let ok = active.len() >= 2 && agreed_sets.iter().any(|s| active.is_subset(s));
+                want(active.len(), ok)
+            })
+            .count()
+    };
+    let totals = json!({
+        "proposed": count(|n, ok| n >= 2 && !ok),
+        "agreed": count(|n, ok| n >= 2 && ok),
+        "deleted": all.iter().filter(|g| g.members.iter().any(|m| m.trashed)).count(),
+    });
+    let mut st = con
+        .prepare(
+            "SELECT f.id FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NULL
+             GROUP BY f.id HAVING COUNT(o.id) > 1 ORDER BY COUNT(o.id) DESC LIMIT 300",
+        )
+        .map_err(err)?;
+    let exact = st
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut places = Vec::new();
+    for (f, id) in hits(&con, &exact)?.into_iter().zip(&exact) {
+        let mut st = con
+            .prepare("SELECT rel FROM origins WHERE file_id=? ORDER BY mtime, id")
+            .map_err(err)?;
+        let rels = st
+            .query_map([id], |r| r.get::<_, Option<String>>(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        places.push(json!({"file": f, "places": rels.into_iter().flatten().collect::<Vec<_>>()}));
+    }
+    Ok(json!({
+        "totals": totals,
+        "proposed": proposed,
+        "agreed": agreed,
+        "deleted": deleted,
+        "bytes": bytes,
+        "agreed_bytes": agreed_bytes,
+        "bin_bytes": bin_bytes,
+        "places": places,
+    }))
+}

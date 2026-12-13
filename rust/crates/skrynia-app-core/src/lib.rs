@@ -21,6 +21,8 @@ use skrynia_store::{Archive, Writer};
 pub mod browse;
 pub mod dictate;
 pub mod merge;
+
+pub mod pages;
 pub mod people;
 pub mod power;
 pub mod slices;
@@ -112,6 +114,45 @@ impl Core {
         folder: &Path,
         progress: impl FnMut(usize, usize),
     ) -> Res<serde_json::Value> {
+        self.import_into(folder, None, progress)
+    }
+
+    /// [`Core::import`], with new files put in the archive's folder `into` (`""`: its top) under their own
+    /// names, the folder itself by its name with everything under it as it was. `None`: the old layout
+    /// by year and month.
+    pub fn import_into(
+        &self,
+        folder: &Path,
+        into: Option<&str>,
+        progress: impl FnMut(usize, usize),
+    ) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let mut progress = progress;
+        let s = import::import_folder_into(&self.writer, &self.data, folder, into, |p| {
+            tell(&mut progress, p)
+        })
+        .map_err(err)?;
+        Ok(stats_json(&s))
+    }
+
+    /// Bring files and folders picked together (dropped on the window or chosen in its dialog) into the
+    /// archive as one batch, the same way as a folder.
+    pub fn import_paths(
+        &self,
+        paths: &[std::path::PathBuf],
+        into: Option<&str>,
+        progress: impl FnMut(usize, usize),
+    ) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let mut progress = progress;
+        let s = import::import_paths(&self.writer, &self.data, paths, into, |p| {
+            tell(&mut progress, p)
+        })
+        .map_err(err)?;
+        Ok(stats_json(&s))
+    }
+
+    fn check_volume(&self) -> Res<()> {
         let (_, volume) = import::volume_path(&self.reader()?, None).map_err(err)?;
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         if !real(&volume).starts_with(real(&self.data)) {
@@ -121,17 +162,31 @@ impl Core {
                 volume.display()
             ));
         }
-        let mut progress = progress;
-        let s = import::import_folder(&self.writer, &self.data, folder, |p| match p {
-            import::Progress::Found { files } => progress(0, files),
-            import::Progress::Files { done, total, .. } => progress(done, total),
-            _ => {}
-        })
-        .map_err(err)?;
-        Ok(serde_json::json!({
-            "batch": s.batch, "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
-            "errors": s.errors, "error_list": s.error_list.iter().take(20).collect::<Vec<_>>(),
-        }))
+        Ok(())
+    }
+
+    /// The preview of moving the old year/month folders into the archive's top under the files' own
+    /// names: how many files, from which folders, which get ` (2)`. Changes nothing.
+    pub fn to_root_preview(&self) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let plan = skrynia_import::arrange::plan_to_root(&self.reader()?).map_err(err)?;
+        Ok(plan.to_json())
+    }
+
+    /// Move them, on the user's word after the preview. `expected` is the number of files the preview
+    /// showed; if the archive changed since, nothing moves and the user is asked to look again. All or
+    /// nothing (see `skrynia_import::arrange::apply`).
+    pub fn to_root_apply(&self, expected: usize) -> Res<serde_json::Value> {
+        self.check_volume()?;
+        let plan = skrynia_import::arrange::plan_to_root(&self.reader()?).map_err(err)?;
+        if plan.moves.len() != expected {
+            return Err(format!(
+                "з часу перегляду архів змінився (тепер файлів до перекладання {}): подивись перелік ще раз",
+                plan.moves.len()
+            ));
+        }
+        let done = skrynia_import::arrange::apply(&self.writer, &plan).map_err(err)?;
+        Ok(serde_json::json!({"moved": done.moved, "folders_removed": done.folders_removed}))
     }
 
     /// The single writer.
@@ -143,6 +198,21 @@ impl Core {
     pub fn reader(&self) -> Res<Connection> {
         Archive::reader(Self::db(&self.data)).map_err(err)
     }
+}
+
+fn tell(progress: &mut impl FnMut(usize, usize), p: import::Progress) {
+    match p {
+        import::Progress::Found { files } => progress(0, files),
+        import::Progress::Files { done, total, .. } => progress(done, total),
+        _ => {}
+    }
+}
+
+fn stats_json(s: &import::ImportStats) -> serde_json::Value {
+    serde_json::json!({
+        "batch": s.batch, "files": s.files, "new": s.new, "copies": s.copies, "unchanged": s.unchanged,
+        "errors": s.errors, "error_list": s.error_list.iter().take(20).collect::<Vec<_>>(),
+    })
 }
 
 /// Why an archive cannot be opened; «Оновити архів» in the text tells the window to offer the upgrade.

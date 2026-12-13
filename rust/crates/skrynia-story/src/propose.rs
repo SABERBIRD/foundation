@@ -150,8 +150,14 @@ fn day_text(t: f64) -> String {
 
 fn km(p: (f64, f64), q: (f64, f64)) -> f64 {
     let r = 6371.0;
-    let (la1, lo1, la2, lo2) = (p.0.to_radians(), p.1.to_radians(), q.0.to_radians(), q.1.to_radians());
-    let a = ((la2 - la1) / 2.0).sin().powi(2) + la1.cos() * la2.cos() * ((lo2 - lo1) / 2.0).sin().powi(2);
+    let (la1, lo1, la2, lo2) = (
+        p.0.to_radians(),
+        p.1.to_radians(),
+        q.0.to_radians(),
+        q.1.to_radians(),
+    );
+    let a = ((la2 - la1) / 2.0).sin().powi(2)
+        + la1.cos() * la2.cos() * ((lo2 - lo1) / 2.0).sin().powi(2);
     2.0 * r * a.sqrt().asin()
 }
 
@@ -161,7 +167,10 @@ fn middle<'a>(photos: impl Iterator<Item = &'a Photo>) -> Option<(f64, f64)> {
         return None;
     }
     let n = pts.len() as f64;
-    Some((pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n))
+    Some((
+        pts.iter().map(|p| p.0).sum::<f64>() / n,
+        pts.iter().map(|p| p.1).sum::<f64>() / n,
+    ))
 }
 
 /// A short stable fingerprint (FNV-1a) for keys.
@@ -225,7 +234,10 @@ fn fit(photos: &[&Photo], cues: &Cues, places: &HashMap<String, (f64, f64)>) -> 
         }
     }
     // labels named (people, places, the rest) that are on these photos
-    let named: Vec<_> = cues.labels().filter(|(_, _, role, _)| *role != Role::Event).collect();
+    let named: Vec<_> = cues
+        .labels()
+        .filter(|(_, _, role, _)| *role != Role::Event)
+        .collect();
     if !named.is_empty() {
         let mut total = 0.0;
         for (id, name, role, n) in &named {
@@ -233,7 +245,10 @@ fn fit(photos: &[&Photo], cues: &Cues, places: &HashMap<String, (f64, f64)>) -> 
             let near = match (role, places.get(*id)) {
                 (Role::Place, Some(at)) => photos
                     .iter()
-                    .filter(|p| !p.labels.contains(*id) && p.gps.is_some_and(|g| km(g, *at) <= SAME_PLACE_KM))
+                    .filter(|p| {
+                        !p.labels.contains(*id)
+                            && p.gps.is_some_and(|g| km(g, *at) <= SAME_PLACE_KM)
+                    })
                     .count(),
                 _ => 0,
             };
@@ -247,13 +262,20 @@ fn fit(photos: &[&Photo], cues: &Cues, places: &HashMap<String, (f64, f64)>) -> 
                 });
             }
             if near > 0 {
-                why.push(format!("{near} {} знято поруч із місцем «{name}»", photos_word(near)));
+                why.push(format!(
+                    "{near} {} знято поруч із місцем «{name}»",
+                    photos_word(near)
+                ));
             }
         }
         parts.push(total / named.len() as f64);
     }
     let kinds = parts.len();
-    let score = if kinds == 0 { 0.0 } else { parts.iter().sum::<f64>() / kinds as f64 };
+    let score = if kinds == 0 {
+        0.0
+    } else {
+        parts.iter().sum::<f64>() / kinds as f64
+    };
     Fit { score, why, kinds }
 }
 
@@ -347,7 +369,11 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
     let groups: Vec<Vec<&Photo>> = input
         .groups
         .iter()
-        .map(|g| g.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect::<Vec<_>>())
+        .map(|g| {
+            g.iter()
+                .filter_map(|id| by_id.get(id.as_str()).copied())
+                .collect::<Vec<_>>()
+        })
         .filter(|g| g.len() > 1)
         .collect();
 
@@ -371,7 +397,9 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
     };
     let same_as_group = |set: &[&Photo]| {
         let ids: BTreeSet<&str> = set.iter().map(|p| p.id.as_str()).collect();
-        groups.iter().any(|g| g.iter().map(|p| p.id.as_str()).collect::<BTreeSet<_>>() == ids)
+        groups
+            .iter()
+            .any(|g| g.iter().map(|p| p.id.as_str()).collect::<BTreeSet<_>>() == ids)
     };
     let together = |set: &[&Photo], told: bool, out: &mut Vec<Proposal>| {
         let mut ids: Vec<String> = set.iter().map(|p| p.id.clone()).collect();
@@ -383,22 +411,31 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
         } else {
             why.push("за часом, місцем і виглядом вони схожі на одну подію".into());
         }
-        let key = format!("together:{}", fnv(&ids.iter().map(String::as_str).collect::<Vec<_>>()));
+        let key = format!(
+            "together:{}",
+            fnv(&ids.iter().map(String::as_str).collect::<Vec<_>>())
+        );
         out.push(Proposal {
             key,
             offer: Offer::Together { told },
             files: ids,
             why,
             score: if told { 1.0 + f.score } else { f.score },
-            name: if told || f.kinds > 0 && f.score > 0.0 { event_name.clone() } else { None },
+            name: if told || f.kinds > 0 && f.score > 0.0 {
+                event_name.clone()
+            } else {
+                None
+            },
         });
     };
     if told.len() > 1 {
         together(&told, true, &mut out);
     }
     for g in &groups {
-        if told.len() > 1 && same_as_group(&told) && g.iter().map(|p| &p.id).collect::<BTreeSet<_>>()
-            == told.iter().map(|p| &p.id).collect::<BTreeSet<_>>()
+        if told.len() > 1
+            && same_as_group(&told)
+            && g.iter().map(|p| &p.id).collect::<BTreeSet<_>>()
+                == told.iter().map(|p| &p.id).collect::<BTreeSet<_>>()
         {
             continue;
         }
@@ -435,7 +472,9 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
             .filter(|(_, s, _)| *s >= JOIN_MIN)
             .max_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((i, s, w)) = best {
-            let e = by_event.entry(i).or_insert((0.0, Vec::new(), BTreeSet::new()));
+            let e = by_event
+                .entry(i)
+                .or_insert((0.0, Vec::new(), BTreeSet::new()));
             e.0 = e.0.max(s);
             for r in w {
                 if !e.1.contains(&r) {
@@ -449,7 +488,10 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
         let k = &input.known[i];
         // photos already in that event are not offered again
         let have: BTreeSet<&str> = k.files.iter().map(|p| p.id.as_str()).collect();
-        let files: Vec<String> = files.into_iter().filter(|f| !have.contains(f.as_str())).collect();
+        let files: Vec<String> = files
+            .into_iter()
+            .filter(|f| !have.contains(f.as_str()))
+            .collect();
         if files.is_empty() {
             continue;
         }
@@ -475,7 +517,11 @@ pub fn proposals(input: &Input) -> Vec<Proposal> {
         });
     }
     out.retain(|p| !input.declined.contains(&p.key));
-    out.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.files.len().cmp(&a.files.len())));
+    out.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(b.files.len().cmp(&a.files.len()))
+    });
     out
 }
 
@@ -518,10 +564,18 @@ mod tests {
         let d6 = day(2026, 12, 6);
         let mut b = Vec::new();
         for i in 0..4 {
-            b.push(photo(&format!("w{i}"), Some(at(d5, 11.0 + i as f64 * 0.2)), if i < 2 { &["andrii"] } else { &[] }));
+            b.push(photo(
+                &format!("w{i}"),
+                Some(at(d5, 11.0 + i as f64 * 0.2)),
+                if i < 2 { &["andrii"] } else { &[] },
+            ));
         }
         for i in 0..3 {
-            b.push(photo(&format!("d{i}"), Some(at(d6, 19.0 + i as f64 * 0.1)), &[]));
+            b.push(photo(
+                &format!("d{i}"),
+                Some(at(d6, 19.0 + i as f64 * 0.1)),
+                &[],
+            ));
         }
         b.push(photo("scan", None, &[]));
         let groups = vec![
@@ -535,17 +589,37 @@ mod tests {
     fn the_day_said_picks_the_photos() {
         let (b, groups) = batch();
         let cues = Cues {
-            days: vec![Span { from: day(2026, 12, 5), to: day(2026, 12, 5), heard: "5 грудня".into(), day: true }],
+            days: vec![Span {
+                from: day(2026, 12, 5),
+                to: day(2026, 12, 5),
+                heard: "5 грудня".into(),
+                day: true,
+            }],
             named: vec![named("andrii", "Андрій", Role::Person)],
         };
         let places = HashMap::new();
         let declined = BTreeSet::new();
-        let p = proposals(&Input { batch: &b, groups: &groups, known: &[], cues: &cues, places: &places, declined: &declined });
+        let p = proposals(&Input {
+            batch: &b,
+            groups: &groups,
+            known: &[],
+            cues: &cues,
+            places: &places,
+            declined: &declined,
+        });
         // the walk is what he told about: one card for it (the same as the graphs' group), first
         assert_eq!(p[0].offer, Offer::Together { told: true });
         assert_eq!(p[0].files, vec!["w0", "w1", "w2", "w3"]);
-        assert!(p[0].why.iter().any(|w| w.contains("«5 грудня»")), "{:?}", p[0].why);
-        assert!(p[0].why.iter().any(|w| w.contains("Андрій")), "{:?}", p[0].why);
+        assert!(
+            p[0].why.iter().any(|w| w.contains("«5 грудня»")),
+            "{:?}",
+            p[0].why
+        );
+        assert!(
+            p[0].why.iter().any(|w| w.contains("Андрій")),
+            "{:?}",
+            p[0].why
+        );
         // the dinner is still offered, lower, as the graphs' own group
         assert_eq!(p[1].offer, Offer::Together { told: false });
         assert_eq!(p[1].files, vec!["d0", "d1", "d2"]);
@@ -561,7 +635,15 @@ mod tests {
             key: "label:walk".into(),
             label: Some("walk".into()),
             name: Some("Прогулянка в парку".into()),
-            files: (0..5).map(|i| photo(&format!("old{i}"), Some(at(d5, 12.0 + i as f64 * 0.1)), &["andrii"])).collect(),
+            files: (0..5)
+                .map(|i| {
+                    photo(
+                        &format!("old{i}"),
+                        Some(at(d5, 12.0 + i as f64 * 0.1)),
+                        &["andrii"],
+                    )
+                })
+                .collect(),
         };
         let wedding = Known {
             key: "label:wedding".into(),
@@ -576,14 +658,30 @@ mod tests {
         let places = HashMap::new();
         let declined = BTreeSet::new();
         let known = [walk, wedding];
-        let p = proposals(&Input { batch: &b, groups: &groups, known: &known, cues: &cues, places: &places, declined: &declined });
-        let joins: Vec<&Proposal> = p.iter().filter(|p| matches!(p.offer, Offer::Join { .. })).collect();
+        let p = proposals(&Input {
+            batch: &b,
+            groups: &groups,
+            known: &known,
+            cues: &cues,
+            places: &places,
+            declined: &declined,
+        });
+        let joins: Vec<&Proposal> = p
+            .iter()
+            .filter(|p| matches!(p.offer, Offer::Join { .. }))
+            .collect();
         // the walk photos fit the walk by their time
-        let walk = joins.iter().find(|p| matches!(&p.offer, Offer::Join { key, .. } if key == "label:walk")).unwrap();
+        let walk = joins
+            .iter()
+            .find(|p| matches!(&p.offer, Offer::Join { key, .. } if key == "label:walk"))
+            .unwrap();
         assert_eq!(walk.files, vec!["w0", "w1", "w2", "w3"]);
         assert!(walk.why[0].contains("той самий час"));
         // the scan has no date: only the name said ties it to the wedding
-        let wedding = joins.iter().find(|p| matches!(&p.offer, Offer::Join { key, .. } if key == "label:wedding")).unwrap();
+        let wedding = joins
+            .iter()
+            .find(|p| matches!(&p.offer, Offer::Join { key, .. } if key == "label:wedding"))
+            .unwrap();
         assert!(wedding.files.contains(&"scan".to_string()));
         assert!(wedding.why[0].contains("ти назвав подію"));
     }
@@ -594,13 +692,23 @@ mod tests {
         let cues = Cues::default();
         let places = HashMap::new();
         let none = BTreeSet::new();
-        let input = Input { batch: &b, groups: &groups, known: &[], cues: &cues, places: &places, declined: &none };
+        let input = Input {
+            batch: &b,
+            groups: &groups,
+            known: &[],
+            cues: &cues,
+            places: &places,
+            declined: &none,
+        };
         let p = proposals(&input);
         // no cues: the graphs' groups, each with its reason
         assert_eq!(p.len(), 2);
         assert!(p.iter().all(|p| !p.why.is_empty()));
         let declined: BTreeSet<String> = [p[0].key.clone()].into();
-        let p2 = proposals(&Input { declined: &declined, ..input });
+        let p2 = proposals(&Input {
+            declined: &declined,
+            ..input
+        });
         assert_eq!(p2.len(), 1);
         assert_ne!(p2[0].key, p[0].key);
         // an old event nothing ties to the batch is never offered
@@ -612,7 +720,14 @@ mod tests {
         };
         let declined = BTreeSet::new();
         let known = [far];
-        let p = proposals(&Input { batch: &b, groups: &groups, known: &known, cues: &cues, places: &places, declined: &declined });
+        let p = proposals(&Input {
+            batch: &b,
+            groups: &groups,
+            known: &known,
+            cues: &cues,
+            places: &places,
+            declined: &declined,
+        });
         assert!(p.iter().all(|p| matches!(p.offer, Offer::Together { .. })));
     }
 }

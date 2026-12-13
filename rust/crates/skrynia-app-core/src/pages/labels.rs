@@ -1,0 +1,337 @@
+//! «Мітки» (the tree and the pairs to check), one label's page, and «Невпевнено».
+
+use std::collections::HashSet;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use skrynia_review::{findings, labelops, tree, unsure};
+
+use super::{hits, s, session, write};
+use crate::{err, Core, Res};
+
+fn extra_of(text: Option<String>) -> Map<String, Value> {
+    text.and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn ids(con: &Connection, sql: &str, p: impl rusqlite::Params) -> Res<Vec<String>> {
+    let mut st = con.prepare(sql).map_err(err)?;
+    let rows = st
+        .query_map(p, |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(rows)
+}
+
+fn pair(p: &labelops::Pair) -> Value {
+    json!({"a": {"id": p.a.0, "name": p.a.1}, "b": {"id": p.b.0, "name": p.b.1},
+           "share": p.share, "sizes": [p.sizes.0, p.sizes.1]})
+}
+
+// ---------------------------------------------------------------- «Мітки»
+
+pub fn labels(core: &Core) -> Res<Value> {
+    let con = core.reader()?;
+    let t = tree::slices(&con).map_err(err)?;
+    let order = tree::ranked(&con, &t).map_err(err)?;
+    let branches: Vec<Value> = order
+        .iter()
+        .map(|name| {
+            let parts = &t[name];
+            let mut subs: Vec<(&Option<String>, &Vec<tree::Item>)> = parts.iter().collect();
+            subs.sort_by(|a, b| (a.0.is_some(), a.0).cmp(&(b.0.is_some(), b.0)));
+            let total: usize = parts.values().map(Vec::len).sum();
+            json!({
+                "name": name,
+                "count": total,
+                "folded": tree::COLLAPSED.contains(&name.as_str()),
+                "subs": subs.iter().map(|(sub, items)| json!({
+                    "name": sub,
+                    "labels": items.iter().map(|i| json!({"id": i.id, "name": i.name, "mine": i.mine,
+                        "hidden": i.hidden, "files": i.files})).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let same = labelops::similar_pairs(&con, unsure::SESSION_LIMIT).map_err(err)?;
+    let parts = labelops::part_pairs(&con, unsure::SESSION_LIMIT).map_err(err)?;
+    drop(con);
+    // what the user was shown, for the label trust (like the old page)
+    let shown: Vec<(Vec<String>, &str, f64)> = same
+        .iter()
+        .map(|p| (vec![p.a.0.clone(), p.b.0.clone()], "merge", p.share))
+        .chain(
+            parts
+                .iter()
+                .map(|p| (vec![p.a.0.clone(), p.b.0.clone()], "direction", p.share)),
+        )
+        .collect();
+    if !shown.is_empty() {
+        let session = session();
+        let _ = write(core, move |con| {
+            for (labels, kind, share) in &shown {
+                skrynia_review::decisions::show(
+                    con,
+                    Some(session),
+                    &[],
+                    labels,
+                    kind,
+                    Some(*share),
+                    &Map::new(),
+                )?;
+            }
+            Ok(())
+        });
+    }
+    Ok(json!({
+        "branches": branches,
+        "same": same.iter().map(pair).collect::<Vec<_>>(),
+        "parts": parts.iter().map(pair).collect::<Vec<_>>(),
+    }))
+}
+
+// ---------------------------------------------------------------- one label
+
+const LABEL_FILES: usize = 2000;
+
+pub fn label(core: &Core, args: &Value) -> Res<Value> {
+    let lid = s(args, "id").to_owned();
+    let con = core.reader()?;
+    let row = con
+        .query_row(
+            "SELECT name,type,CAST(parent_id AS TEXT),extra FROM label_details WHERE id=?
+             AND (level='shared' OR author IS NULL OR author=1)",
+            [&lid],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((name, kind, parent, extra)) = row else {
+        return Err("Такої мітки немає (можливо, її вже об'єднали чи видалили).".into());
+    };
+    let ex = extra_of(extra);
+    let parent = parent.filter(|p| p != "0");
+    let parent_name: Option<String> = match &parent {
+        Some(p) => con
+            .query_row("SELECT name FROM label_details WHERE id=?", [p], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?,
+        None => None,
+    };
+    let files = ids(
+        &con,
+        "SELECT f.id FROM applied_statements fl JOIN files f ON f.id=fl.file_id
+         WHERE fl.label_id=?1 AND fl.sign=1
+         AND f.id NOT IN (SELECT file_id FROM applied_statements WHERE label_id=?1 AND source='user' AND sign=-1)
+         GROUP BY f.id ORDER BY f.taken_at, f.id LIMIT ?2",
+        params![lid, LABEL_FILES as i64],
+    )?;
+    let anc_hidden = con
+        .query_row(
+            "WITH RECURSIVE a(id, pid) AS (SELECT id, parent_id FROM label_details WHERE id=?
+               UNION SELECT l.id, l.parent_id FROM label_details l JOIN a ON l.id = a.pid)
+             SELECT 1 FROM a JOIN label_details l ON l.id=a.id
+             WHERE json_extract(l.extra, '$.hidden') = 1 LIMIT 1",
+            [&lid],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(err)?
+        .is_some();
+    let mine = labelops::is_mine(&kind, &ex);
+    let folder = kind == "facet" && parent_name.as_deref() == Some("Папка");
+    let event = kind == "event";
+    // files near the event in time that are not in it
+    let mut near = Vec::new();
+    if event {
+        if let (Some(start), Some(end)) = (
+            ex.get("start").and_then(Value::as_str),
+            ex.get("end").and_then(Value::as_str),
+        ) {
+            let mut st = con
+                .prepare(
+                    "SELECT id, extra FROM files WHERE taken_at BETWEEN datetime(?1, '-6 hours') AND datetime(?2, '+6 hours')
+                     AND trashed_at IS NULL
+                     AND id NOT IN (SELECT file_id FROM applied_statements WHERE label_id=?3) ORDER BY taken_at LIMIT 60",
+                )
+                .map_err(err)?;
+            let rows = st
+                .query_map(params![start, end, lid], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                })
+                .map_err(err)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(err)?;
+            near = rows
+                .into_iter()
+                .filter(|(_, x)| {
+                    extra_of(x.clone())
+                        .get("date_reliability")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)
+                        >= 0.4
+                })
+                .map(|(id, _)| id)
+                .collect();
+        }
+    }
+    let vetoed = ids(
+        &con,
+        "SELECT DISTINCT f.id FROM applied_statements fl JOIN files f ON f.id=fl.file_id
+         WHERE fl.label_id=? AND fl.source='user' AND fl.sign=-1",
+        [&lid],
+    )?;
+    // parts of an event (pauses between shots split it)
+    let mut sections = Vec::new();
+    if event {
+        let mut st = con
+            .prepare(
+                "SELECT id,name FROM label_details WHERE type='event' AND CAST(parent_id AS TEXT)=?
+                 AND id IN (SELECT label_id FROM applied_statements WHERE sign=1)
+                 ORDER BY json_extract(extra,'$.start')",
+            )
+            .map_err(err)?;
+        let kids = st
+            .query_map([&lid], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        let mut inside = HashSet::new();
+        for (kid, kname) in &kids {
+            let kf = ids(
+                &con,
+                "SELECT f.id FROM applied_statements fl JOIN files f ON f.id=fl.file_id
+                 WHERE fl.label_id=? AND fl.sign=1 GROUP BY f.id ORDER BY f.taken_at",
+                [kid],
+            )?;
+            inside.extend(kf.iter().cloned());
+            sections.push(json!({"id": kid, "name": kname, "files": hits(&con, &kf)?}));
+        }
+        if !kids.is_empty() {
+            let rest: Vec<String> = files
+                .iter()
+                .filter(|f| !inside.contains(*f))
+                .cloned()
+                .collect();
+            if !rest.is_empty() {
+                sections.push(
+                    json!({"id": null, "name": "Без під-події", "files": hits(&con, &rest)?}),
+                );
+            }
+        }
+    }
+    let period = ex.get("period").cloned().unwrap_or(Value::Null);
+    let removable = ["tag", "entity", "collection", "smart", "event"].contains(&kind.as_str());
+    let mergeable = !["service", "space", "copies", "similar"].contains(&kind.as_str());
+    let named = ["event", "tag", "collection", "entity"].contains(&kind.as_str());
+    Ok(json!({
+        "id": lid,
+        "name": name,
+        "title": match &parent_name { Some(p) => format!("{p} › {name}"), None => name.clone() },
+        "type": kind,
+        "kind": ex.get("kind").and_then(Value::as_str).unwrap_or("мітка"),
+        "kinds": labelops::KINDS,
+        "count": files.len(),
+        "hidden": truthy(ex.get("hidden")),
+        "hidden_above": anc_hidden,
+        "doubt": ex.get("confidence").and_then(Value::as_f64).is_some_and(|c| c < 0.65),
+        "can_rename": named,
+        "can_kind": named,
+        "folder": folder,
+        "project": if truthy(ex.get("personal")) {
+            json!({"root": ex.get("project_root").and_then(Value::as_str).unwrap_or(""), "sure": truthy(ex.get("sure"))})
+        } else { Value::Null },
+        "period": if mine && !event && !truthy(ex.get("personal")) { json!({
+            "from": period.get("from").and_then(Value::as_str).unwrap_or(""),
+            "to": period.get("to").and_then(Value::as_str).unwrap_or(""),
+        }) } else { Value::Null },
+        "auto_period": if event && parent.is_none() && truthy(period.get("auto")) { period.clone() } else { Value::Null },
+        "can_merge": mergeable,
+        "delete": if removable {
+            json!(if event && !mine { "Це не подія" } else { "Видалити мітку" })
+        } else { Value::Null },
+        "delete_hint": if event { "архів запам'ятає й більше не збиратиме ці файли в подію; самі файли лишаться" }
+                       else { "мітка зникне з усіх файлів; самі файли лишаться" },
+        "files": if sections.is_empty() { json!(hits(&con, &files)?) } else { json!([]) },
+        "sections": sections,
+        "near": hits(&con, &near)?,
+        "vetoed": hits(&con, &vetoed)?,
+    }))
+}
+
+// ---------------------------------------------------------------- «Невпевнено»
+
+pub fn unsure_page(core: &Core) -> Res<Value> {
+    let hidden = {
+        let con = core.reader()?;
+        findings::hidden(&con).map_err(err)?
+    };
+    let session = session();
+    let u = write(core, move |con| {
+        unsure::collect(con, Some(session), &hidden)
+    })?;
+    let con = core.reader()?;
+    let mut questions = Vec::new();
+    for q in &u.questions {
+        let sources: Vec<String> = q.sources.iter().map(|x| x.0.clone()).collect();
+        let shown = hits(&con, &sources)?;
+        questions.push(json!({
+            "file": hits(&con, std::slice::from_ref(&q.file))?.pop(),
+            "label": q.label, "name": q.label_name, "sign": q.sign,
+            "sources": q.sources.iter().map(|(f, v)| json!({
+                "id": f, "yes": *v > 0.0,
+                "name": shown.iter().find(|h| h["id"] == f.as_str()).map(|h| h["name"].clone()),
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    let mut dups = Vec::new();
+    for (g, fs) in &u.dups {
+        dups.push(json!({"group": g, "files": hits(&con, fs)?}));
+    }
+    let mut labels = Vec::new();
+    for l in &u.labels {
+        let fs: Vec<String> = l.files.iter().map(|d| d.file.clone()).collect();
+        let mut rows = hits(&con, &fs)?;
+        why(&mut rows, &l.files);
+        labels.push(
+            json!({"id": l.label, "name": l.name, "sure": hits(&con, &l.sure)?, "files": rows}),
+        );
+    }
+    let of: Vec<String> = u.other.iter().map(|d| d.file.clone()).collect();
+    let mut other = hits(&con, &of)?;
+    why(&mut other, &u.other);
+    Ok(
+        json!({"total": u.total, "questions": questions, "dups": dups, "labels": labels, "other": other}),
+    )
+}
+
+fn why(rows: &mut [Value], doubts: &[unsure::Doubt]) {
+    for row in rows {
+        if let Some(d) = doubts.iter().find(|d| row["id"] == d.file.as_str()) {
+            row["why"] = json!(d.why);
+        }
+    }
+}

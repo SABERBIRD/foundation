@@ -94,10 +94,33 @@ pub fn groups(core: &Core, faces: usize) -> Res<Value> {
             "faces": all.iter().take(faces).map(|f| face_view(&con, f)).collect::<Vec<_>>(),
         }));
     }
+    // what the tab says while there are no groups yet: is the model there, how many pictures wait
+    let data = &core.data;
+    let model = skrynia_faces::onnx::Models::locate(data)
+        .ok()
+        .filter(|_| skrynia_ocr::onnx::runtime_path(data).is_file())
+        .map(|m| m.name);
+    let waiting: i64 = con
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE kind=? AND state IN ('queued','running')",
+            [skrynia_faces::job::KIND],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let pictures: i64 = con
+        .query_row(
+            "SELECT COUNT(*) FROM files WHERE kind='image' AND trashed_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
     Ok(json!({
         "faces": g["faces"],
         "small": g["small"],
         "groups": out,
+        "model": model,
+        "waiting": waiting,
+        "pictures": pictures,
     }))
 }
 

@@ -735,3 +735,13 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
   трьома крапками».
 - A new slice gets a short name from its first labels, which the user can change before saving; renaming later is
   a double-click on the chip.
+
+## The old app's pages move into the window (2026-12-12)
+
+- **Port everything but the experiment** (the user, on the call: «інше переносить»). «Діагностика
+  експерименту» is not carried over: "the experiment was just an experiment".
+- **Setup installs from files the user downloaded.** Nothing is downloaded or checked on the network when
+  the program starts (the old app checked Hugging Face on every start). Downloading inside the setup step is
+  left for later.
+- **Same rules as before.** Every label change in these pages is the user's own act or a proposal he
+  confirms; the trash is never emptied on its own; the user's writes go first in the writer's line.

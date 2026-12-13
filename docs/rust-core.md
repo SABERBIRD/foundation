@@ -567,16 +567,122 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   16 kHz mono (averaged over each sample's span, which also keeps out what 16 kHz cannot carry), the
   dictation core on another; drafts in grey while speaking, the accurate phrase after each pause. Stop
   finishes the last phrase and saves the recording (16-bit WAV) and its text into `<data>/Диктування`; an
-  hour at most per session. Nothing said, nothing saved.
+  hour at most per session. Nothing said, nothing saved. Every phrase can be edited at once, the grey
+  tail too. A phrase the user typed into is his: the model never writes over it, and the accurate reading
+  of that phrase is only offered beside it («Взяти» / «Лишити моє»); a phrase with the cursor in it is not
+  changed until the cursor leaves. His edits are written over the saved text (`dictate_rewrite`, only a
+  `.txt` in `<data>/Диктування`); the recording stays as it was.
+- **«+» (bottom right).** The familiar speed dial: «+» turns into «×», the screen dims and four actions
+  slide out: «Додати файли» (the system dialog, one file or many; a folder, or files, can also be dropped
+  anywhere on the window, and either way all of it becomes one import batch with «🎙 Розкажи, що це за
+  подія» after it), «Записати голосову нотатку» (a new note with the recording already on; the text comes
+  into it as it is heard), «Написати текстову нотатку» (a new note open at once with the cursor in it,
+  like Obsidian) and «Створити новий простір» (only says that spaces come later). A click anywhere else,
+  or Esc, closes it.
+- **Notes keep themselves (the user's rule of 2026-12-12).** No save button. A typed note's file
+  (`Нотатка <date time>.txt` in `<data>/Нотатки`) is made with its first words and written 0.7 s after
+  each change and when the note is left (another tab, a new note, the window closing). A note left empty
+  is removed at once, so no empty «Нова нотатка» stays behind; the core only ever writes or removes a
+  `Нотатка ….txt` in that folder. A voice note's edits are written over its recording's text the same way.
+  Looking at another tab does not stop a recording; starting a new note does.
+- **Folders at the left (the user's wish of 2026-12-12, like Obsidian).** The archive's folders as they
+  lie on disk (the originals' folder), not hidden any more: folders open in place with their files, a
+  folder's files also show at the right as a gallery, a file opens its page. Always shown on a wide window;
+  under 900 px it slides out with ☰. Read from the archive's own list of files (`browse::folder`), so a
+  file in the bin is not shown.
+- **Where new files go («Налаштування» → «Куди класти нові файли»).** The archive's top by default, or a
+  folder the user picks (kept per archive in the window's settings). Files added with «+», dropped on the
+  window or imported as a folder go there under their own names, a folder with its own name and
+  everything under it; a name already taken by other bytes gets ` (2)`, the same bytes are not copied
+  again (`import_paths`/`import_folder_into` with `into`). Files already in the archive are never moved
+  or renamed: the old year/month folders with date names stay as they are and show in the tree as such.
+  Without `into` (the CLI, the Python-compatible path) the old layout is kept.
+- **«Перекласти все в корінь» (the user's word of 2026-12-12: «можна зразу злити все в одну кореневу
+  теку»; later «потрібно одноразово… потім мені ця функція взагалі не потрібна»).** Not in the window: a
+  one-time file next to the launcher, `Перекласти в корінь (один раз).cmd`, asks for the archive folder,
+  shows the preview and moves only after he types «так» (CLI: `skrynia-rs --data ПАПКА to-root`, `--apply`
+  to do it). Never runs on its own. The preview (`arrange::plan_to_root`) lists how many files move,
+  from which year/month folders, and which get ` (2)` because the name is taken (big and small letters
+  count as the same, as on Windows). Only `YYYY/MM/name` files of the originals' folder move, each to the
+  top under the name it was first found with; the user's own folders and Скриня's service folders are not
+  touched. `arrange::apply` moves the files, then changes every path in one database transaction (with a
+  `move` line in the journal for each); if a file cannot move, a name turned up since the preview, or the
+  database does not match, every file goes back and the database stays as it was. Old folders are removed
+  only when empty. The window must be closed while it runs. Refused for a copy whose originals lie outside its data folder.
+- **The bin is a hidden folder in the space (the user's word of 2026-12-12, like Obsidian's `.trash`).** A file
+  put in the bin moves into `.trash` at the top of the originals' folder (`name (2)` when taken) and its
+  path in the database changes in the same writer job; where it lay is kept in the file's `extra`
+  (`trash_from`). Restoring moves it back there (`name (2)` if that name is taken now); undo from the
+  journal does the same. If the action fails, every file that moved goes back. A file not on disk is only
+  marked, and files trashed before this stay where they are. The tree at the left never shows `.trash`
+  (nor any dot-folder). The bin is never emptied on its own. «Налаштування» has a part «Кошик» that leads to
+  the bin's tab, which says where each file was.
+- **Duplicates in three tabs (agreed with the user 2026-12-12: «давай зробиш так, як ти пропонуєш»).** He
+  must know duplicates take room, but nothing nags: no popups, warnings or "new" badges. One group per set
+  of copies or similar shots, newest first, each file with its picture, size, resolution, where it lies
+  and when it was added. «Пропозиції»: groups he has not marked; «У кошик» per file and «Це навмисно» for
+  the group (the old «Лишити всі», `dups_keep_all`). «Погоджені»: the marked groups, the same view, still
+  with «У кошик»; a new file joining the group brings it back to «Пропозиції» (the files still in the
+  archive are no longer a subset of the kept set). «Видалені»: groups with files in the bin, each shown
+  where it lies in `.trash` and where it was, with «↩ Відновити», and the group's other files beside it. A
+  file he puts in the bin from a group keeps its place in the group (`dedupe.чому` «ти обрав інший
+  кадр», as in the Python app), so it shows there. The page and «Огляд» say how much room the extra files
+  take (each group less its largest file) and how much of it is on purpose. Byte-identical files are
+  stored once by design (`locations` is one row per content and volume), so they take no extra room; the
+  page lists them folded away under «Пропозиції». Keeping real separate copies would need a schema change.
+- **Full screen (the user's wish of 2026-12-12).** F11 or Alt+Enter puts the window over the whole screen with no title
+  bar or buttons (Tauri `setFullscreen`, permission `core:window:allow-set-fullscreen`); F11 or Alt+Enter again, or Esc,
+  brings it back as it was. Esc first closes an open «+». Alt+Enter is caught before any field, so it puts no new line in a note (Shift+Enter and Ctrl+Enter stay the note's own).
 - **Files shown.** Only the data folder and the archive's originals are open to the window (Tauri's asset
   scope); the page's content rules allow nothing else.
 - **Built and seen.** Built and run on Linux under a virtual screen: the archive, search, one file, people
   (with a hand-made group) and the dictation tab's message without a model. Windows is where it is meant to
   run (WebView2 comes with Windows 10 and 11).
 - **Stories.** The «Розповіді» tab and the power setting: see "The voice story of an import batch".
-- **Not yet.** Label suggestions and their reasons, duplicates and the trash in the window; the setup step
-  (installing models and ffmpeg) in the window; the dictated recording as an archive file with its text as
-  its `speech` result; the full port of the Python pages.
+- **Not yet.** The dictated recording as an archive file with its text as its `speech` result. The old
+  app's pages are now in the window: see "The old app's pages in the window".
+
+## The old app's pages in the window (`skrynia-review`, `skrynia-setup`, 2026-12-12)
+
+The user asked to move the old app's pages into the window so that Rust is the only program. All of them
+are ported except «Діагностика експерименту», which the user dropped ("the experiment was just an
+experiment"). The logic lives in `skrynia-review` (what the user decides and what the archive shows him to
+decide) and `skrynia-app-core::pages`; the window reaches it through two commands, `page` (reads, on the
+reader connection) and `act` (the user's changes, first in the writer's line, then the background work is
+woken). Every change shows at once; nothing about labels changes without the user.
+
+- **Menu pages.** «Знахідки» (grouped findings, sorted, paged; confirm, reject, group), «Усі мітки» (the
+  tree; a label's page with its files, renaming, hiding, its period and kind, merging and deleting, each
+  the user's own act),
+  «Невпевнено», «Вміст не розібрано», «Журнал» (with undo), «Папки» (the folder tree with each folder's
+  files), «Кошик» (restore; never emptied on its own) and the duplicate groups.
+- **One file.** Beside what the search tab already showed: the labels by branch with ✓/✗/× (a removed label
+  can be put back from the message that follows), the date with its source and the user's own date, the
+  folders it was imported from, the trash, a label added by hand, the files near it (copies, similar, the
+  same event, letters, the user's own labels), and «Знайти схожі за виглядом» by the file's own look vectors.
+- **Settings («Налаштування»).** One place for what decides where the archive is and what may run: the
+  archive folder (open, new, recent), the background work (pause/go on, the first-open permission, what
+  waits, «працювати й від батареї») and the tools and models. On start with no archive the window opens
+  here; the «Архів» tab, the header's work line and the «Люди» hints link here. Each tool and model is installed from files the user downloaded himself and
+  points at (the same rules as `skrynia-rs setup`, now in `skrynia-setup`). Nothing is downloaded and
+  nothing is checked on the network when the program starts; installing wakes the background work, which
+  then queues the files the new model can read. Downloading from inside the program is not built: the
+  model addresses could not be checked from the build machine.
+- **«Огляд».** «Статистика та імпорти» (counts that open their page, kinds, the last ten imports),
+  «Голоси графів» (how the fused graphs voted when the background grouping last built events: outings,
+  their parts, why a part holds together and why it stays apart from its neighbours; «Перерахувати» only
+  asks the background grouping) and «Карта зв'язків».
+- **«Карта зв'язків»** (`pages/map.rs`, `ui/graphmap.js`), a port of `graph_map.py`. The raw graphs (the
+  measured look cosine among them), the outing and same-thing questions (odds relative to each question's
+  own boundary) and the summary (each evidence family counted once) are scored on the questions'
+  candidate pairs plus map-only local links. The layout is three weighted-distance landmarks per connected
+  part, packed by file count; lines are each file's strongest four, at most 16 000. Choosing an anchor
+  compares it with every file; a second click shows the pair, graph by graph. Built once per archive
+  revision (files and dates, the outing generation, the last decision) and kept until it changes. One
+  difference: geographic neighbours are found by a full comparison up to 20 000 places with coordinates,
+  and only along latitude and longitude above that (the Python used a k-d tree).
+- **Tested** with Rust tests on small archives (`pages::tests`); the window itself was not run on the build
+  machine this time (no WebKit there), so it is first seen on Windows.
 
 ## The label filter and slices (`skrynia-slices`)
 

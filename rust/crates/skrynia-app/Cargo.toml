@@ -16,4 +16,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 skrynia-app-core = { path = "../skrynia-app-core" }
 tauri = { version = "2", features = ["protocol-asset"] }
+# the «+» button's system dialog for picking files
+tauri-plugin-dialog = "2"
 serde_json.workspace = true

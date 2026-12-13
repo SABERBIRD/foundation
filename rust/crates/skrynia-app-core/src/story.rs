@@ -66,8 +66,10 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
                 .as_deref()
                 .and_then(|p| Path::new(p).file_name())
                 .map(|n| n.to_string_lossy().into_owned());
-            Ok(json!({"id": id, "folder": name, "started": r.get::<_, String>(2)?,
-                      "finished": r.get::<_, Option<String>>(3)?, "files": r.get::<_, i64>(4)?}))
+            Ok(
+                json!({"id": id, "folder": name, "started": r.get::<_, String>(2)?,
+                      "finished": r.get::<_, Option<String>>(3)?, "files": r.get::<_, i64>(4)?}),
+            )
         })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -490,7 +492,10 @@ fn read(core: &Core, story: &note::Story) -> Res<Reading> {
         if g.len() < 2 {
             continue;
         }
-        let files: Vec<Photo> = g.iter().filter_map(|id| near_photos.get(id).cloned()).collect();
+        let files: Vec<Photo> = g
+            .iter()
+            .filter_map(|id| near_photos.get(id).cloned())
+            .collect();
         known.push(Known {
             key: format!("outing:{}", g[0]),
             label: None,
@@ -590,8 +595,10 @@ pub fn proposals(core: &Core, name: &str) -> Res<Value> {
         }
         list.push(v);
     }
-    Ok(json!({"story": story.to_json(), "cues": r.cues.to_json(), "batch_files": r.batch.len(),
-              "proposals": list}))
+    Ok(
+        json!({"story": story.to_json(), "cues": r.cues.to_json(), "batch_files": r.batch.len(),
+              "proposals": list}),
+    )
 }
 
 /// What is remembered of a photo the user unticked on a «так» for `label`.
@@ -624,7 +631,15 @@ fn mark(con: &Connection, files: &[String], label: &str, story: &str) -> skrynia
         data.insert("label".into(), json!(label));
         data.insert("sign".into(), json!(1));
         data.insert("story".into(), json!(story));
-        journal::log(con, "mark", "file", &json!(file), Some(&data), None, Some(1))?;
+        journal::log(
+            con,
+            "mark",
+            "file",
+            &json!(file),
+            Some(&data),
+            None,
+            Some(1),
+        )?;
     }
     Ok(())
 }
@@ -661,7 +676,11 @@ pub fn accept(
             label: Some(label),
             name,
             ..
-        } => (Some(label.clone()), chosen.clone(), name.clone().unwrap_or_default()),
+        } => (
+            Some(label.clone()),
+            chosen.clone(),
+            name.clone().unwrap_or_default(),
+        ),
         Offer::Join { key, .. } => {
             let mut all = chosen.clone();
             if let Some(k) = r.known.get(key) {
@@ -694,7 +713,15 @@ pub fn accept(
                         let mut extra = Map::new();
                         extra.insert("made_by".into(), json!("user"));
                         extra.insert("story".into(), json!(story_name));
-                        labels::label_id(con, "event", &title, None, Some(&extra), Some(1), Scope::Own)?
+                        labels::label_id(
+                            con,
+                            "event",
+                            &title,
+                            None,
+                            Some(&extra),
+                            Some(1),
+                            Scope::Own,
+                        )?
                     }
                 };
                 mark(con, &all, &label, &story_name)?;

@@ -204,6 +204,10 @@ pub struct Origin<'a> {
     pub parent_file_id: Option<&'a str>,
     /// The volume to store into; the first originals volume when not given.
     pub volume_id: Option<i64>,
+    /// Where a new file goes in the volume, with its own name (`Поїздка/IMG_1.jpg`; a name already taken
+    /// by other bytes gets ` (2)`). `None`: the old layout, a folder of its year and month and a name of
+    /// its date (`2025/03/2025-03-04_120000_ab12.jpg`).
+    pub place: Option<&'a str>,
 }
 
 /// `volume_path`: the id and folder of the volume new files go to.
@@ -344,27 +348,45 @@ fn record(
             d.format("%m"),
             d.format("%Y-%m-%d_%H%M%S")
         );
-        let mut n = 4;
+        // the n-th name to try: the date layout lengthens the id part, the own-name layout counts (2), (3)…
+        let candidate = |n: usize| -> Option<String> {
+            match &origin.place {
+                None => (n == 0 || 4 * (n + 1) <= fid.len() + 3)
+                    .then(|| format!("{sub}{}{ext}", &fid[..(4 * (n + 1)).min(fid.len())])),
+                Some(place) if n == 0 => Some(place.clone()),
+                Some(place) => {
+                    let (dir, name) = match place.rsplit_once('/') {
+                        Some((d, n)) => (format!("{d}/"), n),
+                        None => (String::new(), place.as_str()),
+                    };
+                    let (stem, dot_ext) = match name.rfind('.') {
+                        Some(i) if i > 0 => (&name[..i], &name[i..]),
+                        _ => (name, ""),
+                    };
+                    (n < 10_000).then(|| format!("{dir}{stem} ({}){dot_ext}", n + 1))
+                }
+            }
+        };
+        let mut n = 0;
         let mut orphan = false;
         let rel_path = loop {
-            let rel_path = format!("{sub}{}{ext}", &fid[..n.min(fid.len())]);
+            let Some(rel_path) = candidate(n) else {
+                return Err(Error::Io(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("no free name for {}", candidate(0).unwrap_or_default()),
+                )));
+            };
             let cand = vroot.join(&rel_path);
             if !cand.exists() {
                 break rel_path;
             }
             // the file is there but not in the database: an earlier import stopped between copying and
             // recording, so the file already there is used rather than a second copy
-            if fs::metadata(&cand)?.len() == size && sha256_file(&cand)? == fid {
+            if cand.is_file() && fs::metadata(&cand)?.len() == size && sha256_file(&cand)? == fid {
                 orphan = true;
                 break rel_path;
             }
-            if n >= fid.len() {
-                return Err(Error::Io(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!("no free name for {rel_path}"),
-                )));
-            }
-            n += 4;
+            n += 1;
         };
         let target = vroot.join(&rel_path);
         if let Some(parent) = target.parent() {
@@ -381,15 +403,7 @@ fn record(
         con.execute(
             "INSERT INTO files(id, size, ext, sniffed, kind, owner_id, batch_id, added_at)
              VALUES(?,?,?,?,?,1,?,?)",
-            params![
-                fid,
-                size as i64,
-                ext,
-                sniffed,
-                kind,
-                origin.batch_id,
-                t
-            ],
+            params![fid, size as i64, ext, sniffed, kind, origin.batch_id, t],
         )?;
         con.execute(
             "INSERT INTO locations(file_id, volume_id, rel_path, verified_at) VALUES(?,?,?,?)",
@@ -407,7 +421,11 @@ fn record(
             },
         )?;
         // voice notes are read first (as `skrynia_parse::parse::VOICE_PRIORITY`): short, and awaited
-        let priority = if kind == "audio" { VOICE_PARSE_PRIORITY } else { 10 };
+        let priority = if kind == "audio" {
+            VOICE_PARSE_PRIORITY
+        } else {
+            10
+        };
         queue::enqueue(con, "parse", fid, None, priority)?;
         let mut data = Map::new();
         data.insert("from".into(), origin.origin_path.clone().into());
@@ -473,6 +491,7 @@ struct OwnedOrigin {
     ctime: Option<f64>,
     batch_id: i64,
     parent_file_id: Option<String>,
+    place: Option<String>,
 }
 
 /// `store`: put one file (a path or bytes) into the archive. Returns its id and whether it is new.
@@ -530,6 +549,7 @@ fn store_with_tmp(
         ctime: origin.ctime,
         batch_id: origin.batch_id,
         parent_file_id: origin.parent_file_id.map(str::to_string),
+        place: origin.place.map(str::to_string),
     };
     let (vroot, tmp_owned, fid_job) = (vroot.to_path_buf(), tmp.to_path_buf(), fid.clone());
     let is_new = writer
@@ -708,9 +728,20 @@ pub fn import_folder(
     writer: &Writer,
     data_dir: &Path,
     root: &Path,
-    mut progress: impl FnMut(Progress),
+    progress: impl FnMut(Progress),
 ) -> Result<ImportStats> {
-    let started = Instant::now();
+    import_folder_into(writer, data_dir, root, None, progress)
+}
+
+/// [`import_folder`], with new files put in the folder `into` of the volume (`""` is its top) under their
+/// own names, the imported folder by its own name with everything under it; `None` is the date layout.
+pub fn import_folder_into(
+    writer: &Writer,
+    data_dir: &Path,
+    root: &Path,
+    into: Option<&str>,
+    progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
     let root = dunce::canonicalize(root)
         .ok()
         .filter(|p| p.is_dir())
@@ -720,9 +751,90 @@ pub fn import_folder(
                 format!("Папки не знайдено: {}", root.display()),
             ))
         })?;
+    let text = root.to_string_lossy().into_owned();
+    import_sources(writer, data_dir, &text, &[root], into, progress)
+}
+
+/// Import files and folders picked together (dropped on the window or chosen in its file dialog) as one
+/// batch: each folder with everything under it, each file by itself (its path in the archive starts with
+/// the folder it lay in, as if that folder had been imported).
+///
+/// `into` is where new files go, as in [`import_folder_into`].
+pub fn import_paths(
+    writer: &Writer,
+    data_dir: &Path,
+    paths: &[PathBuf],
+    into: Option<&str>,
+    progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
+    let mut found = Vec::new();
+    for p in paths {
+        match dunce::canonicalize(p) {
+            Ok(c) if !found.contains(&c) => found.push(c),
+            Ok(_) => {}
+            Err(_) => {
+                return Err(Error::Io(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("Не знайдено: {}", p.display()),
+                )))
+            }
+        }
+    }
+    if found.is_empty() {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::NotFound,
+            "нічого не вибрано",
+        )));
+    }
+    // the batch's root: the one folder, or the folder the picked things lie in
+    let text = if found.len() == 1 && found[0].is_dir() {
+        found[0].to_string_lossy().into_owned()
+    } else {
+        found[0]
+            .parent()
+            .unwrap_or(&found[0])
+            .to_string_lossy()
+            .into_owned()
+    };
+    import_sources(writer, data_dir, &text, &found, into, progress)
+}
+
+/// A folder of the volume for new files, as the user gave it: `/` between its parts, no `..`, nothing
+/// that leads out of the volume. `""` is the volume's top.
+pub fn place_folder(folder: &str) -> Result<String> {
+    let mut parts = Vec::new();
+    for part in folder.split(['/', '\\']) {
+        let part = part.trim();
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') || part.starts_with('.') {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("такої папки в архіві бути не може: {folder}"),
+            )));
+        }
+        parts.push(part);
+    }
+    Ok(parts.join("/"))
+}
+
+fn import_sources(
+    writer: &Writer,
+    data_dir: &Path,
+    root_text: &str,
+    sources: &[PathBuf],
+    into: Option<&str>,
+    mut progress: impl FnMut(Progress),
+) -> Result<ImportStats> {
+    let into = match into {
+        Some(f) => Some(place_folder(f)?),
+        None => None,
+    };
+    let started = Instant::now();
     let data_dir = absolute(data_dir);
     let reader = Archive::reader(writer.path())?;
-    let root_text = root.to_string_lossy().into_owned();
+    let root_text = root_text.to_string();
     let batch = writer
         .submit(Priority::Background, move |con| {
             con.execute(
@@ -745,27 +857,50 @@ pub fn import_folder(
         })
         .wait()?;
 
-    let Walk {
-        mut files,
-        projects,
-        skipped,
-    } = walk(&root, &data_dir);
-    files.sort_by_cached_key(|p| path_key(p));
-    progress(Progress::Found { files: files.len() });
+    // each file with the folder its path in the archive is counted from
+    let mut work: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
+    let mut projects = IndexMap::new();
+    let mut skipped = 0;
+    for src in sources {
+        if src.is_dir() {
+            let w = walk(src, &data_dir);
+            let mut files = w.files;
+            files.sort_by_cached_key(|p| path_key(p));
+            work.extend(files.into_iter().map(|f| (src.clone(), f, true)));
+            projects.extend(w.projects);
+            skipped += w.skipped;
+        } else if src.starts_with(&data_dir) {
+            // Скриня's own files are never imported into itself
+        } else {
+            let base = src.parent().map(Path::to_path_buf).unwrap_or_default();
+            work.push((base, src.clone(), false));
+        }
+    }
+    progress(Progress::Found { files: work.len() });
 
-    let root_name = root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let mut stats = ImportStats {
         batch,
-        files: files.len(),
+        files: work.len(),
         ..ImportStats::default()
     };
     let mut entries = Vec::new();
-    let total = files.len();
-    for (i, p) in files.iter().enumerate() {
-        match import_one(writer, &reader, &root, &root_name, p, batch, &mut entries) {
+    let total = work.len();
+    for (i, (root, p, whole_folder)) in work.iter().enumerate() {
+        let root_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match import_one(
+            writer,
+            &reader,
+            root,
+            &root_name,
+            p,
+            batch,
+            into.as_deref(),
+            *whole_folder,
+            &mut entries,
+        ) {
             Ok(Outcome::Unchanged) => stats.unchanged += 1,
             Ok(Outcome::New(size)) => {
                 stats.new += 1;
@@ -833,6 +968,7 @@ enum Outcome {
     Copy,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_one(
     writer: &Writer,
     reader: &Connection,
@@ -840,6 +976,8 @@ fn import_one(
     root_name: &str,
     p: &Path,
     batch: i64,
+    into: Option<&str>,
+    whole_folder: bool,
     entries: &mut Vec<(String, f64)>,
 ) -> Result<Outcome> {
     let meta = fs::metadata(p)?;
@@ -870,6 +1008,16 @@ fn import_one(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    // with a place for new files: a picked file goes there by its name, a picked folder with its own
+    // name and everything under it as it was
+    let place = into.map(|into| {
+        let kept = if whole_folder { rel.as_str() } else { name.as_str() };
+        if into.is_empty() {
+            kept.to_string()
+        } else {
+            format!("{into}/{kept}")
+        }
+    });
     let (_fid, new) = store(
         writer,
         reader,
@@ -883,6 +1031,7 @@ fn import_one(
             batch_id: batch,
             parent_file_id: None,
             volume_id: None,
+            place: place.as_deref(),
         },
     )?;
     Ok(if new {

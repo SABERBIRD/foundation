@@ -1,0 +1,873 @@
+//! Operations on whole labels, each the user's explicit choice (Python `labelops`, `web.merge`,
+//! `web.delete_label`): merging two labels, «це різні», «частина іншої», the kind of a label, and
+//! the pairs the archive asks about. Nothing here runs on its own.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use skrynia_store::labels::{assign, label_id, Assign, Scope};
+
+use crate::decisions::Capture;
+use crate::{
+    label_extra, log, meta, object, recheck_later, refuse, regroup_later, reindex, set_label_extra,
+    set_meta, uncertain, visible_label, weight, Result,
+};
+
+pub const USER_TYPES: [&str; 3] = ["tag", "entity", "collection"];
+/// A part has at most this share of the whole's files.
+pub const PART_MAX: f64 = 0.7;
+pub const MIN_FILES: usize = 3;
+pub const SAME_FILES: f64 = 0.8;
+
+/// The words of a name, lower case (`labelops.norm`).
+pub fn norm(name: &str) -> String {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn head(name: &str) -> &str {
+    name.split(" · ").next().unwrap_or(name).trim()
+}
+
+/// A common name: «Мій кіт» + «Вася» → «Мій кіт Вася»; «Ювілей» + «Ювілей 50 років» → the longer one.
+pub fn combine(a: &str, b: &str) -> String {
+    let (a, b) = (head(a), head(b));
+    let (na, nb) = (norm(a), norm(b));
+    if na == nb || na.contains(&nb) {
+        return a.to_owned();
+    }
+    if nb.contains(&na) {
+        return b.to_owned();
+    }
+    let have: HashSet<&str> = na.split(' ').collect();
+    let extra: Vec<&str> = b
+        .split_whitespace()
+        .filter(|w| {
+            let n = norm(w);
+            !n.is_empty() && !have.contains(n.as_str())
+        })
+        .collect();
+    format!("{a} {}", extra.join(" "))
+        .trim()
+        .chars()
+        .take(80)
+        .collect()
+}
+
+/// A label the user made or renamed.
+pub fn is_mine(kind: &str, extra: &Map<String, Value>) -> bool {
+    USER_TYPES.contains(&kind) || extra.get("renamed").is_some_and(crate::actions::truthy)
+}
+
+fn files_of(con: &Connection, lid: &str) -> Result<BTreeSet<String>> {
+    Ok(con
+        .prepare("SELECT file_id FROM applied_statements WHERE label_id=? AND sign=1")?
+        .query_map([lid], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn dismissed(con: &Connection) -> Result<Vec<Value>> {
+    Ok(meta(con, "dismissed_events")?
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default())
+}
+
+fn save_dismissed(con: &Connection, list: Vec<Value>) -> Result<()> {
+    let keep = list.len().saturating_sub(500);
+    let v = Value::Array(list[keep..].to_vec());
+    set_meta(con, "dismissed_events", &v)?;
+    // the Python side keeps a copy with label UUIDs; file ids are the same in both
+    set_meta(con, "dismissed_events_uuid", &v)
+}
+
+/// «Це не подія»: this set of files is not proposed as one event again.
+pub fn dismiss(con: &Connection, fids: &BTreeSet<String>) -> Result<()> {
+    let mut list = dismissed(con)?;
+    list.push(json!(fids));
+    save_dismissed(con, list)
+}
+
+fn undismiss(con: &Connection, fids: &BTreeSet<String>) -> Result<()> {
+    let list: Vec<Value> = dismissed(con)?
+        .into_iter()
+        .filter(|d| {
+            let set: BTreeSet<String> = serde_json::from_value(d.clone()).unwrap_or_default();
+            (set.intersection(fids).count() as f64) < 0.5 * set.len().max(1) as f64
+        })
+        .collect();
+    save_dismissed(con, list)
+}
+
+/// Move memberships to another label without upgrading their attribution.
+fn move_files(con: &Connection, src: &str, tgt: &str) -> Result<Vec<String>> {
+    let fids = files_of(con, src)?;
+    let mut statements: HashMap<String, (i64, f64, Option<String>, String)> = HashMap::new();
+    {
+        let mut st = con.prepare(
+            "SELECT file_id,sign,confidence,statement_source,attribution FROM applied_statements
+             WHERE label_id=? AND source='user' AND model=''",
+        )?;
+        let mut rows = st.query([src])?;
+        while let Some(r) = rows.next()? {
+            statements.insert(r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        }
+    }
+    let verified: HashSet<String> = con
+        .prepare("SELECT file_id FROM trusted_label_statements WHERE label_id=?")?
+        .query_map([tgt], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let w = weight(con, tgt)?;
+    let all: BTreeSet<String> = fids
+        .iter()
+        .cloned()
+        .chain(statements.keys().cloned())
+        .collect();
+    for fid in &all {
+        if verified.contains(fid) {
+            continue;
+        }
+        let prior = statements.get(fid);
+        let source = prior
+            .and_then(|p| p.2.clone())
+            .unwrap_or_else(|| "set".into());
+        assign(
+            con,
+            fid,
+            tgt,
+            "user",
+            &Assign {
+                sign: prior.map_or(1, |p| p.0 as i32),
+                confidence: prior.map_or(w, |p| p.1),
+                statement_source: Some(&source),
+                attribution: Some(prior.map_or("archive", |p| p.3.as_str())),
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(fids.into_iter().collect())
+}
+
+/// Delete a label with its sub-events and the doubts about it.
+fn drop_label(con: &Connection, lid: &str) -> Result<()> {
+    let unsure = uncertain(con)?;
+    let mut ids = vec![lid.to_owned()];
+    ids.extend(
+        con.prepare("SELECT id FROM label_details WHERE parent_id=? AND type='event'")?
+            .query_map([lid], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+    );
+    for i in &ids {
+        con.execute("DELETE FROM label_statements WHERE label_id=?", [i])?;
+        con.execute(
+            "DELETE FROM label_statements WHERE label_id=? AND json_extract(value,'$.мітка')=?",
+            params![unsure, i],
+        )?;
+        con.execute("DELETE FROM label_details WHERE id=?", [i])?;
+    }
+    Ok(())
+}
+
+/// A free name for a top label of this type: «Назва (2)» when taken.
+fn free(con: &Connection, kind: &str, name: &str, lid: &str) -> Result<String> {
+    let mut candidate = name.to_owned();
+    let mut k = 2;
+    while con
+        .query_row(
+            "SELECT 1 FROM label_details WHERE type=? AND parent_id=0 AND name=? AND id<>?",
+            params![kind, candidate, lid],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some()
+    {
+        candidate = format!("{name} ({k})");
+        k += 1;
+    }
+    Ok(candidate)
+}
+
+fn set_name(con: &Connection, lid: &str, name: &str, kind: &str) -> Result<()> {
+    let mut ex = label_extra(con, lid)?;
+    ex.insert("renamed".into(), json!(true));
+    ex.shift_remove("aliases");
+    con.execute(
+        "UPDATE label_details SET name=?, extra=? WHERE id=?",
+        params![
+            free(con, kind, name, lid)?,
+            skrynia_store::dumps(&Value::Object(ex)),
+            lid
+        ],
+    )?;
+    Ok(())
+}
+
+fn is_top_event(l: &crate::Label) -> bool {
+    l.kind == "event" && l.parent == "0"
+}
+
+/// Merge two labels into one with a common name (`labelops.merge`). An event stays an event; a folder
+/// facet only gives its files. Returns (the label kept, files moved).
+pub fn merge(
+    con: &Connection,
+    src_id: &str,
+    tgt_id: &str,
+    name: Option<&str>,
+) -> Result<(String, Vec<String>)> {
+    let (Some(src), Some(tgt)) = (visible_label(con, src_id)?, visible_label(con, tgt_id)?) else {
+        return refuse("Такої мітки вже немає.");
+    };
+    if src.id == tgt.id {
+        return refuse("Це та сама мітка.");
+    }
+    if src.kind == "facet" {
+        let fids = move_files(con, &src.id, &tgt.id)?;
+        log(
+            con,
+            "merge",
+            "label",
+            &tgt.id,
+            json!({"from": src.name, "files": fids.len()}),
+        )?;
+        recheck_later(con, Some(&tgt.id))?;
+        return Ok((tgt.id, fids));
+    }
+    let (keep, gone) = if is_top_event(&src) && !is_top_event(&tgt) {
+        (src, tgt)
+    } else {
+        (tgt, src)
+    };
+    let new_name = match name {
+        Some(n) => n.to_owned(),
+        None if is_mine(&keep.kind, &keep.extra) && is_mine(&gone.kind, &gone.extra) => {
+            combine(&keep.name, &gone.name)
+        }
+        None => {
+            let mine = if is_mine(&keep.kind, &keep.extra) {
+                &keep
+            } else {
+                &gone
+            };
+            head(&mine.name).to_owned()
+        }
+    };
+    let fids = move_files(con, &gone.id, &keep.id)?;
+    if is_top_event(&gone) {
+        let set = files_of(con, &gone.id)?;
+        let set = if set.is_empty() {
+            fids.iter().cloned().collect()
+        } else {
+            set
+        };
+        dismiss(con, &set)?;
+    }
+    let mut lex = keep.extra.clone();
+    let mut learn = lex
+        .get("learn")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for (k, v) in gone
+        .extra
+        .get("learn")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let total = learn.get(k).and_then(Value::as_f64).unwrap_or(0.0) + v.as_f64().unwrap_or(0.0);
+        learn.insert(k.clone(), json!(total));
+    }
+    lex.insert("learn".into(), Value::Object(learn));
+    set_label_extra(con, &keep.id, &lex)?;
+    con.execute(
+        "INSERT OR IGNORE INTO label_aliases SELECT ?,user_id,alias,folded,name_key FROM label_aliases WHERE label_id=?",
+        params![keep.id, gone.id],
+    )?;
+    drop_label(con, &gone.id)?;
+    set_name(con, &keep.id, &new_name, &keep.kind)?;
+    log(
+        con,
+        "merge",
+        "label",
+        &keep.id,
+        json!({"from": [gone.name, keep.name], "name": new_name, "files": fids.len()}),
+    )?;
+    recheck_later(con, Some(&keep.id))?;
+    for fid in &fids {
+        reindex(con, fid)?;
+    }
+    Ok((keep.id, fids))
+}
+
+/// «Об'єднати з …» on a label page (`web.merge`): the target by name (made as the user's tag when new).
+pub fn merge_into(
+    con: &Connection,
+    session: Option<&str>,
+    lid: &str,
+    into: &str,
+) -> Result<String> {
+    let into = into.trim();
+    if into.is_empty() || !crate::actions::valid_name(into) {
+        return refuse("Введи назву мітки, з якою об'єднати.");
+    }
+    if visible_label(con, lid)?.is_none() {
+        return refuse("Такої мітки вже немає.");
+    }
+    let row: Option<String> = con
+        .query_row(
+            "SELECT id FROM label_details WHERE name=? AND (level='shared' OR author IS NULL OR author=1)
+             AND (type IN ('tag','entity','collection') OR (type='event' AND parent_id=0))
+             ORDER BY type='event' DESC LIMIT 1",
+            [into],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let tgt = match row {
+        Some(t) => t,
+        None => match crate::actions::find_label(con, into, "tag")? {
+            Some(t) => t,
+            None => label_id(con, "tag", into, None, None, Some(1), Scope::Own)?,
+        },
+    };
+    if tgt == lid {
+        return refuse("Це та сама мітка.");
+    }
+    Capture::new(con, session)?.record(
+        "merge",
+        &[],
+        &[lid.to_owned(), tgt.clone()],
+        json!({}),
+        Some("merge"),
+    )?;
+    Ok(merge(con, lid, &tgt, None)?.0)
+}
+
+/// Delete a label (`web.delete_label`): the user's own from every file; an automatic event becomes
+/// «це не подія» and its set of files is not proposed again. Facets and service labels stay.
+pub fn delete(con: &Connection, session: Option<&str>, lid: &str) -> Result<String> {
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    if ["facet", "service", "space", "copies", "similar", "letter"].contains(&lab.kind.as_str()) {
+        return refuse("Цю мітку прочитано з файлів, її не видаляють.");
+    }
+    let mut ids = vec![lab.id.clone()];
+    ids.extend(
+        con.prepare("SELECT id FROM label_details WHERE parent_id=? AND type='event'")?
+            .query_map([&lab.id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+    );
+    let list = skrynia_store::dumps(&json!(ids));
+    let fids: Vec<String> = con
+        .prepare("SELECT DISTINCT file_id FROM applied_statements WHERE label_id IN (SELECT value FROM json_each(?))")?
+        .query_map([&list], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Capture::new(con, session)?.record("remove", &[], &ids, json!({"files": fids}), None)?;
+    if is_top_event(&lab) {
+        dismiss(con, &fids.iter().cloned().collect())?;
+    }
+    drop_label(con, &lab.id)?;
+    for fid in &fids {
+        reindex(con, fid)?;
+    }
+    log(
+        con,
+        "delete-label",
+        "label",
+        &lab.id,
+        json!({"name": lab.name, "type": lab.kind, "files": fids}),
+    )?;
+    recheck_later(con, None)?;
+    Ok(lab.kind)
+}
+
+/// A label becomes an event with its name (`labelops.to_event`).
+pub fn to_event(con: &Connection, lid: &str) -> Result<String> {
+    let Some(tag) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    if !USER_TYPES.contains(&tag.kind.as_str()) {
+        return refuse("Подією можна зробити лише свою мітку.");
+    }
+    let fs = files_of(con, lid)?;
+    undismiss(con, &fs)?;
+    let mut ex = tag.extra;
+    ex.insert("renamed".into(), json!(true));
+    ex.insert("made_by".into(), json!("user"));
+    ex.insert("kind".into(), json!("подія"));
+    con.execute(
+        "UPDATE label_details SET type='event',name=?,extra=? WHERE id=?",
+        params![
+            free(con, "event", &tag.name, lid)?,
+            skrynia_store::dumps(&Value::Object(ex)),
+            lid
+        ],
+    )?;
+    log(
+        con,
+        "to-event",
+        "label",
+        lid,
+        json!({"from": tag.name, "files": fs.len()}),
+    )?;
+    regroup_later(con)?;
+    Ok(lid.to_owned())
+}
+
+/// An event stops being one; the label, its statements and sub-labels stay (`labelops.to_tag`).
+pub fn to_tag(con: &Connection, lid: &str) -> Result<String> {
+    let Some(ev) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    if !is_top_event(&ev) {
+        return refuse("Це не подія.");
+    }
+    let name = if is_mine(&ev.kind, &ev.extra) {
+        ev.name.clone()
+    } else {
+        head(&ev.name).to_owned()
+    };
+    let fids = files_of(con, lid)?;
+    dismiss(con, &fids)?;
+    con.execute(
+        "DELETE FROM file_labels WHERE rowid IN (SELECT statement_row FROM event_candidates WHERE label_id=?)",
+        [lid],
+    )?;
+    let mut ex = ev.extra;
+    if ex.get("kind").and_then(Value::as_str) == Some("подія") {
+        ex.shift_remove("kind");
+    }
+    ex.insert("made_by".into(), json!("user"));
+    con.execute(
+        "UPDATE label_details SET type='tag',name=?,extra=? WHERE id=?",
+        params![
+            free(con, "tag", &name, lid)?,
+            skrynia_store::dumps(&Value::Object(ex)),
+            lid
+        ],
+    )?;
+    log(
+        con,
+        "to-tag",
+        "label",
+        lid,
+        json!({"from": ev.name, "files": fids.len()}),
+    )?;
+    recheck_later(con, Some(lid))?;
+    Ok(lid.to_owned())
+}
+
+/// What a label is: «мітка», «подія», «людина» … (`labelops.KINDS`).
+pub const KINDS: [&str; 9] = [
+    "мітка",
+    "подія",
+    "людина",
+    "тварина",
+    "виріб",
+    "бренд",
+    "місце",
+    "проєкт",
+    "документ",
+];
+
+/// Rough time bounds from the dates of a label's files, reliable dates first.
+pub fn period_from_files(con: &Connection, lid: &str) -> Result<Option<(String, String)>> {
+    let rows: Vec<(String, Option<String>)> = con
+        .prepare(
+            "SELECT f.taken_at, f.date_source FROM applied_statements fl JOIN files f ON f.id=fl.file_id
+             WHERE fl.label_id=? AND fl.sign=1 AND f.taken_at IS NOT NULL",
+        )?
+        .query_map([lid], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let good: Vec<&String> = rows
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.1.as_deref(),
+                Some("exif" | "video" | "filename" | "email" | "document")
+            )
+        })
+        .map(|r| &r.0)
+        .collect();
+    let all: Vec<&String> = if good.is_empty() {
+        rows.iter().map(|r| &r.0).collect()
+    } else {
+        good
+    };
+    match (all.iter().min(), all.iter().max()) {
+        (Some(lo), Some(hi)) => Ok(Some((
+            lo.chars().take(10).collect(),
+            hi.chars().take(10).collect(),
+        ))),
+        _ => Ok(None),
+    }
+}
+
+/// Change what a label is (`labelops.set_kind`); to «подія» and back changes its type too.
+pub fn set_kind(con: &Connection, lid: &str, kind: &str) -> Result<String> {
+    let kind: String = kind.trim().to_lowercase().chars().take(30).collect();
+    let kind = if kind.is_empty() {
+        "мітка".to_owned()
+    } else {
+        kind
+    };
+    let Some(lab) = visible_label(con, lid)? else {
+        return refuse("Такої мітки вже немає.");
+    };
+    let event = is_top_event(&lab);
+    let lid = if kind == "подія" && !event {
+        if !USER_TYPES.contains(&lab.kind.as_str()) {
+            return Ok(lid.to_owned());
+        }
+        to_event(con, lid)?
+    } else if kind != "подія" && event {
+        to_tag(con, lid)?
+    } else {
+        lid.to_owned()
+    };
+    let mut ex = label_extra(con, &lid)?;
+    ex.insert("kind".into(), json!(kind));
+    if kind == "подія" {
+        let own = ex
+            .get("period")
+            .and_then(Value::as_object)
+            .is_some_and(|p| !p.get("auto").is_some_and(crate::actions::truthy));
+        if let (Some((lo, hi)), false) = (period_from_files(con, &lid)?, own) {
+            ex.insert("period".into(), json!({"from": lo, "to": hi, "auto": true}));
+            ex.entry("start").or_insert(json!(format!("{lo}T00:00:00")));
+            ex.entry("end").or_insert(json!(format!("{hi}T23:59:59")));
+        }
+    }
+    set_label_extra(con, &lid, &ex)?;
+    log(con, "kind", "label", &lid, json!({"kind": kind}))?;
+    Ok(lid)
+}
+
+/// The pairs the user said are different labels.
+fn distinct(con: &Connection) -> Result<HashSet<BTreeSet<String>>> {
+    Ok(meta(con, "labels_distinct")?
+        .and_then(|v| serde_json::from_value::<Vec<Vec<String>>>(v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.into_iter().collect())
+        .collect())
+}
+
+/// «Це різні»: the pair is not asked about again.
+pub fn mark_distinct(con: &Connection, a: &str, b: &str) -> Result<()> {
+    let mut pairs: Vec<Value> = meta(con, "labels_distinct")?
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut pair = [a.to_owned(), b.to_owned()];
+    pair.sort();
+    pairs.push(json!(pair));
+    let keep = pairs.len().saturating_sub(2000);
+    let v = Value::Array(pairs[keep..].to_vec());
+    set_meta(con, "labels_distinct", &v)?;
+    set_meta(con, "labels_distinct_uuid", &v)?;
+    log(con, "distinct", "label", a, json!({"з": b}))
+}
+
+/// «Так, частина»: `child` is a kind of `parent` (Вуді ⊂ Сумки).
+pub fn set_part(con: &Connection, child: &str, parent: &str) -> Result<()> {
+    let mut ex = label_extra(con, child)?;
+    ex.insert("part_of".into(), json!(parent));
+    set_label_extra(con, child, &ex)?;
+    log(con, "part-of", "label", child, json!({"ціле": parent}))?;
+    recheck_later(con, Some(child))
+}
+
+/// The answer to a pair the archive asked about (`/label_pair`): `merge`, `part` or `distinct`.
+pub fn answer_pair(
+    con: &Connection,
+    session: Option<&str>,
+    a: &str,
+    b: &str,
+    act: &str,
+) -> Result<()> {
+    let action = match act {
+        "merge" => "merge",
+        "part" => "direction",
+        "distinct" => "reject",
+        _ => return refuse("Невідома відповідь."),
+    };
+    Capture::new(con, session)?.record(
+        action,
+        &[],
+        &[a.to_owned(), b.to_owned()],
+        json!({}),
+        Some(act),
+    )?;
+    match act {
+        "merge" => merge(con, a, b, None).map(|_| ()),
+        "part" => set_part(con, a, b),
+        _ => mark_distinct(con, a, b),
+    }
+}
+
+/// Undo an automatic merge: two labels on the same files again, never merged again (`labelops.unmerge`).
+pub fn unmerge(con: &Connection, keep: &str, data: &Value) -> Result<()> {
+    let src = &data["src"];
+    let kind = src["type"].as_str().unwrap_or("tag");
+    let name = src["name"].as_str().unwrap_or("?");
+    let extra = object(src["extra"].as_str().map(str::to_owned));
+    let new = label_id(
+        con,
+        kind,
+        &free(con, kind, name, "")?,
+        None,
+        Some(&extra),
+        Some(1),
+        Scope::Own,
+    )?;
+    let w = weight(con, &new)?;
+    for f in data["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        assign(
+            con,
+            f,
+            &new,
+            "user",
+            &Assign {
+                confidence: w,
+                ..Default::default()
+            },
+        )?;
+        con.execute(
+            "UPDATE label_statements SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
+            params![f, new],
+        )?;
+    }
+    if visible_label(con, keep)?.is_some() {
+        let name = data["tgt_name"].as_str().unwrap_or("?");
+        con.execute(
+            "UPDATE label_details SET name=? WHERE id=?",
+            params![free(con, "tag", name, keep)?, keep],
+        )?;
+        mark_distinct(con, keep, &new)?;
+    }
+    Ok(())
+}
+
+/// One pair of labels the archive asks about.
+#[derive(Debug, Clone)]
+pub struct Pair {
+    pub a: (String, String),
+    pub b: (String, String),
+    /// Share of common files (for «одне й те саме») or the sizes (part, whole).
+    pub share: f64,
+    pub sizes: (usize, usize),
+}
+
+fn kind_of(extra: &Map<String, Value>) -> String {
+    extra
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("мітка")
+        .to_owned()
+}
+
+/// Pairs of labels (the user's and events) on nearly the same files: «можливо, одне й те саме».
+pub fn similar_pairs(con: &Connection, limit: usize) -> Result<Vec<Pair>> {
+    let dist = distinct(con)?;
+    let mut rows: HashMap<String, (String, String, Map<String, Value>)> = HashMap::new();
+    {
+        let mut st = con.prepare(
+            "SELECT id,type,name,extra FROM label_details WHERE type IN ('tag','entity','collection','event') AND parent_id=0",
+        )?;
+        let mut q = st.query([])?;
+        while let Some(r) = q.next()? {
+            rows.insert(r.get(0)?, (r.get(1)?, r.get(2)?, object(r.get(3)?)));
+        }
+    }
+    let mut files: HashMap<String, BTreeSet<String>> = HashMap::new();
+    {
+        let mut st = con.prepare(
+            "SELECT fl.label_id, fl.file_id FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
+             WHERE fl.sign=1 AND l.parent_id=0 AND l.type IN ('tag','entity','collection','event')",
+        )?;
+        let mut q = st.query([])?;
+        while let Some(r) = q.next()? {
+            files.entry(r.get(0)?).or_default().insert(r.get(1)?);
+        }
+    }
+    files.retain(|lid, s| s.len() >= 2 && rows.contains_key(lid));
+    let mut by_file: HashMap<&String, Vec<&String>> = HashMap::new();
+    for (lid, s) in &files {
+        for f in s {
+            by_file.entry(f).or_default().push(lid);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for lids in by_file.values() {
+        for i in 0..lids.len() {
+            for j in i + 1..lids.len() {
+                let (a, b) = if lids[i] < lids[j] {
+                    (lids[i], lids[j])
+                } else {
+                    (lids[j], lids[i])
+                };
+                if !seen.insert((a.clone(), b.clone())) {
+                    continue;
+                }
+                let (ra, rb) = (&rows[a], &rows[b]);
+                if !(is_mine(&ra.0, &ra.2) || is_mine(&rb.0, &rb.2)) {
+                    continue;
+                }
+                let pair: BTreeSet<String> = [a.clone(), b.clone()].into();
+                let part = |x: &Map<String, Value>, other: &str| {
+                    x.get("part_of").and_then(Value::as_str) == Some(other)
+                };
+                if dist.contains(&pair) || part(&ra.2, b) || part(&rb.2, a) {
+                    continue;
+                }
+                let (sa, sb) = (&files[a], &files[b]);
+                let share = sa.intersection(sb).count() as f64 / sa.union(sb).count() as f64;
+                if share >= SAME_FILES {
+                    out.push(Pair {
+                        a: (a.clone(), ra.1.clone()),
+                        b: (b.clone(), rb.1.clone()),
+                        share,
+                        sizes: (sa.len(), sb.len()),
+                    });
+                }
+            }
+        }
+    }
+    out.sort_by(|x, y| y.share.total_cmp(&x.share).then(x.a.0.cmp(&y.a.0)));
+    out.truncate(limit);
+    Ok(out)
+}
+
+const NOT_PART: [&str; 5] = ["людина", "тварина", "бренд", "місце", "подія"];
+
+/// (part, whole): the user's label wholly inside another and at most 70% of it («це частина?»).
+pub fn part_pairs(con: &Connection, limit: usize) -> Result<Vec<Pair>> {
+    let dist = distinct(con)?;
+    let mut rows: HashMap<String, (String, Map<String, Value>)> = HashMap::new();
+    {
+        let mut st = con.prepare(
+            "SELECT id,name,extra FROM label_details WHERE type IN ('tag','entity','collection')",
+        )?;
+        let mut q = st.query([])?;
+        while let Some(r) = q.next()? {
+            rows.insert(r.get(0)?, (r.get(1)?, object(r.get(2)?)));
+        }
+    }
+    let mut sets: HashMap<String, BTreeSet<String>> = HashMap::new();
+    {
+        let mut st = con.prepare(
+            "SELECT fl.label_id, fl.file_id FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
+             JOIN files f ON f.id=fl.file_id WHERE fl.sign=1 AND f.trashed_at IS NULL
+             AND (fl.source='user' OR fl.model='spread') AND l.type IN ('tag','entity','collection')",
+        )?;
+        let mut q = st.query([])?;
+        while let Some(r) = q.next()? {
+            sets.entry(r.get(0)?).or_default().insert(r.get(1)?);
+        }
+    }
+    sets.retain(|lid, s| {
+        s.len() >= MIN_FILES
+            && rows
+                .get(lid)
+                .is_some_and(|r| !r.1.contains_key("project_root"))
+    });
+    let mut out = Vec::new();
+    for (a, sa) in &sets {
+        let ra = &rows[a];
+        if ra.1.contains_key("part_of") {
+            continue;
+        }
+        for (b, sb) in &sets {
+            let rb = &rows[b];
+            let pair: BTreeSet<String> = [a.clone(), b.clone()].into();
+            if a == b
+                || dist.contains(&pair)
+                || rb.1.get("part_of").and_then(Value::as_str) == Some(a)
+            {
+                continue;
+            }
+            let (kc, kp) = (kind_of(&ra.1), kind_of(&rb.1));
+            let could = !NOT_PART.contains(&kc.as_str())
+                && !NOT_PART.contains(&kp.as_str())
+                && (kc == kp || kc == "мітка" || kp == "мітка");
+            if sa.is_subset(sb) && sa.len() as f64 <= PART_MAX * sb.len() as f64 && could {
+                out.push(Pair {
+                    a: (a.clone(), ra.0.clone()),
+                    b: (b.clone(), rb.0.clone()),
+                    share: sa.len() as f64 / sb.len() as f64,
+                    sizes: (sa.len(), sb.len()),
+                });
+            }
+        }
+    }
+    out.sort_by(|x, y| y.sizes.0.cmp(&x.sizes.0).then(x.a.0.cmp(&y.a.0)));
+    out.truncate(limit);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::{mark, Target};
+    use crate::testing::{archive, count};
+
+    #[test]
+    fn common_names() {
+        assert_eq!(combine("Мій кіт", "Вася"), "Мій кіт Вася");
+        assert_eq!(combine("Ювілей", "Ювілей 50 років"), "Ювілей 50 років");
+        assert_eq!(combine("Енн/Вуді", "Енн|Вуді"), "Енн/Вуді");
+        assert_eq!(norm("Мій  кіт_Вася!"), "мій кіт вася");
+    }
+
+    #[test]
+    fn merge_pairs_and_kinds() {
+        let (_d, mut a, ids) = archive(4);
+        a.write(|con| {
+            let cat = mark(con, None, &ids, Target::Name("Кіт"), "tag", 1, false).unwrap();
+            let vasya = mark(con, None, &ids, Target::Name("Вася"), "tag", 1, false).unwrap();
+            let pairs = similar_pairs(con, 10).unwrap();
+            assert_eq!(pairs.len(), 1);
+            let (kept, moved) = merge(con, &vasya, &cat, None).unwrap();
+            assert_eq!(kept, cat);
+            assert_eq!(moved.len(), 4);
+            assert_eq!(
+                count(con, "SELECT COUNT(*) FROM labels WHERE role='tag'"),
+                1
+            );
+            let name: String =
+                con.query_row("SELECT name FROM labels WHERE id=?", [&kept], |r| r.get(0))?;
+            assert_eq!(name, "Кіт Вася");
+            let bag = mark(con, None, &ids[..2], Target::Name("Сумка"), "tag", 1, false).unwrap();
+            let all = mark(con, None, &ids, Target::Name("Речі"), "tag", 1, false).unwrap();
+            let parts = part_pairs(con, 10).unwrap();
+            assert!(parts.is_empty(), "two files are too few for a part");
+            mark_distinct(con, &bag, &all).unwrap();
+            let ev = set_kind(con, &bag, "подія").unwrap();
+            assert_eq!(
+                count(con, "SELECT COUNT(*) FROM labels WHERE role='event'"),
+                1
+            );
+            to_tag(con, &ev).unwrap();
+            delete(con, None, &all).unwrap();
+            assert_eq!(
+                count(
+                    con,
+                    "SELECT COUNT(*) FROM labels WHERE name='Речі' AND role='tag'"
+                ),
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+}

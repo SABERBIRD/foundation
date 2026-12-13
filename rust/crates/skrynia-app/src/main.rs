@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
 use skrynia_app_core::work::Work;
-use skrynia_app_core::{browse, people, power, slices, story, Core};
+use skrynia_app_core::{browse, pages, people, power, slices, story, Core};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -225,15 +225,78 @@ async fn not_person(state: State<'_, App>, number: usize, position: usize) -> Re
 async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) -> Res<()> {
     let core = state.core()?;
     let folder = PathBuf::from(folder.trim());
+    let into = new_files_into(&app, &core);
+    start_import(app, core, move |core, progress| {
+        core.import_into(&folder, Some(&into), progress)
+    });
+    Ok(())
+}
+
+/// Import files and folders picked together (the «+» button's file dialog, or dropped on the window) as
+/// one batch, in the background like a folder.
+#[tauri::command]
+async fn import_paths(app: AppHandle, state: State<'_, App>, paths: Vec<String>) -> Res<()> {
+    let core = state.core()?;
+    let paths: Vec<PathBuf> = paths.iter().map(|p| PathBuf::from(p.trim())).collect();
+    let into = new_files_into(&app, &core);
+    start_import(app, core, move |core, progress| {
+        core.import_paths(&paths, Some(&into), progress)
+    });
+    Ok(())
+}
+
+/// The archive's folder new files go to (the user's choice in «Налаштування», kept per archive); its top
+/// unless he chose another.
+fn new_files_into(app: &AppHandle, core: &Core) -> String {
+    read_settings(app)["new_files"][core.data.display().to_string()]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Where new files go in this archive: read it, or (with `folder`) set it. `""` is the archive's top.
+#[tauri::command]
+async fn new_files_folder(
+    app: AppHandle,
+    state: State<'_, App>,
+    folder: Option<String>,
+) -> Res<String> {
+    let core = state.core()?;
+    if let Some(folder) = folder {
+        let folder = browse::clean_folder(&folder)?;
+        let mut s = read_settings(&app);
+        if !s["new_files"].is_object() {
+            s["new_files"] = json!({});
+        }
+        s["new_files"][core.data.display().to_string()] = json!(folder);
+        write_settings(&app, &s)?;
+    }
+    Ok(new_files_into(&app, &core))
+}
+
+/// One folder of the archive as it lies on disk, for the tree at the left.
+#[tauri::command]
+async fn folder_list(state: State<'_, App>, dir: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || browse::folder(&core, &dir)).await
+}
+
+/// Run an import on its own thread; `import` events tell how far it got and then the result.
+fn start_import(
+    app: AppHandle,
+    core: Arc<Core>,
+    run: impl FnOnce(&Core, &mut dyn FnMut(usize, usize)) -> Res<Value> + Send + 'static,
+) {
     std::thread::spawn(move || {
         let emitter = app.clone();
         let mut last = std::time::Instant::now();
-        let result = core.import(&folder, |done, total| {
+        let mut progress = |done: usize, total: usize| {
             if done == 0 || done == total || last.elapsed().as_millis() > 300 {
                 last = std::time::Instant::now();
                 let _ = emitter.emit("import", json!({"done": done, "total": total}));
             }
-        });
+        };
+        let result = run(&core, &mut progress);
         let _ = app.emit(
             "import",
             match result {
@@ -246,7 +309,6 @@ async fn import_folder(app: AppHandle, state: State<'_, App>, folder: String) ->
             o.work.wake();
         }
     });
-    Ok(())
 }
 
 /// Pause or go on. Going on also remembers that the user let the work write to this archive.
@@ -308,6 +370,68 @@ async fn dictate_stop(state: State<'_, App>) -> Res<Value> {
         .take()
         .ok_or("диктування не йде")?;
     off(move || session.stop(Some(&core.data.join(dictate::FOLDER)))).await
+}
+
+/// Save the user's edits of a dictation's text over the text it was saved with.
+#[tauri::command]
+async fn dictate_rewrite(state: State<'_, App>, txt: String, text: String) -> Res<()> {
+    let core = state.core()?;
+    off(move || {
+        let voice = core.data.join(dictate::FOLDER);
+        let notes = core.data.join(dictate::NOTES);
+        dictate::rewrite(&[&voice, &notes], Path::new(&txt), &text)
+    })
+    .await
+}
+
+/// Save a note the user typed (`<data>/Нотатки`); returns where it went.
+#[tauri::command]
+async fn note_save(state: State<'_, App>, text: String) -> Res<String> {
+    let core = state.core()?;
+    off(move || {
+        dictate::save_note(&core.data.join(dictate::NOTES), &text).map(|p| p.display().to_string())
+    })
+    .await
+}
+
+/// Keep a typed note as it stands: written, or removed at once when left empty. Returns whether the
+/// file is there.
+#[tauri::command]
+async fn note_put(state: State<'_, App>, txt: String, text: String) -> Res<bool> {
+    let core = state.core()?;
+    off(move || dictate::put_note(&core.data.join(dictate::NOTES), Path::new(&txt), &text)).await
+}
+
+// ---- the review pages (the old app's menu): one command reads a page, one makes a change
+
+#[tauri::command]
+async fn page(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || pages::page(&core, &name, &args.unwrap_or(Value::Null))).await
+}
+
+/// A change the user made; the background grouping then looks again (it only proposes).
+#[tauri::command]
+async fn act(state: State<'_, App>, name: String, args: Option<Value>) -> Res<Value> {
+    let core = state.core()?;
+    let out = off(move || pages::act(&core, &name, &args.unwrap_or(Value::Null))).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.wake();
+    }
+    Ok(out)
+}
+
+/// The setup step: copy a tool or a model the user downloaded into the data folder; the background work
+/// then queues the files read before it. Nothing is fetched from the network.
+#[tauri::command]
+async fn setup_install(state: State<'_, App>, part: String, values: Option<Value>) -> Res<String> {
+    let core = state.core()?;
+    let out =
+        off(move || pages::setup_install(&core, &part, &values.unwrap_or(Value::Null))).await?;
+    if let Some(o) = state.opened.lock().unwrap().as_ref() {
+        o.work.installed();
+    }
+    Ok(out)
 }
 
 // ---- stories: a spoken or typed story about an import batch, and the proposal cards it guides
@@ -505,6 +629,7 @@ async fn slices_warnings(state: State<'_, App>) -> Res<Value> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             settings,
@@ -518,9 +643,15 @@ fn main() {
             name_group,
             not_person,
             import_folder,
+            import_paths,
+            new_files_folder,
+            folder_list,
+            note_save,
+            note_put,
             work_pause,
             dictate_start,
             dictate_stop,
+            dictate_rewrite,
             label_suggest,
             labels_all,
             label_info,
@@ -544,7 +675,10 @@ fn main() {
             story_accept,
             story_decline,
             power_state,
-            power_set
+            power_set,
+            page,
+            act,
+            setup_install
         ])
         .run(tauri::generate_context!())
         .expect("the window starts");

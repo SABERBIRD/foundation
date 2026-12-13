@@ -28,7 +28,7 @@ function facts(target, pairs) {
 
 const KINDS = { image: "фото", video: "відео", audio: "звук", document: "документ", archive: "архів", other: "інше" };
 const STEPS = { parse: "Читання файлів", ocr: "Текст на фото", faces: "Обличчя", speech: "Мовлення", playback: "Копії відео" };
-const NOTES = { ...STEPS, story: "Розповіді", voice: "Голосові нотатки", voices: "Голоси", battery: "Живлення" };
+const NOTES = { ...STEPS, story: "Розповіді", voice: "Голосові нотатки", voices: "Голоси", battery: "Живлення", groups: "Групування" };
 
 function clock(s) {
   s = Math.floor(s || 0);
@@ -42,15 +42,31 @@ function showError(e) {
 
 // ---------------------------------------------------------------- tabs
 
-for (const b of document.querySelectorAll("nav button")) {
+// Show a tab (also the «view» tab, which has no button of its own).
+function showTab(name) {
+  // leaving a note writes it (and a note left empty goes at once)
+  if (name !== "dictate" && $("dictate").classList.contains("on") && typeof leaveNote === "function") leaveNote();
+  document.querySelectorAll("header nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
+}
+
+for (const b of document.querySelectorAll("header nav button")) {
   b.addEventListener("click", () => {
-    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.tab));
+    showTab(b.dataset.tab);
     if (b.dataset.tab === "search") loadSlices();
     if (b.dataset.tab === "people") loadPeople();
+    if (window.onPage) window.onPage(b.dataset.tab);
     if (b.dataset.tab === "story") loadBatches();
   });
 }
+
+// «Налаштування» from anywhere (a shortcut button where a missing setting is the reason)
+function openSettings() {
+  document.querySelector('header nav button[data-tab="setup"]').click();
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".go-setup")) openSettings();
+});
 
 // ---------------------------------------------------------------- archive
 
@@ -61,6 +77,11 @@ async function openArchive(create) {
     showOverview(o);
     showWorkGate(o);
     $("hits").replaceChildren();
+    treeOpen.clear();
+    loadTree();
+    loadPlace();
+    // the models' part of «Налаштування» belongs to this archive's folder
+    if ($("setup").classList.contains("on") && window.onPage) window.onPage("setup");
   } catch (e) {
     showError(e);
     // an archive of the previous schema: offered, never done on its own
@@ -86,7 +107,9 @@ async function upgradeArchive(ev) {
 // background work writes anything to it.
 function showWorkGate(o) {
   const gate = $("work-gate");
+  fill($("summary-gate"));
   if (o.work_ok !== false) return fill(gate);
+  fill($("summary-gate"), `Фонова робота чекає на твій дозвіл: поки що архів тільки читається. `, el("button", { class: "go-setup", text: "До налаштувань" }));
   fill(gate,
     el("p", { text: `Знайдено архів: схема ${o.schema}, файлів ${o.files}. Поки що Скриня його тільки читає: фонова робота не почнеться, доки ти її не дозволиш, бо вона дописує в архів те, що прочитала з файлів.` }),
     el("button", { text: "Почати фонову роботу", onclick: async () => {
@@ -94,12 +117,15 @@ function showWorkGate(o) {
         paused = await invoke("work_pause", { pause: false });
         $("pause").textContent = paused ? "Продовжити" : "Призупинити";
         fill(gate);
+        fill($("summary-gate"));
       } catch (e) { showError(e); }
     } }));
 }
 
 function showOverview(o) {
-  $("overview").hidden = false;
+  $("summary").hidden = false;
+  $("no-archive").hidden = true;
+  $("settings-work").hidden = false;
   const kinds = Object.entries(o.kinds || {}).map(([k, n]) => `${KINDS[k] || k} ${n}`).join(", ");
   facts($("counts"), [
     ["Папка", o.data],
@@ -149,14 +175,18 @@ function showWaiting(left) {
 }
 
 let paused = false;
+let lastWork = {};
 listen("work", ({ payload: w }) => {
   paused = w.paused;
+  lastWork = w;
+  // the people tab follows the faces as they are found and grouped
+  if ((w.step === "faces" || w.step === "groups" || w.idle) && $("people").classList.contains("on")) loadPeoplePaced();
   $("pause").textContent = paused ? "Продовжити" : "Призупинити";
   const left = w.left || {};
   const waiting = Object.values(left).reduce((a, b) => a + b, 0);
   let line;
   if (w.paused) line = "Робота призупинена";
-  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg)` : "Усе прочитано";
+  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg: вкладка «Налаштування»)` : "Усе прочитано";
   else line = `${w.step_ua}… ще ${waiting}`;
   $("work-line").textContent = line;
   showWaiting(left);
@@ -191,14 +221,21 @@ $("import").addEventListener("click", async () => {
 });
 
 listen("import", ({ payload: p }) => {
-  if (p.error) $("import-line").textContent = `Не вдалося: ${p.error}`;
-  else if (p.finished) {
+  if (p.error) {
+    $("import-line").textContent = `Не вдалося: ${p.error}`;
+    toast(`Не вдалося додати: ${p.error}`);
+  } else if (p.finished) {
     const r = p.finished;
-    fill($("import-line"),
-      `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `,
-      r.batch ? el("button", { text: "🎙 Розкажи, що це за подія", onclick: () => tellAbout(r.batch) }) : null);
+    const done = `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `;
+    const tell = () => (r.batch ? el("button", { text: "🎙 Розкажи, що це за подія", onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }) : null);
+    fill($("import-line"), done, tell());
+    toast(done, tell());
     invoke("overview").then(showOverview).catch(() => {});
-  } else $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
+    loadTree();
+  } else {
+    $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
+    toast(`Додаю в архів: ${p.done} з ${p.total}`);
+  }
 });
 
 // ---------------------------------------------------------------- search and one file
@@ -274,7 +311,8 @@ async function openFile(id, card, target = "detail") {
         f.width ? [el("span", { text: "Пікселі" }), el("span", { text: `${f.width} × ${f.height}` })] : null,
         facesN ? [el("span", { text: "Облич" }), el("span", { text: String(facesN) })] : null,
         f.sensitive ? [el("span", { text: "Чутливе" }), el("span", { text: "так" })] : null),
-      f.labels.length ? el("p", {}, f.labels.map((l) => el("span", { class: "label", text: l.name }))) : null,
+      f.labels.length && target !== "view-file" ? el("p", {}, f.labels.map((l) => el("span", { class: "label", text: l.name }))) : null,
+      target !== "view-file" && window.openFileView ? el("p", {}, el("a", { text: "Усе про файл: мітки, дата, поруч →", onclick: () => window.openFileView(id) })) : null,
       el("h3", { text: "Звідки" }),
       el("pre", { class: "muted", text: f.origins.join("\n") }),
       f.text ? [el("h3", { text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
@@ -1086,13 +1124,52 @@ function faceCrop(f) {
 async function loadPeople() {
   try {
     const g = await invoke("people_groups", { faces: 12 });
-    $("people-line").textContent = g.groups.length
-      ? `Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`
-      : "Груп облич ще немає: їх складає фонова робота, коли встановлено модель облич.";
+    if (g.groups.length) {
+      $("people-line").replaceChildren(`Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`);
+    } else {
+      $("people-line").replaceChildren(...whyNoPeople(g));
+    }
     $("groups").replaceChildren(...g.groups.slice(0, 100).map(groupCard));
   } catch (e) {
     $("people-line").textContent = String(e);
   }
+}
+
+// No groups yet: say what is missing and what to press, from what the core and the work last said.
+let peopleTimer = null;
+function loadPeoplePaced() {
+  if (peopleTimer) return;
+  peopleTimer = setTimeout(() => { peopleTimer = null; loadPeople(); }, 3000);
+}
+
+function whyNoPeople(g) {
+  const note = (lastWork.notes || {}).faces;
+  if (!g.pictures) return [el("p", { text: "В архіві ще немає фото, тож і облич шукати ніде." })];
+  if (!g.model)
+    return [
+      el("p", { text: `Груп облич ще немає, бо не встановлено модель облич. Без неї Скриня не бачить облич на ${g.pictures} фото.` }),
+      el("button", { text: "Встановити в «Налаштуваннях»", onclick: openSettings }),
+    ];
+  if (note) return [el("p", { class: "error", text: `Модель облич не спрацювала: ${note}` })];
+  if (paused)
+    return [
+      el("p", { text: `Модель облич є, але фонова робота на паузі, тож обличчя ще не шукаються (чекають ${g.waiting} фото).` }),
+      el("button", { text: "Почати фонову роботу", onclick: async () => {
+        try {
+          paused = await invoke("work_pause", { pause: false });
+          $("pause").textContent = paused ? "Продовжити" : "Призупинити";
+          fill($("work-gate"));
+          fill($("summary-gate"));
+          loadPeople();
+        } catch (e) { $("people-line").textContent = String(e); }
+      } }),
+    ];
+  if ((lastWork.notes || {}).battery && g.waiting)
+    return [el("p", { text: `Шукати обличчя почну, коли комп'ютер буде від мережі (чекають ${g.waiting} фото). Або дозволь роботу від батареї в «Налаштуваннях».` })];
+  if (g.waiting)
+    return [el("p", { text: `Шукаю обличчя: лишилось ${g.waiting} фото. Групи з'являться тут самі, щойно перші обличчя знайдуться.` })];
+  if (g.faces) return [el("p", { text: `Облич знайдено ${g.faces}, групи складаються. Вкладка оновиться сама.` })];
+  return [el("p", { text: `На ${g.pictures} фото облич не знайшлося.` })];
 }
 
 function groupCard(grp) {
@@ -1132,27 +1209,162 @@ function groupCard(grp) {
 }
 
 // ---------------------------------------------------------------- dictation
+//
+// The text is a row of phrases, each editable at once. The grey tail is the quick reading still being
+// heard; when the phrase ends the accurate reading takes its place. A phrase the user typed into is his:
+// nothing the model hears afterwards overwrites it, and the accurate reading is only offered beside it
+// («Взяти»). A phrase he has clicked into is not changed under the cursor.
 
 let dictating = false;
+let savedTxt = null;
+let tail = null;
+
+function phraseRow(start, end, text, cls) {
+  const row = el("div", { class: "seg-row" });
+  const p = el("p", { class: `seg ${cls || ""}`, contenteditable: "true", spellcheck: "false", text });
+  p.dataset.start = start;
+  p.dataset.end = end ?? start;
+  p.addEventListener("input", () => {
+    if (!noteMode) {
+      p.classList.add("mine");
+      p.classList.remove("tail");
+      p.title = "Виправлено тобою: модель цю фразу не змінює";
+    }
+    edited();
+  });
+  // a phrase being clicked into keeps still; what was heard meanwhile is put in when the cursor leaves
+  p.addEventListener("blur", () => {
+    if (p.dataset.heard !== undefined && !p.classList.contains("mine")) p.textContent = p.dataset.heard;
+    delete p.dataset.heard;
+  });
+  row.append(el("a", { class: "time", text: clock(start) }), p);
+  $("phrases").append(row);
+  return p;
+}
+
+// set what the model heard, unless the phrase is the user's or he is in it right now
+function heard(p, text) {
+  if (p.classList.contains("mine")) return false;
+  if (document.activeElement === p) p.dataset.heard = text;
+  else p.textContent = text;
+  return true;
+}
+
+function offer(p, text) {
+  if (p.textContent.trim() === text.trim()) return;
+  const row = p.parentElement;
+  row.querySelector(".suggest")?.remove();
+  const box = el("div", { class: "suggest muted small" }, "Модель почула: «", text, "» ",
+    el("button", { class: "quiet", text: "Взяти", onclick: () => {
+      p.textContent = text;
+      p.classList.remove("mine");
+      p.title = "";
+      box.remove();
+      edited();
+    } }),
+    el("button", { class: "quiet", text: "Лишити моє", onclick: () => box.remove() }));
+  row.append(box);
+}
+
+// the text as it stands, with the user's edits: phrases more than 3 s apart start a new paragraph
+function dictationText() {
+  let out = "";
+  let last = null;
+  for (const p of $("phrases").querySelectorAll(".seg")) {
+    const t = p.textContent.trim();
+    if (!t) continue;
+    const start = Number(p.dataset.start);
+    if (last !== null) out += start - last > 3 ? "\n\n" : " ";
+    out += t;
+    last = Number(p.dataset.end);
+  }
+  return out;
+}
+
+// The note in the tab is kept as it is typed, like a notes app: no save button. A typed note's file is
+// made with its first words and removed as soon as it is left empty; a voice note's text is written
+// over its recording's text once the recording is saved.
+let noteMode = false;
+let keepTimer = null;
+let keeping = Promise.resolve();
+
+function edited() {
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(keep, 700);
+}
+
+function keep() {
+  clearTimeout(keepTimer);
+  keepTimer = null;
+  keeping = keeping.then(keepNow, keepNow);
+  return keeping;
+}
+
+async function keepNow() {
+  const text = dictationText();
+  try {
+    if (noteMode) {
+      if (!savedTxt) {
+        if (!text.trim()) return;
+        savedTxt = await invoke("note_save", { text });
+        $("saved").textContent = `Збережено: ${savedTxt}`;
+      } else {
+        const there = await invoke("note_put", { txt: savedTxt, text });
+        $("saved").textContent = there ? `Збережено: ${savedTxt}` : "Нотатка порожня, тож її файлу немає.";
+      }
+    } else if (savedTxt) {
+      await invoke("dictate_rewrite", { txt: savedTxt, text });
+      $("saved").textContent = `Збережено: ${savedTxt}`;
+    }
+  } catch (e) {
+    $("saved").textContent = String(e);
+  }
+}
+
+// leaving the note (another tab, a new note, the window closing): what is typed is written now. Only a
+// new note stops a recording; looking at another tab does not.
+async function leaveNote(stop = false) {
+  if (stop && dictating) await stopVoice();
+  if (keepTimer || noteMode) await keep();
+}
+addEventListener("beforeunload", () => { if (keepTimer) keep(); });
+
+function clearNote() {
+  $("phrases").replaceChildren();
+  tail = null;
+  savedTxt = null;
+  $("saved").textContent = "";
+}
+
+async function startVoice() {
+  await leaveNote();
+  noteMode = false;
+  clearNote();
+  $("dictate-line").textContent = "Завантажую модель…";
+  await invoke("dictate_start", { language: $("language").value.trim() || null });
+  dictating = true;
+  $("mic").textContent = "Зупинити";
+}
+
+async function stopVoice() {
+  $("dictate-line").textContent = "Дочитую останню фразу…";
+  const r = await invoke("dictate_stop");
+  dictating = false;
+  $("mic").textContent = "Почати диктування";
+  $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}. Текст і далі можна правити, він зберігається сам.`;
+  if (r.wav) {
+    savedTxt = r.txt;
+    $("saved").textContent = `Збережено: ${r.txt}`;
+    // the last phrase's event may come just after: then keep the user's edits in the saved text
+    setTimeout(() => { if ($("phrases").querySelector(".seg.mine")) keep(); }, 500);
+  } else $("saved").textContent = "Нічого не сказано, нічого не збережено.";
+}
+
 $("mic").addEventListener("click", async () => {
   $("mic").disabled = true;
   try {
-    if (!dictating) {
-      $("phrases").replaceChildren();
-      $("saved").textContent = "";
-      $("dictate-line").textContent = "Завантажую модель…";
-      await invoke("dictate_start", { language: $("language").value.trim() || null });
-      dictating = true;
-      $("mic").textContent = "Зупинити";
-    } else {
-      $("dictate-line").textContent = "Дочитую останню фразу…";
-      const r = await invoke("dictate_stop");
-      dictating = false;
-      $("mic").textContent = "Почати диктування";
-      $("draft").textContent = "";
-      $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}.`;
-      $("saved").textContent = r.wav ? `Збережено: ${r.txt}` : "Нічого не сказано, нічого не збережено.";
-    }
+    if (!dictating) await startVoice();
+    else await stopVoice();
   } catch (e) {
     $("dictate-line").textContent = String(e);
   }
@@ -1162,10 +1374,19 @@ $("mic").addEventListener("click", async () => {
 listen("dictation", ({ payload: d }) => {
   if (storyRecording) return storyDictation(d);
   if (d.event === "listening") $("dictate-line").textContent = `Слухаю: ${d.device || "мікрофон"}`;
-  else if (d.event === "draft") $("draft").textContent = d.text;
-  else if (d.event === "final") {
-    $("draft").textContent = "";
-    $("phrases").append(el("p", {}, el("a", { class: "time", text: clock(d.phrase.start) }), d.phrase.text));
+  else if (d.event === "draft") {
+    if (!tail) tail = phraseRow(d.start, d.start, d.text, "tail");
+    else heard(tail, d.text);
+  } else if (d.event === "final") {
+    const ph = d.phrase;
+    if (tail) {
+      // the accurate reading of the tail's phrase: in its place, or offered beside the user's own words
+      tail.dataset.start = ph.start;
+      tail.dataset.end = ph.end;
+      tail.classList.remove("tail");
+      if (!heard(tail, ph.text)) offer(tail, ph.text);
+      tail = null;
+    } else phraseRow(ph.start, ph.end, ph.text);
   } else if (d.event === "error") $("dictate-line").textContent = `Помилка моделі: ${d.error}`;
 });
 
@@ -1177,11 +1398,6 @@ let storyRecording = false;
 
 function storyError(e) {
   $("story-error").textContent = e ? String(e) : "";
-}
-
-function showTab(id) {
-  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === id));
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === id));
 }
 
 async function tellAbout(batch) {
@@ -1409,4 +1625,211 @@ function showCards(r, done) {
     ...(s.recent || []).map((r) => el("button", { text: r, onclick: () => { $("data").value = r; openArchive(false); } }))
   );
   if (s.data) openArchive(false);
+  // no archive yet: the folder is chosen in «Налаштування»
+  else openSettings();
 })();
+
+// ---------------------------------------------------------------- «+»: add files, notes, a space
+
+function fabOpen(open) {
+  document.body.classList.toggle("fab-open", open);
+  $("fab").setAttribute("aria-label", open ? "Закрити" : "Додати");
+  $("fab-actions").setAttribute("aria-hidden", String(!open));
+}
+$("fab").addEventListener("click", () => fabOpen(!document.body.classList.contains("fab-open")));
+$("fab-backdrop").addEventListener("click", () => fabOpen(false));
+document.addEventListener("keydown", (e) => {
+  // Esc closes the open «+» first (and only that), then leaves full screen
+  if (e.key === "Escape" && document.body.classList.contains("fab-open")) {
+    e.preventDefault();
+    fabOpen(false);
+  }
+});
+
+let toastTimer = null;
+function toast(...kids) {
+  clearTimeout(toastTimer);
+  fill($("toast"), ...kids);
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 15000);
+}
+
+async function addPaths(paths) {
+  if (!paths || !paths.length) return;
+  toast("Додаю в архів…");
+  try {
+    await invoke("import_paths", { paths });
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+// a typed note: opens at once, empty, with the cursor in it; it keeps itself as it is typed
+async function newTextNote() {
+  await leaveNote(true);
+  showTab("dictate");
+  noteMode = true;
+  clearNote();
+  $("dictate-line").textContent = "Нова нотатка. Пиши: вона зберігається сама в папку «Нотатки» архіву, а порожня не лишається.";
+  const p = phraseRow(0, 0, "", "");
+  p.previousSibling.remove(); // a typed note has no time in a recording
+  p.dataset.placeholder = "Пиши тут…";
+  p.focus();
+}
+
+const fabActions = {
+  files: async () => {
+    // the system dialog: one file or many (a whole folder can also be dropped on the window)
+    const picked = await window.__TAURI__.dialog.open({ multiple: true, title: "Додати файли в архів" });
+    addPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
+  },
+  // a voice note: a new note with the recording already on; the text comes into it as it is heard
+  voice: async () => {
+    showTab("dictate");
+    if (dictating) return;
+    $("mic").disabled = true;
+    try {
+      await startVoice();
+    } catch (e) {
+      $("dictate-line").textContent = String(e);
+    }
+    $("mic").disabled = false;
+  },
+  text: newTextNote,
+  space: () => toast("Простори будуть пізніше: поки що все лежить в одному архіві."),
+};
+for (const b of document.querySelectorAll(".fab-action")) {
+  b.addEventListener("click", async () => {
+    fabOpen(false);
+    try {
+      await fabActions[b.dataset.act]();
+    } catch (e) {
+      toast(String(e));
+    }
+  });
+}
+
+// files and folders dropped anywhere on the window are added the same way
+try {
+  window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload: d }) => {
+    if (d.type === "enter" || d.type === "over") $("drop-veil").hidden = false;
+    else if (d.type === "leave") $("drop-veil").hidden = true;
+    else if (d.type === "drop") {
+      $("drop-veil").hidden = true;
+      addPaths(d.paths);
+    }
+  });
+} catch (e) {
+  console.warn("drag and drop:", e);
+}
+
+// F11 or Alt+Enter: the whole screen, with no title bar or buttons; F11 or Alt+Enter again (or Esc) brings the window back as it was
+let fullScreen = false;
+async function setFullScreen(on) {
+  try {
+    await window.__TAURI__.window.getCurrentWindow().setFullscreen(on);
+    fullScreen = on;
+  } catch (e) {
+    toast(`Не вдалося перейти на весь екран: ${e}`);
+  }
+}
+// caught before any field sees it, so Alt+Enter neither puts a new line in a note nor presses a field's Enter
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F11" || (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey)) {
+    e.preventDefault();
+    e.stopPropagation();
+    setFullScreen(!fullScreen);
+  }
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && fullScreen && !e.defaultPrevented) setFullScreen(false);
+});
+
+// ---------------------------------------------------------------- the archive's folders at the left
+
+// Folders open in place (their files and folders under them); a folder's files also show at the right.
+const treeOpen = new Set();
+
+function treeShown(open) {
+  document.body.classList.toggle("tree-open", open);
+}
+$("tree-toggle").addEventListener("click", () => treeShown(!document.body.classList.contains("tree-open")));
+$("tree-backdrop").addEventListener("click", () => treeShown(false));
+
+async function treeList(dir, box) {
+  let r;
+  try {
+    r = await invoke("folder_list", { dir });
+  } catch (e) {
+    return fill(box, el("p", { class: "error small", text: String(e) }));
+  }
+  const rows = [];
+  for (const f of r.folders) {
+    const kids = el("div", { class: "tree-kids" });
+    kids.hidden = !treeOpen.has(f.path);
+    const row = el("div", { class: `tree-item folder${treeOpen.has(f.path) ? " open" : ""}`, title: f.path },
+      el("span", { class: "arrow", text: "▸" }), el("span", { class: "nm", text: f.name }), el("span", { class: "count", text: String(f.files) }));
+    row.addEventListener("click", () => {
+      const open = !treeOpen.has(f.path);
+      if (open) treeOpen.add(f.path); else treeOpen.delete(f.path);
+      row.classList.toggle("open", open);
+      kids.hidden = !open;
+      if (open) treeList(f.path, kids);
+      openFolder(f.path);
+    });
+    if (treeOpen.has(f.path)) treeList(f.path, kids);
+    rows.push(row, kids);
+  }
+  for (const h of r.files) {
+    rows.push(el("div", { class: "tree-item file", title: h.disk_name, onclick: () => {
+      treeShown(false);
+      window.openFileView(h.id);
+    } }, el("span", { class: "arrow" }), el("span", { class: "nm", text: h.disk_name })));
+  }
+  if (!rows.length && !dir) rows.push(el("p", { class: "muted small", text: "В архіві ще немає файлів. Додай їх через «+» або перетягни у вікно." }));
+  fill(box, ...rows);
+}
+
+function loadTree() {
+  treeList("", $("tree-root"));
+}
+
+// a folder's own files at the right, as a gallery
+function openFolder(path) {
+  openView(async (v) => {
+    try {
+      const r = await invoke("folder_list", { dir: path });
+      const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
+      fill(v, backLink("← Назад"), el("h2", { text: path.split("/").pop() || "Архів" }),
+        el("p", { class: "muted", text: `${path} · файлів тут: ${files.length}, папок: ${r.folders.length}` }),
+        files.length ? gallery(files, false) : null);
+    } catch (e) {
+      fill(v, el("p", { class: "error", text: String(e) }));
+    }
+  }, { tab: currentTab() === "view" ? "archive" : currentTab() });
+}
+
+// «Куди класти нові файли»: kept as soon as it is typed or picked
+async function loadPlace() {
+  try {
+    $("new-place").value = await invoke("new_files_folder", { folder: null });
+    const r = await invoke("folder_list", { dir: "" });
+    fill($("new-place-list"), ...r.folders.map((f) => el("option", { value: f.path })));
+    $("settings-place").hidden = false;
+    $("settings-bin").hidden = false;
+  } catch (e) {
+    $("settings-place").hidden = true;
+    $("settings-bin").hidden = true;
+  }
+}
+// the bin is a tab of its own; Settings only leads there
+$("open-bin").addEventListener("click", () => { showTab("trash"); window.onPage("trash"); });
+$("new-place").addEventListener("change", async () => {
+  try {
+    const kept = await invoke("new_files_folder", { folder: $("new-place").value });
+    $("new-place").value = kept;
+    $("new-place-line").textContent = kept ? `Нові файли лягатимуть у «${kept}».` : "Нові файли лягатимуть у корінь архіву.";
+  } catch (e) {
+    $("new-place-line").textContent = String(e);
+  }
+});

@@ -9,6 +9,7 @@
 //! Both write only through the store's single [`skrynia_store::Writer`], at background priority, and do
 //! their slow reading outside it, so the interface never waits for them.
 
+pub mod arrange;
 pub mod dates;
 pub mod dups;
 pub mod import;
@@ -16,5 +17,6 @@ pub mod media;
 pub mod names;
 pub mod pytime;
 pub mod sniff;
+pub mod trash;
 
 pub use import::{import_folder, store, ImportStats, Origin, Progress, Source};

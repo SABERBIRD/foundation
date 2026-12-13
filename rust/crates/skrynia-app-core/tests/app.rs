@@ -84,6 +84,10 @@ fn import_work_search_and_file() {
     // no faces yet: no groups, and naming a group that is not there is refused
     let g = people::groups(&core, 8).unwrap();
     assert_eq!(g["groups"].as_array().unwrap().len(), 0, "{g}");
+    // no groups yet: the tab is told why (no face model here, nothing waiting, no pictures)
+    assert_eq!(g["model"], Value::Null, "{g}");
+    assert_eq!(g["waiting"], 0, "{g}");
+    assert_eq!(g["pictures"], 0, "{g}");
     assert!(people::name_group(&core, 1, "Оля").is_err());
     assert!(people::name_group(&core, 1, "  ").is_err());
 }
@@ -271,4 +275,272 @@ fn search_pages_through_the_whole_archive_read_or_not() {
     let page = browse::search_page(&core, "нотатка", 60, 60).unwrap();
     assert_eq!(page["total"], 130, "{page}");
     assert_eq!(page["hits"].as_array().unwrap().len(), 60);
+}
+
+/// The user's edits of a dictation's text are written over its saved text, and nothing else is written.
+#[test]
+fn dictation_text_rewrite_only_in_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(dictate::FOLDER);
+    let (wav, txt) = dictate::save(&folder, &[0.0; 1600], "привіт світ").unwrap();
+    dictate::rewrite(&[&folder], &txt, "Привіт, світе!").unwrap();
+    assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Привіт, світе!");
+    assert!(wav.is_file(), "the recording stays");
+    // not a dictation's text: refused
+    let other = dir.path().join("інше.txt");
+    std::fs::write(&other, "x").unwrap();
+    assert!(dictate::rewrite(&[&folder], &other, "y").is_err());
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "x");
+    assert!(dictate::rewrite(&[&folder], &wav, "y").is_err());
+}
+
+/// Files and folders picked together become one import batch: each folder whole, each file by itself.
+#[test]
+fn picked_files_and_folders_become_one_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let trip = dir.path().join("Похід");
+    std::fs::create_dir_all(trip.join("день 2")).unwrap();
+    std::fs::write(trip.join("план.txt"), "Говерла\n").unwrap();
+    std::fs::write(trip.join("день 2").join("нотатка.txt"), "Спуск\n").unwrap();
+    let loose = dir.path().join("Інше");
+    std::fs::create_dir_all(&loose).unwrap();
+    std::fs::write(loose.join("квиток.txt"), "Потяг 7:15\n").unwrap();
+    std::fs::write(loose.join("не це.txt"), "x\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+
+    let s = core
+        .import_paths(&[trip.clone(), loose.join("квиток.txt")], None, |_, _| {})
+        .unwrap();
+    assert_eq!(s["files"], 3, "{s}");
+    assert_eq!(s["new"], 3, "{s}");
+    let names: Vec<String> = browse::search(&core, "", 10)
+        .unwrap()
+        .iter()
+        .map(|h| h["rel"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"Інше/квиток.txt".to_string()), "{names:?}");
+    assert!(names.iter().any(|n| n.starts_with("Похід/")), "{names:?}");
+    assert!(!names.iter().any(|n| n.ends_with("не це.txt")), "{names:?}");
+    // nothing picked, or a path that is not there: refused, nothing written
+    assert!(core.import_paths(&[], None, |_, _| {}).is_err());
+    assert!(core
+        .import_paths(&[dir.path().join("нема")], None, |_, _| {})
+        .is_err());
+}
+
+/// New files go where the user chose, by their own names, a dropped folder with its own name and
+/// everything under it; the tree at the left shows the archive's folders as they lie on disk.
+#[test]
+fn new_files_go_where_chosen_by_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let trip = dir.path().join("Похід");
+    std::fs::create_dir_all(trip.join("день 2")).unwrap();
+    std::fs::write(trip.join("план.txt"), "Говерла\n").unwrap();
+    std::fs::write(trip.join("день 2").join("нотатка.txt"), "Спуск\n").unwrap();
+    let loose = dir.path().join("Інше");
+    std::fs::create_dir_all(&loose).unwrap();
+    std::fs::write(loose.join("план.txt"), "Інший план\n").unwrap();
+    std::fs::write(loose.join("копія.txt"), "Говерла\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    let originals = data.join("Оригінали");
+
+    // to the top: the folder by its name, the loose file by its own name
+    let s = core
+        .import_paths(&[trip.clone(), loose.join("план.txt")], Some(""), |_, _| {})
+        .unwrap();
+    assert_eq!(s["new"], 3, "{s}");
+    assert!(originals.join("Похід/план.txt").is_file());
+    assert!(originals.join("Похід/день 2/нотатка.txt").is_file());
+    assert!(originals.join("план.txt").is_file());
+    // the same bytes under another name are not copied again
+    let s = core
+        .import_paths(&[loose.join("копія.txt")], Some(""), |_, _| {})
+        .unwrap();
+    assert_eq!(s["new"], 0, "{s}");
+    assert!(!originals.join("копія.txt").exists());
+    // a name already taken by other bytes gets (2); nothing already there is moved or written over
+    std::fs::write(loose.join("план.txt"), "Ще один план\n").unwrap();
+    core.import_paths(&[loose.join("план.txt")], Some(""), |_, _| {})
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(originals.join("план.txt")).unwrap(),
+        "Інший план\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(originals.join("план (2).txt")).unwrap(),
+        "Ще один план\n"
+    );
+    // into a chosen folder
+    std::fs::write(loose.join("чек.txt"), "120 грн\n").unwrap();
+    core.import_paths(&[loose.join("чек.txt")], Some("Покупки/2026"), |_, _| {})
+        .unwrap();
+    assert!(originals.join("Покупки/2026/чек.txt").is_file());
+    // a folder that would lead out of the archive is refused
+    assert!(core
+        .import_paths(&[loose.join("чек.txt")], Some("../поза"), |_, _| {})
+        .is_err());
+
+    // the tree: the top's folders with their counts and its own files by their names on disk
+    let top = browse::folder(&core, "").unwrap();
+    let folders: Vec<(String, u64)> = top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["name"].as_str().unwrap().to_string(), f["files"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(
+        folders,
+        vec![("Покупки".to_string(), 1), ("Похід".to_string(), 2)]
+    );
+    let names: Vec<&str> = top["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["disk_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["план (2).txt", "план.txt"]);
+    let inner = browse::folder(&core, "Похід").unwrap();
+    assert_eq!(inner["folders"][0]["path"], "Похід/день 2");
+    assert_eq!(inner["files"][0]["disk_name"], "план.txt");
+    // the old layout (no place given) still files by year and month
+    std::fs::write(loose.join("старе.txt"), "по даті\n").unwrap();
+    core.import_paths(&[loose.join("старе.txt")], None, |_, _| {})
+        .unwrap();
+    let top = browse::folder(&core, "").unwrap();
+    assert!(top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["name"].as_str().unwrap().len() == 4));
+
+    // «Перекласти все в корінь»: the preview, then only the count the user saw is moved
+    let preview = core.to_root_preview().unwrap();
+    assert_eq!(preview["files"], 1, "{preview}");
+    assert!(core.to_root_apply(5).unwrap_err().contains("подивись"));
+    assert!(!originals.join("старе.txt").exists());
+    let done = core.to_root_apply(1).unwrap();
+    assert_eq!(done["moved"], 1);
+    assert!(originals.join("старе.txt").is_file());
+    let top = browse::folder(&core, "").unwrap();
+    assert!(!top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["name"].as_str().unwrap().len() == 4));
+    // the user's own folders stay as they are
+    assert!(originals.join("Похід/день 2/нотатка.txt").is_file());
+}
+
+/// A typed note is saved in its own folder and can be rewritten there; an empty one is not saved.
+#[test]
+fn typed_note_saved_and_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join(dictate::NOTES);
+    let voice = dir.path().join(dictate::FOLDER);
+    assert!(dictate::save_note(&notes, "  ").is_err());
+    let txt = dictate::save_note(&notes, "Купити шкіру").unwrap();
+    assert!(txt
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("Нотатка "));
+    dictate::rewrite(&[&voice, &notes], &txt, "Купити шкіру й нитки").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&txt).unwrap(),
+        "Купити шкіру й нитки"
+    );
+    // a note's folder that is not named is refused
+    assert!(dictate::rewrite(&[&voice], &txt, "x").is_err());
+
+    // left empty, the note is removed at once; typed into again, it comes back under its name
+    assert!(dictate::put_note(&notes, &txt, "Купити нитки").unwrap());
+    assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Купити нитки");
+    assert!(!dictate::put_note(&notes, &txt, " \n ").unwrap());
+    assert!(!txt.exists());
+    assert!(std::fs::read_dir(&notes).unwrap().next().is_none());
+    assert!(dictate::put_note(&notes, &txt, "Знову").unwrap());
+    assert!(txt.exists());
+    // nothing outside the notes folder, and no other file there, is written or removed
+    std::fs::create_dir_all(&voice).unwrap();
+    let other = voice.join("Нотатка x.txt");
+    std::fs::write(&other, "a").unwrap();
+    assert!(dictate::put_note(&notes, &other, "").is_err());
+    assert!(other.exists());
+    let plain = notes.join("список.txt");
+    std::fs::write(&plain, "a").unwrap();
+    assert!(dictate::put_note(&notes, &plain, "").is_err());
+    assert!(plain.exists());
+}
+
+/// A file put in the bin moves into the hidden `.trash` folder of the space, which the tree never shows;
+/// restoring it moves it back to where it lay.
+#[test]
+fn bin_is_a_hidden_folder_in_the_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("джерело");
+    std::fs::create_dir_all(src.join("а")).unwrap();
+    std::fs::create_dir_all(src.join("б")).unwrap();
+    std::fs::write(src.join("а").join("лист.txt"), "перший\n").unwrap();
+    std::fs::write(src.join("б").join("лист.txt"), "другий\n").unwrap();
+    let data = dir.path().join("дані");
+    let core = Arc::new(Core::open_or_create(&data).unwrap());
+    let originals = data.join("Оригінали");
+    core.import_paths(&[src.join("а"), src.join("б")], Some(""), |_, _| {})
+        .unwrap();
+    let id_of = |dir: &str| -> String {
+        browse::folder(&core, dir).unwrap()["files"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (a, b) = (id_of("а"), id_of("б"));
+    let act = |name: &str, id: &str| {
+        skrynia_app_core::pages::act(&core, name, &serde_json::json!({"files": [id]})).unwrap();
+    };
+    act("trash", &a);
+    act("trash", &b);
+    assert!(!originals.join("а/лист.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(originals.join(".trash/лист.txt")).unwrap(),
+        "перший\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(originals.join(".trash/лист (2).txt")).unwrap(),
+        "другий\n"
+    );
+    // the tree never shows the bin
+    let top = browse::folder(&core, "").unwrap();
+    assert!(!top.to_string().contains(".trash"), "{top}");
+    // the bin's page says where each file lies and where it lay
+    let t = skrynia_app_core::pages::page(&core, "trash", &serde_json::json!({})).unwrap();
+    assert_eq!(t["total"], 2);
+    let lies: Vec<&str> = t["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["was"].as_str().unwrap())
+        .collect();
+    assert!(lies.contains(&"а/лист.txt") && lies.contains(&"б/лист.txt"), "{t}");
+    // back to where it lay; a second trash of a file already there changes nothing
+    act("trash", &b);
+    act("restore", &b);
+    assert_eq!(
+        std::fs::read_to_string(originals.join("б/лист.txt")).unwrap(),
+        "другий\n"
+    );
+    assert!(!originals.join(".trash/лист (2).txt").exists());
+    assert!(originals.join(".trash/лист.txt").is_file());
+    // a name taken meanwhile gets (2) on the way back
+    std::fs::write(originals.join("а/лист.txt"), "новий\n").unwrap();
+    act("restore", &a);
+    assert_eq!(
+        std::fs::read_to_string(originals.join("а/лист (2).txt")).unwrap(),
+        "перший\n"
+    );
+    assert_eq!(
+        browse::folder(&core, "а").unwrap()["files"][0]["disk_name"],
+        "лист (2).txt"
+    );
 }

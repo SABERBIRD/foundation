@@ -49,6 +49,8 @@ skrynia-rs — перевірка ядра Скрині на Rust (тестов�
   skrynia-rs --data ПАПКА people [--limit N]     показати групи облич (лише пропозиції)
   skrynia-rs --data ПАПКА name НОМЕР ІМ'Я        назвати всі обличчя групи з цим номером (твоє рішення)
   skrynia-rs --data ПАПКА search СЛОВА           пошук
+  skrynia-rs --data ПАПКА to-root [--apply]      перекласти файли з папок рік/місяць у корінь архіву
+                                                 під їхніми іменами: без --apply лише показати, що буде
 
 Ctrl+C зупиняє роботу; незакінчений файл повернеться в чергу через 10 хвилин.";
 
@@ -340,6 +342,47 @@ fn run_parse(writer: &Writer, reader: &Connection, data: &Path, limit: Option<us
     Ok(())
 }
 
+/// `to-root`: the old year/month folders into the archive's top under the files' own names. Only shows
+/// what would move unless `--apply` is given; refused for a copy whose originals lie elsewhere.
+fn to_root_cmd(data: &Path, args: &Args) -> Res<()> {
+    let (writer, reader) = open(data)?;
+    let (_, volume) = import::volume_path(&reader, None).map_err(err)?;
+    let inside = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if !inside(&volume).starts_with(inside(data)) {
+        return Err(format!(
+            "оригінали цього архіву лежать поза папкою даних ({}), тож тут їх не перекладаю.",
+            volume.display()
+        ));
+    }
+    let plan = skrynia_import::arrange::plan_to_root(&reader).map_err(err)?;
+    if plan.moves.is_empty() {
+        println!("У папках рік/місяць файлів немає: перекладати нічого.");
+        return Ok(());
+    }
+    let preview = plan.to_json();
+    println!("До перекладання в корінь: {} файлів", plan.moves.len());
+    for f in preview["folders"].as_array().into_iter().flatten() {
+        println!("  {}: {}", f["folder"].as_str().unwrap_or(""), f["files"]);
+    }
+    let renamed = preview["renamed"].as_array().cloned().unwrap_or_default();
+    if !renamed.is_empty() {
+        println!("Ім'я вже зайняте, тож отримають номер ({}):", renamed.len());
+        for r in renamed.iter().take(30) {
+            println!("  {} → {}", r["from"].as_str().unwrap_or(""), r["to"].as_str().unwrap_or(""));
+        }
+    }
+    if !args.rest.iter().any(|a| a == "--apply") {
+        println!("Нічого не змінено. Щоб перекласти, додай --apply.");
+        return Ok(());
+    }
+    let done = skrynia_import::arrange::apply(&writer, &plan).map_err(err)?;
+    println!(
+        "Перекладено {} файлів, прибрано порожніх папок: {}.",
+        done.moved, done.folders_removed
+    );
+    Ok(())
+}
+
 fn import_cmd(data: &Path, args: &Args) -> Res<()> {
     let Some(src) = args.plain().first().map(PathBuf::from) else {
         return Err("потрібна папка з файлами: import ПАПКА".into());
@@ -436,130 +479,80 @@ fn suggest(data: &Path) -> Res<()> {
     Ok(())
 }
 
-fn copy_into(src: &str, dir: &Path, name: &str) -> Res<PathBuf> {
-    let src = PathBuf::from(src);
-    if !src.is_file() {
-        return Err(format!("немає файла {}", src.display()));
-    }
-    std::fs::create_dir_all(dir).map_err(err)?;
-    let to = dir.join(name);
-    std::fs::copy(&src, &to).map_err(|e| format!("{}: {e}", src.display()))?;
-    Ok(to)
-}
-
+/// The setup step: copy the files the user downloaded into the data folder (`skrynia-setup`, the same
+/// code as the window's setup page).
 fn setup(data: &Path, args: &Args) -> Res<()> {
-    let tools = skrynia_media::tools::tools_dir(data);
-    let mut did = false;
-    if let Some(f) = args.opt("--ffmpeg") {
-        let name = if cfg!(windows) {
-            "ffmpeg.exe"
-        } else {
-            "ffmpeg"
-        };
-        let to = copy_into(f, &tools, name)?;
-        // ffmpeg's own libraries, when it comes as a "shared" build
-        if let Some(dir) = Path::new(f).parent() {
-            for e in std::fs::read_dir(dir).map_err(err)?.flatten() {
-                let p = e.path();
-                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dll")) {
-                    std::fs::copy(&p, tools.join(e.file_name())).map_err(err)?;
-                }
-            }
-        }
-        println!("ffmpeg → {}", to.display());
-        did = true;
-    }
-    if let Some(f) = args.opt("--onnxruntime") {
-        let target = onnx::runtime_path(data);
-        let name = target.file_name().unwrap().to_string_lossy().to_string();
-        let to = copy_into(f, &tools, &name)?;
-        // the runtime's companions (providers, DirectML) from the same folder
-        if let Some(dir) = Path::new(f).parent() {
-            for e in std::fs::read_dir(dir).map_err(err)?.flatten() {
-                let n = e.file_name().to_string_lossy().to_lowercase();
-                if (n.starts_with("onnxruntime") || n.starts_with("directml"))
-                    && e.path() != Path::new(f)
-                {
-                    std::fs::copy(e.path(), tools.join(e.file_name())).map_err(err)?;
-                }
-            }
-        }
-        println!("ONNX Runtime → {}", to.display());
-        did = true;
-    }
-    let ocr = [
-        args.opt("--ocr-det"),
-        args.opt("--ocr-rec"),
-        args.opt("--ocr-dict"),
+    type Flags = &'static [(&'static str, &'static str)];
+    let parts: [(&str, Flags); 6] = [
+        ("ffmpeg", &[("--ffmpeg", "file")]),
+        ("onnxruntime", &[("--onnxruntime", "file")]),
+        (
+            "ocr",
+            &[
+                ("--ocr-det", "det"),
+                ("--ocr-rec", "rec"),
+                ("--ocr-dict", "dict"),
+                ("--ocr-name", "name"),
+            ],
+        ),
+        (
+            "faces",
+            &[
+                ("--face-det", "det"),
+                ("--face-rec", "rec"),
+                ("--face-name", "name"),
+            ],
+        ),
+        (
+            "speech",
+            &[
+                ("--speech", "folder"),
+                ("--speech-variant", "variant"),
+                ("--speech-name", "name"),
+            ],
+        ),
+        (
+            "voice",
+            &[
+                ("--voice", "file"),
+                ("--voice-name", "name"),
+                ("--voice-same", "same"),
+            ],
+        ),
     ];
-    if ocr.iter().any(Option::is_some) {
-        let [Some(det), Some(rec), Some(dict)] = ocr else {
-            return Err(
-                "для моделей тексту потрібні всі три: --ocr-det, --ocr-rec, --ocr-dict".into(),
-            );
-        };
-        let dir = onnx::models_dir(data);
-        copy_into(det, &dir, "det.onnx")?;
-        copy_into(rec, &dir, "rec.onnx")?;
-        copy_into(dict, &dir, "dict.txt")?;
-        let name = args.opt("--ocr-name").unwrap_or("ppocr");
-        std::fs::write(
-            dir.join("model.json"),
-            serde_json::json!({ "name": name }).to_string(),
-        )
-        .map_err(err)?;
-        println!("Моделі тексту ({name}) → {}", dir.display());
-        did = true;
-    }
-    let face = [args.opt("--face-det"), args.opt("--face-rec")];
-    if face.iter().any(Option::is_some) {
-        let [Some(det), Some(rec)] = face else {
-            return Err("для моделей облич потрібні обидві: --face-det і --face-rec".into());
-        };
-        let dir = face_onnx::models_dir(data);
-        copy_into(det, &dir, "det.onnx")?;
-        copy_into(rec, &dir, "rec.onnx")?;
-        let name = args.opt("--face-name").unwrap_or("yunet+sface");
-        std::fs::write(
-            dir.join("model.json"),
-            serde_json::json!({ "name": name }).to_string(),
-        )
-        .map_err(err)?;
-        println!("Моделі облич ({name}) → {}", dir.display());
-        did = true;
-    }
-    if let Some(folder) = args.opt("--speech") {
-        let name = setup_speech(data, Path::new(folder), args)?;
-        println!(
-            "Модель мовлення ({name}) → {}",
-            speech_onnx::models_dir(data).display()
-        );
-        did = true;
-    }
-    if let Some(file) = args.opt("--voice") {
-        let dir = voice_onnx::voices_dir(data);
-        copy_into(file, &dir, "voice.onnx")?;
-        let name = args.opt("--voice-name").map_or_else(
-            || {
-                Path::new(file)
-                    .file_stem()
-                    .map_or("voices".to_string(), |n| n.to_string_lossy().to_string())
-            },
-            str::to_string,
-        );
-        let mut json = serde_json::json!({ "name": name, "model": "voice.onnx" });
-        if let Some(v) = args.opt("--voice-same") {
-            let same: f64 = v
-                .replace(',', ".")
-                .parse()
-                .ok()
-                .filter(|x: &f64| (-1.0..=1.0).contains(x))
-                .ok_or("--voice-same: число від -1 до 1, наприклад 0.5")?;
-            json["same"] = same.into();
+    let mut did = false;
+    for (key, flags) in parts {
+        let mut values = std::collections::HashMap::new();
+        for (flag, field) in flags {
+            if let Some(v) = args.opt(flag) {
+                // an empty variant meant the full-precision files
+                let v = if *flag == "--speech-variant" && v.is_empty() {
+                    "full"
+                } else {
+                    v
+                };
+                values.insert(field.to_string(), v.to_string());
+            }
         }
-        std::fs::write(dir.join("model.json"), json.to_string()).map_err(err)?;
-        println!("Модель голосів ({name}) → {}", dir.display());
-        did = true;
+        // a part is asked for by its files, not by its name or variant alone
+        let asked = flags.iter().any(|(flag, field)| {
+            !["name", "variant", "same"].contains(field) && args.opt(flag).is_some()
+        });
+        if asked {
+            let need: Vec<&str> = flags
+                .iter()
+                .filter(|(_, field)| !["name", "variant", "same"].contains(field))
+                .map(|(flag, _)| *flag)
+                .collect();
+            if need.iter().any(|f| args.opt(f).is_none()) {
+                return Err(format!("потрібні всі: {}", need.join(", ")));
+            }
+            let all: Vec<&str> = flags.iter().map(|(flag, _)| *flag).collect();
+            let done = skrynia_setup::install(data, key, &values)
+                .map_err(|e| format!("{e} ({})", all.join(", ")))?;
+            println!("{done}");
+            did = true;
+        }
     }
     if !did {
         return Err(
@@ -568,96 +561,6 @@ fn setup(data: &Path, args: &Args) -> Res<()> {
         );
     }
     Ok(())
-}
-
-/// Copy a Whisper-type ONNX model from the folder the user downloaded (with its `onnx` subfolder and
-/// `tokenizer.json`): the encoder, the decoder and the decoder with past of one variant, each with its
-/// weights file beside it (`….onnx_data`), under their own names.
-fn setup_speech(data: &Path, folder: &Path, args: &Args) -> Res<String> {
-    if !folder.is_dir() {
-        return Err(format!("немає папки {}", folder.display()));
-    }
-    let onnx_dir = if folder.join("onnx").is_dir() {
-        folder.join("onnx")
-    } else {
-        folder.to_path_buf()
-    };
-    let tokenizer = [
-        folder.join("tokenizer.json"),
-        onnx_dir.join("tokenizer.json"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .ok_or_else(|| format!("у {} немає tokenizer.json", folder.display()))?;
-    let variants: Vec<String> = match args.opt("--speech-variant") {
-        Some(v) if v.is_empty() || v == "full" => vec![String::new()],
-        Some(v) => vec![format!("_{}", v.trim_start_matches('_'))],
-        // full precision suits a graphics card; the smaller int8 file the processor
-        None => vec![String::new(), "_quantized".into()],
-    };
-    let Some(suffix) = variants
-        .iter()
-        .find(|v| onnx_dir.join(format!("encoder_model{v}.onnx")).is_file())
-    else {
-        let mut found: Vec<String> = std::fs::read_dir(&onnx_dir)
-            .map_err(err)?
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n.starts_with("encoder_model") && n.ends_with(".onnx"))
-            .collect();
-        found.sort();
-        return Err(format!(
-            "у {} немає encoder_model{}.onnx; є: {}",
-            onnx_dir.display(),
-            variants[0],
-            if found.is_empty() {
-                "нічого".to_string()
-            } else {
-                found.join(", ")
-            }
-        ));
-    };
-    let dir = speech_onnx::models_dir(data);
-    std::fs::create_dir_all(&dir).map_err(err)?;
-    let mut names = serde_json::Map::new();
-    for (key, stem) in [
-        ("encoder", "encoder_model"),
-        ("decoder", "decoder_model"),
-        ("decoder_with_past", "decoder_with_past_model"),
-    ] {
-        let file = format!("{stem}{suffix}.onnx");
-        if !onnx_dir.join(&file).is_file() {
-            if key == "decoder_with_past" {
-                continue;
-            }
-            return Err(format!("у {} немає {file}", onnx_dir.display()));
-        }
-        for e in std::fs::read_dir(&onnx_dir).map_err(err)?.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n == file || n.starts_with(&format!("{file}_data")) {
-                eprintln!("  копіюю {n}…");
-                copy_into(&e.path().to_string_lossy(), &dir, &n)?;
-            }
-        }
-        names.insert(key.into(), file.into());
-    }
-    copy_into(&tokenizer.to_string_lossy(), &dir, "tokenizer.json")?;
-    let name = args.opt("--speech-name").map_or_else(
-        || {
-            let base = folder
-                .file_name()
-                .map_or("whisper".to_string(), |n| n.to_string_lossy().to_string());
-            format!("{base}{suffix}")
-        },
-        str::to_string,
-    );
-    names.insert("name".into(), name.clone().into());
-    std::fs::write(
-        dir.join("model.json"),
-        serde_json::Value::Object(names).to_string(),
-    )
-    .map_err(err)?;
-    Ok(name)
 }
 
 fn playback_cmd(data: &Path, args: &Args) -> Res<()> {
@@ -1156,6 +1059,7 @@ fn main() -> ExitCode {
         "text" => text_cmd(&data, &args),
         "dictate" => dictate_cmd(&data, &args),
         "search" => search_cmd(&data, &args),
+        "to-root" => to_root_cmd(&data, &args),
         "faces" => faces_cmd(&data, &args),
         "people" => people_cmd(&data, &args),
         "name" => name_cmd(&data, &args),

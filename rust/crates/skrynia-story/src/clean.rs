@@ -17,7 +17,8 @@
 
 /// Sounds of thinking: always dropped.
 const SOUNDS: [&str; 17] = [
-    "ну", "е", "ее", "еее", "е-е", "е-е-е", "ем", "емм", "м", "мм", "ммм", "хм", "гм", "а-а", "е-м", "у-у", "ееее",
+    "ну", "е", "ее", "еее", "е-е", "е-е-е", "ем", "емм", "м", "мм", "ммм", "хм", "гм", "а-а",
+    "е-м", "у-у", "ееее",
 ];
 
 /// A comma that followed a sound of thinking (see [`tidy`]).
@@ -25,14 +26,41 @@ const SOFT: char = '\u{1}';
 
 /// Words before which a comma belongs in Ukrainian; a soft comma stays only before them.
 const NEEDS_COMMA: [&str; 18] = [
-    "але", "а", "що", "як", "бо", "тому", "щоб", "коли", "де", "який", "яка", "яке", "які", "хоча", "якщо",
-    "поки", "проте", "куди",
+    "але",
+    "а",
+    "що",
+    "як",
+    "бо",
+    "тому",
+    "щоб",
+    "коли",
+    "де",
+    "який",
+    "яка",
+    "яке",
+    "які",
+    "хоча",
+    "якщо",
+    "поки",
+    "проте",
+    "куди",
 ];
 
 /// Words that fill a pause: dropped only when they stand alone between commas (or open a sentence with a
 /// comma after them), where they carry no meaning.
 const PAUSES: [&str; 12] = [
-    "цей", "ця", "це саме", "этот", "это", "тобто", "значить", "короче", "типу", "як би", "ось", "от",
+    "цей",
+    "ця",
+    "це саме",
+    "этот",
+    "это",
+    "тобто",
+    "значить",
+    "короче",
+    "типу",
+    "як би",
+    "ось",
+    "от",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,7 +107,10 @@ fn tokens(text: &str) -> Vec<Tok> {
 }
 
 fn is_end(t: Option<&Tok>) -> bool {
-    matches!(t, None | Some(Tok::Break) | Some(Tok::Mark('.' | '!' | '?' | '…')))
+    matches!(
+        t,
+        None | Some(Tok::Break) | Some(Tok::Mark('.' | '!' | '?' | '…'))
+    )
 }
 
 /// The text with the sounds of thinking, pause words and repeats taken out, and punctuation set right.
@@ -176,10 +207,9 @@ pub fn tidy(text: &str) -> String {
                 // only commas (or nothing) may stand between and inside the two
                 let from = words[k].0;
                 let to = words[k + 2 * len - 1].0;
-                if t[from..=to]
-                    .iter()
-                    .any(|x| matches!(x, Tok::Mark(c) if *c != ',' && *c != SOFT) || *x == Tok::Break)
-                {
+                if t[from..=to].iter().any(|x| {
+                    matches!(x, Tok::Mark(c) if *c != ',' && *c != SOFT) || *x == Tok::Break
+                }) {
                     continue;
                 }
                 let first_end = words[k + len - 1].0;
@@ -197,7 +227,11 @@ pub fn tidy(text: &str) -> String {
         if t[i] == Tok::Mark(SOFT) {
             let next_needs = matches!(t.get(i + 1), Some(Tok::Word(w)) if NEEDS_COMMA.contains(&norm(w).as_str()));
             let prev_word = i > 0 && matches!(t[i - 1], Tok::Word(_));
-            t[i] = if next_needs && prev_word { Tok::Mark(',') } else { Tok::Mark('\u{0}') };
+            t[i] = if next_needs && prev_word {
+                Tok::Mark(',')
+            } else {
+                Tok::Mark('\u{0}')
+            };
         }
     }
     t.retain(|x| *x != Tok::Mark('\u{0}'));
@@ -255,7 +289,10 @@ pub fn tidy(text: &str) -> String {
                 last_word = false;
             }
             Tok::Break => {
-                if !matches!(out.get(i.wrapping_sub(1)), Some(Tok::Mark('.' | '!' | '?' | '…' | ':'))) {
+                if !matches!(
+                    out.get(i.wrapping_sub(1)),
+                    Some(Tok::Mark('.' | '!' | '?' | '…' | ':'))
+                ) {
                     s.push('.');
                 }
                 s.push_str("\n\n");
@@ -298,7 +335,10 @@ mod tests {
             tidy("ми дуже втомились, але ми дійшли 12 грудня"),
             "Ми дуже втомились, але ми дійшли 12 грудня."
         );
-        assert_eq!(tidy("Ми були в Карпатах з Андрієм."), "Ми були в Карпатах з Андрієм.");
+        assert_eq!(
+            tidy("Ми були в Карпатах з Андрієм."),
+            "Ми були в Карпатах з Андрієм."
+        );
         assert_eq!(tidy(""), "");
         assert_eq!(tidy("е, мм"), "");
     }

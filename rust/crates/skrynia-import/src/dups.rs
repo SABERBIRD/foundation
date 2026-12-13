@@ -502,7 +502,8 @@ pub struct RefreshStats {
     pub ask: usize,
 }
 
-fn dismissed_sets(con: &Connection) -> Result<Vec<HashSet<String>>> {
+/// The groups the user said to keep as they are («Це навмисно» / «Лишити всі»): each set of files.
+pub fn dismissed_sets(con: &Connection) -> Result<Vec<HashSet<String>>> {
     let saved: Option<String> = con
         .query_row(
             "SELECT value FROM meta WHERE key='dups_keep_all'",

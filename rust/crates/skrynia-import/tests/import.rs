@@ -293,6 +293,7 @@ fn bytes_from_memory_are_stored_with_their_parent() {
             batch_id: batch,
             parent_file_id: Some(&parent),
             volume_id: None,
+            place: None,
         },
     )
     .unwrap();

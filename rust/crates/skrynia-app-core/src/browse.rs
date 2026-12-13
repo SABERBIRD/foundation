@@ -205,6 +205,66 @@ pub fn search_page(core: &Core, words: &str, offset: usize, limit: usize) -> Res
     Ok(json!({"total": total, "offset": offset, "hits": hits}))
 }
 
+/// A folder of the archive as the user typed it, made safe (`/` between parts, nothing leading out).
+pub fn clean_folder(folder: &str) -> Res<String> {
+    import::place_folder(folder).map_err(err)
+}
+
+/// One folder of the archive as it lies on disk (the originals' folder), for the tree at the left: its
+/// folders with how many files are in each (all the way down), and its own files with their names on
+/// disk. `dir` is `""` for the top or `a/b` below it. Files in the bin are left out.
+pub fn folder(core: &Core, dir: &str) -> Res<Value> {
+    let con = core.reader()?;
+    let dir = import::place_folder(dir).map_err(err)?;
+    let (vid, _) = import::volume_path(&con, None).map_err(err)?;
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let mut st = con
+        .prepare(
+            "SELECT l.rel_path, f.id FROM locations l JOIN files f ON f.id=l.file_id
+             WHERE l.volume_id=?1 AND f.trashed_at IS NULL AND substr(l.rel_path, 1, 1)<>'.'
+               AND substr(l.rel_path, 1, length(?2))=?2",
+        )
+        .map_err(err)?;
+    let rows = st
+        .query_map(params![vid, prefix], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(err)?;
+    let mut folders: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut own: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        let (rel, id) = row.map_err(err)?;
+        let rest = rel.replace('\\', "/");
+        let rest = &rest[prefix.len().min(rest.len())..];
+        match rest.split_once('/') {
+            Some((sub, _)) => *folders.entry(sub.to_string()).or_default() += 1,
+            None => own.push((rest.to_string(), id)),
+        }
+    }
+    own.sort_by_key(|(name, _)| name.to_lowercase());
+    let mut one = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
+    let mut files = Vec::new();
+    for (name, id) in own {
+        let mut h = one.query_row([&id], |r| hit(&con, r)).map_err(err)?;
+        h["disk_name"] = json!(name);
+        files.push(h);
+    }
+    let mut folders: Vec<(String, usize)> = folders.into_iter().collect();
+    folders.sort_by_key(|(name, _)| name.to_lowercase());
+    Ok(json!({
+        "dir": dir,
+        "folders": folders
+            .into_iter()
+            .map(|(name, files)| json!({"name": name, "path": format!("{prefix}{name}"), "files": files}))
+            .collect::<Vec<_>>(),
+        "files": files,
+    }))
+}
+
 fn step(con: &Connection, fid: &str, step: &str) -> Option<Value> {
     queue::get_result(con, fid, step).ok().flatten()
 }
