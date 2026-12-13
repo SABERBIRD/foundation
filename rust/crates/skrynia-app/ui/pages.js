@@ -92,7 +92,7 @@ async function loadFindings() {
 }
 
 function findingCard(g) {
-  return el("a", { class: `finding ${g.kind}`, onclick: () => openView((v) => showFinding(v, g.key), { tab: "findings" }) },
+  return el("a", { class: `finding k-${g.kind}`, onclick: () => openView((v) => showFinding(v, g.key), { tab: "findings" }) },
     el("div", { class: "samples" }, g.samples.map((s) => (s.thumb ? el("img", { src: convertFileSrc(s.thumb), loading: "lazy", alt: "" }) : el("span", { text: s.ext || "ФАЙЛ" })))),
     el("small", { text: g.reason }),
     el("strong", { text: g.name }),
@@ -826,7 +826,10 @@ let overviewPart = "stats";
 
 function overviewNav(part) {
   const b = (text, key) => el("button", { class: key === part ? "on" : "", text, onclick: () => loadOverview(key) });
-  return el("nav", { class: "sub" }, b("Статистика та імпорти", "stats"), b("Голоси графів", "votes"), b("Карта зв'язків", "map"));
+  const head = document.createDocumentFragment();
+  head.append(el("h2", { text: "Огляд" }),
+    el("nav", { class: "sub" }, b("Статистика та імпорти", "stats"), b("Голоси графів", "votes"), b("Карта зв'язків", "map")));
+  return head;
 }
 
 async function loadOverview(part = overviewPart) {
