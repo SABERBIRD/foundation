@@ -2027,27 +2027,51 @@ function groupCard(grp) {
 // heard; when the phrase ends the accurate reading takes its place. A phrase the user typed into is his:
 // nothing the model hears afterwards overwrites it, and nothing is offered beside it. A phrase he has
 // clicked into is not changed under the cursor.
+//
+// As in Telegram: when he types into the grey tail, the words it showed become his; what is said after
+// them goes into a new grey tail at the end, and the accurate reading of the phrase leaves out the words
+// he already took. New words never go into the middle of his text.
 
 let dictating = false;
 let savedTxt = null;
 let tail = null;
+// the phrase whose first words the user took into his own text: {start, words}
+let taken = null;
+const words = (t) => (t || "").trim().split(/\s+/).filter(Boolean);
+// the words of a phrase the user has not taken yet
+function untaken(start, text) {
+  if (!taken || taken.start !== start) return text;
+  return words(text).slice(taken.words).join(" ");
+}
 
 function phraseRow(start, end, text, cls) {
   const row = el("div", { class: "seg-row" });
   const p = el("p", { class: `seg ${cls || ""}`, contenteditable: "true", spellcheck: "false", text });
   p.dataset.start = start;
   p.dataset.end = end ?? start;
+  p.dataset.shown = text;
   p.addEventListener("input", () => {
-    if (!noteMode) {
+    if (!noteMode && !p.classList.contains("mine")) {
+      if (p === tail) {
+        // the words the tail showed are his now; the phrase goes on in a new tail at the end
+        const start = Number(p.dataset.start);
+        if (!taken || taken.start !== start) taken = { start, words: 0 };
+        taken.words += words(p.dataset.shown).length;
+        tail = null;
+      }
       p.classList.add("mine");
       p.classList.remove("tail");
       p.title = "";
+      delete p.dataset.heard;
     }
     edited();
   });
   // a phrase being clicked into keeps still; what was heard meanwhile is put in when the cursor leaves
   p.addEventListener("blur", () => {
-    if (p.dataset.heard !== undefined && !p.classList.contains("mine")) p.textContent = p.dataset.heard;
+    if (p.dataset.heard !== undefined && !p.classList.contains("mine")) {
+      p.textContent = p.dataset.heard;
+      p.dataset.shown = p.dataset.heard;
+    }
     delete p.dataset.heard;
   });
   row.append(el("a", { class: "time", text: clock(start) }), p);
@@ -2059,7 +2083,10 @@ function phraseRow(start, end, text, cls) {
 function heard(p, text) {
   if (p.classList.contains("mine")) return false;
   if (document.activeElement === p) p.dataset.heard = text;
-  else p.textContent = text;
+  else {
+    p.textContent = text;
+    p.dataset.shown = text;
+  }
   return true;
 }
 
@@ -2129,6 +2156,7 @@ addEventListener("beforeunload", () => { if (keepTimer) keep(); });
 function clearNote() {
   $("phrases").replaceChildren();
   tail = null;
+  taken = null;
   savedTxt = null;
   $("saved").textContent = "";
 }
@@ -2140,7 +2168,7 @@ async function startVoice() {
   noteMode = false;
   clearNote();
   $("dictate-line").textContent = "Готуюся…";
-  await invoke("dictate_start", { language: null });
+  await invoke("dictate_start", { language: dictateLanguage() });
   dictating = true;
   $("mic").classList.add("on");
   $("mic").replaceChildren(icon("square"), "Зупинити");
@@ -2172,22 +2200,66 @@ $("mic").addEventListener("click", async () => {
   $("mic").disabled = false;
 });
 
+// The language: the one picked is kept for the next time; «сама» lets dictation find it on each phrase.
+// It can be changed while speaking: the phrase being said is read again in it.
+const LANG_KEY = "dictate-lang";
+const LANG_NAMES = { uk: "українська", en: "англійська", ru: "російська", pl: "польська" };
+function dictateLanguage() {
+  return $("dictate-lang").value || null;
+}
+try { $("dictate-lang").value = localStorage.getItem(LANG_KEY) || ""; } catch { /* «сама» */ }
+if ($("dictate-lang").selectedIndex < 0) $("dictate-lang").value = "";
+$("dictate-lang").addEventListener("change", async () => {
+  try { localStorage.setItem(LANG_KEY, $("dictate-lang").value); } catch { /* for this run only */ }
+  if (!$("dictate-lang").value) $("dictate-lang").options[0].textContent = "Мова: сама";
+  if (dictating || storyRecording) {
+    try {
+      await invoke("dictate_language", { language: dictateLanguage() });
+    } catch (e) {
+      $("dictate-line").textContent = plain(e);
+    }
+  }
+});
+// the language dictation found: shown on «сама», so a wrong guess is seen at once
+function languageFound(d) {
+  if (!d.chosen) $("dictate-lang").options[0].textContent = `Мова: сама (${LANG_NAMES[d.language] || d.language})`;
+}
+
 listen("dictation", ({ payload: d }) => {
+  if (d.event === "language") languageFound(d);
+  if (d.event === "listening") $("dictate-lang").options[0].textContent = "Мова: сама";
   if (storyRecording) return storyDictation(d);
   if (d.event === "listening") $("dictate-line").textContent = `Слухаю: ${d.device || "мікрофон"}`;
   else if (d.event === "draft") {
-    if (!tail) tail = phraseRow(d.start, d.start, d.text, "tail");
-    else heard(tail, d.text);
+    // a new phrase: the words taken from the one before are done with
+    if (taken && taken.start !== d.start) taken = null;
+    const text = untaken(d.start, d.text);
+    if (!tail) {
+      if (text) tail = phraseRow(d.start, d.start, text, "tail");
+    } else if (text) heard(tail, text);
   } else if (d.event === "final") {
     const ph = d.phrase;
+    // the accurate reading leaves out the words the user already took (they may come in several parts)
+    let text = ph.text;
+    if (taken) {
+      const w = words(text);
+      const drop = Math.min(taken.words, w.length);
+      taken.words -= drop;
+      text = w.slice(drop).join(" ");
+    }
     if (tail) {
-      // the accurate reading of the tail's phrase: in its place, or offered beside the user's own words
-      tail.dataset.start = ph.start;
-      tail.dataset.end = ph.end;
-      tail.classList.remove("tail");
-      heard(tail, ph.text);
+      // the accurate reading of the tail's phrase takes its place
+      const p = tail;
       tail = null;
-    } else phraseRow(ph.start, ph.end, ph.text);
+      if (!text) {
+        if (!p.classList.contains("mine")) p.closest(".seg-row").remove();
+        return;
+      }
+      p.dataset.start = ph.start;
+      p.dataset.end = ph.end;
+      p.classList.remove("tail");
+      heard(p, text);
+    } else if (text) phraseRow(ph.start, ph.end, text);
   } else if (d.event === "error") $("dictate-line").textContent = plain(d.error, "Розпізнавання мовлення зупинилося. Спробуй ще раз.");
 });
 
@@ -2260,7 +2332,7 @@ $("story-mic").addEventListener("click", async () => {
       $("story-live").hidden = false;
       $("story-line").textContent = "Готуюся…";
       storyRecording = true;
-      await invoke("dictate_start", { language: null });
+      await invoke("dictate_start", { language: dictateLanguage() });
       mic.classList.add("on");
       mic.replaceChildren(icon("square"), "Готово");
     } else {
@@ -2287,6 +2359,7 @@ $("story-mic").addEventListener("click", async () => {
 
 function storyDictation(d) {
   if (d.event === "listening") $("story-line").textContent = `Слухаю: ${d.device || "мікрофон"}`;
+  else if (d.event === "language") $("story-line").textContent = `Слухаю, мова: ${LANG_NAMES[d.language] || d.language}`;
   else if (d.event === "draft") $("story-draft").textContent = d.text;
   else if (d.event === "final") {
     $("story-draft").textContent = "";

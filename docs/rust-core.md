@@ -524,9 +524,13 @@ structured, not a heap of words without punctuation or speakers ("таке мі�
 - **Speech and silence.** 30 ms frames louder than −40 dBFS (`speech_level`) are speech, checked frame by
   frame, so a pause inside sound that arrives all at once still ends its phrase. Silence alone says nothing,
   and only its last 0.2 s is kept for the start of the next word.
-- **One language.** The language is found on the first phrase (or given) and kept for the rest.
+- **The language (decided 2026-12-13, «Як у Telegram»).** Given, or found on each finished phrase, so speech
+  that moves between languages is read in the language of each phrase; a phrase the model is less than half
+  sure about keeps the language before, and drafts are read in the last language found, so the text does not
+  flicker. The user can pick another while speaking (`Msg::Language`): the phrase being said is read again in
+  it, finished phrases stay. Each change comes out as a `Language` event.
 - **Never in the way.** `spawn` runs dictation on its own thread: the interface sends samples and reads
-  `Draft`, `Final`, `Error` and `Finished` events, and never waits. Sound that comes in while a reading runs is
+  `Draft`, `Final`, `Language`, `Error` and `Finished` events, and never waits. Sound that comes in while a reading runs is
   taken together afterwards, so on a slow computer drafts get rarer but dictation never falls behind by more
   than one reading. Dictation does not touch the archive while it listens.
 - **Trying it.** `skrynia-rs dictate ФАЙЛ` feeds a recording in quarter seconds as a microphone would (real
@@ -568,9 +572,13 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   dictation core on another; drafts in grey while speaking, the accurate phrase after each pause. Stop
   finishes the last phrase and saves the recording (16-bit WAV) and its text into `<data>/Диктування`; an
   hour at most per session. Nothing said, nothing saved. Every phrase can be edited at once, the grey
-  tail too. A phrase the user typed into is his: the model never writes over it, and the accurate reading
-  of that phrase is only offered beside it («Взяти» / «Лишити моє»); a phrase with the cursor in it is not
-  changed until the cursor leaves. His edits are written over the saved text (`dictate_rewrite`, only a
+  tail too. A phrase the user typed into is his: the model never writes over it and nothing is offered
+  beside it (no buttons); a phrase with the cursor in it is not changed until the cursor leaves. As in
+  Telegram, typing into the grey tail makes the words it showed his: what is said after them comes in a new
+  grey tail at the end, and the phrase's accurate reading leaves out the words he took, so new words never
+  go into the middle of his text. A language list beside the microphone («Мова: сама», or a language) is
+  kept for the next time, can be changed while speaking, and shows the language found («Мова: сама
+  (англійська)»). His edits are written over the saved text (`dictate_rewrite`, only a
   `.txt` in `<data>/Диктування`); the recording stays as it was.
 - **«+» (bottom right).** The familiar speed dial: «+» turns into «×», the screen dims and four actions
   slide out: «Додати файли» (the system dialog, one file or many; a folder, or files, can also be dropped

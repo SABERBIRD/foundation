@@ -808,3 +808,20 @@ that resets the learning («Не треба скидати навчання, і�
   keep every group the search finds. Only groups the model is sure enough about (≥ 0.5) are proposed, the surest
   first. Answers and weights live in the hidden service folder, `.skrynia/dups/learning.json`. Nothing is ever
   deleted or merged by itself.
+
+## Dictation works like Telegram's (2026-12-13)
+
+The user looked at how Claude, Telegram, ChatGPT, Apple, Gboard and Wispr Flow do voice input (notes:
+`notes/voice-input-research.md` in the project files) and picked «Як у Telegram».
+
+- **Live text.** Words appear as they are said; the newest are grey until the accurate reading confirms them.
+  Confirmed text never changes.
+- **What he touched is his.** The model rewrites only its own grey tail at the end. Words he typed into, or
+  typed into the tail, are his and never rewritten; nothing is offered beside them, no buttons. New words always
+  go at the end, never into the middle of his text.
+- **Cleanup** stays punctuation and readability only (decided 2026-12-12); no automatic removal of filler words.
+- **Only he stops.** Silence never ends the recording; paragraphs are made once, after stop.
+- **Language.** Shown and changeable during recording, kept for the next time; with «сама» each phrase finds its
+  own language (not locked after the first phrase). A pick while speaking reads the current phrase again.
+- **No voice commands.**
+
