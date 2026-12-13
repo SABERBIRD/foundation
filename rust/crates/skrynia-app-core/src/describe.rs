@@ -9,7 +9,7 @@ use crate::{install, Core, Res};
 
 /// The models with whether each fits here, the recommended one, the one in use, and the feature's state.
 pub fn options(core: &Core) -> Res<Value> {
-    let mut v = skrynia_describe::options(&core.data, &Probe::detect(&core.data));
+    let mut v = skrynia_describe::options(&core.data, &Probe::recent(&core.data));
     v["features"] = install::list(&core.data);
     Ok(v)
 }

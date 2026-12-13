@@ -2321,32 +2321,94 @@ function faceCrop(f) {
 }
 
 async function loadPeople() {
+  if (peopleTimer) { clearTimeout(peopleTimer); peopleTimer = null; }
   try {
     const g = await invoke("people_groups", { faces: 12 });
     if (g.groups.length) {
       $("people-line").replaceChildren();
+      peopleShown = "";
     } else {
-      $("people-line").replaceChildren(...whyNoPeople(g));
+      // the page is redrawn as the work goes on; the same state keeps its button (a redraw under the
+      // pointer would swallow the click)
+      const shown = JSON.stringify([g.pictures, g.model, g.waiting, g.faces, paused, facesAsked,
+        (lastWork.notes || {}).battery || "", (lastWork.notes || {}).faces || ""]);
+      if (shown !== peopleShown || !$("people-line").firstChild) $("people-line").replaceChildren(...whyNoPeople(g));
+      peopleShown = shown;
     }
     $("groups").replaceChildren(...g.groups.slice(0, 100).map(groupCard));
   } catch (e) {
     $("people-line").textContent = plain(e);
+    peopleShown = "";
   }
 }
 
 // No groups yet: say what is missing and what to press, from what the core and the work last said.
 let peopleTimer = null;
+let peopleShown = "";
 function loadPeoplePaced() {
   if (peopleTimer) return;
   peopleTimer = setTimeout(() => { peopleTimer = null; loadPeople(); }, 3000);
+}
+
+// Set when the install said «ready» but the page still finds no face model: then it says so in words
+// instead of drawing the same button again (a press must never look like nothing happened).
+let facesAsked = false;
+let runtimeAsideDone = false; // the broken runtime was replaced in this run: a new failure means reopen
+
+// A button that shows at once that it was pressed, and comes back when the work behind it ends.
+function busyButton(text, busyText, work) {
+  const b = el("button", { text });
+  b.addEventListener("click", async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    b.textContent = busyText;
+    try {
+      await work();
+    } catch (e) {
+      toast(plain(e));
+    } finally {
+      b.disabled = false;
+      b.textContent = text;
+    }
+  });
+  return b;
 }
 
 function whyNoPeople(g) {
   const empty = (title, text, ...extra) => el("div", { class: "empty" }, icon("users"), el("p", { class: "empty-title", text: title }), text ? el("p", { class: "muted", text }) : null, ...extra);
   if (!g.pictures) return [empty("Тут будуть люди", "Коли в архіві з'являться фото, Скриня згрупує обличчя.")];
   if (!g.model)
-    return [empty("Знайди людей на фото", "Скриня згрупує обличчя, а ти даси їм імена.",
-      el("button", { text: "Увімкнути розпізнавання облич", onclick: async () => { if (await needFeature("faces")) loadPeople(); } }))];
+    return [empty("Знайди людей на фото",
+      facesAsked ? "Розпізнавання облич ще не готове: Скриня не знайшла його після встановлення. Спробуй ще раз." : "Скриня згрупує обличчя, а ти даси їм імена.",
+      busyButton(facesAsked ? "Спробувати ще раз" : "Увімкнути розпізнавання облич", "Перевіряю…", async () => {
+        if (await needFeature("faces")) {
+          facesAsked = true;
+          await loadPeople();
+        }
+      }))];
+  facesAsked = false;
+  // the model is here but would not start (a broken download, the card's driver): say it, never
+  // «шукаю обличчя» forever; the work tries again by itself, and the button asks it to now
+  const broken = (lastWork.notes || {}).faces; // for the log only: it can name files
+  if (broken) console.warn("faces:", broken);
+  if (broken && g.waiting && broken.startsWith("ONNX Runtime не відкривається"))
+    // the part that runs every model is broken: one press puts it aside and downloads it again
+    return [empty("Розпізнавання облич не запускається",
+      runtimeAsideDone ? "Скриня ще тримає стару частину. Закрий і знову відкрий Скриню." : "Пошкоджена частина, що запускає моделі. Скриня завантажить її наново.",
+      runtimeAsideDone ? null : busyButton("Встановити наново", "Готую…", async () => {
+        await invoke("runtime_aside");
+        if (await needFeature("faces", "Розпізнаванню облич потрібна частина, що запускає моделі")) {
+          runtimeAsideDone = true;
+          await invoke("work_retry");
+          await loadPeople();
+        }
+      }))];
+  if (broken && g.waiting)
+    return [empty("Розпізнавання облич не запустилося", "Скриня спробує ще раз сама, коли закінчить інші файли. Можна й зараз.",
+      busyButton("Спробувати зараз", "Пробую…", async () => {
+        await invoke("work_retry");
+        toast("Пробую ще раз. Якщо вийде, тут з'являться обличчя.");
+      }))];
   if (paused)
     return [empty("Розбір файлів на паузі", "Обличчя почну шукати, щойно розбір увімкнеться.",
       el("button", { text: "Увімкнути", onclick: async () => {

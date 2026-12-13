@@ -85,24 +85,48 @@ pub fn charset(dict: &str) -> Vec<String> {
         .collect()
 }
 
-static RUNTIME: OnceLock<Result<(), String>> = OnceLock::new();
+static RUNTIME: OnceLock<()> = OnceLock::new();
 
 /// Load ONNX Runtime from the data folder, once per process (the face models share it).
+///
+/// The library is opened here, not on the first model: `ort` panics when the file is not a library it
+/// can load (a broken download, another version), and a panic on the background thread would stop all
+/// the work without a word. Here it becomes a plain error the window can show. A failure is not kept, so
+/// a later call tries again.
 pub fn runtime(data: &Path) -> Result<(), String> {
-    RUNTIME
-        .get_or_init(|| {
-            let lib = runtime_path(data);
-            if !lib.is_file() {
-                return Err(format!("немає {}", lib.display()));
-            }
-            ort::init_from(lib.display().to_string())
-                .with_name("skrynia")
-                .commit()
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        })
-        .clone()
+    if RUNTIME.get().is_some() {
+        return Ok(());
+    }
+    let lib = runtime_path(data);
+    if !lib.is_file() {
+        return Err(format!("немає {}", lib.display()));
+    }
+    let path = lib.display().to_string();
+    let loaded = std::panic::catch_unwind(move || {
+        let committed = ort::init_from(path).with_name("skrynia").commit().map(|_| ());
+        // opening the library and checking its version happen on the first use of the API
+        let _ = ort::api();
+        committed
+    });
+    match loaded {
+        Ok(Ok(())) => {
+            let _ = RUNTIME.set(());
+            Ok(())
+        }
+        Ok(Err(e)) => Err(format!("{RUNTIME_BROKEN} ({e})")),
+        Err(panic) => {
+            let why = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            Err(format!("{RUNTIME_BROKEN} ({why})"))
+        }
+    }
 }
+
+/// The start of the error when the runtime library cannot be opened (the window recognises it).
+pub const RUNTIME_BROKEN: &str = "ONNX Runtime не відкривається";
 
 /// A model on the graphics card where it can run there (CUDA, then DirectML), else on the processor.
 pub fn session(path: &Path) -> Result<Session, String> {

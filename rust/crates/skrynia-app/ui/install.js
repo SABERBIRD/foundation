@@ -10,17 +10,20 @@ function mbText(mb) {
   return mb >= 1000 ? `${(mb / 1000).toLocaleString("uk-UA", { maximumFractionDigits: 1 })}\u00a0ГБ` : `${Math.max(1, Math.round(mb))}\u00a0МБ`;
 }
 
-async function loadFeatures() {
+// `withDescribe` false: only the list (a page asking for one feature does not wait for the photo models).
+async function loadFeatures(withDescribe = true) {
   try {
     features = await invoke("features");
   } catch (e) {
     console.warn("features:", e);
     features = [];
   }
-  try {
-    describeOpts = await invoke("describe_options");
-  } catch (e) {
-    describeOpts = null;
+  if (withDescribe) {
+    try {
+      describeOpts = await invoke("describe_options");
+    } catch (e) {
+      describeOpts = null;
+    }
   }
   drawFeatures();
   return features;
@@ -183,12 +186,39 @@ const NEED_TEXT = {
 };
 
 async function needFeature(key, title) {
-  // read afresh: what is still missing (and so its size) can change after another install
-  if (!installing.has(key)) await loadFeatures();
-  const f = featureOf(key);
-  if (!f || f.state === "installed") return true;
   const dlg = $("need");
+  const heading0 = title || NEED_TEXT[key] || "Потрібна ще одна частина Скрині";
+  // read afresh: what is still missing (and so its size) can change after another install. The press is
+  // answered at once: if the check takes a moment, the dialog shows that it is checking.
+  if (!installing.has(key)) {
+    const slow = setTimeout(() => {
+      dlg.dataset.key = key;
+      dlg.onclose = null;
+      fill($("need-body"), el("h3", { text: heading0 }), el("p", { class: "muted", text: "Перевіряю, що вже встановлено…" }), progressBar(null));
+      if (!dlg.open) dlg.showModal();
+    }, 250);
+    await loadFeatures(false);
+    clearTimeout(slow);
+  }
+  const f = featureOf(key);
+  if (f && f.state === "installed") {
+    if (dlg.open && dlg.dataset.key === key) dlg.close();
+    return true;
+  }
   dlg.dataset.key = key;
+  if (!f) {
+    // never a silent «yes»: the list could not be read, so say so and let the press be tried again
+    return new Promise((resolve) => {
+      dlg.onclose = () => resolve(false);
+      fill($("need-body"),
+        el("h3", { text: heading0 }),
+        el("p", { class: "error", text: "Не вдалося перевірити, що вже встановлено. Спробуй ще раз за хвилинку." }),
+        el("div", { class: "need-actions" },
+          el("button", { class: "quiet", text: "Закрити", onclick: () => dlg.close() }),
+          el("button", { text: "Спробувати ще раз", onclick: () => { dlg.onclose = null; needFeature(key, title).then(resolve); } })));
+      if (!dlg.open) dlg.showModal();
+    });
+  }
   const heading = title || NEED_TEXT[key] || f.name;
   return new Promise((resolve) => {
     const finish = (ok) => {
@@ -225,7 +255,7 @@ function drawNeedAsk(key, heading, start, finish, error) {
     el("p", { class: error ? "error" : "muted", text: error || `Завантажиться приблизно ${mbText(f.mb)}.` }),
     el("div", { class: "need-actions" },
       el("button", { class: "quiet", text: "Скасувати", onclick: () => finish(false) }),
-      el("button", { text: error ? "Спробувати ще раз" : "Встановити", onclick: start })));
+      el("button", { text: error ? "Спробувати ще раз" : "Встановити", autofocus: "", onclick: start })));
   $("need").querySelector(".need-actions button:last-child")?.focus();
 }
 

@@ -13,7 +13,7 @@
 //! Power: the heavy work runs only while the device is plugged in, unless the setting «працювати й від
 //! батареї» is on (`crate::power`). The light work runs always, on battery too.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -323,6 +323,8 @@ struct Worker {
     device: Option<DeviceState>,
     /// Why a step stands still (a model that did not load or did not work).
     notes: BTreeMap<&'static str, String>,
+    /// Steps whose last batch panicked: skipped until the user (or a new install) asks to try again.
+    held: BTreeSet<String>,
     done: BTreeMap<&'static str, usize>,
     /// Files were read since the last grouping.
     dirty: bool,
@@ -348,6 +350,7 @@ impl Worker {
             probe: None,
             device,
             notes: BTreeMap::new(),
+            held: BTreeSet::new(),
             done: BTreeMap::new(),
             dirty: false,
             grouped: Value::Null,
@@ -451,7 +454,7 @@ impl Worker {
                 if self.signal.stop.load(Ordering::SeqCst) {
                     break;
                 }
-                let n = match self.batch(step) {
+                let n = match self.guarded(step) {
                     Ok(n) => {
                         if n > 0 {
                             self.notes.remove(step);
@@ -488,7 +491,7 @@ impl Worker {
                 if self.signal.stop.load(Ordering::SeqCst) {
                     return did;
                 }
-                let n = match self.batch(step) {
+                let n = match self.guarded(step) {
                     Ok(n) => {
                         if n > 0 {
                             self.notes.remove(step);
@@ -557,7 +560,28 @@ impl Worker {
         v
     }
 
+    /// One batch of a step, a panic inside it (a model or a library that misbehaves) turned into the
+    /// step's note: the rest of the work goes on, and the window says what is wrong.
+    fn guarded(&mut self, step: &str) -> Result<usize, String> {
+        if self.held.contains(step) {
+            return Err(self.notes.get(step).cloned().unwrap_or_default());
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.batch(step))) {
+            Ok(r) => r,
+            Err(panic) => {
+                let why = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "невідома помилка".into());
+                self.held.insert(step.to_string());
+                Err(format!("крок «{}» зупинився: {why}", step_ua(step)))
+            }
+        }
+    }
+
     fn retry_broken(&mut self) {
+        self.held.clear();
         let again = matches!(self.text, Slot::Broken(_))
             || matches!(self.faces, Slot::Broken(_))
             || matches!(self.speech, Slot::Broken(_));

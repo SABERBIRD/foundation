@@ -425,6 +425,22 @@ async fn work_pause(app: AppHandle, state: State<'_, App>, pause: bool) -> Res<b
     Ok(false)
 }
 
+/// Try again now the steps whose model would not start (and queue what waits for them).
+#[tauri::command]
+async fn work_retry(state: State<'_, App>) -> Res<()> {
+    let opened = state.opened.lock().unwrap();
+    let o = opened.as_ref().ok_or("спершу відкрий архів")?;
+    o.work.installed();
+    Ok(())
+}
+
+/// The runtime library would not open: put it aside, so «Встановити» downloads it again.
+#[tauri::command]
+async fn runtime_aside(state: State<'_, App>) -> Res<()> {
+    let core = state.core()?;
+    off(move || install::set_runtime_aside(&core.data)).await
+}
+
 /// Start dictating from the microphone; `dictation` events carry the drafts and phrases.
 #[tauri::command]
 async fn dictate_start(
@@ -962,6 +978,8 @@ fn main() {
             open_outside,
             feature_install,
             feature_stop,
+            work_retry,
+            runtime_aside,
             describe_options,
             describe_choose,
             describe_add,

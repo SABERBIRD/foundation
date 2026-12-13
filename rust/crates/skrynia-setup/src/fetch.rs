@@ -258,7 +258,7 @@ pub fn plan(data: &Path, key: &str, model: Option<&str>, variant: Option<&str>) 
             })
         }
         "llama" => {
-            let (url, mb) = skrynia_describe::runtime_asset(&skrynia_device::Probe::detect(data))?;
+            let (url, mb) = skrynia_describe::runtime_asset(&skrynia_device::Probe::recent(data))?;
             let to = skrynia_describe::runtime_dir(data);
             let f = Fetch::packed(
                 url,
@@ -269,7 +269,7 @@ pub fn plan(data: &Path, key: &str, model: Option<&str>, variant: Option<&str>) 
             Some(Plan { files: vec![f], then: None, name: format!("llama.cpp {}", skrynia_describe::RUNTIME_BUILD) })
         }
         "describe" => {
-            let m = skrynia_describe::current(data, &skrynia_device::Probe::detect(data))?;
+            let m = skrynia_describe::current(data, &skrynia_device::Probe::recent(data))?;
             let files = skrynia_describe::files(data, &m)
                 .into_iter()
                 .map(|(url, to, mb)| Fetch::file(url, to, mb))

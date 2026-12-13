@@ -86,7 +86,7 @@ fn speech_choice(data: &Path) -> (Option<String>, Option<String>) {
     let pick = state
         .as_ref()
         .and_then(|s| s.confirmed.get(Job::Speech).or_else(|| s.suggested.get(Job::Speech)).cloned())
-        .or_else(|| profile::choose(&Probe::detect(data), None).get(Job::Speech).cloned());
+        .or_else(|| profile::choose(&Probe::recent(data), None).get(Job::Speech).cloned());
     match pick {
         Some(p) => (Some(p.model), Some(p.variant)),
         None => (None, None),
@@ -167,6 +167,20 @@ pub fn install(
     Ok(list(data))
 }
 
+/// The runtime library would not open (a broken download, another version): put it aside so the
+/// feature shows as missing it and one press downloads it again. A library this process already holds
+/// cannot be moved on Windows: then the window asks to reopen Скриня.
+pub fn set_runtime_aside(data: &Path) -> Res<()> {
+    let lib = skrynia_ocr::onnx::runtime_path(data);
+    if !lib.is_file() {
+        return Ok(());
+    }
+    let aside = lib.with_extension("broken");
+    let _ = std::fs::remove_file(&aside);
+    std::fs::rename(&lib, &aside)
+        .map_err(|_| "Скриня ще тримає цю частину. Закрий і знову відкрий Скриню, потім натисни ще раз.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +198,20 @@ mod tests {
             }
         }
         assert!(!ready(d.path(), "speech"));
+    }
+
+    #[test]
+    fn a_broken_runtime_is_put_aside() {
+        let d = tempfile::tempdir().unwrap();
+        let lib = skrynia_ocr::onnx::runtime_path(d.path());
+        std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+        std::fs::write(&lib, b"junk").unwrap();
+        // the library cannot be opened: a plain error, not a panic
+        let e = skrynia_ocr::onnx::runtime(d.path()).unwrap_err();
+        assert!(e.starts_with(skrynia_ocr::onnx::RUNTIME_BROKEN), "{e}");
+        set_runtime_aside(d.path()).unwrap();
+        assert!(!lib.exists());
+        assert!(lib.with_extension("broken").is_file());
+        set_runtime_aside(d.path()).unwrap();
     }
 }

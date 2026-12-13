@@ -114,7 +114,29 @@ pub struct Probe {
     pub has_battery: bool,
 }
 
+/// How long `Probe::recent` answers from the last look: the card, the processor and the memory do not
+/// change while the window is open, and asking the system again (the driver's `nvidia-smi`, the registry
+/// on Windows) takes seconds a button press must not wait for.
+const RECENT: std::time::Duration = std::time::Duration::from_secs(120);
+
+static LAST: std::sync::Mutex<Option<(std::path::PathBuf, std::time::Instant, Probe)>> =
+    std::sync::Mutex::new(None);
+
 impl Probe {
+    /// The last look at this device for this data folder if it is fresh, else a new one. For the lists
+    /// a window shows (what fits, what is installed); the device check itself asks afresh.
+    pub fn recent(data: &Path) -> Probe {
+        if let Some((d, at, p)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if d == data && at.elapsed() < RECENT {
+                return p.clone();
+            }
+        }
+        let p = Probe::detect(data);
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((data.to_path_buf(), std::time::Instant::now(), p.clone()));
+        p
+    }
+
     /// Ask the system about this device; `data` is the data folder (for the free disk).
     pub fn detect(data: &Path) -> Probe {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());

@@ -140,7 +140,7 @@ pub fn parts(data: &Path) -> Vec<Part> {
             key: "describe",
             name: "Модель опису фото",
             gives: "опис того, що на фото",
-            installed: skrynia_describe::current(data, &skrynia_device::Probe::detect(data))
+            installed: skrynia_describe::current(data, &skrynia_device::Probe::recent(data))
                 .filter(|m| m.installed(data))
                 .map(|m| shown(&m.name, Some(&m.folder(data)))),
             fields: vec![],
