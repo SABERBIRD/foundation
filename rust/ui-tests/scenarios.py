@@ -296,6 +296,44 @@ def s19(w):
            "нова мітка не з'явилась у ряду чипів")
 
 
+def s29(w):
+    """A merge or split proposal shows before and after sets on one screen, captioned; a file on one side only is
+    marked; the names typed above change the captions. Drawn from made-up data (the core does not propose merges
+    or splits on the small test archive), and nothing is answered."""
+    home(w)
+    w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
+      const g={key:'t-split',ask:'split',label:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
+        before:[{name:'Море',files:h.slice(0,6)}],after:[{name:'Пляж',files:h.slice(0,3)},{name:'Пірс',files:h.slice(3,5)}]};
+      openView((v)=>drawFinding(v,'t-split',g),{tab:'findings'})""")
+    w.wait("return document.querySelectorAll('#view .set').length===3", "розділення: на екрані немає трьох наборів (зараз один, після два)")
+    heads = w.js("return [...document.querySelectorAll('#view .sets-head')].map(x=>x.textContent)")
+    check(heads == ["Зараз", "Після «Так»"], f"підписи «до» і «після»: {heads}")
+    caps = w.js("return [...document.querySelectorAll('#view .set-cap .tok')].map(x=>x.textContent)")
+    check(caps == ["#Море", "#Пляж", "#Пірс"], f"підписи наборів: {caps}")
+    q = w.js("return document.querySelector('#view .finding-q').textContent")
+    check(q == "Розділити мітку «Море» на «Пляж» і «Пірс»?", f"питання: «{q}»")
+    check(w.js("return document.querySelectorAll('#view .set-mark').length") == 1, "файл, що не пасує жодній частині, не позначений")
+    f = w.js("return document.querySelector('#view .label-ask .ask-name')")
+    w.click(f)
+    w.js("arguments[0].select()", f)
+    w.keys("beach")
+    cap = w.js("return document.querySelectorAll('#view .set-cap .tok')[1].textContent")
+    check(cap == "#beach", f"нова назва не змінила підпис набору: «{cap}»")
+    w.key(KEY["esc"])
+    w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
+      const g={key:'t-merge',ask:'merge',label:{id:'a',name:'Море'},other:{id:'b',name:'Узбережжя'},suggest:'Море',count:5,files:h.slice(0,5),
+        before:[{name:'Море',files:h.slice(0,4)},{name:'Узбережжя',files:h.slice(1,5)}],after:[{name:'Море',files:h.slice(0,5)}]};
+      openView((v)=>drawFinding(v,'t-merge',g),{tab:'findings'})""")
+    w.wait("return document.querySelector('#view .label-ask.k-merge') && document.querySelectorAll('#view .set').length===3", "злиття: на екрані немає трьох наборів (зараз два, після один)")
+    q = w.js("return document.querySelector('#view .finding-q').textContent")
+    check(q == "Злити «Море» і «Узбережжя» в одну?", f"питання: «{q}»")
+    marks = w.js("return [...document.querySelectorAll('#view .set-mark')].map(x=>x.textContent)")
+    check(sorted(marks) == ["лише в «Море»", "лише в «Узбережжя»"], f"файли лише в одній мітці: {marks}")
+    what = w.js("return document.querySelector('#view .ask-what').textContent")
+    check("«Узбережжя» зникне" in what, f"рядок під питанням: «{what}»")
+    w.key(KEY["esc"])
+
+
 def s30(w):
     """The label page: reachable from the search (one label chosen), switches with a line each, other names in place."""
     home(w)
@@ -554,12 +592,27 @@ def pictures(w, out):
     w.js("document.getElementById('hide-adult').closest('.set-row').scrollIntoView({block:'center'})")
     time.sleep(0.4)
     w.shot(f"{out}/12-settings-hide-adult.png")
+    # a split proposal: what is now and what will be (made-up data, as in S29)
+    home(w)
+    w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
+      const g={key:'t-split',ask:'split',label:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
+        before:[{name:'Море',files:h.slice(0,6)}],after:[{name:'Пляж',files:h.slice(0,3)},{name:'Пірс',files:h.slice(3,5)}]};
+      openView((v)=>drawFinding(v,'t-split',g),{tab:'findings'})""")
+    time.sleep(1.2)
+    w.js("let e=document.querySelector('#view .label-ask');while(e){e.scrollTop=0;e=e.parentElement}")
+    time.sleep(0.3)
+    w.shot(f"{out}/13-split-proposal.png")
+    # the list of findings
+    w.key(KEY["esc"])
+    w.tab("findings")
+    time.sleep(1.5)
+    w.shot(f"{out}/14-findings.png")
 
 
 
 SCENARIOS = {"S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
-             "S26": s26, "S19": s19, "S30": s30, "S27": s27, "S28": s28}
+             "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)"]
 

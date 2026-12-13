@@ -96,62 +96,168 @@ async function loadFindings() {
   }
 }
 
-// Every finding is one question about a label (docs 2026-12-13, 14:28): put the label, whose short name
-// can be changed first, on these files? Under it, one line says what «Так» and «Ні» do to the files.
-// No kinds of groups reach the window: only labels.
-function labelAsk(g, { files = g.count, onYes, onNo, focus = false } = {}) {
-  const name = el("input", { class: "ask-name", maxlength: "60", value: g.suggest || "", placeholder: "Назва мітки", spellcheck: "false", "aria-label": "Назва мітки" });
+// Every finding is one question about a label (docs 2026-12-13, 14:28 and 15:16). `g.ask` says which:
+// «add» — these files seem related and share no label: put one on them (its name can be changed first);
+// «missing» — most files like these carry «X», these don't; «extra» — «X» seems not to fit these files;
+// «merge» — «A» and «B» hold nearly the same files; «split» — «A» falls into two parts «B» and «C».
+// Under the question one line says what «Так» and «Ні» do to the files. No kinds of groups reach the window.
+const nameOf = (l) => (l && typeof l === "object" ? l.name : "") || "";
+function askKind(g) {
+  return ["add", "missing", "extra", "merge", "split"].includes(g.ask) ? g.ask : "add";
+}
+function nameField(value, label) {
+  const f = el("input", { class: "ask-name", maxlength: "60", value: value || "", placeholder: "Назва мітки", spellcheck: "false", "aria-label": label || "Назва мітки" });
+  f.addEventListener("click", (e) => e.stopPropagation());
+  f.addEventListener("dblclick", (e) => e.stopPropagation());
+  return f;
+}
+function labelAsk(g, { files = g.count, onYes, onNo, focus = false, fields = true } = {}) {
+  const kind = askKind(g);
+  const x = nameOf(g.label), y = nameOf(g.other);
   const what = el("p", { class: "ask-what muted small" });
   const yes = el("button", { class: "yes", text: "Так" });
   const no = el("button", { class: "no", text: "Ні" });
-  const say = () => {
-    const n = name.value.trim();
-    what.textContent = n
-      ? `Так — на ${filesText(files)} стане мітка «${n}». Ні — нічого не зміниться, і цього більше не пропоную.`
-      : `Введи коротку назву мітки. Ні — нічого не зміниться, і цього більше не пропоную.`;
-    yes.disabled = !n;
-  };
-  name.addEventListener("input", say);
-  name.addEventListener("click", (e) => e.stopPropagation());
-  name.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.key === "Enter" && name.value.trim()) onYes(name.value.trim());
-    if (e.key === "Escape") name.blur();
-  });
-  yes.onclick = (e) => { e.stopPropagation(); onYes(name.value.trim()); };
+  const never = "Ні — нічого не зміниться, і цього більше не пропоную.";
+  let q, rows = [], inputs = [], answer, say;
+  if (kind === "missing") {
+    q = `Бракує мітки «${x}» на ${filesText(files)}?`;
+    answer = () => ({ name: x });
+    say = () => (what.textContent = `Так — на ${filesText(files)} стане мітка «${x}». ${never}`);
+  } else if (kind === "extra") {
+    q = `Мітка «${x}» зайва на ${filesText(files)}?`;
+    answer = () => ({ name: x });
+    say = () => (what.textContent = `Так — з ${filesText(files)} зникне мітка «${x}», самі файли лишаться. ${never}`);
+  } else if (kind === "merge") {
+    // which name stays: the one in the field, «A» to start with (2026-12-09: he picks the name)
+    const name = nameField(g.suggest || x, "Назва спільної мітки");
+    inputs = [name];
+    q = `Злити «${x}» і «${y}» в одну?`;
+    rows = [el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Одна мітка" }), name)];
+    answer = () => ({ name: name.value.trim() });
+    say = () => {
+      const n = name.value.trim();
+      what.textContent = n
+        ? `Так — файли обох міток матимуть одну мітку «${n}», ${[x, y].filter((k) => k !== n).map((k) => `«${k}»`).join(" і ")} зникне. Ні — обидві мітки лишаться, і цього більше не пропоную.`
+        : "Введи назву спільної мітки. Ні — обидві мітки лишаться, і цього більше не пропоную.";
+      yes.disabled = !n;
+    };
+  } else if (kind === "split") {
+    const [b0, c0] = g.names || [];
+    const b = nameField(b0, "Назва першої частини"), c = nameField(c0, "Назва другої частини");
+    inputs = [b, c];
+    q = `Розділити мітку «${x}» на «${b0 || "…"}» і «${c0 || "…"}»?`;
+    rows = [el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Перша" }), b),
+      el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Друга" }), c)];
+    answer = () => ({ name: b.value.trim(), names: [b.value.trim(), c.value.trim()] });
+    say = () => {
+      const [bn, cn] = [b.value.trim(), c.value.trim()];
+      qn.textContent = `Розділити мітку «${x}» на «${bn || "…"}» і «${cn || "…"}»?`;
+      what.textContent = bn && cn && bn !== cn
+        ? `Так — замість «${x}» стануть дві мітки, «${bn}» і «${cn}», кожна на своїх файлах. Ні — «${x}» лишиться як є, і цього більше не пропоную.`
+        : "Введи дві різні назви. Ні — мітка лишиться як є, і цього більше не пропоную.";
+      yes.disabled = !(bn && cn && bn !== cn);
+    };
+  } else {
+    const name = nameField(g.suggest);
+    inputs = [name];
+    q = `Поставити мітку на ${filesText(files)}?`;
+    rows = [el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Мітка" }), name)];
+    answer = () => ({ name: name.value.trim() });
+    say = () => {
+      const n = name.value.trim();
+      what.textContent = n
+        ? `Так — на ${filesText(files)} стане мітка «${n}». ${never}`
+        : `Введи коротку назву мітки. ${never}`;
+      yes.disabled = !n;
+    };
+  }
+  const qn = el("p", { class: "finding-q" }, q);
+  const go = () => { if (!yes.disabled) onYes(answer()); };
+  for (const f of inputs) {
+    f.addEventListener("input", say);
+    f.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") go();
+      if (e.key === "Escape") f.blur();
+    });
+  }
+  yes.onclick = (e) => { e.stopPropagation(); go(); };
   no.onclick = (e) => { e.stopPropagation(); onNo(); };
-  if (focus) setTimeout(() => (g.suggest ? name.select() : name.focus()), 0);
+  if (focus && inputs[0]) setTimeout(() => (inputs[0].value ? inputs[0].select() : inputs[0].focus()), 0);
   say();
-  return { box: el("div", { class: "label-ask" },
-    el("p", { class: "finding-q" }, `Поставити мітку на ${filesText(files)}?`),
-    el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Мітка" }), name),
-    what,
-    el("div", { class: "finding-actions" }, yes, no)), name, yes, no };
+  return { box: el("div", { class: "label-ask k-" + kind }, qn, fields ? rows : null, what, el("div", { class: "finding-actions" }, yes, no)),
+    inputs, yes, no, answer, kind, ready: () => !yes.disabled };
 }
 
+// what «Так» did, said once in a toast
+function answered(kind, a, n, g) {
+  const x = nameOf(g.label), y = nameOf(g.other);
+  if (kind === "extra") return `Мітку «${x}» прибрано з ${filesText(n)}`;
+  if (kind === "merge") return `«${x}» і «${y}» тепер одна мітка «${a.name}»`;
+  if (kind === "split") return `«${x}» розділено на «${a.names[0]}» і «${a.names[1]}»`;
+  return `Мітку «${a.name}» поставлено на ${filesText(n)}`;
+}
+
+// The list keeps the rule of every list in Скриня: a click selects a card, a double click or Enter opens it.
 function findingCard(g) {
   const open = () => openView((v) => showFinding(v, g.key), { tab: "findings" }, `finding:${g.key}`);
-  const answer = async (yes, name) => {
+  const answer = async (yes, a = {}) => {
     card.classList.add("gone");
     try {
-      await act("answer_finding", { key: g.key, yes, name: name || "", files: [] });
+      await act("answer_finding", { key: g.key, yes, name: a.name || "", names: a.names || [], files: [] });
       card.remove();
       findingsSay(1);
       loadSideCounts();
-      if (yes) toast(`Мітку «${name}» поставлено на ${filesText(g.count)}`);
+      if (yes) toast(answered(ask.kind, a, g.count, g));
     } catch (e) {
       card.classList.remove("gone");
       toast(plain(e));
     }
   };
-  const ask = labelAsk(g, { onYes: (n) => answer(true, n), onNo: () => answer(false) });
+  const ask = labelAsk(g, { onYes: (a) => answer(true, a), onNo: () => answer(false) });
   const when = dayRange(g.from, g.to);
-  const card = el("div", { class: `finding`, "data-key": g.key, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
+  const card = el("div", { class: "finding", "data-key": g.key, tabindex: "0",
+    onclick: () => { card.parentElement?.querySelectorAll(".finding.on").forEach((c) => c !== card && c.classList.remove("on")); card.classList.add("on"); },
+    ondblclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
     el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
     el("div", { class: "finding-text" },
       el("p", { class: "muted small", text: [filesText(g.count), when].filter(Boolean).join(", ") }),
       ask.box));
   return card;
+}
+
+// A merge or a split shows what is now and what will be, on one screen (docs 2026-12-13, 15:30): every set
+// under its caption, and a file that is on one side only is marked, so the difference is seen, not counted.
+function setsView(g, body, ask) {
+  const before = g.before || [], after = g.after || [];
+  const ids = (sets) => new Set(sets.flatMap((s) => s.files.map((h) => h.id)));
+  const inAfter = ids(after);
+  const kind = ask.kind;
+  // a file in only one of the two labels (merge), or in neither part (split)
+  const lone = (h, set) => set !== "before" ? false : kind === "merge" ? before.filter((s) => s.files.some((f) => f.id === h.id)).length === 1 && before.length > 1
+    : kind === "split" ? !inAfter.has(h.id) : false;
+  const mark = (h, set) => {
+    if (!lone(h, set)) return null;
+    const where = kind === "merge" ? before.find((s) => s.files.some((f) => f.id === h.id)) : null;
+    return el("span", { class: "set-mark", text: kind === "merge" ? `лише в «${where.name}»` : "не пасує жодній частині" });
+  };
+  const setBox = (s, side, caption) => el("section", { class: "set" },
+    el("h4", { class: "set-cap" }, caption || el("span", { class: "tok label" }, "#" + s.name), el("span", { class: "muted small", text: filesText(s.files.length) })),
+    el("div", { class: "set-files" }, s.files.map((h) => tile(h, mark(h, side)))));
+  // the captions of what will be follow the names typed above, so «Так» does what the screen shows
+  const capOf = (i) => {
+    const t = el("span", { class: "tok label" });
+    const f = ask.inputs[kind === "merge" ? 0 : i];
+    const set = () => (t.textContent = "#" + ((f && f.value.trim()) || after[i]?.name || "…"));
+    f?.addEventListener("input", set);
+    set();
+    return t;
+  };
+  fill(body,
+    el("p", { class: "sets-head", text: "Зараз" }),
+    el("div", { class: "sets n" + before.length }, before.map((s) => setBox(s, "before"))),
+    el("p", { class: "sets-head", text: "Після «Так»" }),
+    el("div", { class: "sets n" + after.length }, after.map((s, i) => setBox(s, "after", capOf(i)))));
 }
 
 async function showFinding(v, key, opts = {}) {
@@ -162,19 +268,25 @@ async function showFinding(v, key, opts = {}) {
     v.replaceChildren(backLink("← До знахідок"), el("p", { class: "error", text: plain(e) }));
     return;
   }
+  drawFinding(v, key, g, opts);
+}
+
+// the finding's page from its data (the window tests draw a merge and a split with it, S29)
+function drawFinding(v, key, g, opts = {}) {
   const status = el("p", { class: "muted" });
   const body = el("div", { "data-selscope": "" });
-  const done = async (yes, name, files = []) => {
+  let ask;
+  const done = async (yes, a = {}, files = []) => {
     status.className = "muted";
-    status.textContent = yes ? "Ставлю мітку…" : "";
+    status.textContent = yes ? "Записую…" : "";
     v.querySelectorAll(".label-ask button, .selbar button").forEach((b) => (b.disabled = true));
     try {
-      await act("answer_finding", { key, yes, name: name || "", files });
+      await act("answer_finding", { key, yes, name: a.name || "", names: a.names || [], files });
       status.textContent = "";
       // the list stays where it was: only the answered finding leaves it
       for (const c of $("findings-list").querySelectorAll(".finding")) if (c.dataset.key === key) { c.remove(); findingsSay(1); }
       loadSideCounts();
-      if (yes) toast(`Мітку «${name}» поставлено на ${filesText(files.length || g.count)}`);
+      if (yes) toast(answered(ask.kind, a, files.length || g.count, g));
       goBack();
     } catch (e) {
       status.className = "error";
@@ -182,17 +294,18 @@ async function showFinding(v, key, opts = {}) {
       v.querySelectorAll(".label-ask button, .selbar button").forEach((b) => (b.disabled = false));
     }
   };
-  if (g.label && !g.proposal && !g.can_name) {
+  if (!g.ask && g.label && !g.proposal && !g.can_name) {
     fill(v, backLink("← До знахідок"), el("h2", { text: g.name }),
       el("button", { class: "quiet", text: "Сторінка мітки", onclick: () => window.openLabel(g.label, { open: (x) => showFinding(x, key) }) }), gallery(g.files, false));
     return;
   }
-  const ask = labelAsk(g, { onYes: (n) => done(true, n), onNo: () => done(false), focus: !!opts.name });
+  ask = labelAsk(g, { onYes: (a) => done(true, a), onNo: () => done(false), focus: !!opts.name });
   // only some of them: select the files and answer «Так» for those
   const bar = selectionBar(body, (ids) => [
-    el("button", { text: "Так, лише вибраним", onclick: () => ask.name.value.trim() ? done(true, ask.name.value.trim(), ids) : ask.name.focus() }),
+    el("button", { text: "Так, лише вибраним", onclick: () => ask.ready() ? done(true, ask.answer(), ids) : ask.inputs[0]?.focus() }),
   ], { changed: () => showFinding(v, key, opts) });
-  fill(body, gallery(g.files, false));
+  if ((ask.kind === "merge" || ask.kind === "split") && g.before) setsView(g, body, ask);
+  else fill(body, gallery(g.files, false));
   fill(v,
     backLink("← До знахідок"),
     el("p", { class: "muted", text: [filesText(g.count), dayRange(g.from, g.to)].filter(Boolean).join(", ") }),
