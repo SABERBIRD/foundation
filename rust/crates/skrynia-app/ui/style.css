@@ -940,3 +940,102 @@ nav.sub button { border: 0; background: none; color: var(--muted); border-radius
 nav.sub button.on { background: var(--surf2); color: var(--text); }
 nav.sub button:hover:not(.on) { color: var(--text); filter: none; }
 body.ql-open #hits, body.ql-open .tab { overflow: hidden; }
+
+/* ══ «Темна кімната», коло 2 ══════════════════════════════════════════════════════════════════════════ */
+
+/* voice notes: a violet tile with the white wave; documents: their first page; the length at the corner */
+.jgrid > .hit.voice .thumb, .jgrid > .hit.voice { background: #5a4fcf; }
+.voice-face { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.voice-face svg { width: 70%; height: 70%; }
+.hit .dur { position: absolute; right: 6px; bottom: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 3px; font-size: 12px;
+  background: rgba(0,0,0,.6); color: #fff; border-radius: 6px; padding: 1px 6px; }
+.hit .dur .ic { width: 13px; height: 13px; }
+.jgrid > .hit.doc .thumb, .jgrid > .hit.doc { background: #ecebe6; }
+.page-face { position: absolute; inset: 10px 10px 0; background: #fff; color: #333; box-shadow: 0 1px 4px rgba(0,0,0,.18);
+  padding: 12px 12px 0; overflow: hidden; font-size: 9.5px; line-height: 1.45; white-space: pre-line; text-align: left; }
+.page-face span { display: block; }
+.page-face::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40%; background: linear-gradient(transparent, #fff); }
+.jgrid > .hit.noimg .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: center; }
+
+/* a chosen tile: a round tick at the corner, as in Photos */
+.jgrid > .hit.on::after { content: ""; position: absolute; top: 8px; left: 8px; z-index: 3; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 14px no-repeat;
+  box-shadow: 0 0 0 2px #fff; }
+
+/* the «+» button: glass, inside the content, left of the years */
+.fab { background: color-mix(in srgb, var(--panel) 72%, transparent); color: var(--accent); backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.22); width: 52px; height: 52px; }
+.fab:hover { background: var(--panel); filter: none; }
+body:has(#search.tab.on #scrub:not([hidden])) .fab { right: 100px; }
+body:has(#search.tab.on #scrub:not([hidden])) .fab-actions { right: 104px; }
+
+/* search in focus: one thin line round the field; the list's rows; the first is lit */
+#search-top .ff.focus { border-color: var(--accent); box-shadow: 0 10px 34px rgba(0, 0, 0, .3); }
+.ff-list .it { min-height: 38px; }
+.ff-list .lab-row { display: flex; align-items: center; gap: 10px; }
+.ff-list .lab-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.ff-list .lab-row .lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ff-list .lab-row .n { color: var(--muted); font-size: 13px; }
+.ff-pal .pal-pair { display: flex; align-items: center; gap: 4px; }
+.ff-pal .pal-pair > span:last-child { margin-left: 6px; color: var(--muted); font-size: 13px; }
+.ff-pal .pal-pair .tok { padding: 0; background: none; }
+
+/* a label: the grid right under the cover, edge to edge, as «Усі файли» */
+#view:has(> .hero) { padding: 0 0 96px; }
+#view > .hero { margin: 0 0 3px; }
+#view:has(> .hero) > p, #view:has(> .hero) > .selbar-host, #view:has(> .hero) h3 { margin-left: 36px; margin-right: 36px; }
+#view:has(> .hero) [data-selscope] > p { margin-left: 36px; margin-right: 36px; }
+.hero-img { object-position: center 30%; }
+
+/* findings and the same yes/no cards on «Невпевнено»: a filled card, no outline */
+.finding { background: var(--panel); border: 0; border-radius: 6px; overflow: hidden; }
+.finding:hover { border: 0; background: color-mix(in srgb, var(--panel) 85%, var(--text) 4%); }
+.finding .src .ic { width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
+.finding-text h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#unsure .findings { margin-bottom: 26px; }
+
+/* tiles with a caption (duplicates, «Невпевнено», «Схожі»): square corners, the name from the left */
+.hit .thumb, .hit .thumb img { border-radius: 0 !important; }
+.hit .name { text-align: left; margin: 8px 0 0; padding: 0; width: auto; max-width: 100%; }
+.hit .facts { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group.placed { gap: 18px; align-items: flex-start; }
+.group.placed > .hit { width: 172px; flex: none; }
+.group.placed > .muted { padding-top: 4px; line-height: 1.6; }
+
+/* «Розповіді»: imports as plain cards, square thumbnails, a button of the usual height */
+.slice-list button { border-radius: 12px; }
+.strip > span { border-radius: 0; }
+button.big { font-size: 15px; padding: 0 18px; min-height: 40px; border-radius: var(--r-pill); margin: 8px 0; }
+details.more:not(.filters) > summary, .set-dev > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+details.more:not(.filters) > summary::-webkit-details-marker, .set-dev > summary::-webkit-details-marker { display: none; }
+details.more:not(.filters) > summary::before, .set-dev > summary::before { content: ""; width: 14px; height: 14px; background: currentColor;
+  -webkit-mask: url("icons/chevron-right.svg") center / contain no-repeat; mask: url("icons/chevron-right.svg") center / contain no-repeat; transition: transform .15s; }
+details.more:not(.filters)[open] > summary::before, .set-dev[open] > summary::before { transform: rotate(90deg); }
+
+/* «Нотатки»: a column for reading, as «Параметри» */
+#dictate > * { max-width: 720px; }
+
+/* «Невпевнено» on the rail: a grey count, so «Знахідки» stays the one that calls */
+#n-unsure { background: var(--surf2); color: var(--muted); }
+
+/* the page's own scroll bar: thin; none beside the years */
+#hits { scrollbar-width: none; }
+#hits::-webkit-scrollbar { width: 0; height: 0; }
+.tab::-webkit-scrollbar { width: 8px; }
+.tab::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 18%, transparent); border-radius: 4px; }
+.tab::-webkit-scrollbar-track { background: transparent; }
+
+/* the file viewer: arrows always on a dark round, neighbours dimmer than the one shown */
+.ql .ql-nav, .ql .ql-nav:disabled { background: rgba(0,0,0,.45) !important; border: 0; color: #fff; }
+.ql .ql-nav:disabled { opacity: 0 !important; }
+.ql-frame { opacity: .4; }
+.finding .muted .nw { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view > .hero ~ p.muted:empty { display: none; }
+.finding { grid-template-rows: minmax(0, 1fr); }
+.finding .samples, .finding .samples > span { min-height: 0; }
+.finding-text { padding-bottom: 24px; }
+/* duplicates: square tiles, like everywhere else */
+.hit, .hit .thumb, .hit img { border-radius: 0; }
+.omenu-list { min-width: 240px; }
+.omenu-list > * { white-space: nowrap; }
+.findings { grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); }

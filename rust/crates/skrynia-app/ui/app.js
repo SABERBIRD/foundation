@@ -368,14 +368,36 @@ function picture(h) {
 
 // A tile in a grid, as in Finder or Photos: a click selects it, a double-click (or Space) opens it in
 // Quick Look, where ← and → go through the same grid. `list` is the grid's files, in order.
+// «2:14»: how long a recording is
+function clockText(s) {
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
+}
+
+// a voice note as a violet tile with its sound wave; a document as its first page
+const WAVE_BARS = Array.from({ length: 22 }, (_, i) => 8 + Math.abs(Math.sin(i * 1.7) * 28) + (i % 4) * 3);
+function tileFace(h) {
+  if (!h.thumb && h.kind === "audio") {
+    const svg = `<svg viewBox="0 0 120 120" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${WAVE_BARS.map((b, i) =>
+      `<rect x="${16 + i * 4}" y="${60 - b / 2}" width="2.4" height="${b}" rx="1.2" fill="#fff"/>`).join("")}</svg>`;
+    const face = el("span", { class: "voice-face" });
+    face.innerHTML = svg;
+    return face;
+  }
+  if (!h.thumb && h.kind === "document" && h.lines) return el("span", { class: "page-face" }, el("span", { text: h.lines }));
+  return picture(h);
+}
+
 function hitCard(h, list) {
-  const card = el("div", { class: "hit", tabindex: "-1", title: h.name },
-    el("div", { class: "thumb" }, picture(h)),
+  const card = el("div", { class: "hit", tabindex: "-1", "aria-label": h.name },
+    el("div", { class: "thumb" }, tileFace(h)),
+    h.duration ? el("span", { class: "dur" }, icon(h.kind === "audio" ? "mic" : "play"), clockText(h.duration)) : null,
     el("div", { class: "name", text: h.name }),
     // the same bytes the archive keeps in another folder: shown where the user put it, with where it is kept
     h.copy_of != null ? el("div", { class: "sub", text: h.copy_here ? `та сама, що «${h.copy_name}»` : `та сама, що в «${h.copy_of ? h.copy_of.split("/").pop() : "Архів"}»` }) : null);
   if (h.copy_of != null) card.classList.add("copy");
-  if (!h.thumb) card.classList.add("noimg");
+  if (!h.thumb) card.classList.add(h.kind === "audio" ? "voice" : h.kind === "document" && h.lines ? "doc" : "noimg");
   card._hit = h;
   card._list = list;
   card.addEventListener("click", (e) => { e.stopPropagation(); selectCard(card, e); });
@@ -559,6 +581,7 @@ async function showQl(i) {
   if (seq !== ql.seq) return;
   fill($("ql-stage"), stageOf(f));
   ql.file = f;
+  if (!$("ql-date").textContent && (f.taken_at || f.modified)) $("ql-date").textContent = humanDate(f.taken_at || f.modified, { time: false });
   showInfo();
   // a video whose playable copy is being made: look again every two seconds while it is still shown
   if (f.play && f.play.waiting) {
@@ -657,9 +680,9 @@ function cannotShow(f, quiet) {
 // What is known of a file, as Finder's «Відомості»: dates, size, where it lies, its labels.
 function aboutFile(f, media = null, drawer = false) {
   const rows = [];
-  const own = f.taken_at && f.date_source && f.date_source !== "mtime";
-  if (own) rows.push(["Дата", humanDate(f.taken_at, { time: false })]);
-  else if (f.modified) rows.push(["Змінено", humanDate(f.modified, { time: false })]);
+  // one date, the same the header shows: when it was taken, or the best the archive knows
+  const day = (ql.file === f && ql.list[ql.i] && ql.list[ql.i].taken_at) || f.taken_at || f.modified;
+  if (day) rows.push(["Дата", humanDate(day, { time: false })]);
   if (f.width) rows.push(["Розмір", `${f.width} × ${f.height}`]);
   rows.push(["Файл", bytesText(f.size)]);
   const where = f.place != null ? (f.place ? f.place.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ") : "Архів") : null;
@@ -1071,10 +1094,14 @@ function drawList() {
   box.replaceChildren(...ffItems.map((x, i) => {
     if (x.sec) return el("div", { class: "sec", text: x.sec });
     const row = x.search
-      ? el("div", { class: "it search" + (i === ffHl ? " hl" : "") }, icon("search"), el("span", { text: `Шукати «${x.tok.v}»` }))
-      : el("div", { class: "it" + (i === ffHl ? " hl" : "") },
-        el("span", { class: `tok ${x.tok.t}`, text: tokText(x.tok) }),
-        el("span", { class: "n", text: x.note || "" }));
+      ? el("div", { class: "it search" + (i === ffHl ? " hl" : "") }, icon("search"), el("span", { text: `Шукати «${x.tok.v}» у назвах і тексті` }))
+      : x.tok.t === "label"
+        // a label in the list is a plain row: its dot, «#Name», how many files; chips live in the field only
+        ? el("div", { class: "it lab-row" + (i === ffHl ? " hl" : "") },
+          el("span", { class: "dot" }), el("span", { class: "lname", text: `#${tokText(x.tok)}` }), el("span", { class: "n", text: x.note || "" }))
+        : el("div", { class: "it" + (i === ffHl ? " hl" : "") },
+          el("span", { class: `tok ${x.tok.t}`, text: tokText(x.tok) }),
+          el("span", { class: "n", text: x.note || "" }));
     row.addEventListener("mousedown", (e) => { e.preventDefault(); accept(i); });
     row.addEventListener("mousemove", () => { if (ffHl !== i) { ffHl = i; drawList(); } });
     return row;
@@ -1092,7 +1119,7 @@ async function suggest() {
   // the search row shows at once; labels join when the core answers
   const kept = ffHl >= 0 && ffItems[ffHl] ? ffItems[ffHl].tok : null;
   ffItems = listFor(text, ffLabels.text === text ? ffLabels.list : null);
-  ffHl = -1;
+  ffHl = firstChoice();
   drawList();
   const ask = invoke("label_suggest", { text: text.trim().replace(/^#/, ""), limit: 8 }).catch(() => []);
   ffAsk = ask;
@@ -1102,6 +1129,7 @@ async function suggest() {
   ffLabels = { text, list: labels };
   ffItems = listFor(text, labels);
   ffHl = kept ? ffItems.findIndex((x) => x.tok && x.tok.t === kept.t && (x.tok.id || x.tok.v) === (kept.id || kept.v)) : -1;
+  if (ffHl < 0) ffHl = firstChoice();
   drawList();
 }
 let ffLabels = { text: "", list: [] };
@@ -1225,11 +1253,6 @@ $("ff").addEventListener("pointerdown", (e) => {
 $("ff").addEventListener("click", (e) => { if (!e.target.closest(".tok, details, select")) $("ff-input").focus(); });
 document.querySelectorAll("#ff-pal .tok[data-t]").forEach((p) =>
   p.addEventListener("pointerdown", (e) => { e.preventDefault(); startPress(e, null, { t: p.dataset.t, v: p.dataset.v }, p); }));
-document.querySelector("#ff-pal [data-add]").addEventListener("click", () => {
-  $("ff-input").value = "";
-  $("ff-input").placeholder = "назва мітки…";
-  $("ff-input").focus();
-});
 
 const plural = (n, one, few, many) => {
   const m10 = n % 10, m100 = n % 100;
@@ -1341,12 +1364,12 @@ function aura(files) {
 }
 
 // ---- grids in justified rows, as in Google Photos: each picture keeps its shape, every row fills the width,
-// 3px apart; a short last row joins the row above or fills the width, so there is no hole at the end.
+// 3px apart; the rows of a month are chosen together so that each is near the aim height and none is left short.
 
 const JGAP = 3;
 function tileAspect(h) {
   if (h && h.width > 0 && h.height > 0) return Math.min(2.6, Math.max(0.5, h.width / h.height));
-  return h && h.kind === "document" ? 0.75 : 1;
+  return 1;
 }
 
 function justify(grid) {
@@ -1364,41 +1387,33 @@ function justify(grid) {
     }
     row.forEach((c, i) => { c.style.width = `${ws[i]}px`; c.style.height = `${Math.round(h)}px`; });
   };
+  // the rows of one run of tiles are chosen together (as Google Photos does): every row fills the width
+  // and the sum of how far each row's height is from the aim is the smallest; a run too short to fill the
+  // width at a sane height (one or two pictures) stays at the aim height, from the left
   const flush = (tiles) => {
-    const rows = [];
-    let row = [], sum = 0;
-    for (const c of tiles) {
-      c._a = tileAspect(c._hit);
-      row.push(c);
-      sum += c._a;
-      if (sum * H + JGAP * (row.length - 1) < W) continue;
-      // the row is full: end it with this tile or before it, whichever keeps the height nearer the aim
-      const hWith = (W - JGAP * (row.length - 1)) / sum;
-      const hWithout = row.length > 1 ? (W - JGAP * (row.length - 2)) / (sum - c._a) : Infinity;
-      if (Math.abs(Math.log(hWithout / H)) < Math.abs(Math.log(hWith / H))) {
-        row.pop();
-        row._sum = sum - c._a;
-        rows.push(row);
-        row = [c];
-        sum = c._a;
-      } else {
-        row._sum = sum;
-        rows.push(row);
-        row = [];
-        sum = 0;
+    const n = tiles.length;
+    if (!n) return;
+    const a = tiles.map((c) => (c._a = tileAspect(c._hit)));
+    const best = new Array(n + 1).fill(Infinity), from = new Array(n + 1).fill(0);
+    best[0] = 0;
+    for (let i = 1; i <= n; i++) {
+      let s = 0;
+      for (let j = i - 1; j >= 0 && i - j <= 14; j--) {
+        s += a[j];
+        const h = (W - JGAP * (i - j - 1)) / s;
+        if (h < H * 0.45 && i - j > 1) break;
+        const d = Math.log(h / H);
+        const c = best[j] + d * d * (h > H * 1.5 ? 6 : 1);
+        if (c < best[i]) { best[i] = c; from[i] = j; }
       }
     }
-    for (const r of rows) { r._full = true; place(r, (W - JGAP * (r.length - 1)) / r._sum); }
-    if (!row.length) return;
-    const natural = sum * H + JGAP * (row.length - 1);
-    if (natural >= W * 0.66) { row._full = true; return place(row, (W - JGAP * (row.length - 1)) / sum); }
-    const prev = rows[rows.length - 1];
-    if (prev) {
-      const both = [...prev, ...row], tot = prev._sum + sum;
-      const h = (W - JGAP * (both.length - 1)) / tot;
-      if (h >= H * 0.6) { both._full = true; return place(both, h); }
+    const rows = [];
+    for (let i = n; i > 0; i = from[i]) rows.unshift(tiles.slice(from[i], i));
+    for (const r of rows) {
+      const s = r.reduce((x, c) => x + c._a, 0);
+      const h = (W - JGAP * (r.length - 1)) / s;
+      if (h > H * 1.5) { r._full = false; place(r, H); } else { r._full = true; place(r, h); }
     }
-    place(row, H);
   };
   let run = [];
   for (const c of grid.children) {
@@ -1570,14 +1585,14 @@ function afterTrash() {
   loadTree();
   loadSideCounts();
   if (currentTab() === "search") runTimer = later(runFilter, 100, runTimer);
-  if (currentTab() === "view" && folderNow != null && document.querySelector(".tab.on .folder-grid")) openFolder(folderNow);
+  if (currentTab() === "view" && folderNow != null && document.querySelector(".tab.on .folder-files")) openFolder(folderNow);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Delete" && e.key !== "Backspace") return;
   if (!$("ql").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true], dialog")) return;
   const tab = currentTab();
   if (tab !== "search" && tab !== "view") return;
-  const scope = tab === "search" ? $("hits") : document.querySelector(".tab.on .folder-grid");
+  const scope = tab === "search" ? $("hits") : document.querySelector(".tab.on .folder-files");
   if (!scope?.querySelector(".hit.on")) return;
   e.preventDefault();
   trashSelected(scope);
@@ -2533,7 +2548,9 @@ function toast(...kids) {
   clearTimeout(toastTimer);
   fill($("toast"), ...kids);
   $("toast").hidden = false;
-  toastTimer = setTimeout(() => ($("toast").hidden = true), 15000);
+  // a plain note goes after 4 s; one with a button (such as «Повернути») stays long enough to press it
+  const button = kids.some((k) => k instanceof Element && (k.tagName === "BUTTON" || k.querySelector("button")));
+  toastTimer = setTimeout(() => ($("toast").hidden = true), button ? 8000 : 4000);
 }
 
 async function addPaths(paths) {
@@ -2686,26 +2703,20 @@ function openFolder(path) {
     }
     const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
     const parts = path ? path.split("/") : [];
-    const crumbs = el("nav", { class: "crumbs" },
+    // the way back up shows only inside a folder; the top is «Архів», as the title says
+    const crumbs = parts.length ? el("nav", { class: "crumbs" },
       el("a", { text: "Архів", onclick: () => openFolder("") }),
-      parts.map((name, i) => [icon("chevron-right"), i === parts.length - 1 ? el("span", { text: name }) : el("a", { text: name, onclick: () => openFolder(parts.slice(0, i + 1).join("/")) })]));
-    const grid = el("div", { class: "hits folder-grid" },
-      r.folders.map((f) => {
-        const t = el("div", { class: "hit folder", tabindex: "-1", title: f.name },
-          el("div", { class: "thumb" }, el("span", { class: "tile-icon" }, icon("folder"))),
-          el("div", { class: "name", text: f.name }),
-          el("div", { class: "sub", text: filesText(f.files) }));
-        t.addEventListener("click", () => {
-          grid.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
-          t.classList.add("on");
-        });
-        t.addEventListener("dblclick", () => openFolder(f.path));
-        t.addEventListener("keydown", (e) => e.key === "Enter" && openFolder(f.path));
-        return t;
-      }),
-      files.map((h) => hitCard(h, files)));
+      parts.slice(0, -1).map((name, i) => [icon("chevron-right"), el("a", { text: name, onclick: () => openFolder(parts.slice(0, i + 1).join("/")) })])) : null;
+    // folders as albums, as on «Мітки»: the first picture inside, the name, how many files; a click opens it
+    const albums = r.folders.length ? el("div", { class: "albums" }, r.folders.map((f) => el("div", { class: "album", tabindex: "0",
+      onclick: () => openFolder(f.path), onkeydown: (e) => e.key === "Enter" && openFolder(f.path) },
+      el("div", { class: "cover" }, f.cover ? el("img", { src: convertFileSrc(f.cover), loading: "lazy", decoding: "async", alt: "" }) : icon("folder")),
+      el("div", { class: "name", text: f.name }),
+      el("div", { class: "sub", text: filesText(f.files) })))) : null;
+    const grid = files.length ? el("div", { class: "hits jgrid folder-files", "data-selscope": "" }, files.map((h) => hitCard(h, files))) : null;
     fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
-      r.folders.length || files.length ? grid : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
+      albums, grid,
+      albums || grid ? null : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
   }, from);
 }
 

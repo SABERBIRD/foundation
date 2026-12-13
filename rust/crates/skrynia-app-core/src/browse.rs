@@ -155,7 +155,60 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
             thumb(con, &id)
         },
         "path": path,
+        // a document shows its first lines as a page; a recording shows how long it is
+        "lines": if kind == "document" { first_lines(con, &id) } else { None },
+        "duration": if kind == "audio" || kind == "video" { duration(con, &id) } else { None },
     }))
+}
+
+/// The first few lines of a document's text, for its tile.
+fn first_lines(con: &Connection, id: &str) -> Option<String> {
+    let t = step(con, id, "text")?;
+    let t = t["text"].as_str()?.trim();
+    if t.is_empty() {
+        return None;
+    }
+    Some(t.chars().take(320).collect())
+}
+
+/// How long a recording is, in seconds: from what the parser read, or from a WAV file's own header.
+fn duration(con: &Connection, id: &str) -> Option<f64> {
+    let extra: Option<String> = con
+        .query_row("SELECT extra FROM files WHERE id=?", [id], |r| r.get(0))
+        .ok()
+        .flatten();
+    if let Some(d) = extra
+        .and_then(|e| serde_json::from_str::<Value>(&e).ok())
+        .and_then(|e| e.get("duration").and_then(Value::as_f64))
+    {
+        return Some(d);
+    }
+    let path = import::file_path(con, id).ok().flatten()?;
+    wav_seconds(&path)
+}
+
+/// A WAV file's length from its «fmt » and «data» chunks (the first 64 KB are enough).
+pub(crate) fn wav_seconds(path: &std::path::Path) -> Option<f64> {
+    use std::io::Read;
+    let mut buf = vec![0u8; 65536];
+    let n = std::fs::File::open(path).ok()?.read(&mut buf).ok()?;
+    let b = &buf[..n];
+    if n < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut pos, mut rate) = (12usize, 0u32);
+    while pos + 8 <= n {
+        let id = &b[pos..pos + 4];
+        let len = u32::from_le_bytes(b[pos + 4..pos + 8].try_into().ok()?);
+        if id == b"fmt " && pos + 20 <= n {
+            rate = u32::from_le_bytes(b[pos + 16..pos + 20].try_into().ok()?);
+        }
+        if id == b"data" {
+            return (rate > 0).then(|| len as f64 / rate as f64);
+        }
+        pos += 8 + len as usize + (len as usize & 1);
+    }
+    None
 }
 
 /// Files whose names, text, recognised text or speech have all the words, best first; with no words,
@@ -258,13 +311,21 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
         })
         .map_err(err)?;
     let mut folders: std::collections::BTreeMap<String, usize> = Default::default();
+    // a few files of each folder, to find a picture for its cover
+    let mut inside: std::collections::HashMap<String, Vec<String>> = Default::default();
     let mut own: Vec<(String, String)> = Vec::new();
     for row in rows {
         let (rel, id) = row.map_err(err)?;
         let rest = rel.replace('\\', "/");
         let rest = &rest[prefix.len().min(rest.len())..];
         match rest.split_once('/') {
-            Some((sub, _)) => *folders.entry(sub.to_string()).or_default() += 1,
+            Some((sub, _)) => {
+                *folders.entry(sub.to_string()).or_default() += 1;
+                let some = inside.entry(sub.to_string()).or_default();
+                if some.len() < 12 {
+                    some.push(id);
+                }
+            }
             None => own.push((rest.to_string(), id)),
         }
     }
@@ -305,7 +366,13 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
         "dir": dir,
         "folders": folders
             .into_iter()
-            .map(|(name, files)| json!({"name": name, "path": format!("{prefix}{name}"), "files": files}))
+            .map(|(name, files)| {
+                // the cover: the first of its files that has a picture
+                let cover = inside
+                    .get(&name)
+                    .and_then(|ids| ids.iter().find_map(|id| thumb(&con, id)));
+                json!({"name": name, "path": format!("{prefix}{name}"), "files": files, "cover": cover})
+            })
             .collect::<Vec<_>>(),
         "files": files,
     }))
@@ -442,4 +509,34 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
 pub fn hurry_playback(core: &Core, fid: &str) {
     // not waited on: the window goes on, the copy comes when the background work gets to it
     let _ = playback::hurry(core.writer(), fid);
+}
+
+#[cfg(test)]
+mod wav_tests {
+    #[test]
+    fn a_wav_header_gives_its_length() {
+        // 16 kHz mono 16-bit: byte rate 32000; 64000 bytes of data = 2 s
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36u32 + 64000).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&16000u32.to_le_bytes());
+        b.extend_from_slice(&32000u32.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&64000u32.to_le_bytes());
+        b.resize(b.len() + 64000, 0);
+        let dir = std::env::temp_dir().join(format!("skrynia-wav-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.wav");
+        std::fs::write(&p, &b).unwrap();
+        assert_eq!(super::wav_seconds(&p), Some(2.0));
+        std::fs::write(&p, b"not a wav").unwrap();
+        assert_eq!(super::wav_seconds(&p), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

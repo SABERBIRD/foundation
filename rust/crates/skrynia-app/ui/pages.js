@@ -111,14 +111,16 @@ function findingCard(g) {
     el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
     el("div", { class: "finding-text" },
       el("h3", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
-      el("p", { class: "muted", text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
-      g.proposal ? [
-        el("p", { class: "finding-q", text: isEvent ? "Це одна подія?" : g.kind === "series" ? "Це одна серія?"
-          : g.kind === "same" ? "Це одне й те саме?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?" }),
-        el("div", { class: "finding-actions" },
+      el("p", { class: "muted" }, filesText(g.count), g.name && dayRange(g.from, g.to) ? el("span", { class: "nw", text: dayRange(g.from, g.to) }) : null),
+      el("p", { class: "finding-q", text: g.proposal
+        ? (isEvent ? "Це одна подія?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?")
+        : g.kind === "same" ? "Це та сама річ на різних зйомках?" : g.kind === "series" ? "Це одна серія відвідувань?" : g.reason || "Подивитися, що знайдено?" }),
+      // a proposal is answered right here; the rest is answered on its own page, so the card opens it
+      g.proposal
+        ? el("div", { class: "finding-actions" },
           el("button", { class: "yes", text: "Так", onclick: (e) => answer("all", e) }),
-          el("button", { class: "no", text: "Ні", onclick: (e) => answer("reject", e) }))]
-        : el("div", { class: "finding-actions alone" }, el("button", { class: "no", text: "Переглянути", onclick: (e) => { e.stopPropagation(); open(); } }))));
+          el("button", { class: "no", text: "Ні", onclick: (e) => answer("reject", e) }))
+        : el("div", { class: "finding-actions" }, el("button", { class: "no", text: "Переглянути", onclick: (e) => { e.stopPropagation(); open(); } }))));
   return card;
 }
 
@@ -186,7 +188,7 @@ async function showFinding(v, key) {
 function tile(h, ...extra) {
   return el("div", { class: "hit wide", onclick: (e) => openView((v) => fileView(v, h.id), { tab: currentTab() }) },
     el("div", { class: "thumb" }, thumbOf(h)),
-    el("div", { class: "name", text: h.name, title: h.rel }),
+    el("div", { class: "name", text: h.name }),
     ...extra.map((x) => (x instanceof Node ? (x.addEventListener("click", (e) => e.stopPropagation()), x) : x)));
 }
 
@@ -367,7 +369,7 @@ async function loadLabels() {
     onkeydown: (e) => e.key === "Enter" && openLabel(l.id, { tab: "labels" }) },
     el("div", { class: "cover" }, l.thumb ? el("img", { src: convertFileSrc(l.thumb), loading: "lazy", decoding: "async", alt: "" }) : icon("tag")),
     el("div", { class: "name", text: l.name }),
-    el("div", { class: "sub", text: String(l.files) })));
+    el("div", { class: "sub", text: filesText(l.files) })));
   const pairRow = (p, buttons) => {
     const row = el("div", { class: "twin" },
       el("span", {}, el("a", { text: p.a.name, onclick: () => openLabel(p.a.id, { tab: "labels" }) }), " і ",
@@ -549,13 +551,20 @@ async function loadUnsure() {
     el("button", { onclick: () => change("mark", { files, label, sign: yes[1], review: true }, line, gone).catch(() => {}) }, yes[2] ? icon(yes[2]) : null, yes[0]), " ",
     el("button", { class: "quiet", onclick: () => change("mark", { files, label, sign: no[1], review: true }, line, gone).catch(() => {}) }, no[2] ? icon(no[2]) : null, no[0])];
 
+  // the same yes/no cards as «Знахідки»: the file at the left, the question and Так/Ні at the right
   const questions = u.questions.filter((q) => q.file).map((q) => {
     const add = q.sign > 0;
-    const card = el("div", { class: "group" }, el("strong", { text: add ? `Додати «${q.name}»?` : `Прибрати «${q.name}»?` }));
-    card.append(tile(q.file),
-      el("p", { class: "muted small" }, "Опорні файли з подібними зв'язками: ",
-        q.sources.map((x, i) => [i ? ", " : "", icon(x.yes ? "check" : "x"), x.name || "файл недоступний"])),
-      el("div", { class: "row" }, ...yesNo([q.file.id], q.label, ["Так", add ? 1 : -1], ["Ні", add ? -1 : 1], card)));
+    const sign = (s) => (e) => { e.stopPropagation(); change("mark", { files: [q.file.id], label: q.label, sign: s, review: true }, line, card).catch(() => {}); };
+    const card = el("div", { class: "finding k-q", tabindex: "0", onclick: () => openView((v) => fileView(v, q.file.id), { tab: "unsure" }) },
+      el("div", { class: "samples n1" }, el("span", {}, thumbOf(q.file))),
+      el("div", { class: "finding-text" },
+        el("h3", { text: q.file.name }),
+        q.sources.length ? el("p", { class: "muted src" }, "Схожі файли: ",
+          q.sources.slice(0, 3).map((x, i) => [i ? ", " : "", icon(x.yes ? "check" : "x"), x.name || "файл недоступний"])) : null,
+        el("p", { class: "finding-q", text: add ? `Додати «${q.name}»?` : `Прибрати «${q.name}»?` }),
+        el("div", { class: "finding-actions" },
+          el("button", { class: "yes", text: "Так", onclick: sign(add ? 1 : -1) }),
+          el("button", { class: "no", text: "Ні", onclick: sign(add ? -1 : 1) }))));
     return card;
   });
   const dups = u.dups.map((d) => {
@@ -565,7 +574,7 @@ async function loadUnsure() {
       return t;
     })),
     el("div", { class: "row group-actions" },
-      el("button", { text: "Зберегти дублікати", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }),
+      el("button", { class: "quiet", text: "Зберегти дублікати", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }),
       d.exact ? null : el("button", { class: "quiet", text: "Це не дублікати", onclick: () => change("not_dups", { group: d.group }, line, card).catch(() => {}) })));
     return card;
   });
@@ -588,7 +597,7 @@ async function loadUnsure() {
     el("h2", { text: "Невпевнено" }),
 
     line,
-    questions.length ? [el("h3", { text: "Уточнити мітки" }), questions] : null,
+    questions.length ? [el("h3", { text: "Уточнити мітки" }), el("div", { class: "findings" }, questions)] : null,
     dups.length ? [el("h3", { text: `Можливі дублікати (${dups.length})` }),
 
       el("p", {}, el("a", { text: "Усі групи дублікатів і що пішло в кошик", onclick: () => openView((v) => showDups(v, "proposed"), { tab: "unsure" }) })), dups] : null,
@@ -749,13 +758,12 @@ async function showDups(v, tab = dupsTab) {
   const line = el("p", { class: "muted" });
   const again = () => { showDups(v, dupsTab); loadSideCounts(); };
   const fileTile = (h) => {
-    const facts = [h.how, h.width ? `${h.width}×${h.height}` : "", bytesText(h.size)].filter(Boolean).join(" · ");
-    const where = h.trashed ? `у кошику${h.was ? `, було ${placeText(h.was)}` : ""}` : placeText(h.lies);
-    const added = h.added_at ? `додано ${new Date(h.added_at).toLocaleDateString("uk-UA")}` : "";
+    // two lines under the picture: the name, then size and folder; the rest is in «Відомості»
+    const folder = (rel) => placeText(rel).replace(/^у папці /, "").replace(/^у головній папці$/, "Архів");
+    const where = h.trashed ? "у кошику" : folder(h.lies);
+    const facts = [bytesText(h.size), where].filter(Boolean).join(" · ");
     const t = tile(h,
-      el("div", { class: "why small", text: facts }),
-      el("div", { class: "muted small", text: where, title: where }),
-      added ? el("div", { class: "muted small", text: added }) : null,
+      el("div", { class: "muted small facts", text: facts }),
       h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
         : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group }, line).then(again).catch(() => {}) }));
     if (h.trashed) t.classList.add("gone");
@@ -777,7 +785,8 @@ async function showDups(v, tab = dupsTab) {
     const box = el("div", { class: "group" });
     for (const h of g.files) h._group = canAgree ? g.group : "";
     box.append(
-      el("p", { class: "muted small", text: [g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ") }),
+      el("p", { class: "muted small", text: [[...new Set(g.files.map((h) => h.how).filter(Boolean))].join(", "),
+        g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ") }),
       el("div", { class: "hits" }, g.files.map(fileTile)),
       canAgree ? el("div", { class: "row group-actions" },
         el("button", { class: "quiet", text: "Зберегти дублікати", title: "Це копії, вони потрібні. Група перейде в «Погоджені».",
