@@ -80,7 +80,7 @@ async function loadFindings() {
   const list = $("findings-list");
   if (!list.childElementCount) note(list, "");
   try {
-    const r = await page("findings", { sort: "date", page: findingsPage });
+    const r = await page("findings", { sort: "date", page: findingsPage, checks: true });
     findingsPage = r.page;
     list.replaceChildren(...r.groups.map(findingCard));
     findingsTotal = r.total;

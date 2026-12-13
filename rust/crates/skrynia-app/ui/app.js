@@ -397,7 +397,7 @@ async function loadSideCounts() {
     if (badge) badge.textContent = n ? String(n) : "";
     if (tab !== "findings" && b) b.hidden = !n;
   };
-  try { side("findings", (await invoke("page", { name: "findings", args: { limit: 1 } })).total || 0); } catch (e) { console.error(e); }
+  try { side("findings", (await invoke("page", { name: "findings", args: { limit: 1, checks: true } })).total || 0); } catch (e) { console.error(e); }
   try { side("unsure", (await invoke("page", { name: "unsure", args: {} })).total || 0); } catch (e) { side("unsure", 0); }
   try { side("unread", (await invoke("page", { name: "service", args: { name: "Вміст не розібрано" } })).total || 0); } catch (e) { side("unread", 0); }
   // «Дублікати» shows in the menu only while there are copies (as in Photos); no count, no badge
