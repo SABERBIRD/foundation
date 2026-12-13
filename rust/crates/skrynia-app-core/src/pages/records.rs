@@ -110,6 +110,9 @@ fn action_ua(action: &str) -> &str {
         "unhide-label" => "знову показав файли мітки",
         "pause" => "звільнив комп'ютер (пауза)",
         "resume" => "рахувати далі",
+        "add" => "додано",
+        "copy-seen" => "та сама копія",
+        "import-end" => "імпорт",
         other => other,
     }
 }
@@ -124,6 +127,34 @@ fn str_of<'a>(v: &'a Value, path: &[&str]) -> &'a str {
 
 fn count_of(v: &Value, key: &str) -> usize {
     v[key].as_array().map_or(0, Vec::len)
+}
+
+fn num_of(v: &Value, key: &str) -> i64 {
+    v[key].as_i64().unwrap_or(0)
+}
+
+fn label_name(con: &rusqlite::Connection, id: &str) -> Option<String> {
+    con.query_row("SELECT name FROM labels WHERE id=?", [id], |r| r.get(0)).ok()
+}
+
+/// What a journal row is about, in words: a file by its name, a label by its name, an import by its number.
+fn what_of(con: &rusqlite::Connection, entity: &str, id: &str) -> String {
+    let short = || format!("{entity} {}", id.chars().take(12).collect::<String>());
+    match entity {
+        "folder" => "папка".into(),
+        "file" => con
+            .query_row(
+                "SELECT rel FROM origins WHERE file_id=? ORDER BY id LIMIT 1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .map(|rel| rel.rsplit('/').next().unwrap_or(&rel).to_owned())
+            .unwrap_or_else(short),
+        "label" => label_name(con, id).map(|n| format!("мітка «{n}»")).unwrap_or_else(short),
+        "batch" => format!("імпорт {id}"),
+        _ => short(),
+    }
 }
 
 pub fn journal(core: &Core) -> Res<Value> {
@@ -178,6 +209,24 @@ pub fn journal(core: &Core) -> Res<Value> {
                         str_of(&d, &["чому"])
                     )
                 }
+                "add" => format!("лежить у {}", str_of(&d, &["to"])),
+                "copy-seen" => format!("уже є в архіві, звідки: {}", str_of(&d, &["from"])),
+                "import-end" => format!(
+                    "нових {}, уже були {}, помилок {}",
+                    num_of(&d, "new"),
+                    num_of(&d, "copies"),
+                    num_of(&d, "errors")
+                ),
+                "mark" | "unmark" | "drop" | "undrop" if d["label"].is_string() => {
+                    let id = str_of(&d, &["label"]);
+                    label = json!(id);
+                    let name = label_name(&con, id).unwrap_or_else(|| id.chars().take(8).collect());
+                    if action == "mark" && d["sign"].as_i64() == Some(-1) {
+                        format!("«{name}»: ні")
+                    } else {
+                        format!("«{name}»")
+                    }
+                }
                 _ => raw.chars().take(300).collect(),
             };
             let undone = d.get("скасовано").filter(|u| !u.is_null());
@@ -185,9 +234,8 @@ pub fn journal(core: &Core) -> Res<Value> {
                 "id": id,
                 "at": at.chars().take(19).collect::<String>().replace('T', " "),
                 "action": action_ua(&action),
-                "what_of": if entity == "folder" { entity.clone() } else {
-                    format!("{entity} {}", entity_id.chars().take(12).collect::<String>())
-                },
+                "what_of": what_of(&con, &entity, &entity_id),
+                "raw": raw,
                 "text": what,
                 "label": label,
                 "undone": undone.is_some(),

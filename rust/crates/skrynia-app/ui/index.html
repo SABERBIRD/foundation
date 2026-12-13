@@ -183,30 +183,31 @@
       </div>
       <div id="label-panel" class="label-panel" hidden></div>
       <div id="twins" class="twins"></div>
-      <details class="more">
-        <summary>Тип, дата, місце на мапі</summary>
-        <div id="kinds" class="row wrap"></div>
-        <div class="row">
-          <span class="muted">Дата від</span><input id="date-from" class="mid" placeholder="2024 чи 2024-05" spellcheck="false">
-          <span class="muted">до</span><input id="date-to" class="mid" placeholder="2024-12-31" spellcheck="false">
-        </div>
-        <div class="row">
-          <span class="muted">Біля точки</span>
-          <input id="near-lat" class="mid" placeholder="широта" spellcheck="false">
-          <input id="near-lon" class="mid" placeholder="довгота" spellcheck="false">
-          <input id="near-km" class="short" placeholder="км" spellcheck="false">
-        </div>
-        <label class="muted"><input type="checkbox" id="proposals"> рахувати й пропозиції Скрині (ще не підтверджені тобою)</label>
-      </details>
-      <div class="row">
-        <select id="sort"><option value="newest">Нові спершу</option><option value="oldest">Старі спершу</option></select>
+      <!-- one row under the field: what was found, then the extra filters (a dropdown), the order, saving -->
+      <div class="row tools">
         <span id="slice-count" class="muted"></span>
-      </div>
-      <p id="slice-error" class="error" hidden></p>
-      <div class="row">
+        <details class="more filters">
+          <summary>Тип, дата, місце на мапі</summary>
+          <div class="filters-panel">
+          <div id="kinds" class="row wrap"></div>
+          <div class="row">
+            <span class="muted">Дата від</span><input id="date-from" class="mid" placeholder="2024 чи 2024-05" spellcheck="false">
+            <span class="muted">до</span><input id="date-to" class="mid" placeholder="2024-12-31" spellcheck="false">
+          </div>
+          <div class="row">
+            <span class="muted">Біля точки</span>
+            <input id="near-lat" class="mid" placeholder="широта" spellcheck="false">
+            <input id="near-lon" class="mid" placeholder="довгота" spellcheck="false">
+            <input id="near-km" class="short" placeholder="км" spellcheck="false">
+          </div>
+          <label class="muted"><input type="checkbox" id="proposals"> рахувати й пропозиції Скрині (ще не підтверджені тобою)</label>
+          </div>
+        </details>
+        <select id="sort" aria-label="Порядок"><option value="newest">Нові спершу</option><option value="oldest">Старі спершу</option></select>
         <input id="slice-name" placeholder="Назва зрізу" spellcheck="false" hidden>
         <button id="slice-save">Зберегти зріз</button>
       </div>
+      <p id="slice-error" class="error" hidden></p>
       <div class="split">
         <div id="hits" class="hits"></div>
         <article id="detail" class="detail"><p class="muted">Вибери файл ліворуч.</p></article>

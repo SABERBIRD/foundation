@@ -618,10 +618,10 @@ async function loadJournal() {
       change("undo", { id: x.id }, line).then(loadJournal).catch(() => (b.disabled = false));
     } }, icon("undo-2"), "Повернути"));
     return el("tr", {},
-      el("td", { class: "muted small", text: x.at }),
-      el("td", { text: x.action }),
+      el("td", { class: "muted small nowrap", text: x.at }),
+      el("td", { class: "nowrap", text: x.action }),
       el("td", { class: "small", text: x.what_of }),
-      el("td", { class: "small" }, x.label ? el("a", { text: x.text, onclick: () => openLabel(x.label, { tab: "journal" }) }) : x.text),
+      el("td", { class: "small", title: x.raw || "" }, x.label ? el("a", { text: x.text, onclick: () => openLabel(x.label, { tab: "journal" }) }) : x.text),
       cell);
   });
   fill(box,
@@ -629,7 +629,7 @@ async function loadJournal() {
     el("p", { class: "muted", text: "«Повернути» відкочує лише саму цю дію. Те, що ти змінював пізніше на тих самих файлах, лишається, як ти вирішив." }),
     line,
     el("table", { class: "journal" },
-      el("tr", {}, ["Коли", "Дія", "Що", "Дані", ""].map((h) => el("th", { text: h }))), rows));
+      el("tr", {}, ["Коли", "Дія", "Що", "Подробиці", ""].map((h) => el("th", { text: h }))), rows));
 }
 
 // ---------------------------------------------------------------- «Папки»

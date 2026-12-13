@@ -481,6 +481,7 @@ function resetFilter() {
   $("sort").value = "newest";
   closeList();
   $("label-panel").hidden = true;
+  markFilters();
 }
 
 // Put a saved query back into the field and the fields beside it.
@@ -505,6 +506,7 @@ function fromQuery(q) {
     $("proposals").checked = !!q.proposals;
     $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
   }
+  markFilters();
   render();
 }
 
@@ -1853,3 +1855,17 @@ $("new-place").addEventListener("change", async () => {
     $("new-place-line").textContent = String(e);
   }
 });
+
+// «Тип, дата, місце на мапі» is a dropdown: a click outside closes it; its button is marked while a filter is set
+document.addEventListener("click", (e) => {
+  const d = document.querySelector("details.filters");
+  if (d && d.open && !e.target.closest("details.filters")) d.open = false;
+});
+function markFilters() {
+  const d = document.querySelector("details.filters");
+  if (!d) return;
+  const set = [...d.querySelectorAll("input")].some((i) => (i.type === "checkbox" ? i.checked && i.id !== "proposals" : i.value.trim()));
+  d.classList.toggle("set", set);
+}
+document.querySelector("details.filters")?.addEventListener("input", markFilters);
+document.querySelector("details.filters")?.addEventListener("change", markFilters);

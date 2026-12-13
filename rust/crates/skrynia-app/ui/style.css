@@ -48,7 +48,7 @@ button:disabled { opacity: .5; cursor: default; }
 .chips button { font-size: var(--fs-m); padding: 3px 12px; border-radius: var(--r-pill); border-color: var(--line-strong); color: var(--text); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; }
 .facts span:nth-child(odd) { color: var(--muted); }
-.split { flex: 1; display: grid; grid-template-columns: minmax(260px, 38%) 1fr; gap: 14px; min-height: 0; margin-top: 8px; }
+.split { flex: 1; display: grid; grid-template-columns: 1fr minmax(300px, 38%); gap: 14px; min-height: 0; margin-top: 8px; }
 .hits { overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); grid-auto-rows: max-content; gap: 8px; align-content: start; }
 .hits > p, .hits > .more { grid-column: 1 / -1; }
 .hit { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); padding: 4px; cursor: pointer; font-size: 12px; overflow: hidden; }
@@ -211,7 +211,7 @@ td.num { text-align: right; white-space: nowrap; }
 @media (max-width: 900px) { .map-wrap { flex-direction: column; } .map-panel { width: auto; } }
 .gate:not(:empty) { border: 1px solid var(--accent); border-radius: var(--r-m); padding: 8px 12px; margin: 6px 0; background: var(--accent-soft); }
 /* the formula field of «Зрізи» */
-.ff-wrap { display: grid; grid-template-columns: 1fr 200px; gap: 12px; align-items: start; margin: 4px 0 8px; }
+.ff-wrap { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; margin: 4px 0 4px; }
 .small { font-size: var(--fs-m); }
 .ff { position: relative; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 46px; margin-top: 4px;
       border: 1px solid var(--line-strong); border-radius: var(--r-m); padding: 6px 8px; background: var(--panel); cursor: text; }
@@ -245,12 +245,12 @@ td.num { text-align: right; white-space: nowrap; }
 .ff-list .it .tok { cursor: pointer; }
 .ff-list .n { margin-left: auto; color: var(--muted); font-size: 12px; }
 .ff-warn { color: var(--error); font-size: 13px; min-height: 18px; margin: 4px 0 0; }
-.ff-pal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding-top: 22px; }
-.ff-pal .tok.add { grid-column: span 3; }
+/* the palette beside the field, in one row: drag a piece in or click it */
+.ff-pal { display: flex; gap: 6px; align-items: center; padding-top: 25px; }
 #slice-notes:empty { display: none; }
-.ff-pal .tok { justify-content: center; padding: 6px 10px; font-size: 15px; }
+.ff-pal .tok { justify-content: center; min-width: 38px; height: 36px; padding: 0 10px; font-size: 14px; }
 .ff-pal .tok.add { background: transparent; border: 1px dashed var(--blue); color: var(--blue); cursor: pointer; }
-.ff-pal .tok.paren { background: var(--op); font-size: 17px; padding: 3px 10px; }
+.ff-pal .tok.paren { background: var(--op); font-size: 16px; padding: 0 10px; }
 
 /* «Пошук»: the saved slices as chips above the field, wrapping onto more lines */
 .slice-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
@@ -371,3 +371,28 @@ ul.lines li { margin: 2px 0; }
 .pick select { max-width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); color: var(--text); font: inherit; }
 nav.pages button.dot::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: auto; }
 #device-test { white-space: nowrap; }
+
+/* «Пошук»: the row under the field, and the extra filters as a dropdown under their summary */
+.row.tools { flex-wrap: wrap; gap: 8px 12px; margin: 0 0 8px; }
+.row.tools #slice-count { margin-right: auto; }
+.row.tools #slice-name { flex: none; width: 200px; }
+details.filters { position: relative; margin: 0; }
+details.filters > summary { list-style: none; padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background: var(--panel); color: var(--text); }
+details.filters > summary::-webkit-details-marker { display: none; }
+details.filters[open] > summary { border-color: var(--accent); color: var(--accent); }
+.filters-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 12; width: min(560px, 80vw); padding: 12px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow); }
+select { height: 36px; }
+.split .hits { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+.ff-warn:empty { display: none; }
+#search.tab { padding-bottom: 16px; }
+#search .split .detail { padding-bottom: 72px; }
+/* while the gate asks for the first go, the pause button under it would say the same thing again */
+#work-gate:not(:empty) + .row { display: none; }
+td.nowrap { white-space: nowrap; }
+details.filters.set > summary { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+/* checkboxes: the accent colour, and a long label wraps beside its box */
+input[type=checkbox] { flex: none; width: auto; margin: 3px 0 0; accent-color: var(--accent); }
+label:has(> input[type=checkbox]) { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+/* text pages read better at a line length under ~90 characters */
+#setup-models, .setup-part, #summary, #device > p, #people > p, #dictate > p { max-width: 780px; }
