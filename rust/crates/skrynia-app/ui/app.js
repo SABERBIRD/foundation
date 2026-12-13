@@ -51,6 +51,12 @@ function plain(e, fallback = "Не вдалося. Спробуй ще раз.")
 
 // The last part of a folder's path: the name the user gave the folder. The path itself is never shown.
 const folderName = (p) => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Архів";
+// Where a file lies inside the archive, said as folders («2025 › 03»), never as a path.
+const placeText = (rel) => {
+  const parts = String(rel || "").split(/[\\/]/).filter(Boolean);
+  parts.pop();
+  return parts.length ? `у папці ${parts.join(" › ")}` : "у головній папці";
+};
 
 const MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"];
 // «13 грудня 2026, 02:18» (the time only when there is one); the year is left out for this year in short form
@@ -227,6 +233,12 @@ async function loadSideCounts() {
   try { side("findings", (await invoke("page", { name: "findings", args: { limit: 1 } })).total || 0); } catch (e) { console.error(e); }
   try { side("unsure", (await invoke("page", { name: "unsure", args: {} })).total || 0); } catch (e) { side("unsure", 0); }
   try { side("unread", (await invoke("page", { name: "service", args: { name: "Вміст не розібрано" } })).total || 0); } catch (e) { side("unread", 0); }
+  // «Дублікати» shows in the menu only while there are copies (as in Photos); no count, no badge
+  try {
+    const t = (await invoke("page", { name: "dups", args: {} })).totals || {};
+    const b = document.querySelector('nav.pages button[data-tab="dups"]');
+    if (b) b.hidden = !((t.proposed || 0) + (t.agreed || 0) + (t.deleted || 0));
+  } catch (e) { /* the menu stays as it is */ }
 }
 
 // ---------------------------------------------------------------- «Налаштування»
@@ -343,16 +355,108 @@ function hitCard(h, list) {
     el("div", { class: "name", text: h.name }));
   card._hit = h;
   card._list = list;
-  card.addEventListener("click", () => selectCard(card));
+  card.addEventListener("click", (e) => { e.stopPropagation(); selectCard(card, e); });
   card.addEventListener("dblclick", () => openCard(card));
   return card;
 }
 
-function selectCard(card) {
+// Selection as in Photos and Finder: a click selects one file, Ctrl/⌘-click adds or takes one away,
+// Shift-click selects everything up to it. A page that can do something with the selected files shows
+// its bar only while something is selected (selectionBar).
+function selectCard(card, e) {
   const grid = card.parentElement;
-  grid?.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
-  card.classList.add("on");
+  if (!grid) return;
+  const scope = card.closest("[data-selscope]") || grid;
+  const cards = [...grid.querySelectorAll(":scope > .hit")];
+  if (e && (e.ctrlKey || e.metaKey)) {
+    card.classList.toggle("on");
+    grid._anchor = card;
+  } else if (e && e.shiftKey && grid._anchor && cards.includes(grid._anchor)) {
+    const a = cards.indexOf(grid._anchor), b = cards.indexOf(card);
+    cards.forEach((c, i) => c.classList.toggle("on", i >= Math.min(a, b) && i <= Math.max(a, b)));
+  } else {
+    scope.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
+    card.classList.add("on");
+    grid._anchor = card;
+  }
   card.focus({ preventScroll: true });
+  scope.dispatchEvent(new CustomEvent("selchange", { bubbles: true }));
+}
+
+function clearSelection(scope) {
+  if (!scope) return;
+  const on = scope.querySelectorAll(".hit.on");
+  if (!on.length) return;
+  on.forEach((x) => x.classList.remove("on"));
+  scope.dispatchEvent(new CustomEvent("selchange", { bubbles: true }));
+}
+
+const selectedIn = (scope) => [...new Set([...scope.querySelectorAll(".hit.on")].map((c) => c._hit?.id).filter(Boolean))];
+
+// The bar for the selected files of `scope`: hidden while nothing is selected, then «Вибрано 3» and the
+// page's own actions (`build(ids)` returns the buttons). Esc or a click on an empty place clears it.
+function selectionBar(scope, build) {
+  const bar = el("div", { class: "selbar", hidden: true });
+  const draw = () => {
+    const ids = selectedIn(scope);
+    bar.hidden = !ids.length;
+    if (!ids.length) return bar.replaceChildren();
+    bar.replaceChildren(
+      el("span", { class: "selbar-n", text: `Вибрано ${ids.length}` }),
+      ...build(ids, () => clearSelection(scope)).filter(Boolean),
+      el("button", { class: "selbar-x", title: "Зняти вибір", "aria-label": "Зняти вибір", onclick: () => clearSelection(scope) }, icon("x")));
+  };
+  scope.addEventListener("selchange", draw);
+  scope.addEventListener("click", (e) => { if (!e.target.closest(".hit, .selbar, button, input, a, select")) clearSelection(scope); });
+  return bar;
+}
+
+// «Додати мітку…» in a selection bar: the button turns into a field; Enter puts the label on the files.
+function labelPicker(ids, done) {
+  const box = el("span", { class: "selbar-pick" });
+  const btn = el("button", { class: "quiet", text: "Додати мітку…", onclick: () => {
+    const input = el("input", { placeholder: "Назва мітки", spellcheck: "false" });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); box.replaceChildren(btn); }
+      if (e.key === "Enter" && input.value.trim()) done(input.value.trim());
+    });
+    box.replaceChildren(input);
+    input.focus();
+  } });
+  box.append(btn);
+  return box;
+}
+
+// A «…» menu like the one on an album in Photos: `items` are [text, action, {danger}]; null skips.
+function moreMenu(items) {
+  const wrap = el("span", { class: "omenu" });
+  const list = el("div", { class: "omenu-list", role: "menu", hidden: true });
+  const close = () => { list.hidden = true; document.removeEventListener("mousedown", away, true); };
+  const away = (e) => { if (!wrap.contains(e.target)) close(); };
+  for (const it of items.filter(Boolean)) {
+    if (it === "-") { list.append(el("hr")); continue; }
+    const [text, run, opt] = it;
+    list.append(el("button", { role: "menuitem", class: opt?.danger ? "danger" : "", text, onclick: () => { close(); run(); } }));
+  }
+  const btn = el("button", { class: "omenu-btn quiet", "aria-label": "Ще дії", "aria-haspopup": "menu", onclick: () => {
+    if (!list.hidden) return close();
+    list.hidden = false;
+    document.addEventListener("mousedown", away, true);
+  } }, icon("ellipsis"));
+  wrap.append(btn, list);
+  wrap.addEventListener("keydown", (e) => e.key === "Escape" && close());
+  return wrap;
+}
+
+// A small sheet over the page (like a macOS sheet): `body` and the buttons under it.
+function sheet(title, body, buttons) {
+  const d = el("dialog", { class: "sheet" },
+    el("h3", { text: title }), body,
+    el("div", { class: "sheet-actions" }, el("button", { class: "quiet", text: "Готово", onclick: () => d.close() }), ...(buttons || [])));
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d);
+  d.showModal();
+  return d;
 }
 
 function openCard(card) {
@@ -363,6 +467,10 @@ function openCard(card) {
 // Keys in a grid: arrows move the selection, Space or Enter opens the file.
 document.addEventListener("keydown", (e) => {
   if (!$("ql").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true], dialog")) return;
+  if (e.key === "Escape") {
+    const scope = document.querySelector(".tab.on [data-selscope]") || document.querySelector(".tab.on");
+    if (scope?.querySelector(".hit.on")) { e.preventDefault(); clearSelection(scope); return; }
+  }
   const card = e.target.closest?.(".hit") || document.querySelector(".tab.on .hit.on");
   if (!card || !card._list) return;
   if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); openCard(card); return; }
@@ -373,7 +481,7 @@ document.addEventListener("keydown", (e) => {
   const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: perRow, ArrowUp: -perRow }[e.key];
   if (step == null) return;
   const next = cards[i + step];
-  if (next) { e.preventDefault(); selectCard(next); next.scrollIntoView({ block: "nearest" }); }
+  if (next) { e.preventDefault(); selectCard(next, e.shiftKey ? { shiftKey: true } : null); next.scrollIntoView({ block: "nearest" }); }
 });
 
 // ---- Quick Look
@@ -449,10 +557,22 @@ function stageOf(f) {
 
 // A file the window cannot show: its icon, and a way to open it where it can be.
 function cannotShow(f, quiet) {
-  return el("div", { class: "ql-msg" },
+  const box = el("div", { class: "ql-msg" },
     icon(KIND_ICON[f.kind] || "file"),
     el("p", { text: quiet ? f.name || "" : "Не вдається відтворити" }),
     el("button", { class: "quiet", text: "Відкрити в іншій програмі", onclick: () => invoke("open_outside", { id: f.id }).catch((e) => toast(plain(e, "Не вдалося відкрити файл."))) }));
+  // a video the window cannot play gets a copy it can once «Відео й звук» is installed: one line, one button
+  if (!quiet && f.kind === "video" && typeof featureOf === "function") {
+    const offer = () => {
+      const v = featureOf("video");
+      if (!v || v.state !== "available") return;
+      box.append(el("p", { class: "muted small ql-offer" },
+        `Щоб дивитися такі відео тут, встанови «${v.name}» (~${mbText(v.mb)}). `,
+        el("button", { class: "quiet", text: "Встановити", onclick: () => needFeature("video").then((ok) => ok && toast("Готово. Відкрий файл ще раз.")) })));
+    };
+    if (features.length) offer(); else loadFeatures().then(offer);
+  }
+  return box;
 }
 
 // What is known of a file, as Finder's «Відомості»: dates, size, where it lies, its labels.
@@ -656,47 +776,94 @@ function toksOf(c, need) {
   return prec < need && out.length > 1 ? [{ t: "paren", v: "(" }, ...out, { t: "paren", v: ")" }] : out;
 }
 
-// The query the core runs and a slice keeps: the formula and, beside it, the type, dates and place.
+// The query the core runs and a slice keeps: the formula and, beside it, the type and the dates. A slice
+// saved by an older window may also hold a point on the map or «with proposals»: those are kept as they
+// were (not shown), so saving the slice again does not lose them.
+let keptNear = null;
+let keptProposals = false;
+const KIND_CHIPS = [["Фото", ["image"]], ["Відео", ["video"]], ["Звук", ["audio"]], ["Документи", ["document"]], ["Інше", ["archive", "other"]]];
+
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// «Цей місяць», «Цей рік», «Минулий рік» → the two ends in the form the core reads.
+function datesOf(when) {
+  const now = new Date();
+  const y = now.getFullYear();
+  if (when === "month") return { from: `${y}-${String(now.getMonth() + 1).padStart(2, "0")}`, to: null };
+  if (when === "year") return { from: String(y), to: null };
+  if (when === "lastyear") return { from: String(y - 1), to: String(y - 1) };
+  if (when === "pick") {
+    const from = $("date-from").value, to = $("date-to").value;
+    return from || to ? { from: from || null, to: to || null } : null;
+  }
+  return null;
+}
+
 function buildQuery() {
-  const proposals = $("proposals").checked;
+  const proposals = keptProposals;
   const sort = $("sort").value;
   if (complex) return { filter: complex, proposals, sort };
   const all = [];
   const { tree, err } = parseToks();
   if (tree && !err) all.push(condOf(tree));
-  const kinds = [...document.querySelectorAll("#kinds input:checked")].map((i) => i.value);
+  const kinds = [...document.querySelectorAll("#kinds .kind-chip.on")].flatMap((b) => b.dataset.kinds.split(","));
   if (kinds.length) all.push({ kind: kinds });
-  const from = $("date-from").value.trim(), to = $("date-to").value.trim();
-  if (from || to) all.push({ date: { from: from || null, to: to || null } });
-  const lat = $("near-lat").value.trim(), lon = $("near-lon").value.trim(), km = $("near-km").value.trim();
-  if (lat || lon || km) all.push({ near: { lat, lon, km: km || "1" } });
+  const date = datesOf($("date-when").value);
+  if (date) all.push({ date });
+  if (keptNear) all.push({ near: keptNear });
   return { filter: all.length === 1 ? all[0] : { all }, proposals, sort };
 }
 
 function resetFilter() {
   toks = [];
   complex = null;
-  document.querySelectorAll("#kinds input").forEach((i) => (i.checked = false));
-  for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km", "ff-input"]) $(id).value = "";
-  $("proposals").checked = false;
+  keptNear = null;
+  keptProposals = false;
+  document.querySelectorAll("#kinds .kind-chip").forEach((b) => b.classList.remove("on"));
+  $("date-when").value = "";
+  $("date-pick").hidden = true;
+  for (const id of ["date-from", "date-to", "ff-input"]) $(id).value = "";
   $("sort").value = "newest";
   closeList();
   $("label-panel").hidden = true;
   markFilters();
 }
 
+// A saved date back in the menu: the words when it is one of them, the two days otherwise.
+function showDate(d) {
+  const now = new Date(), y = now.getFullYear();
+  const month = `${y}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  let when = "pick";
+  if (d.from === month && !d.to) when = "month";
+  else if (d.from === String(y) && !d.to) when = "year";
+  else if (d.from === String(y - 1) && d.to === String(y - 1)) when = "lastyear";
+  $("date-when").value = when;
+  $("date-pick").hidden = when !== "pick";
+  if (when === "pick") {
+    const day = (v, end) => {
+      if (!v) return "";
+      const s = String(v);
+      if (/^\d{4}$/.test(s)) return end ? `${s}-12-31` : `${s}-01-01`;
+      if (/^\d{4}-\d{2}$/.test(s)) return end ? iso(new Date(+s.slice(0, 4), +s.slice(5, 7), 0)) : `${s}-01`;
+      return s.slice(0, 10);
+    };
+    $("date-from").value = day(d.from, false);
+    $("date-to").value = day(d.to, true);
+  }
+}
+
 // Put a saved query back into the field and the fields beside it.
 function fromQuery(q) {
   resetFilter();
-  $("proposals").checked = !!q.proposals;
+  keptProposals = !!q.proposals;
   $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
   const f = q.filter || { all: [] };
   const top = f.all ? f.all : [f];
   const rest = [];
   for (const c of top) {
-    if (c && c.kind) document.querySelectorAll("#kinds input").forEach((i) => (i.checked = c.kind.includes(i.value)));
-    else if (c && c.date) { $("date-from").value = c.date.from || ""; $("date-to").value = c.date.to || ""; }
-    else if (c && c.near) { $("near-lat").value = c.near.lat; $("near-lon").value = c.near.lon; $("near-km").value = c.near.km; }
+    if (c && c.kind) document.querySelectorAll("#kinds .kind-chip").forEach((b) => b.classList.toggle("on", b.dataset.kinds.split(",").some((k) => c.kind.includes(k))));
+    else if (c && c.date) showDate(c.date);
+    else if (c && c.near) keptNear = c.near;
     else if (c) rest.push(c);
   }
   try {
@@ -704,7 +871,7 @@ function fromQuery(q) {
   } catch (e) {
     resetFilter();
     complex = q.filter;
-    $("proposals").checked = !!q.proposals;
+    keptProposals = !!q.proposals;
     $("sort").value = q.sort === "oldest" ? "oldest" : "newest";
   }
   markFilters();
@@ -719,6 +886,7 @@ function render() {
   toks.forEach((tk, i) => ff.insertBefore(tokEl(tk, i), $("ff-input")));
   markChips();
   $("ff-pal").hidden = !toks.some(isTerm) && !complex;
+  drawSaveButton();
   const warn = $("ff-warn");
   if (complex) {
     warn.textContent = "Цей зріз складніший, ніж показує поле, тому він працює як є.";
@@ -762,18 +930,17 @@ function closeList() {
 }
 
 // The choices for the text typed. The first row searches for the text itself (what Enter does); labels
-// with files come next, labels that are only proposals after them. Nothing is chosen until the user
+// with files come next. Nothing is chosen until the user
 // moves to it with the arrows or clicks it.
 function listFor(text, labels) {
   const q = text.trim().replace(/^#/, "");
   const ql = q.toLowerCase();
   const items = [{ tok: { t: "text", v: q }, search: true }];
   const found = (labels || []).filter((h) => !h.folder);
+  // only labels the user has: an unanswered proposal is a finding, not a label to search by
   const real = found.filter((h) => h.files > 0);
-  const maybe = found.filter((h) => !(h.files > 0));
-  const lab = (h) => ({ tok: { t: "label", id: h.id, name: h.name, hint: h.hint }, note: h.files > 0 ? filesText(h.files) : "лише в пропозиціях" });
+  const lab = (h) => ({ tok: { t: "label", id: h.id, name: h.name, hint: h.hint }, note: filesText(h.files) });
   if (real.length) items.push({ sec: "Мітки" }, ...real.map(lab));
-  if (maybe.length) items.push({ sec: "Пропозиції" }, ...maybe.map(lab));
   // «і», «або», «не» once there is something to join them to
   const ops = toks.some(isTerm) ? OPS.filter(([v]) => v === ql) : [];
   if (ops.length) items.push({ sec: "Умова" }, ...ops.map(([v, note]) => ({ tok: { t: v === "(" || v === ")" ? "paren" : "op", v }, note })));
@@ -1102,8 +1269,9 @@ const TOP_ROWS = 2;
 
 async function loadSlices() {
   if (!$("kinds").childElementCount) {
-    $("kinds").replaceChildren(...Object.entries(KINDS).map(([k, name]) =>
-      el("label", { class: "muted" }, el("input", { type: "checkbox", value: k, onchange: changed }), ` ${name}`)));
+    $("kinds").replaceChildren(...KIND_CHIPS.map(([name, kinds]) =>
+      el("button", { class: "kind-chip", "data-kinds": kinds.join(","), "aria-pressed": "false", text: name,
+        onclick: (e) => { const b = e.currentTarget; b.classList.toggle("on"); b.setAttribute("aria-pressed", String(b.classList.contains("on"))); markFilters(); changed(); } })));
   }
   try {
     const [list, labels] = await Promise.all([invoke("slices_list"), invoke("labels_all").catch(() => allLabels)]);
@@ -1129,6 +1297,7 @@ function drawTop() {
     ...allSlices.filter((s) => !s.error).map((s) => ({ make: () => sliceChip(s) })),
     ...labels.map((l) => ({ make: () => labelPick(l) })),
   ];
+  topTotal = items.length;
   $("slice-chips").replaceChildren(
     el("span", { class: "slice-chip all", role: "button", tabindex: "0", text: "Усі файли", onclick: allFiles }),
     ...items.slice(0, 40).map((x) => x.make()),
@@ -1148,6 +1317,17 @@ function fitTop() {
   for (const k of middle) if (k.offsetTop > limit) k.hidden = true;
   const shown = middle.filter((k) => !k.hidden);
   while (more.offsetTop > limit && shown.length) shown.pop().hidden = true;
+  // «Ще…» only when something is really left out
+  more.hidden = !middle.some((k) => k.hidden) && topTotal <= middle.length;
+}
+let topTotal = 0;
+
+// «Зберегти зріз» only when there is something to keep: words or labels in the field, a type or dates.
+function drawSaveButton() {
+  const d = document.querySelector("details.filters");
+  const any = toks.some(isTerm) || !!complex || !!d?.querySelector(".kind-chip.on") || !!datesOf($("date-when").value) || !!keptNear;
+  const save = $("slice-save");
+  if (save && $("slice-name").hidden) save.hidden = !any;
 }
 window.addEventListener("resize", () => (fitTimer = later(fitTop, 100, fitTimer)));
 let fitTimer = null;
@@ -1339,8 +1519,12 @@ function sliceChip(s) {
   return chip;
 }
 
-for (const id of ["date-from", "date-to", "near-lat", "near-lon", "near-km"]) $(id).addEventListener("input", changed);
-$("proposals").addEventListener("change", changed);
+for (const id of ["date-from", "date-to"]) $(id).addEventListener("change", changed);
+$("date-when").addEventListener("change", () => {
+  $("date-pick").hidden = $("date-when").value !== "pick";
+  markFilters();
+  changed();
+});
 $("sort").addEventListener("change", changed);
 
 // ---------------------------------------------------------------- people
@@ -1648,7 +1832,8 @@ function selectBatch(id) {
   storyError();
   const b = batches.find((x) => x.id === id);
   document.querySelectorAll("#batch-list button").forEach((x, i) => x.classList.toggle("on", batches[i]?.id === id));
-  $("story-batch").textContent = b ? batchTitle(b) : "";
+  // the list already says «Додано 13 грудня: 36 файлів»; above the pictures the day alone is enough
+  $("story-batch").textContent = b ? humanDate(b.started, { time: false, short: true }) : "";
   fill($("story-strip"), (b?.samples || []).map((h) => el("span", { title: h.name }, picture(h))));
   $("story-tell").hidden = false;
   $("story-note").hidden = true;
@@ -2053,13 +2238,12 @@ async function loadPlace() {
     const r = await invoke("folder_list", { dir: "" });
     const names = r.folders.map((f) => f.path);
     if (now && !names.includes(now)) names.push(now);
-    fill(sel, el("option", { value: "", text: "Корінь архіву" }), names.map((n) => el("option", { value: n, text: n })));
+    fill(sel, el("option", { value: "", text: "Головна папка архіву" }), names.map((n) => el("option", { value: n, text: n })));
     sel.value = now || "";
   } catch (e) {
     console.error(e);
   }
 }
-$("open-bin").addEventListener("click", () => goTo("trash"));
 $("new-place").addEventListener("change", async () => {
   try {
     await invoke("new_files_folder", { folder: $("new-place").value });
@@ -2077,8 +2261,14 @@ document.addEventListener("click", (e) => {
 function markFilters() {
   const d = document.querySelector("details.filters");
   if (!d) return;
-  const set = [...d.querySelectorAll("input")].some((i) => (i.type === "checkbox" ? i.checked && i.id !== "proposals" : i.value.trim()));
+  const set = !!d.querySelector(".kind-chip.on") || !!datesOf($("date-when").value);
   d.classList.toggle("set", set);
+  // the button says what is on, as Finder's filter does: «Фото, цей рік»
+  const parts = [...d.querySelectorAll(".kind-chip.on")].map((b) => b.textContent);
+  const when = $("date-when");
+  if (when.value && datesOf(when.value)) parts.push(when.value === "pick" ? "свої дати" : when.selectedOptions[0].textContent.toLowerCase());
+  d.querySelector("summary").textContent = parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Тип і дата";
+  if (typeof drawSaveButton === "function") drawSaveButton();
 }
 document.querySelector("details.filters")?.addEventListener("input", markFilters);
 document.querySelector("details.filters")?.addEventListener("change", markFilters);

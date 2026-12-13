@@ -90,7 +90,11 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
         "recent" => "recent",
         _ => "date",
     };
-    let ranked = findings::ranked(&f, order);
+    // «Знахідки» shows what waits for the user's answer; labels they already have live on «Мітки»
+    let ranked: Vec<_> = findings::ranked(&f, order)
+        .into_iter()
+        .filter(|g| g.kind != findings::Kind::Label)
+        .collect();
     let pages = ranked.len().div_ceil(PER_PAGE).max(1);
     let page = n(args, "page", 1).clamp(1, pages);
     let mut cards = Vec::new();
@@ -160,7 +164,13 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
             visits.push(json!({"title": format!("Відвідування {} · {date}", i + 1), "files": hits(&con, v)?}));
         }
     }
+    let day = |m: Option<&String>| {
+        m.and_then(|m| f.files.get(m))
+            .filter(|r| !r.mtime_date)
+            .and_then(|r| r.taken_at.as_deref().map(|t| t.chars().take(10).collect::<String>()))
+    };
     Ok(json!({
+        "from": day(g.members.first()), "to": day(g.members.last()),
         "key": g.key, "name": g.name, "reason": g.reason, "kind": g.kind.as_str(), "count": g.members.len(),
         "proposal": g.proposed_label.is_some(), "label": g.label,
         "can_name": g.proposed_label.is_none() && g.label.is_none(),

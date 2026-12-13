@@ -104,7 +104,8 @@ const NEED_TEXT = {
 };
 
 async function needFeature(key, title) {
-  if (!features.length) await loadFeatures();
+  // read afresh: what is still missing (and so its size) can change after another install
+  if (!installing.has(key)) await loadFeatures();
   const f = featureOf(key);
   if (!f || f.state === "installed") return true;
   const dlg = $("need");

@@ -471,11 +471,12 @@ impl Sort {
         }
     }
 
-    /// SQL `ORDER BY` over the file `f`.
+    /// SQL `ORDER BY` over the file `f`: one date for each file, the best known one (when it was taken),
+    /// and until the file is read its time on the disk it came from, so a file being read does not jump.
     pub fn order_sql(self) -> &'static str {
         match self {
-            Sort::Newest => "coalesce(f.taken_at,'') DESC, f.id",
-            Sort::Oldest => "f.taken_at IS NULL, f.taken_at, f.id",
+            Sort::Newest => "coalesce(f.taken_at,(SELECT min(o.mtime) FROM origins o WHERE o.file_id=f.id),f.added_at) DESC, f.id",
+            Sort::Oldest => "coalesce(f.taken_at,(SELECT min(o.mtime) FROM origins o WHERE o.file_id=f.id),f.added_at), f.id",
         }
     }
 }

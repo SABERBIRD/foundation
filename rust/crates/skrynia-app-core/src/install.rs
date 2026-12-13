@@ -55,7 +55,7 @@ pub const FEATURES: &[Feature] = &[
     Feature {
         key: "video",
         name: "Відео й звук",
-        gives: "Кадри з відео, відтворення MOV і звук із записів",
+        gives: "Кадри з відео, відтворення відео з iPhone і звук із записів",
         parts: &["ffmpeg"],
         job: None,
     },

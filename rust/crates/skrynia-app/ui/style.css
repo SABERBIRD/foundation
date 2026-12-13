@@ -412,7 +412,7 @@ label:has(> input[type=checkbox]) { display: flex; gap: 8px; align-items: flex-s
 .i-info { --i: url("icons/info.svg"); } .i-chevron-left { --i: url("icons/chevron-left.svg"); } .i-chevron-right { --i: url("icons/chevron-right.svg"); }
 .i-folder-open { --i: url("icons/folder-open.svg"); } .i-plus { --i: url("icons/plus.svg"); } .i-audio-lines { --i: url("icons/audio-lines.svg"); }
 .i-file { --i: url("icons/file.svg"); } .i-images { --i: url("icons/images.svg"); } .i-cloud-download { --i: url("icons/cloud-download.svg"); }
-.i-sparkles { --i: url("icons/sparkles.svg"); }
+.i-sparkles { --i: url("icons/sparkles.svg"); } .i-ellipsis { --i: url("icons/ellipsis.svg"); } .i-copy { --i: url("icons/copy.svg"); }
 [hidden] { display: none !important; }
 
 /* the first screen: nothing but the name, one line and two ways in */
@@ -494,7 +494,8 @@ dialog.need .bar-track { width: 100%; margin: 14px 0 4px; }
 .hit { border: 0; background: none; padding: 0; border-radius: var(--r-m); user-select: none; }
 .hit .thumb { height: auto; aspect-ratio: 1; border-radius: var(--r-m); background: var(--side); color: var(--muted); }
 .hit.on { outline: none; }
-.hit.on .thumb { box-shadow: 0 0 0 3px var(--accent); }
+.hit .thumb { position: relative; }
+.hit.on .thumb::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; box-shadow: inset 0 0 0 2px var(--panel); pointer-events: none; }
 .hit.on .name { background: var(--accent); color: var(--on-accent); border-radius: 4px; }
 .hit .name { margin: 5px auto 0; padding: 1px 6px; text-align: center; font-size: 12px; max-width: 100%; width: fit-content; }
 .hit .sub { text-align: center; font-size: 11px; color: var(--muted); }
@@ -604,3 +605,58 @@ body.no-archive header { display: none; }
 .batch-name { color: var(--text); font-size: var(--fs-m); } .batch-name small { color: var(--muted); font-size: var(--fs-s); }
 #hits { padding: 4px; }
 .finding .samples:has(> span:only-child) { grid-template-columns: 1fr; } .albums { margin-top: 14px; }
+
+/* Selection bar (round 2): appears only while files are selected, like the toolbar in Photos */
+/* It floats at the bottom of the content area, so the grid does not jump when files get selected. */
+.selbar { position: fixed; bottom: 22px; left: calc(50% + 120px); transform: translateX(-50%); z-index: 30;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 400px);
+  padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel); box-shadow: var(--shadow); }
+.selbar[hidden] { display: none; }
+.selbar-n { font-weight: 600; margin-right: 4px; }
+.selbar button { padding: 5px 12px; }
+.selbar-x { margin-left: 4px; background: none; border: 0; padding: 4px; border-radius: var(--r-pill); color: var(--muted); }
+.selbar-x:hover { background: var(--hover); color: var(--text); }
+.selbar-pick { display: inline-flex; }
+.selbar-pick input { width: 180px; flex: none; padding: 5px 10px; }
+
+/* «…» menu */
+.omenu { position: relative; display: inline-flex; }
+.omenu-btn { padding: 4px 6px; border-radius: var(--r-pill); }
+.omenu-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; min-width: 230px; padding: 5px;
+  border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow); }
+.omenu-list[hidden] { display: none; }
+.omenu-list button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: var(--r-s);
+  padding: 6px 10px; font-size: 14px; color: var(--text); }
+.omenu-list button:hover, .omenu-list button:focus-visible { background: var(--accent); color: var(--on-accent); outline: none; }
+.omenu-list button.danger { color: var(--error); }
+.omenu-list button.danger:hover { background: var(--error); color: #fff; }
+.omenu-list hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+
+/* Sheet over the page */
+dialog.sheet { border: 0; border-radius: 14px; padding: 20px 22px 16px; width: min(460px, 90vw); background: var(--panel);
+  color: var(--text); box-shadow: 0 18px 50px rgba(0,0,0,.3); }
+dialog.sheet::backdrop { background: rgba(0,0,0,.3); }
+dialog.sheet h3 { margin: 0 0 12px; font-size: 16px; }
+dialog.sheet input { width: 100%; box-sizing: border-box; }
+.sheet-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+/* Label page as an album */
+.album-head { display: flex; align-items: center; gap: 8px; }
+.album-title { margin: 4px 0 2px; cursor: text; }
+.album-title-edit { font-size: var(--fs-h); font-weight: 600; padding: 2px 6px; flex: 0 1 420px; }
+
+/* Filters: rows with a name on the left */
+.f-group { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+.f-group[hidden] { display: none; }
+.f-name { width: 48px; flex: none; color: var(--muted); font-size: var(--fs-m); }
+.f-group select { padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background: var(--panel); color: var(--text); font: inherit; }
+.f-group input[type=date] { flex: 0 1 160px; }
+.kind-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kind-chip { padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--panel);
+  color: var(--text); font-size: var(--fs-m); }
+.kind-chip:hover { border-color: var(--accent); }
+.kind-chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.ql-offer { display: flex; align-items: center; gap: 10px; justify-content: center; margin-top: 10px; }
+@media (max-width: 900px) { .selbar { left: 50%; max-width: calc(100vw - 24px); } }

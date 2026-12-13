@@ -39,7 +39,8 @@
       <button data-tab="story"><i class="ic i-book-open"></i>Розповіді</button>
       <button data-tab="labels"><i class="ic i-tag"></i>Мітки</button>
       <button data-tab="unsure" hidden><i class="ic i-circle-help"></i>Невпевнено<span id="n-unsure" class="side-n"></span></button>
-      <button data-tab="unread" hidden><i class="ic i-inbox"></i>Не розібрано<span id="n-unread" class="side-n"></span></button>
+      <button data-tab="unread" hidden><i class="ic i-inbox"></i>Не вдалося прочитати<span id="n-unread" class="side-n"></span></button>
+      <button data-tab="dups" hidden><i class="ic i-copy"></i>Дублікати</button>
       <button data-tab="trash"><i class="ic i-trash-2"></i>Кошик</button>
     </nav>
     <p class="side-head">Папки</p>
@@ -62,6 +63,7 @@
     <section id="journal" class="tab"></section>
     <section id="folders" class="tab"></section>
     <section id="trash" class="tab"></section>
+    <section id="dups" class="tab"></section>
 
     <!-- one finding, one label, one file, one folder: opened from the pages, with a way back -->
     <section id="view" class="tab"></section>
@@ -79,10 +81,6 @@
           <div class="set-row">
             <div class="set-name">Нові файли класти в</div>
             <div class="set-ctl"><select id="new-place" aria-label="Куди класти нові файли"></select></div>
-          </div>
-          <div class="set-row">
-            <div class="set-name">Кошик</div>
-            <div class="set-ctl"><button id="open-bin" class="quiet">Відкрити</button></div>
           </div>
         </div>
         <h3 class="set-head">Можливості</h3>
@@ -181,23 +179,25 @@
           <details class="more filters">
             <summary>Тип і дата</summary>
             <div class="filters-panel">
-            <div id="kinds" class="row wrap"></div>
-            <div class="row">
-              <span class="muted">Від</span><input id="date-from" class="mid" placeholder="2024" spellcheck="false">
-              <span class="muted">до</span><input id="date-to" class="mid" placeholder="2024-12" spellcheck="false">
+            <div class="f-group"><span class="f-name">Тип</span><div id="kinds" class="kind-chips"></div></div>
+            <div class="f-group"><span class="f-name">Коли</span>
+              <select id="date-when" aria-label="Коли">
+                <option value="">Будь-коли</option>
+                <option value="month">Цей місяць</option>
+                <option value="year">Цей рік</option>
+                <option value="lastyear">Минулий рік</option>
+                <option value="pick">Вибрати дати…</option>
+              </select>
             </div>
-            <div class="row">
-              <span class="muted">Біля точки</span>
-              <input id="near-lat" class="mid" placeholder="широта" spellcheck="false">
-              <input id="near-lon" class="mid" placeholder="довгота" spellcheck="false">
-              <input id="near-km" class="short" placeholder="км" spellcheck="false">
+            <div id="date-pick" class="f-group" hidden>
+              <span class="f-name"></span>
+              <input id="date-from" type="date" aria-label="Від"><span class="muted">—</span><input id="date-to" type="date" aria-label="До">
             </div>
-            <label class="muted"><input type="checkbox" id="proposals"> разом із пропозиціями</label>
             </div>
           </details>
           <select id="sort" aria-label="Порядок"><option value="newest">Нові спершу</option><option value="oldest">Старі спершу</option></select>
           <input id="slice-name" placeholder="Назва зрізу" spellcheck="false" hidden>
-          <button id="slice-save" class="quiet">Зберегти зріз</button>
+          <button id="slice-save" class="quiet" hidden>Зберегти зріз</button>
         </div>
         <p id="slice-error" class="error" hidden></p>
       </div>

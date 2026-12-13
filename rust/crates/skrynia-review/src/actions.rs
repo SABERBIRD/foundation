@@ -912,15 +912,36 @@ pub fn review_finding(
     {
         return refuse("Вибери файли цієї пропозиції.");
     }
-    mark(
-        con,
-        session,
-        &chosen,
-        Target::Id(&label),
-        "tag",
-        if act == "reject" { -1 } else { 1 },
-        true,
-    )
+    let sign = if act == "reject" { -1 } else { 1 };
+    // a card made of several event proposals about the same files: «так» puts the first label on all
+    // of them and answers «ні» for the rest (they were the same event); «ні» answers every label
+    for other in &group.also {
+        let theirs: Vec<String> = con
+            .prepare("SELECT file_id FROM finding_candidates WHERE label_id=?")?
+            .query_map([other], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|f| chosen.contains(f))
+            .collect();
+        if !theirs.is_empty() {
+            mark(con, session, &theirs, Target::Id(other), "tag", -1, true)?;
+        }
+    }
+    let lid = mark(con, session, &chosen, Target::Id(&label), "tag", sign, true)?;
+    if sign > 0 && group.kind == crate::findings::Kind::Event {
+        // the label keeps the card's short name, without the date: «Шрайк», not «Шрайк · 2–8 березня»
+        let short = &group.name;
+        let current: Option<String> = con
+            .query_row("SELECT name FROM label_details WHERE id=?", [&lid], |r| r.get(0))
+            .optional()?;
+        if !short.is_empty() && current.as_deref() != Some(short.as_str()) {
+            match rename(con, session, &lid, short) {
+                Ok(()) | Err(Error::Refused(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(lid)
 }
 
 /// A name for a found group (`/name-finding`): the label goes on all its files; a named series is not

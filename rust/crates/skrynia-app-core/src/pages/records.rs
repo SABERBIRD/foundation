@@ -42,11 +42,13 @@ pub fn service(core: &Core, args: &Value) -> Res<Value> {
     let mut st = con
         .prepare(
             "SELECT f.id, fl.value FROM applied_statements fl JOIN files f ON f.id=fl.file_id
-             WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id LIMIT ?",
+             WHERE fl.label_id=? AND f.trashed_at IS NULL
+               AND (?3 = 0 OR f.parse_state = 'error')
+             ORDER BY f.taken_at, f.id LIMIT ?2",
         )
         .map_err(err)?;
     let rows = st
-        .query_map(params![lid, SERVICE_FILES], |r| {
+        .query_map(params![lid, SERVICE_FILES, i64::from(name == UNPARSED)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
         })
         .map_err(err)?

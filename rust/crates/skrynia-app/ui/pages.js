@@ -107,8 +107,8 @@ function findingCard(g) {
   const isEvent = g.kind === "event";
   const card = el("div", { class: `finding k-${g.kind}`, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
     el("div", { class: "samples" }, g.samples.slice(0, 4).map((s) => el("span", {}, thumbOf(s)))),
-    el("strong", { text: g.name }),
-    el("small", { text: [dayRange(g.from, g.to), filesText(g.count)].filter(Boolean).join(" · ") }),
+    el("strong", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
+    el("small", { text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
     g.proposal ? el("div", { class: "finding-actions" },
       el("button", { text: isEvent ? "Так, це подія" : "Так", onclick: (e) => answer("all", e) }),
       el("button", { class: "quiet", text: "Ні", onclick: (e) => answer("reject", e) })) : null);
@@ -125,11 +125,11 @@ async function showFinding(v, key) {
   }
   const status = el("p", { class: "muted" });
   const files = g.visits.length ? [] : g.files;
-  const gal = g.visits.length ? null : gallery(files, g.proposal);
+  const body = el("div", { "data-selscope": "" });
   const done = async (name, args, saying) => {
     status.className = "muted";
     status.textContent = saying;
-    v.querySelectorAll(".actions button").forEach((b) => (b.disabled = true));
+    v.querySelectorAll(".actions button, .selbar button").forEach((b) => (b.disabled = true));
     try {
       await act(name, args);
       status.textContent = "";
@@ -138,37 +138,39 @@ async function showFinding(v, key) {
     } catch (e) {
       status.className = "error";
       status.textContent = plain(e);
-      v.querySelectorAll(".actions button").forEach((b) => (b.disabled = false));
+      v.querySelectorAll(".actions button, .selbar button").forEach((b) => (b.disabled = false));
     }
   };
   let actions = null;
+  let bar = null;
   if (g.proposal) {
-    const chosen = el("button", { class: "when-pick", text: "Підтвердити вибрані", onclick: () => {
-      const f = [...gal.picked];
-      if (!f.length) { status.className = "error"; status.textContent = "Вибери файли цієї пропозиції."; return; }
-      done("review_finding", { key, act: "selected", files: f }, `Ставлю мітку на ${f.length}…`);
-    } });
     actions = el("div", { class: "row actions" },
       el("button", { text: g.kind === "event" ? "Так, це подія" : "Так", onclick: () => done("review_finding", { key, act: "all", files: [] }, "") }),
-      el("button", { class: "quiet", text: "Вибрати файли", onclick: () => { gal.picking(true); chosen.hidden = false; } }),
-      chosen,
       el("button", { class: "quiet", text: "Ні", onclick: () => done("review_finding", { key, act: "reject", files: [] }, "") }));
-    chosen.hidden = true;
+    // part of it: select the files, as anywhere else, and answer for them only
+    bar = selectionBar(body, (ids) => [
+      el("button", { text: "Так, лише вибрані", onclick: () => done("review_finding", { key, act: "selected", files: ids }, "Записую…") }),
+    ]);
   } else if (g.can_name) {
     const name = el("input", { maxlength: "165", placeholder: "Назва мітки", spellcheck: "false" });
     const put = () => name.value.trim() && done("name_finding", { key, name: name.value }, "Ставлю мітку…");
     name.addEventListener("keydown", (e) => e.key === "Enter" && put());
-    actions = el("div", { class: "row actions" }, name, el("button", { text: `Поставити на всі ${g.count} файлів`, onclick: put }));
+    actions = el("div", { class: "row actions" }, name, el("button", { text: `Поставити на ${filesText(g.count)}`, onclick: put }));
+    // only some of them: select the files and give the label to those
+    bar = selectionBar(body, (ids) => [
+      labelPicker(ids, (n) => done("mark", { files: ids, name: n, sign: 1 }, "Ставлю мітку…")),
+    ]);
   } else if (g.label) {
     actions = el("div", { class: "row actions" }, el("button", { class: "quiet", text: "Сторінка мітки", onclick: () => window.openLabel(g.label, { open: (x) => showFinding(x, key) }) }));
   }
-  fill(v, 
+  fill(body,
+    g.visits.length ? null : gallery(files, false),
+    g.visits.map((vis) => [el("h3", { text: vis.title }), el("p", { class: "muted", text: filesText(vis.files.length) }), gallery(vis.files, false)]));
+  fill(v,
     backLink("← До знахідок"),
-    el("h2", { text: g.name }),
-    el("p", { class: "muted", text: [dayRange(g.from, g.to), filesText(g.count)].filter(Boolean).join(" · ") }),
-    actions, status,
-    gal,
-    g.visits.map((vis) => [el("h3", { text: vis.title }), el("p", { class: "muted", text: `Файлів: ${vis.files.length}` }), gallery(vis.files, false)]));
+    el("h2", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
+    el("p", { class: "muted", text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
+    actions, status, bar, body);
 }
 
 // ---------------------------------------------------------------- small pieces shared by the pages
@@ -400,96 +402,110 @@ async function showLabelPage(v, id) {
   const again = () => showLabelPage(v, id);
   const run = (name, args, gone) => change(name, args, line, gone).then(again).catch(() => {});
 
-  const top = [];
-  if (l.can_rename) {
-    const name = el("input", { value: l.name, maxlength: "165", spellcheck: "false" });
-    top.push(el("div", { class: "row" }, name, el("button", { class: "quiet", text: "Перейменувати", onclick: () => name.value.trim() && run("rename", { id, name: name.value }) })));
-  }
-  if (l.can_kind) {
-    const sel = el("select", {}, l.kinds.map((k) => el("option", { value: k, text: k })));
-    sel.value = l.kind;
-    sel.addEventListener("change", () => run("kind", { id, kind: sel.value }));
-    top.push(el("div", { class: "row" }, el("span", { class: "muted", text: "Що це:" }), sel));
-  }
-  if (l.folder) top.push(el("div", { class: "row" },
-    el("button", { text: `Поставити мітку «${l.name}» на всі ${l.count} файлів папки`, onclick: () => run("adopt", { id }) }),
-    el("span", { class: "muted small", text: "Це назва папки з диска. Далі мітка сама шукатиме схожі файли; папка лишається, як була." })));
-  if (l.project) top.push(el("div", { class: "row" },
-    el("span", { class: "muted", text: `Папка «${l.project.root}» — один проєкт${l.project.sure ? "" : " (архів не певен)"}.` }),
-    l.project.sure ? null : el("button", { text: "Так, один проєкт", onclick: () => run("project", { id, yes: true }) }),
-    el("button", { class: "quiet", text: "Ні, просто папка", onclick: () => run("project", { id, yes: false }) })));
-  if (l.period) {
-    const from = el("input", { type: "date", class: "mid", value: l.period.from });
-    const to = el("input", { type: "date", class: "mid", value: l.period.to });
-    top.push(el("div", { class: "row" }, el("span", { text: "Період: з" }), from, el("span", { text: "по" }), to,
-      el("button", { class: "quiet", text: "Зберегти", onclick: () => run("period", { id, from: from.value, to: to.value }) }),
-      el("span", { class: "muted small", text: "поза періодом мітка сама не поширюється; порожньо — без обмежень" })));
-  }
-  top.push(el("div", { class: "row" },
-    el("button", { class: l.hidden ? "" : "quiet", text: l.hidden ? "Показувати файли всюди" : "Сховати файли звідусіль",
-      title: l.hidden ? "файли знову видно всюди" : "файли зникнуть з усіх списків, подій і пошуку; сама мітка лишається",
-      onclick: () => run("hide_label", { id }) })));
-  if (l.can_merge) {
-    const into = el("input", { placeholder: "назва іншої мітки", spellcheck: "false" });
-    top.push(el("div", { class: "row" }, el("span", { text: "Це одне й те саме, що" }), into,
-      el("button", { class: "quiet", text: "Об'єднати", onclick: () => into.value.trim() && change("merge", { id, into: into.value }, line).then((r) => showLabelPage(v, r.label)).catch(() => {}) })));
-  }
-  if (l.auto_period) top.push(el("p", { class: "muted small", text: `Приблизні рамки з дат файлів: ${l.auto_period.from} — ${l.auto_period.to}` }));
-  if (l.delete) top.push(el("div", { class: "row" }, el("button", { class: "quiet danger", text: l.delete, title: l.delete_hint,
-    onclick: () => { if (confirm(`${l.delete}? ${l.delete_hint}.`)) change("delete_label", { id }, line).then(goBack).catch(() => {}); } })));
-
-  // aliases live in the label's note (as on «Зрізи»)
-  const aliases = el("div", { class: "chips" });
-  const aliasLine = el("span", { class: "muted small" });
-  const loadAliases = async () => {
-    try {
-      const info = await invoke("label_info", { id });
-      aliases.replaceChildren(...(info.aliases.length ? info.aliases.map((a) => el("span", { class: "chip" }, a.text,
-        a.in === "note" ? el("button", { text: "×", title: "прибрати з нотатки", onclick: () => invoke("label_alias_remove", { id, alias: a.text }).then(loadAliases) }) : null))
-        : [el("span", { class: "muted small", text: "Інших назв ще немає." })]));
-    } catch (e) {
-      aliasLine.textContent = plain(e);
-    }
+  // the name: a double click renames it in place, as an album in Photos
+  const title = el("h2", { class: "album-title", text: l.title, title: l.can_rename ? "Двічі клацни, щоб перейменувати" : "" });
+  const rename = () => {
+    if (!l.can_rename) return;
+    const input = el("input", { class: "album-title-edit", value: l.name, maxlength: "165", spellcheck: "false" });
+    const done = (save) => {
+      const name = input.value.trim();
+      if (save && name && name !== l.name) run("rename", { id, name });
+      else input.replaceWith(title);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") done(true);
+      if (e.key === "Escape") { e.stopPropagation(); done(false); }
+    });
+    input.addEventListener("blur", () => done(true));
+    title.replaceWith(input);
+    input.focus();
+    input.select();
   };
-  const alias = el("input", { placeholder: "Інша назва (аліас)", spellcheck: "false" });
-  const addAlias = () => alias.value.trim() && invoke("label_alias_add", { id, alias: alias.value }).then(() => { alias.value = ""; loadAliases(); }).catch((e) => (aliasLine.textContent = plain(e)));
-  if (l.can_rename) loadAliases();
+  title.addEventListener("dblclick", rename);
 
-  // the files, tickable, with one bar for what to do with the ticked ones
-  const galleries = [];
-  const gal = (files, title) => {
-    const g = gallery(files, true);
-    g.picking(true);
-    galleries.push(g);
-    return [title ? el("h3", { text: `${title} (${files.length})` }) : null, g];
+  // other names live in the label's note; they are shown and changed in a small sheet
+  const otherNames = () => {
+    const chips = el("div", { class: "chips" });
+    const err = el("p", { class: "error small" });
+    const load = async () => {
+      try {
+        const info = await invoke("label_info", { id });
+        chips.replaceChildren(...(info.aliases.length ? info.aliases.map((a) => el("span", { class: "chip" }, a.text,
+          a.in === "note" ? el("button", { text: "×", title: "Прибрати", onclick: () => invoke("label_alias_remove", { id, alias: a.text }).then(load) }) : null))
+          : [el("span", { class: "muted small", text: "Інших назв ще немає." })]));
+      } catch (e) {
+        err.textContent = plain(e);
+      }
+    };
+    const input = el("input", { placeholder: "Інша назва", spellcheck: "false" });
+    const add = () => input.value.trim() && invoke("label_alias_add", { id, alias: input.value }).then(() => { input.value = ""; load(); }).catch((e) => (err.textContent = plain(e)));
+    input.addEventListener("keydown", (e) => e.key === "Enter" && add());
+    sheet(`Інші назви «${l.name}»`,
+      [el("p", { class: "muted small", text: "Пошук знайде мітку й за цими назвами." }), chips, el("div", { class: "row" }, input, el("button", { class: "quiet", text: "Додати", onclick: add })), err]);
+    load();
+    input.focus();
   };
-  const picked = () => [...new Set(galleries.flatMap((g) => [...g.picked]))];
-  const other = el("input", { placeholder: "мітка для вибраних", spellcheck: "false" });
-  const needPick = (f) => { const p = picked(); if (!p.length) { line.className = "error"; line.textContent = "Спершу вибери файли галочками."; return; } f(p); };
-  const bar = el("div", { class: "row bar" },
-    el("span", { class: "muted", text: "Вибрані:" }),
-    el("button", { class: "quiet", text: `Точно не «${l.name}»`, onclick: () => needPick((f) => run("mark", { files: f, label: id, sign: -1 })) }),
-    l.near.length ? el("button", { class: "quiet", text: `Додати до «${l.name}»`, onclick: () => needPick((f) => run("mark", { files: f, label: id, sign: 1 })) }) : null,
-    other, el("button", { text: "+ мітка", onclick: () => other.value.trim() && needPick((f) => run("mark", { files: f, name: other.value, sign: 1 })) }),
-    el("button", { class: "quiet", text: "У кошик", onclick: () => needPick((f) => run("trash", { files: f })) }));
+  const mergeWith = () => {
+    const input = el("input", { placeholder: "Назва іншої мітки", spellcheck: "false" });
+    const err = el("p", { class: "error small" });
+    let d;
+    const go = () => input.value.trim() && change("merge", { id, into: input.value }, err).then((r) => { d.close(); showLabelPage(v, r.label); }).catch(() => {});
+    input.addEventListener("keydown", (e) => e.key === "Enter" && go());
+    d = sheet(`Об'єднати «${l.name}» з іншою міткою`, [el("p", { class: "muted small", text: "Файли обох міток опиняться в одній." }), input, err],
+      [el("button", { text: "Об'єднати", onclick: go })]);
+    input.focus();
+  };
+  const period = () => {
+    const from = el("input", { type: "date", value: l.period?.from || "" });
+    const to = el("input", { type: "date", value: l.period?.to || "" });
+    let d;
+    d = sheet("Період мітки", [el("p", { class: "muted small", text: "Поза цими датами мітка сама на файли не ставиться." }),
+      el("div", { class: "row" }, el("span", { text: "з" }), from, el("span", { text: "по" }), to)],
+      [el("button", { text: "Зберегти", onclick: () => { d.close(); run("period", { id, from: from.value, to: to.value }); } })]);
+  };
+  const menu = moreMenu([
+    l.can_rename ? ["Перейменувати", rename] : null,
+    l.can_rename ? ["Інші назви…", otherNames] : null,
+    l.can_merge ? ["Об'єднати з іншою міткою…", mergeWith] : null,
+    l.period ? ["Період…", period] : null,
+    l.folder ? [`Поставити на всі файли папки`, () => run("adopt", { id })] : null,
+    l.project && !l.project.sure ? ["Це один проєкт", () => run("project", { id, yes: true })] : null,
+    l.project ? ["Це просто папка", () => run("project", { id, yes: false })] : null,
+    [l.hidden ? "Показувати файли всюди" : "Сховати з усіх файлів", () => run("hide_label", { id })],
+    l.delete ? "-" : null,
+    l.delete ? [l.delete, () => { if (confirm(`${l.delete}? ${l.delete_hint}.`)) change("delete_label", { id }, line).then(goBack).catch(() => {}); }, { danger: true }] : null,
+  ]);
 
-  fill(v, 
-    backLink("← Назад"),
-    el("h2", { text: l.title }),
-    el("p", { class: "muted" }, `${l.count} файлів`, l.hidden_above ? " · сховано разом з вищою міткою" : "", l.doubt ? " · є сумніви" : ""),
-    l.hidden ? el("p", { class: "warn", text: "Файли цієї мітки сховано звідусіль (видно лише тут). Сама мітка лишається в списку й пошуку; групування їх і далі враховує." }) : null,
-    top,
-    l.can_rename ? [el("h3", { text: "Інші назви" }), aliases, el("div", { class: "row" }, alias, el("button", { class: "quiet", text: "Додати", onclick: addAlias }), aliasLine)] : null,
-    line, bar,
+  // the files; what to do with them shows only once some are selected
+  const body = el("div", { "data-selscope": "" });
+  const bar = selectionBar(body, (ids, clear) => {
+    const after = () => { clear(); again(); };
+    const nearIds = new Set(l.near.map((h) => h.id));
+    const vetoIds = new Set(l.vetoed.map((h) => h.id));
+    const inNear = ids.every((i) => nearIds.has(i));
+    const inVeto = ids.every((i) => vetoIds.has(i));
+    return [
+      inNear ? el("button", { text: `Додати до «${l.name}»`, onclick: () => change("mark", { files: ids, label: id, sign: 1 }, line).then(after).catch(() => {}) }) : null,
+      inVeto ? el("button", { text: `Повернути в «${l.name}»`, onclick: () => change("unmark", { files: ids, label: id }, line).then(after).catch(() => {}) }) : null,
+      !inNear && !inVeto ? el("button", { class: "quiet", text: `Прибрати з «${l.name}»`, onclick: () => change("mark", { files: ids, label: id, sign: -1 }, line).then(after).catch(() => {}) }) : null,
+      labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(after).catch(() => {})),
+      el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids }, line).then(after).catch(() => {}) }),
+    ];
+  });
+  const grid = (files) => gallery(files, false);
+  fill(body,
     l.sections.length
-      ? [el("p", { class: "muted", text: "Під-події — частини, розділені паузами між кадрами. Назву кожної можна змінити на її сторінці." }),
-        l.sections.map((sec) => [el("h3", {}, sec.id ? el("a", { text: sec.name, onclick: () => openLabel(sec.id, { open: (x) => showLabelPage(x, id) }) }) : sec.name, ` (${sec.files.length})`),
-          gal(sec.files)])]
-      : gal(l.files),
-    l.near.length ? [el("h3", { text: "Поруч у часі, але не в події" }), el("p", { class: "muted", text: "Познач галочками й додай одним рухом." }), gal(l.near)] : null,
-    l.vetoed.length ? [el("h3", { text: `Точно ні (${l.vetoed.length})` }),
-      el("p", { class: "muted small", text: "Твоє «ні». Щоб рішення знову було за архівом, вибери файли й «Повернути рішення архіву»." }),
-      gal(l.vetoed), el("button", { class: "quiet", text: "Повернути рішення архіву", onclick: () => needPick((f) => run("unmark", { files: f, label: id })) })] : null);
+      ? l.sections.map((sec) => [el("h3", {}, sec.id ? el("a", { text: sec.name, onclick: () => openLabel(sec.id, { open: (x) => showLabelPage(x, id) }) }) : sec.name, ` · ${filesText(sec.files.length)}`),
+          grid(sec.files)])
+      : grid(l.files),
+    l.near.length ? [el("h3", { text: "Поруч у часі" }), el("p", { class: "muted small", text: "Ці файли зроблено в той самий час, але мітки на них немає." }), grid(l.near)] : null,
+    l.vetoed.length ? [el("h3", { text: `Позначено: не «${l.name}»` }), grid(l.vetoed)] : null);
+
+  fill(v,
+    backLink("← Назад"),
+    el("div", { class: "album-head" }, title, menu),
+    el("p", { class: "muted" }, filesText(l.count), l.hidden || l.hidden_above ? " · сховано з інших місць" : ""),
+    line, bar, body);
 }
 
 // ---------------------------------------------------------------- «Невпевнено»
@@ -560,25 +576,26 @@ async function loadUnsure() {
 
 async function loadUnread() {
   const box = $("unread");
-  if (!box.childElementCount) note(box, "Збираю файли…");
+  if (!box.childElementCount) note(box, "");
   let r;
   try {
     r = await page("service", { name: "Вміст не розібрано" });
   } catch (e) {
     return note(box, plain(e), "error");
   }
-  const g = gallery(r.files, true);
-  g.picking(true);
+  const body = el("div", { "data-selscope": "" });
   const line = el("p", { class: "muted" });
-  const name = el("input", { placeholder: "мітка для вибраних", spellcheck: "false" });
-  const picked = () => { const p = [...g.picked]; if (!p.length) { line.className = "error"; line.textContent = "Спершу вибери файли галочками."; } return p; };
+  const bar = selectionBar(body, (ids, clear) => [
+    labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(() => { clear(); loadUnread(); }).catch(() => {})),
+    el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids }, line).then(() => { clear(); loadUnread(); loadSideCounts(); }).catch(() => {}) }),
+  ]);
+  fill(body, r.files.length ? gallery(r.files, false) : null);
   fill(box,
-    el("h2", { text: "Не розібрано" }),
-    r.files.length ? el("div", { class: "row bar" }, el("span", { class: "muted", text: "Вибрані:" }), name,
-      el("button", { text: "+ мітка", onclick: () => { const f = picked(); if (f.length && name.value.trim()) change("mark", { files: f, name: name.value, sign: 1 }, line).then(loadUnread).catch(() => {}); } }),
-      el("button", { class: "quiet", text: "У кошик", onclick: () => { const f = picked(); if (f.length) change("trash", { files: f }, line).then(loadUnread).catch(() => {}); } })) : null,
-    line,
-    r.files.length ? g : el("p", { class: "muted", text: "Таких файлів немає." }));
+    el("h2", { text: "Не вдалося прочитати" }),
+    r.files.length
+      ? el("p", { class: "muted", text: "Ці файли збережено, але прочитати їх не вийшло: можливо, вони пошкоджені. Їх видно в пошуку за назвою й датою." })
+      : el("div", { class: "empty" }, icon("check"), el("p", { class: "empty-title", text: "Усі файли прочитано" })),
+    line, bar, body);
 }
 
 // ---------------------------------------------------------------- «Журнал»
@@ -661,38 +678,31 @@ async function loadFolders(path = folderPath) {
 
 // ---------------------------------------------------------------- «Кошик» and duplicates
 
-let trashSource = "";
-
-async function loadTrash(source = trashSource) {
-  trashSource = source;
+// «Кошик» as «Нещодавно видалені» in Photos: one list, newest first; select files to put them back.
+async function loadTrash() {
   const box = $("trash");
   let r;
   try {
-    r = await page("trash", { source });
+    r = await page("trash", { source: "" });
   } catch (e) {
     return note(box, plain(e), "error");
   }
   const line = el("p", { class: "muted" });
-  const g = gallery(r.files, true);
-  g.picking(true);
-  for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) {
+  const body = el("div", { "data-selscope": "" });
+  const bar = selectionBar(body, (ids, clear) => [
+    el("button", { text: "Відновити", onclick: () => change("restore", { files: ids }, line).then(() => { clear(); loadTrash(); loadSideCounts(); }).catch(() => {}) }),
+  ]);
+  const g = r.files.length ? gallery(r.files, false) : null;
+  if (g) for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) {
     const f = r.files[i];
-    t.append(el("div", { class: "why small", text: f.why }));
-    if (f.was) t.append(el("div", { class: "muted small", text: `було в «${folderName(f.was.replace(/[\\/][^\\/]*$/, "")) }»` }));
+    if (f.was) t.append(el("div", { class: "muted small", text: `з «${folderName(f.was.replace(/[\\/][^\\/]*$/, ""))}»` }));
   }
-  const tab = (text, src) => el("button", { class: src === source ? "on" : "", text, onclick: () => loadTrash(src) });
+  fill(body, g);
   fill(box,
     el("h2", { text: "Кошик" }),
-    el("nav", { class: "sub" }, tab("Усі файли", ""), tab("Раніше прибрані автоматично", "auto"),
-      el("button", { text: "Дублікати", onclick: () => openView((v) => showDups(v, "deleted"), { tab: "trash" }) })),
-
-    r.files.length ? el("div", { class: "row bar" }, el("button", { text: "Відновити вибрані", onclick: () => {
-      const f = [...g.picked];
-      if (!f.length) { line.className = "error"; line.textContent = "Спершу вибери файли галочками."; return; }
-      change("restore", { files: f }, line).then(() => loadTrash()).catch(() => {});
-    } })) : null,
-    line,
-    r.files.length ? g : el("div", { class: "empty" }, icon("trash-2"), el("p", { class: "empty-title", text: "Кошик порожній" })));
+    r.files.length ? el("p", { class: "muted", text: "Файли лежать тут, доки ти їх не відновиш. Сама Скриня кошик не очищає." }) : null,
+    line, bar,
+    r.files.length ? body : el("div", { class: "empty" }, icon("trash-2"), el("p", { class: "empty-title", text: "Кошик порожній" })));
 }
 
 // One group per set of copies or similar shots, in three tabs. A group moves between them only by what
@@ -701,17 +711,18 @@ async function loadTrash(source = trashSource) {
 let dupsTab = "proposed";
 async function showDups(v, tab = dupsTab) {
   dupsTab = tab;
+  const page_ = v.id === "dups";
   let r;
   try {
     r = await page("dups");
   } catch (e) {
-    return fill(v, backLink("← Назад"), el("p", { class: "error", text: plain(e) }));
+    return fill(v, page_ ? null : backLink("← Назад"), el("p", { class: "error", text: plain(e) }));
   }
   const line = el("p", { class: "muted" });
-  const again = () => showDups(v, dupsTab);
+  const again = () => { showDups(v, dupsTab); loadSideCounts(); };
   const fileTile = (h) => {
     const facts = [h.how, h.width ? `${h.width}×${h.height}` : "", bytesText(h.size)].filter(Boolean).join(" · ");
-    const where = h.trashed ? `у кошику: ${h.lies}${h.was ? ` · було: ${h.was}` : ""}` : (h.lies || "");
+    const where = h.trashed ? `у кошику${h.was ? `, було ${placeText(h.was)}` : ""}` : placeText(h.lies);
     const added = h.added_at ? `додано ${new Date(h.added_at).toLocaleDateString("uk-UA")}` : "";
     const t = tile(h,
       el("div", { class: "why small", text: facts }),
@@ -731,7 +742,7 @@ async function showDups(v, tab = dupsTab) {
   const lists = {
     proposed: [r.proposed.map((g) => card(g, true)),
       r.places.length ? el("details", {}, el("summary", { class: "muted small", text: `Ще ${r.places.length} файлів прийшли з кількох місць, але зберігаються один раз і місця не займають` }),
-        r.places.map((p) => el("div", { class: "group placed" }, tile(p.file), el("pre", { class: "muted small", text: p.places.join("\n") })))) : null],
+        r.places.map((p) => el("div", { class: "group placed" }, tile(p.file), el("div", { class: "muted small", text: p.places.map(placeText).join("\n"), style: "white-space: pre-line" })))) : null],
     agreed: r.agreed.map((g) => card(g, false)),
     deleted: r.deleted.map((g) => card(g, false)),
   };
@@ -740,7 +751,7 @@ async function showDups(v, tab = dupsTab) {
   const bin = r.bin_bytes ? ` У кошику з них лежить ще ${bytesText(r.bin_bytes)}.` : "";
   const shown = lists[tab];
   fill(v,
-    backLink("← Назад"),
+    page_ ? null : backLink("← Назад"),
     el("h2", { text: "Дублікати" }),
     el("p", { class: "muted", text: room + bin }),
     el("nav", { class: "sub" }, tabBtn("proposed", "Пропозиції", t.proposed), tabBtn("agreed", "Погоджені", t.agreed), tabBtn("deleted", "Видалені", t.deleted)),
@@ -881,7 +892,7 @@ async function showVotesPart(v, index) {
       : el("p", { class: "muted", text: "Поруч у часі інших частин нема." }));
 }
 
-const loaders = { overview: () => loadOverview(), findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash() };
+const loaders = { overview: () => loadOverview(), findings: loadFindings, labels: loadLabels, unsure: loadUnsure, unread: loadUnread, journal: loadJournal, folders: () => loadFolders(), trash: () => loadTrash(), dups: () => showDups($("dups")) };
 
 window.onPage = (tab) => {
   if (loaders[tab]) loaders[tab]();

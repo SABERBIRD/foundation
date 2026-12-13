@@ -175,7 +175,8 @@ pub fn search_page(core: &Core, words: &str, offset: usize, limit: usize) -> Res
         let total = count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL");
         let mut st = con
             .prepare(&format!(
-                "{HIT} WHERE f.trashed_at IS NULL ORDER BY coalesce(f.taken_at,'') DESC, f.id LIMIT ?1 OFFSET ?2"
+                "{HIT} WHERE f.trashed_at IS NULL ORDER BY {} LIMIT ?1 OFFSET ?2",
+                skrynia_slices::filter::Sort::Newest.order_sql()
             ))
             .map_err(err)?;
         let hits = st

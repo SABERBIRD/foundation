@@ -51,6 +51,8 @@ pub struct Group {
     pub proposed_label: Option<String>,
     /// For a label group: the label itself.
     pub label: Option<String>,
+    /// For event proposals shown as one card: the other proposed labels of the same files.
+    pub also: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -155,6 +157,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 visits: Vec::new(),
                 proposed_label: None,
                 label: Some(lid.clone()),
+                also: Vec::new(),
             });
             g.members.push(fid);
             let applied: String = r.get::<_, Option<String>>(4)?.unwrap_or_default();
@@ -172,6 +175,8 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             "SELECT c.label_id, l.name, l.type, c.file_id, c.updated_at FROM finding_candidates c
              JOIN label_details l ON l.id=c.label_id
              WHERE (l.level='shared' OR l.author IS NULL OR l.author=1)
+               AND NOT (l.type='event' AND EXISTS (SELECT 1 FROM label_details p
+                                                   WHERE p.id=l.parent_id AND p.type='event'))
                AND NOT EXISTS (SELECT 1 FROM previously_adopted_events h
                                WHERE h.label_id=c.label_id AND h.file_id=c.file_id)
                AND NOT EXISTS (SELECT 1 FROM applied_file_labels a
@@ -203,6 +208,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 visits: Vec::new(),
                 proposed_label: Some(lid.clone()),
                 label: None,
+                also: Vec::new(),
             });
             if g.members.last() != Some(&fid) {
                 g.members.push(fid);
@@ -212,6 +218,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             }
         }
     }
+    let mut events: Vec<Group> = Vec::new();
     for (lid, mut g) in pending {
         // an event only from the dates files were copied or saved on is not an event: those dates say
         // when the files came, not when anything happened
@@ -223,8 +230,25 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         {
             continue;
         }
+        if g.kind == Kind::Event {
+            // one or two files are not an event worth asking about
+            if g.members.len() < MIN_EVENT {
+                continue;
+            }
+            g.name = short_name(&g.name);
+            events.push(g);
+            continue;
+        }
         g.key = sha(&format!("proposal|{lid}|{}", g.members.join("|")));
         groups.insert(g.key.clone(), g);
+    }
+    for g in merge_events(events, &files) {
+        let mut lids = vec![g.proposed_label.clone().unwrap_or_default()];
+        lids.extend(g.also.iter().cloned());
+        let mut members = g.members.clone();
+        members.sort();
+        let key = sha(&format!("proposal|{}|{}", lids.join("+"), members.join("|")));
+        groups.insert(key.clone(), Group { key, ..g });
     }
     let visible = |f: &String| files.get(f).is_some_and(|r| !r.sensitive);
     if let Some(result) = meta(con, "fusion_same_thing")? {
@@ -260,6 +284,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                     visits: Vec::new(),
                     proposed_label: None,
                     label: None,
+                    also: Vec::new(),
                 },
             );
         }
@@ -307,6 +332,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                     visits,
                     proposed_label: None,
                     label: None,
+                    also: Vec::new(),
                 },
             );
         }
@@ -325,6 +351,82 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         });
     }
     Ok(Findings { files, groups })
+}
+
+/// Fewer files than this are not offered as an event.
+pub const MIN_EVENT: usize = 3;
+
+/// An event's name for people: what it is, without the date (shown on its own line), the «(2)» the
+/// archive adds to tell same-named events apart, or a year or date in front of a folder name
+/// («2024-Говерла» → «Говерла»). Empty when the name was only a date.
+pub fn short_name(name: &str) -> String {
+    let what = name.split(" · ").next().unwrap_or(name).trim();
+    let what = regex::Regex::new(r"\s*\(\d+\)$")
+        .expect("number")
+        .replace(what, "");
+    let what = regex::Regex::new(r"^\d{4}([-.]\d{1,2}){0,2}[\s_.-]+")
+        .expect("date prefix")
+        .replace(&what, "");
+    let what = what.trim();
+    // a name that is only a date in words («20–27 грудня 2023», «14 липня 2024»)
+    let only_date = regex::Regex::new(r"^[\d\s–.-]+[\p{L}]*\s*\d{4}$").expect("date name");
+    if what.is_empty() || what.chars().all(|c| c.is_ascii_digit() || " .–-".contains(c)) || only_date.is_match(what) {
+        String::new()
+    } else {
+        what.to_owned()
+    }
+}
+
+/// Event proposals about the same thing become one card: the same name and days that overlap or touch,
+/// or shared files. Nothing is applied here; the card's answer goes to every label in it.
+fn merge_events(mut events: Vec<Group>, files: &HashMap<String, FileRow>) -> Vec<Group> {
+    use chrono::NaiveDate;
+    let days = |g: &Group| -> Option<(NaiveDate, NaiveDate)> {
+        let ds: Vec<NaiveDate> = g
+            .members
+            .iter()
+            .filter_map(|m| files.get(m)?.taken_at.as_deref())
+            .filter_map(|t| NaiveDate::parse_from_str(t.get(..10)?, "%Y-%m-%d").ok())
+            .collect();
+        Some((*ds.iter().min()?, *ds.iter().max()?))
+    };
+    events.sort_by(|a, b| (days(a), &a.proposed_label).cmp(&(days(b), &b.proposed_label)));
+    let mut out: Vec<Group> = Vec::new();
+    for g in events {
+        let (gd, gset): (_, HashSet<&String>) = (days(&g), g.members.iter().collect());
+        let near = out.iter().position(|o| {
+            let shared = o.members.iter().any(|m| gset.contains(m));
+            let close = !g.name.is_empty()
+                && o.name == g.name
+                && match (days(o), gd) {
+                    (Some((alo, ahi)), Some((blo, bhi))) => {
+                        blo <= ahi + chrono::Days::new(1) && alo <= bhi + chrono::Days::new(1)
+                    }
+                    _ => false,
+                };
+            shared || close
+        });
+        match near {
+            Some(i) => {
+                let o = &mut out[i];
+                for m in g.members {
+                    if !o.members.contains(&m) {
+                        o.members.push(m);
+                    }
+                }
+                o.also.extend(g.proposed_label);
+                o.also.extend(g.also);
+                if g.updated > o.updated {
+                    o.updated = g.updated;
+                }
+                if o.name.is_empty() {
+                    o.name = g.name;
+                }
+            }
+            None => out.push(g),
+        }
+    }
+    out
 }
 
 /// Groups ordered for the page: `date` (when it happened, newest first), `recent` (found last first),
@@ -354,6 +456,17 @@ mod tests {
     use crate::actions::{mark, review_finding, Target};
     use crate::testing::{archive, count};
     use skrynia_store::labels::{assign, label_id, Assign, Scope};
+
+    #[test]
+    fn short_event_names() {
+        assert_eq!(short_name("Шрайк · 2–8 березня 2025"), "Шрайк");
+        assert_eq!(short_name("Шрайк (2)"), "Шрайк");
+        assert_eq!(short_name("2024-Говерла · 14 липня 2024"), "Говерла");
+        assert_eq!(short_name("2024-05-31 Море"), "Море");
+        assert_eq!(short_name("20–27 грудня 2023"), "");
+        assert_eq!(short_name("14 липня 2024"), "");
+        assert_eq!(short_name("Кіт Мурчик"), "Кіт Мурчик");
+    }
 
     #[test]
     fn keys_like_python() {
