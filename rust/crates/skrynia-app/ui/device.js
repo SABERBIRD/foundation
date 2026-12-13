@@ -73,7 +73,7 @@ function pickCard(p) {
     sug ? el("p", { class: "why", text: sug.why }) : null,
     now,
     el("div", { class: "row wrap" },
-      p.differs && sug ? el("button", { text: "Прийняти пропозицію", onclick: () => accept([p.job]) }) : null,
+      p.differs && sug ? el("button", { text: "Прийняти пропозицію", onclick: () => deviceAccept([p.job]) }) : null,
       p.options.length ? select : null));
 }
 
@@ -102,7 +102,7 @@ async function testDevice() {
   }
 }
 
-async function accept(jobs) {
+async function deviceAccept(jobs) {
   try {
     showDevice(await invoke("device_accept", { jobs }));
   } catch (e) {
@@ -137,7 +137,7 @@ listen("device", ({ payload: d }) => {
 });
 
 $("device-test").addEventListener("click", testDevice);
-$("device-accept-all").addEventListener("click", () => accept([]));
+$("device-accept-all").addEventListener("click", () => deviceAccept([]));
 document.querySelector('nav button[data-tab="device"]').addEventListener("click", () => {
   if (!deviceTesting) loadDevice();
 });

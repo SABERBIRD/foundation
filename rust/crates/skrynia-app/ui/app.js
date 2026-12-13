@@ -895,7 +895,7 @@ function drawTop() {
     ...allLabels.filter((l) => l.files || l.proposed).map((l, i) => ({ use: used[`l:${l.id}`] || 0, kind: 1, i, make: () => labelPick(l) })),
   ].sort((a, b) => b.use - a.use || a.i - b.i || a.kind - b.kind);
   $("slice-chips").replaceChildren(
-    el("span", { class: "slice-chip", text: "Усі файли", onclick: allFiles }),
+    el("span", { class: "slice-chip all", text: "Усі файли", onclick: allFiles }),
     ...items.slice(0, 40).map((x) => x.make()),
     el("span", { class: "more-chip", id: "more-chip", text: "Ще…", onclick: toggleMore }));
   fitTop();
@@ -1528,7 +1528,7 @@ function storyView(s, editing) {
     s.waiting ? null : el("button", { class: "quiet", text: "Редагувати", onclick: () => storyView(s, true) }));
 }
 
-function heard(cues) {
+function heardInStory(cues) {
   const parts = [];
   for (const d of cues.days || []) parts.push(d.heard);
   for (const n of cues.named || []) parts.push(n.names.join(" / "));
@@ -1612,7 +1612,7 @@ function showCards(r, done) {
   const list = r.proposals || [];
   fill($("story-cards"),
     done ? el("p", { text: done }) : null,
-    r.waiting ? null : el("p", { class: "muted story-heard", text: heard(r.cues || {}) }),
+    r.waiting ? null : el("p", { class: "muted story-heard", text: heardInStory(r.cues || {}) }),
     r.waiting ? null : el("p", { class: "muted small", text: "Нічого не зміниться, доки ти не скажеш «Так». Зніми галочки з фото, які не підходять." }),
     list.map(card),
     !r.waiting && !list.length ? el("p", { class: "muted", text: "Пропозицій немає." }) : null);

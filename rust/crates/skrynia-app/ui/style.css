@@ -212,7 +212,8 @@ td.num { text-align: right; white-space: nowrap; }
 .tok { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 3px 10px; font-size: 14px;
        border: 1px solid transparent; user-select: none; cursor: grab; touch-action: none; }
 .tok.label { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
-.tok.label::before { content: "#"; opacity: .6; }
+.tok.label::before { content: ""; width: 13px; height: 13px; flex: none; background: currentColor; opacity: .75;
+  -webkit-mask: url("icons/tag.svg") center / contain no-repeat; mask: url("icons/tag.svg") center / contain no-repeat; }
 .tok.op { background: var(--op); color: var(--op-text); font-weight: 700; border-radius: 6px; padding: 3px 9px; }
 .tok.paren { background: transparent; color: var(--op-text); font-weight: 700; font-size: 18px; padding: 0 4px; }
 .tok.unknown { background: var(--bad); color: var(--error); border: 1px dashed var(--error); }
@@ -243,10 +244,10 @@ td.num { text-align: right; white-space: nowrap; }
 .slice-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
 .slice-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px 5px 10px; border-radius: 999px;
               border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 14px; user-select: none; }
-/* a slice is a saved search: a magnifier in front, as a label has «#» */
-.slice-chip::before { content: ""; width: 14px; height: 14px; background: currentColor; opacity: .7;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='6.5' cy='6.5' r='4.8' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M10 10l4.5 4.5' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='6.5' cy='6.5' r='4.8' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M10 10l4.5 4.5' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+/* Lucide icons in front: a label has a tag, a slice (a saved search) a magnifier, «Усі файли» a folder */
+.slice-chip::before { content: ""; width: 14px; height: 14px; flex: none; background: currentColor; opacity: .75;
+  -webkit-mask: url("icons/search.svg") center / contain no-repeat; mask: url("icons/search.svg") center / contain no-repeat; }
+.slice-chip.all::before { -webkit-mask-image: url("icons/folder.svg"); mask-image: url("icons/folder.svg"); }
 .slice-rename { flex: none; width: 200px; padding: 4px 10px; border-radius: 999px; }
 .slice-chip:hover { border-color: var(--accent); }
 .slice-chip.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
