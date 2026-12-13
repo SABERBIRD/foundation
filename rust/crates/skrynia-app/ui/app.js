@@ -3379,7 +3379,7 @@ $("ql-stage").addEventListener("loadedmetadata", placeQlNav, true);
 new MutationObserver(() => requestAnimationFrame(placeQlNav)).observe($("ql-stage"), { childList: true, subtree: true });
 new ResizeObserver(() => placeQlNav()).observe(document.querySelector(".ql-body"));
 
-// Zoom in the file view, as in Photos: the wheel (with or without Ctrl) or a pinch zooms at the pointer,
+// Zoom in the file view, as in Photos: the wheel over the picture (or a pinch) zooms at the pointer,
 // a double click zooms in there and out again, + and − zoom, 0 fits the picture back; a zoomed picture
 // is moved by dragging. Each new file opens fitted.
 {
@@ -3408,11 +3408,45 @@ new ResizeObserver(() => placeQlNav()).observe(document.querySelector(".ql-body"
     apply();
   };
   new MutationObserver(() => { z.img = pic(); z.k = 1; z.x = 0; z.y = 0; stage.classList.remove("zoomed"); }).observe(stage, { childList: true });
-  stage.addEventListener("wheel", (e) => {
-    if (!pic()) return;
+  // The wheel, as agreed in docs/decisions.md: over the picture itself it zooms around the pointer; over
+  // the black around it, or over the strip of small pictures, it goes to the previous or next file. Once
+  // it has gone to another file it keeps going between files until the pointer really moves or the wheel
+  // rests a moment, so a wide picture that lands under the pointer does not start zooming.
+  const step = { sum: 0, at: 0, x: 0, y: 0, going: false };
+  const overPicture = (e) => {
+    const img = pic();
+    if (!img) return false;
+    const r = img.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  };
+  const onWheel = (e) => {
+    if (e.ctrlKey && !pic()) return;
+    const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // a sideways swipe is the file view's own
+    const now = Date.now();
+    if (step.going && (now - step.at > 400 || Math.hypot(e.clientX - step.x, e.clientY - step.y) > 12)) step.going = false;
+    const film = e.currentTarget.id === "ql-film";
+    if (!film && !step.going && (z.k > 1 || overPicture(e) || e.ctrlKey)) {
+      e.preventDefault();
+      zoomTo(z.k * Math.pow(1.0015, -dy), e.clientX, e.clientY);
+      return;
+    }
+    // a note or other text in the view scrolls as usual
+    if (!film && !pic() && e.target !== stage && e.target.closest(".ql-stage *")) return;
     e.preventDefault();
-    zoomTo(z.k * Math.pow(1.0015, -e.deltaY * (e.deltaMode === 1 ? 33 : 1)), e.clientX, e.clientY);
-  }, { passive: false });
+    if (now - step.at > 400) step.sum = 0;
+    step.at = now;
+    step.x = e.clientX;
+    step.y = e.clientY;
+    step.sum += dy;
+    if (Math.abs(step.sum) < 50) return;
+    const way = step.sum > 0 ? 1 : -1;
+    step.sum = 0;
+    step.going = true;
+    showQl(ql.i + way);
+  };
+  stage.addEventListener("wheel", onWheel, { passive: false });
+  $("ql-film").addEventListener("wheel", onWheel, { passive: false });
   stage.addEventListener("dblclick", (e) => {
     if (!pic()) return;
     zoomTo(z.k > 1 ? 1 : 2.5, e.clientX, e.clientY);
