@@ -939,3 +939,4 @@ nav.sub { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--
 nav.sub button { border: 0; background: none; color: var(--muted); border-radius: var(--r-pill); padding: 7px 16px; font-size: 14px; }
 nav.sub button.on { background: var(--surf2); color: var(--text); }
 nav.sub button:hover:not(.on) { color: var(--text); filter: none; }
+body.ql-open #hits, body.ql-open .tab { overflow: hidden; }
