@@ -773,3 +773,17 @@ The user: «автоматичні тести нового пристрою, а�
 - **On an NVIDIA card DirectML is the default** on Windows: it needs only the DirectML build of ONNX Runtime.
   CUDA can be faster but needs CUDA 12 and cuDNN; the test measures it when they are installed. Pascal cards
   (GTX 10xx) get full precision, since half precision is slow on them.
+
+## A working app, from one branch (2026-12-13)
+
+The user, after updating and not seeing half of what was discussed: «мені потрібен робочий застосунок, а не фвг зна
+шо».
+
+- **The working branch is the app.** Finished work lands in `docs/initial-design` (merged or pushed there) before it
+  is called done, so updating the branch (`Запустити Скриню.cmd`) brings every finished feature. Work does not sit
+  in open pull requests or side branches waiting.
+- **Done means it runs.** Before work is reported finished, the window builds, all Rust and Python tests pass, and
+  every page discussed is reachable in the window, checked on a real screenshot of it.
+- **It has to look like one app**, not a pile of controls: familiar patterns, no extra buttons, one visual language
+  across the pages (the user: «поки він не почне виглядати як додаток, а не як купа напханих елементів
+  інтерфейсу»).
