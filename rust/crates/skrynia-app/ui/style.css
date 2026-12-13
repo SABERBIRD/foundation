@@ -1084,3 +1084,25 @@ body:has(.tab.on .selbar:not([hidden])) .fab { display: none; }
 .finding.k-twin { grid-template-columns: 1fr 1fr; }
 .finding.k-twin .finding-actions button { padding: 0 12px; }
 .finding.k-twin .finding-q { margin-top: 12px; }
+
+/* nav.js: a page's shape while it is filled the first time (its title, its icon, grey places), never an empty page */
+.sk-title { color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.sk { display: grid; gap: 10px; margin-top: 8px; }
+.sk-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.sk-tiles .sk-box { aspect-ratio: 4 / 3; }
+.sk-faces { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.sk-faces .sk-box { aspect-ratio: 1; border-radius: 50%; }
+.sk-rows .sk-box { height: 64px; }
+.sk-list .sk-box { height: 44px; }
+.sk-line { height: 24px; width: 40%; max-width: 320px; margin: 8px 0 12px; }
+.sk-box, .sk-line { background: var(--surf2); border-radius: var(--r-s); animation: sk-glow 1.4s ease-in-out infinite; }
+@keyframes sk-glow { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .sk-box, .sk-line { animation: none; } }
+
+/* the round arrow at the window's edge while a touchpad swipe goes back or forward */
+.swipe-arrow { position: fixed; top: 50%; z-index: 60; width: 44px; height: 44px; margin-top: -22px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--panel); color: var(--muted); box-shadow: var(--shadow); opacity: 0; pointer-events: none;
+  transform: scale(calc(.6 + .4 * var(--k, 0))); transition: opacity .12s; font-size: 20px; }
+.swipe-arrow.l { left: calc(var(--rail) + 12px); }
+.swipe-arrow.r { right: 12px; }
+.swipe-arrow.go { background: var(--accent); color: var(--on-accent); }

@@ -22,29 +22,25 @@ function note(target, text, cls = "muted") {
 
 // ---------------------------------------------------------------- the view with a way back
 
-const back = []; // how to get back: {tab} or {open: fn}
+const back = []; // kept for old callers; the way back is nav.js's history
 
-function openView(builder, from) {
-  back.push(from);
+// Open a view (one finding, one label, one file, one folder). nav.js keeps it in the history, so back and
+// forward bring it back as it was left; `key` names what it shows, so opening the same again is no new step.
+// While the core answers, the page already shows its shape, never an empty page.
+function openView(builder, from, key) {
+  navView(builder, key);
   showTab("view");
-  $("view").replaceChildren(el("p", { class: "muted", text: "Відкриваю…" }));
-  builder($("view"));
+  $("view").replaceChildren(viewShape());
+  return builder($("view"));
 }
 
 function backLink(text) {
   return el("p", {}, el("a", { class: "back", onclick: goBack }, icon("arrow-left"), text.replace(/^← /, "")));
 }
 
+// «Назад» on a page is the same step back as the mouse's side button, Alt+← or a swipe (nav.js).
 function goBack() {
-  const from = back.pop();
-  if (!from) return showTab("findings");
-  if (from.tab) {
-    showTab(from.tab);
-    if (window.onPage) window.onPage(from.tab);
-  } else if (from.open) {
-    showTab("view");
-    from.open($("view"));
-  }
+  navBack();
 }
 
 // A grid of files like «Усі файли» (a double-click opens Quick Look); `pickable` gives tiles a tick box.
@@ -93,7 +89,7 @@ async function loadFindings() {
 
 // One finding: its pictures, what it is, when, how many files; a proposal is answered right on the card.
 function findingCard(g) {
-  const open = () => openView((v) => showFinding(v, g.key), { tab: "findings" });
+  const open = () => openView((v) => showFinding(v, g.key), { tab: "findings" }, `finding:${g.key}`);
   const answer = async (how, ev) => {
     ev.stopPropagation();
     card.classList.add("gone");
@@ -201,7 +197,7 @@ async function showFinding(v, key, opts = {}) {
 
 // A file tile with buttons of its own (the buttons do not open the file).
 function tile(h, ...extra) {
-  return el("div", { class: "hit wide", onclick: (e) => openView((v) => fileView(v, h.id), { tab: currentTab() }) },
+  return el("div", { class: "hit wide", onclick: (e) => openView((v) => fileView(v, h.id), { tab: currentTab() }, `file:${h.id}`) },
     el("div", { class: "thumb" }, thumbOf(h)),
     el("div", { class: "name", text: h.name }),
     ...extra.map((x) => (x instanceof Node ? (x.addEventListener("click", (e) => e.stopPropagation()), x) : x)));
@@ -216,7 +212,7 @@ function fileView(v, id) {
   openFile(id, null, "view-file");
   fileCard(card, id);
 }
-window.openFileView = (id) => openView((v) => fileView(v, id), { tab: currentTab() });
+window.openFileView = (id) => openView((v) => fileView(v, id), { tab: currentTab() }, `file:${id}`);
 
 async function fileCard(box, id, toast) {
   let c;
@@ -413,7 +409,7 @@ async function loadLabels() {
 
 // ---------------------------------------------------------------- one label
 
-window.openLabel = (id, from) => openView((v) => showLabelPage(v, id), from);
+window.openLabel = (id, from) => openView((v) => showLabelPage(v, id), from, `label:${id}`);
 
 async function showLabelPage(v, id) {
   let l;
@@ -706,6 +702,7 @@ async function loadJournal() {
 let folderPath = "";
 
 async function loadFolders(path = folderPath) {
+  if (path !== folderPath && typeof navFolders === "function") navFolders(path);
   folderPath = path;
   const box = $("folders");
   let r;

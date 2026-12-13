@@ -1,8 +1,64 @@
 // The Скриня window. All data comes from the Rust core through commands; nothing here writes by itself.
-const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { invoke: coreInvoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- what the core already answered
+
+// The window keeps what the core answered to a read (a page, the people, a folder, a search) together
+// with the archive's generation at that moment. The same read at the same generation is answered from
+// here at once, so a tab opens with no wait; any change in the archive (the user's or the background
+// work's) moves the generation on, and the next read asks the core again. Changes always go to the core.
+const READS = new Set(["page", "people_groups", "story_batches", "story_proposals", "folder_list", "filter_run",
+  "slices_list", "labels_all", "label_twins", "label_info", "overview"]);
+const kept = new Map(); // read key -> {gen, value}
+const asking = new Map(); // read key -> the promise of the read under way
+let knownGen = null; // the archive's generation as last heard
+let userChanges = 0; // how many changes the user made through the window (the background work's are not counted)
+// commands that only look or only tell the core where things are: no change of the user's
+const QUIET = new Set(["generation", "settings", "power_state", "device_status", "features", "file", "describe_options",
+  "slices_warnings", "label_suggest", "open_outside", "dictate_language", "slice_open", "new_files_folder", "search", "search_page"]);
+let genAsked = null;
+
+// Ask the core for its generation (it costs nothing). Answers true when it moved on since last time.
+function refreshGen() {
+  if (genAsked) return genAsked;
+  genAsked = coreInvoke("generation").then((g) => {
+    const moved = g !== knownGen;
+    knownGen = g;
+    if (moved) window.dispatchEvent(new CustomEvent("archive-changed"));
+    return moved;
+  }, () => false).finally(() => { genAsked = null; });
+  return genAsked;
+}
+
+async function invoke(cmd, args = {}) {
+  if (!READS.has(cmd)) {
+    if (cmd === "open_archive") { kept.clear(); asking.clear(); knownGen = null; }
+    if (!QUIET.has(cmd)) userChanges++;
+    try {
+      return await coreInvoke(cmd, args);
+    } finally {
+      // whatever this changed is seen by the next read
+      if (cmd !== "generation") await refreshGen();
+    }
+  }
+  const key = `${cmd} ${JSON.stringify(args)}`;
+  const hit = kept.get(key);
+  if (hit && knownGen != null && hit.gen === knownGen) return structuredClone(hit.value);
+  if (asking.has(key)) return structuredClone(await asking.get(key));
+  const gen = knownGen;
+  const p = coreInvoke(cmd, args).then((value) => {
+    if (gen != null && gen === knownGen) {
+      kept.set(key, { gen, value });
+      if (kept.size > 400) kept.delete(kept.keys().next().value);
+    }
+    return value;
+  }).finally(() => asking.delete(key));
+  asking.set(key, p);
+  return structuredClone(await p);
+}
 
 // Build elements from data with textContent only (file names and texts are never read as HTML).
 function el(tag, props = {}, ...children) {
@@ -98,6 +154,8 @@ function currentTab() {
 
 // Show a page (also «view», which has no button of its own).
 function showTab(name) {
+  // nav.js: the step goes into the history (with where the page was scrolled) before the page changes
+  if (name !== "view" && typeof navTab === "function") navTab(name);
   // leaving a note writes it (and a note left empty goes at once)
   if (name !== "dictate" && $("dictate").classList.contains("on") && typeof leaveNote === "function") leaveNote();
   // «view» (a label, a folder, a finding) keeps the rail's mark on the page it was opened from
@@ -115,14 +173,12 @@ function markRail(name) {
 }
 
 // Open a page and load what it shows.
+// A page already prepared shows at once as it is; it is read again only when the archive changed since
+// (nav.js: freshen), keeping where it was scrolled.
 function goTo(name) {
   if (name === "folders-root") return openFolder("");
   showTab(name);
-  if (name === "search") loadSlices();
-  if (name === "people") loadPeople();
-  if (name === "setup") loadSettings();
-  if (name === "story") loadBatches();
-  if (window.onPage) window.onPage(name);
+  freshen(name);
 }
 
 for (const b of document.querySelectorAll("nav.pages button")) b.addEventListener("click", () => goTo(b.dataset.tab));
@@ -237,6 +293,10 @@ function archiveOpened(o) {
   // device.js: a new or changed device gets its speed test (a proposal only), once the archive may be written to
   if (typeof deviceOpened === "function") deviceOpened(o);
   $("hits").replaceChildren();
+  $("hits")._query = undefined;
+  // nav.js: another archive starts its own history, and its pages are prepared anew
+  navReset();
+  refreshGen();
   treeOpen.clear();
   loadTree();
   loadSideCounts();
@@ -602,6 +662,8 @@ function openCard(card) {
 // Keys in a grid: arrows move the selection, Space or Enter opens the file.
 document.addEventListener("keydown", (e) => {
   if (!$("ql").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true], dialog")) return;
+  // Alt+← / Alt+→ and ⌘[ / ⌘] are back and forward (nav.js), not a move in the grid
+  if (e.altKey || e.metaKey) return;
   if (e.key === "Escape") {
     const scope = document.querySelector(".tab.on [data-selscope]") || document.querySelector(".tab.on");
     if (scope?.querySelector(".hit.on")) { e.preventDefault(); clearSelection(scope); return; }
@@ -818,6 +880,8 @@ $("ql-info").addEventListener("click", () => {
 });
 document.addEventListener("keydown", (e) => {
   if ($("ql").hidden || e.target.closest?.("input, textarea")) return;
+  // Alt+← / Alt+→: back (closes the file) and forward, as everywhere (nav.js)
+  if (e.altKey || e.metaKey) return;
   if (e.key === "Escape" || e.key === " ") { e.preventDefault(); closeQuickLook(); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); showQl(ql.i - 1); }
   else if (e.key === "ArrowRight") { e.preventDefault(); showQl(ql.i + 1); }
@@ -1359,7 +1423,8 @@ function emptyArchive(on) {
   $("hits").hidden = on;
 }
 
-async function runFilter() {
+// `keep`: the same files shown again after a change (or on coming back): the grid stays where it was scrolled.
+async function runFilter({ keep = false } = {}) {
   const seq = ++runSeq;
   if (!complex && parseToks().err) {
     // the hint under the field says what is wrong; the files wait for a whole formula
@@ -1368,6 +1433,9 @@ async function runFilter() {
     return;
   }
   const query = buildQuery();
+  // nav.js: a new search is a step back and forth can go to
+  if (typeof navSearch === "function") navSearch(query);
+  const was = keep && JSON.stringify($("hits")._query) === JSON.stringify(query) ? $("hits").scrollTop : 0;
   try {
     const r = await invoke("filter_run", { query, limit: HITS_PAGE, offset: 0 });
     if (seq !== runSeq) return;
@@ -1387,6 +1455,9 @@ async function runFilter() {
     box.prepend(aura(r.files));
     drawScrub();
     box.scrollTop = 0;
+    box._gen = knownGen;
+    box._changes = userChanges;
+    if (was) await scrollHitsTo(was, seq);
   } catch (e) {
     if (seq !== runSeq) return;
     sliceError(e);
@@ -1433,6 +1504,17 @@ function showPage(r, offset, query, seq) {
   new IntersectionObserver((seen, obs) => {
     if (seen.some((x) => x.isIntersecting)) { obs.disconnect(); load(); }
   }, { root: box, rootMargin: "400px" }).observe(more);
+}
+
+// Scroll the grid back to `top`, asking for the next pages while the grid is still shorter than that.
+async function scrollHitsTo(top, seq = runSeq) {
+  const box = $("hits");
+  for (let i = 0; i < 40 && box.scrollHeight - box.clientHeight < top && box._more != null && seq === runSeq; i++) {
+    const more = box.querySelector(":scope > .more");
+    if (!more || !more._load) break;
+    await more._load();
+  }
+  if (seq === runSeq) box.scrollTop = top;
 }
 
 const MONTH_NAMES = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"];
@@ -1787,7 +1869,7 @@ let allSlices = [];
 let allLabels = [];
 const TOP_ROWS = 1;
 
-async function loadSlices() {
+async function loadSlices(run = true) {
   if (!$("kinds").childElementCount) {
     $("kinds").replaceChildren(...KIND_CHIPS.map(([name, kinds]) =>
       el("button", { class: "kind-chip", "data-kinds": kinds.join(","), "aria-pressed": "false", text: name,
@@ -1804,7 +1886,7 @@ async function loadSlices() {
   } catch (e) {
     sliceError(e);
   }
-  await runFilter();
+  if (run) await runFilter();
 }
 
 // The row above the field: «Усі файли», then the most used slices and labels, as many as fit in two lines,
@@ -2795,10 +2877,11 @@ let folderNow = null;
 function openFolder(path) {
   document.querySelectorAll(".tree-item.on").forEach((x) => x.classList.remove("on"));
   document.querySelector(`.tree-item[data-path="${CSS.escape(path)}"]`)?.classList.add("on");
-  const from = currentTab() === "view" ? (back.length ? back.pop() : { tab: "search" }) : { tab: currentTab() };
   folderNow = path;
   markRail("folders-root");
   openView(async (v) => {
+    folderNow = path;
+    markRail("folders-root");
     let r;
     try {
       r = await invoke("folder_list", { dir: path });
@@ -2821,7 +2904,7 @@ function openFolder(path) {
     fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
       albums, grid,
       albums || grid ? null : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
-  }, from);
+  }, null, `folder:${path}`);
 }
 
 // «Нові файли класти в»: a list of the archive's folders; kept as soon as one is picked
