@@ -85,7 +85,7 @@ pub fn speech_priority(kind: &str) -> i64 {
 /// Extensions read for speech besides what is sniffed as audio or video (sounds with no clear signature).
 pub const SPEECH_EXT: [&str; 6] = [".mp3", ".aac", ".amr", ".wma", ".opus", ".m4a"];
 
-/// The text of the newest good result of one recognition step (`ocr`, `speech`) of a file.
+/// The text of the newest good result of one recognition step (`ocr`, `speech`, `describe`) of a file.
 pub fn step_text(con: &Connection, fid: &str, step: &str) -> Result<Option<String>> {
     let data: Option<String> = con
         .query_row(
@@ -96,10 +96,15 @@ pub fn step_text(con: &Connection, fid: &str, step: &str) -> Result<Option<Strin
         )
         .optional()?;
     Ok(match data {
-        Some(d) => serde_json::from_str::<Value>(&d)?["text"]
-            .as_str()
-            .filter(|t| !t.trim().is_empty())
-            .map(str::to_string),
+        // a description the Python archive wrote has no `text`, only its `description`
+        Some(d) => {
+            let v = serde_json::from_str::<Value>(&d)?;
+            v["text"]
+                .as_str()
+                .or_else(|| v["description"].as_str())
+                .filter(|t| !t.trim().is_empty())
+                .map(str::to_string)
+        }
         None => None,
     })
 }
@@ -110,12 +115,16 @@ pub fn ocr_text(con: &Connection, fid: &str) -> Result<Option<String>> {
 }
 
 /// Everything recognised in a file, searched with its own text: the text on its pictures, then what is
-/// said in it.
+/// said in it, then what the photo shows (its description).
 pub fn recognised_text(con: &Connection, fid: &str) -> Result<Option<String>> {
-    let parts: Vec<String> = [step_text(con, fid, "ocr")?, step_text(con, fid, "speech")?]
-        .into_iter()
-        .flatten()
-        .collect();
+    let parts: Vec<String> = [
+        step_text(con, fid, "ocr")?,
+        step_text(con, fid, "speech")?,
+        step_text(con, fid, "describe")?,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
 }
 

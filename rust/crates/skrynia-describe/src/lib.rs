@@ -15,6 +15,9 @@
 //! Nothing here runs a model or downloads one; looking up the user's own model reads only the list of
 //! its files.
 
+pub mod job;
+pub mod server;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -41,7 +44,11 @@ pub fn runtime_dir(data: &Path) -> PathBuf {
 
 /// The server program, where the setup step puts it.
 pub fn server_path(data: &Path) -> PathBuf {
-    runtime_dir(data).join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" })
+    runtime_dir(data).join(if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    })
 }
 
 pub fn runtime_installed(data: &Path) -> bool {
@@ -116,7 +123,13 @@ impl Model {
         let safe: String = self
             .id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         dir(data).join(safe)
     }
@@ -148,14 +161,19 @@ fn own_path(data: &Path) -> PathBuf {
 
 /// The models the user added.
 pub fn own(data: &Path) -> Vec<Model> {
-    std::fs::read_to_string(own_path(data)).map(|t| parse_list(&t, true)).unwrap_or_default()
+    std::fs::read_to_string(own_path(data))
+        .map(|t| parse_list(&t, true))
+        .unwrap_or_default()
 }
 
 /// Every model: the shipped ones, then the user's own.
 pub fn all(data: &Path) -> Vec<Model> {
     let mut v = bundled();
     for m in own(data) {
-        if !v.iter().any(|b| b.repo.eq_ignore_ascii_case(&m.repo) && b.model == m.model) {
+        if !v
+            .iter()
+            .any(|b| b.repo.eq_ignore_ascii_case(&m.repo) && b.model == m.model)
+        {
             v.push(m);
         }
     }
@@ -172,7 +190,11 @@ pub fn add_own(data: &Path, m: &Model) -> Res<()> {
     list.push(m.clone());
     std::fs::create_dir_all(dir(data)).map_err(|e| e.to_string())?;
     let v = json!({ "models": list.iter().map(Model::to_json).collect::<Vec<_>>() });
-    std::fs::write(own_path(data), serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
+    std::fs::write(
+        own_path(data),
+        serde_json::to_string_pretty(&v).unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Whether a model fits this device.
@@ -235,19 +257,39 @@ pub fn judge(m: &Model, p: &Probe) -> Verdict {
     let on_card = 3.0 + 1.3 * params;
     let on_cpu = (10.0 + 8.0 * params) * 8.0 / (p.threads.max(2) as f64);
     if vram > 0 && need <= vram {
-        Verdict { fit: Fit::Good, place: "gpu", sec_per_photo: on_card }
+        Verdict {
+            fit: Fit::Good,
+            place: "gpu",
+            sec_per_photo: on_card,
+        }
     } else if vram > 0 && need <= vram + ram {
-        Verdict { fit: Fit::Slow, place: "mixed", sec_per_photo: (on_card * 3.0).min(on_cpu) }
+        Verdict {
+            fit: Fit::Slow,
+            place: "mixed",
+            sec_per_photo: (on_card * 3.0).min(on_cpu),
+        }
     } else if need <= ram {
-        Verdict { fit: Fit::Slow, place: "cpu", sec_per_photo: on_cpu }
+        Verdict {
+            fit: Fit::Slow,
+            place: "cpu",
+            sec_per_photo: on_cpu,
+        }
     } else {
-        Verdict { fit: Fit::NoFit, place: "", sec_per_photo: 0.0 }
+        Verdict {
+            fit: Fit::NoFit,
+            place: "",
+            sec_per_photo: 0.0,
+        }
     }
 }
 
 /// The model to offer first: the best one that runs on the card, else the quickest one that runs at all.
 pub fn recommend(models: &[Model], p: &Probe) -> Option<String> {
-    let judged: Vec<(&Model, Verdict)> = models.iter().filter(|m| !m.own).map(|m| (m, judge(m, p))).collect();
+    let judged: Vec<(&Model, Verdict)> = models
+        .iter()
+        .filter(|m| !m.own)
+        .map(|m| (m, judge(m, p)))
+        .collect();
     let good = judged
         .iter()
         .filter(|(_, v)| v.fit == Fit::Good)
@@ -273,7 +315,11 @@ fn choice_path(data: &Path) -> PathBuf {
 /// The model the user chose, if they did.
 pub fn chosen(data: &Path) -> Option<String> {
     let t = std::fs::read_to_string(choice_path(data)).ok()?;
-    serde_json::from_str::<Value>(&t).ok()?.get("id")?.as_str().map(str::to_string)
+    serde_json::from_str::<Value>(&t)
+        .ok()?
+        .get("id")?
+        .as_str()
+        .map(str::to_string)
 }
 
 pub fn choose(data: &Path, id: &str) -> Res<()> {
@@ -287,7 +333,9 @@ pub fn choose(data: &Path, id: &str) -> Res<()> {
 /// The model that is used: the chosen one, else the recommended one.
 pub fn current(data: &Path, p: &Probe) -> Option<Model> {
     let models = all(data);
-    let id = chosen(data).filter(|id| models.iter().any(|m| &m.id == id)).or_else(|| recommend(&models, p))?;
+    let id = chosen(data)
+        .filter(|id| models.iter().any(|m| &m.id == id))
+        .or_else(|| recommend(&models, p))?;
     models.into_iter().find(|m| m.id == id)
 }
 
@@ -323,24 +371,41 @@ pub fn options(data: &Path, p: &Probe) -> Value {
 /// `owner/name` from what the user typed: the name itself or a link to the model's page.
 pub fn parse_repo(input: &str) -> Option<String> {
     let mut s = input.trim().trim_end_matches('/');
-    for pre in ["https://huggingface.co/", "http://huggingface.co/", "huggingface.co/", "hf.co/", "https://hf.co/"] {
+    for pre in [
+        "https://huggingface.co/",
+        "http://huggingface.co/",
+        "huggingface.co/",
+        "hf.co/",
+        "https://hf.co/",
+    ] {
         if let Some(r) = s.strip_prefix(pre) {
             s = r;
         }
     }
     let mut parts = s.split('/');
     let (owner, name) = (parts.next()?, parts.next()?);
-    let ok = |x: &str| !x.is_empty() && x.len() <= 96 && x.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    (ok(owner) && ok(name) && !owner.starts_with('.') && !name.starts_with('.')).then(|| format!("{owner}/{name}"))
+    let ok = |x: &str| {
+        !x.is_empty()
+            && x.len() <= 96
+            && x.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    (ok(owner) && ok(name) && !owner.starts_with('.') && !name.starts_with('.'))
+        .then(|| format!("{owner}/{name}"))
 }
 
 /// Preferred ways of making a model smaller, best first (the usual balance of size and quality first).
-const MODEL_QUANTS: &[&str] = &["Q4_K_M", "Q4_K_S", "IQ4_XS", "Q5_K_M", "Q4_0", "Q5_K_S", "Q6_K", "Q8_0"];
+const MODEL_QUANTS: &[&str] = &[
+    "Q4_K_M", "Q4_K_S", "IQ4_XS", "Q5_K_M", "Q4_0", "Q5_K_S", "Q6_K", "Q8_0",
+];
 const MMPROJ_QUANTS: &[&str] = &["Q8_0", "F16", "BF16", "F32"];
 
 fn rank(name: &str, order: &[&str]) -> usize {
     let up = name.to_uppercase();
-    order.iter().position(|q| up.contains(q)).unwrap_or(order.len())
+    order
+        .iter()
+        .position(|q| up.contains(q))
+        .unwrap_or(order.len())
 }
 
 /// From a repository's file list (Hugging Face's tree: `path`, `size`, `lfs.size`), the model file and its
@@ -361,7 +426,9 @@ pub fn pick_files(tree: &Value) -> Res<(String, u64, String, u64)> {
                 .unwrap_or(0);
             Some((path, size))
         })
-        .filter(|(p, _)| p.to_lowercase().ends_with(".gguf") && !p.contains('/') && !p.contains("-of-0"))
+        .filter(|(p, _)| {
+            p.to_lowercase().ends_with(".gguf") && !p.contains('/') && !p.contains("-of-0")
+        })
         .collect();
     if files.is_empty() {
         return Err("У цієї моделі немає файлів GGUF, тож Скриня не вміє її запускати.".into());
@@ -384,7 +451,12 @@ pub fn pick_files(tree: &Value) -> Res<(String, u64, String, u64)> {
 /// A model from its repository's file list, as the user's own.
 pub fn own_model(repo: &str, tree: &Value) -> Res<Model> {
     let (model, model_mb, mmproj, mmproj_mb) = pick_files(tree)?;
-    let name = repo.rsplit('/').next().unwrap_or(repo).trim_end_matches("-GGUF").trim_end_matches("-gguf");
+    let name = repo
+        .rsplit('/')
+        .next()
+        .unwrap_or(repo)
+        .trim_end_matches("-GGUF")
+        .trim_end_matches("-gguf");
     Ok(Model {
         id: format!("own:{}", repo.to_lowercase()),
         name: name.replace(['-', '_'], " "),
@@ -404,7 +476,8 @@ pub fn own_model(repo: &str, tree: &Value) -> Res<Model> {
 
 /// Look the user's model up on Hugging Face: only its list of files is read.
 pub fn lookup(input: &str) -> Res<Model> {
-    let repo = parse_repo(input).ok_or("Напиши назву моделі з Hugging Face, як-от Qwen/Qwen3-VL-8B-Instruct-GGUF.")?;
+    let repo = parse_repo(input)
+        .ok_or("Напиши назву моделі з Hugging Face, як-от Qwen/Qwen3-VL-8B-Instruct-GGUF.")?;
     let agent = ureq::AgentBuilder::new()
         .try_proxy_from_env(true)
         .timeout(Duration::from_secs(30))
@@ -420,7 +493,11 @@ pub fn lookup(input: &str) -> Res<Model> {
         Err(ureq::Error::Status(401 | 403 | 404, _)) => {
             return Err("Не знайшов такої моделі на Hugging Face. Перевір назву.".into())
         }
-        Err(_) => return Err("Не вдалося з'єднатися з Hugging Face. Перевір інтернет і спробуй ще раз.".into()),
+        Err(_) => {
+            return Err(
+                "Не вдалося з'єднатися з Hugging Face. Перевір інтернет і спробуй ще раз.".into(),
+            )
+        }
     };
     own_model(&repo, &tree)
 }
@@ -478,7 +555,9 @@ mod tests {
     fn the_catalog_reads() {
         let b = bundled();
         assert!(b.len() >= 5);
-        assert!(b.iter().all(|m| m.model_mb > 0 && m.mmproj_mb > 0 && m.quality > 0));
+        assert!(b
+            .iter()
+            .all(|m| m.model_mb > 0 && m.mmproj_mb > 0 && m.quality > 0));
     }
 
     #[test]
@@ -502,18 +581,30 @@ mod tests {
         let all = bundled();
         let id = recommend(&all, &p).unwrap();
         assert_eq!(id, "qwen3-vl-2b");
-        assert_eq!(judge(all.iter().find(|m| m.id == id).unwrap(), &p).place, "cpu");
-        assert_eq!(judge(all.iter().find(|m| m.id == "gemma-3-12b").unwrap(), &p).fit, Fit::NoFit);
+        assert_eq!(
+            judge(all.iter().find(|m| m.id == id).unwrap(), &p).place,
+            "cpu"
+        );
+        assert_eq!(
+            judge(all.iter().find(|m| m.id == "gemma-3-12b").unwrap(), &p).fit,
+            Fit::NoFit
+        );
     }
 
     #[test]
     fn a_big_card_gets_the_best_ukrainian() {
-        assert_eq!(recommend(&bundled(), &pc(16384, 32768)).as_deref(), Some("gemma-3-12b"));
+        assert_eq!(
+            recommend(&bundled(), &pc(16384, 32768)).as_deref(),
+            Some("gemma-3-12b")
+        );
     }
 
     #[test]
     fn names_are_read_from_what_the_user_types() {
-        assert_eq!(parse_repo("Qwen/Qwen3-VL-8B-Instruct-GGUF").as_deref(), Some("Qwen/Qwen3-VL-8B-Instruct-GGUF"));
+        assert_eq!(
+            parse_repo("Qwen/Qwen3-VL-8B-Instruct-GGUF").as_deref(),
+            Some("Qwen/Qwen3-VL-8B-Instruct-GGUF")
+        );
         assert_eq!(
             parse_repo("https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/tree/main").as_deref(),
             Some("ggml-org/gemma-3-4b-it-GGUF")
@@ -535,13 +626,20 @@ mod tests {
             {"type": "file", "path": "mmproj-Model-Q8_0.gguf", "size": 100, "lfs": {"size": gb / 2}},
         ]);
         let m = own_model("someone/Model-GGUF", &tree).unwrap();
-        assert_eq!((m.model.as_str(), m.mmproj.as_str()), ("Model-Q4_K_M.gguf", "mmproj-Model-Q8_0.gguf"));
+        assert_eq!(
+            (m.model.as_str(), m.mmproj.as_str()),
+            ("Model-Q4_K_M.gguf", "mmproj-Model-Q8_0.gguf")
+        );
         assert_eq!(m.model_mb, 5 * 1024);
         assert!(m.own && m.params > 7.0 && m.params < 10.0);
 
         let no_eyes = json!([{"type": "file", "path": "Text-Q4_K_M.gguf", "size": 5}]);
         assert!(pick_files(&no_eyes).unwrap_err().contains("картинок"));
-        assert!(pick_files(&json!([{"type": "file", "path": "model.safetensors"}])).unwrap_err().contains("GGUF"));
+        assert!(
+            pick_files(&json!([{"type": "file", "path": "model.safetensors"}]))
+                .unwrap_err()
+                .contains("GGUF")
+        );
     }
 
     #[test]
@@ -563,7 +661,10 @@ mod tests {
         assert_eq!(current(d.path(), &p).unwrap().id, "own:me/x-gguf");
         assert!(choose(d.path(), "nothing").is_err());
         let f = files(d.path(), &m);
-        assert_eq!(f[0].0, "https://huggingface.co/me/X-GGUF/resolve/main/X-Q4_K_M.gguf");
+        assert_eq!(
+            f[0].0,
+            "https://huggingface.co/me/X-GGUF/resolve/main/X-Q4_K_M.gguf"
+        );
         assert!(f[0].1.starts_with(dir(d.path())));
         let o = options(d.path(), &p);
         assert_eq!(o["current"], "own:me/x-gguf");
@@ -573,7 +674,9 @@ mod tests {
     #[test]
     fn runtime_address_is_the_pinned_build() {
         let (u, _) = runtime_url(true);
-        assert!(u.ends_with(&format!("{RUNTIME_BUILD}/llama-{RUNTIME_BUILD}-bin-win-vulkan-x64.zip")));
+        assert!(u.ends_with(&format!(
+            "{RUNTIME_BUILD}/llama-{RUNTIME_BUILD}-bin-win-vulkan-x64.zip"
+        )));
         assert!(runtime_url(false).0.contains("-win-cpu-x64.zip"));
     }
 }

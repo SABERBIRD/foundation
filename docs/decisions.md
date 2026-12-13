@@ -825,3 +825,27 @@ The user looked at how Claude, Telegram, ChatGPT, Apple, Gboard and Wispr Flow d
   own language (not locked after the first phrase). A pick while speaking reads the current phrase again.
 - **No voice commands.**
 
+
+## Photo descriptions: the model is chosen before any download (2026-12-13)
+
+The user asked for a way to pick the description model that downloads nothing first, never answers «no
+choice», lets him take another model or add his own, and survives the models changing over the years.
+
+- **Fit from size, not from a test run.** Each model in `skrynia-describe/catalog.json` shows «Піде добре»,
+  «Буде повільно» or «Не влізе» and hours per 1000 photos, worked out from its download size and the
+  device probe (as LM Studio does). Nothing is downloaded to decide.
+- **Always a choice.** The smallest model (Qwen3-VL 2B) runs on the processor of any computer; a model that
+  does not fit is shown greyed out, never hidden. The recommended one is preselected (on a GTX 1070:
+  Qwen3-VL 8B, Q4_K_M), the rest are in the same list.
+- **The list changes with the program.** The catalog is a small file shipped with each version. «Додати
+  свою…» takes a Hugging Face name or link; the program reads the repository's file list, picks a 4-bit
+  GGUF and its picture part (mmproj), and refuses a model that cannot see pictures.
+- **One button installs** llama.cpp's server (pinned build, Windows for now) and the chosen model.
+- **Descriptions without the archive's context.** The Rust job sends the picture alone: descriptions
+  written with folders, events and neighbours' descriptions made frames of one folder read alike (see the
+  third-tier note of 2026-12-08). The descriptions the Python archive wrote (step `describe`, version 1)
+  are kept and searched.
+- **The language is checked in code** (Russian letters, CJK, too much Latin); a bad answer is asked once
+  more, and a still-bad one is kept with a `мова` mark.
+- **The model leaves the card when idle.** It runs only while photos wait, on mains power (or with «працювати
+  й від батареї»), and stops on pause, so games and other programs get the card back.

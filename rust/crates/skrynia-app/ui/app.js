@@ -688,6 +688,7 @@ function aboutFile(f, media = null, drawer = false) {
       where ? [el("dt", { text: "Папка" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
     f.labels.length || drawer ? [el("p", { class: "about-head", text: "Мітки" }),
       el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: l.name })), drawer ? add : null)] : null,
+    f.description ? [el("p", { class: "about-head", text: "Що на фото" }), el("p", { class: "about-text", text: String(f.description).replace(/\]\(\/label\/\d+\)/g, "").replace(/\[/g, "") })] : null,
     f.ocr ? [el("p", { class: "about-head", text: "Текст на фото" }), el("p", { class: "about-text", text: String(f.ocr).slice(0, 4000) })] : null,
     speechBlock(f.speech, media),
     el("p", {}, el("a", { class: "more-link", text: "Усе про файл…", onclick: () => { const id = f.id; closeQuickLook(); window.openFileView(id); } })),

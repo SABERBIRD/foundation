@@ -1,7 +1,8 @@
 //! The background work on its own thread: reading new files, then the text on pictures, faces, speech and
 //! playback copies, a few files at a time, each step only once its model or tool is installed; then,
 //! once reading is done and something changed, the grouping (duplicates, events, «та сама річ», series,
-//! label suggestions), which only ever proposes. The
+//! label suggestions), which only ever proposes; last, the descriptions of photos by the model the user
+//! chose, one photo per round, since each takes seconds to a minute. The
 //! user's own writes always go first (the writer's user line), pausing stops it after the file in hand,
 //! and every batch reports how far it got.
 //!
@@ -30,6 +31,9 @@ use skrynia_speech::speakers::VoiceEngine;
 use skrynia_speech::tokens::Tokenizer;
 use skrynia_speech::{job as speech, onnx as speech_onnx, voices};
 
+use skrynia_describe::job as describe;
+use skrynia_describe::server::{Place, Server};
+use skrynia_device::probe::Probe;
 use skrynia_device::{Job, State as DeviceState};
 
 use crate::{browse, device, power, story, Core};
@@ -47,7 +51,9 @@ const ON_BATTERY_LOOK: Duration = Duration::from_secs(60);
 pub const TELL_EVERY: Duration = Duration::from_millis(500);
 
 /// The steps, in the order the work takes them.
-pub const STEPS: [&str; 6] = ["parse", "ocr", "faces", "speech", "playback", "groups"];
+pub const STEPS: [&str; 7] = [
+    "parse", "ocr", "faces", "speech", "playback", "groups", "describe",
+];
 /// Light steps, taken before each of `STEPS` while any is waiting: stories, then voice notes.
 pub const LIGHT: [&str; 2] = ["story", "voice"];
 
@@ -60,6 +66,7 @@ pub fn step_ua(step: &str) -> &'static str {
         "speech" => "Мовлення",
         "playback" => "Копії відео",
         "groups" => "Групування",
+        "describe" => "Опис фото",
         "story" => "Розповіді",
         "voice" => "Голосові нотатки",
         _ => "Робота",
@@ -291,6 +298,11 @@ struct Worker {
     text: Slot<ocr_onnx::OnnxEngine>,
     faces: Slot<face_onnx::OnnxFaces>,
     speech: Slot<SpeechModels>,
+    /// The model describing photos, running while photos wait; stopped when none wait, on pause and on
+    /// battery, so the card and the memory are free again.
+    describe: Slot<Server>,
+    /// This computer, looked at once (where the description model runs).
+    probe: Option<Probe>,
     /// What the user confirmed after the device check (frames, picture size; places are set globally).
     device: Option<DeviceState>,
     /// Why a step stands still (a model that did not load or did not work).
@@ -316,6 +328,8 @@ impl Worker {
             text: Slot::Empty,
             faces: Slot::Empty,
             speech: Slot::Empty,
+            describe: Slot::Empty,
+            probe: None,
             device,
             notes: BTreeMap::new(),
             done: BTreeMap::new(),
@@ -381,10 +395,13 @@ impl Worker {
                 self.text = Slot::Empty;
                 self.faces = Slot::Empty;
                 self.speech = Slot::Empty;
+                self.describe = Slot::Empty;
                 // queued again once the work runs (never while paused: then nothing is written)
                 self.queued = false;
             }
             if self.signal.paused.load(Ordering::SeqCst) {
+                // «пауза» frees the computer: the description model leaves the card and the memory
+                self.describe = Slot::Empty;
                 self.tell("", true);
                 if self.signal.sleep(IDLE) {
                     self.retry_broken();
@@ -398,6 +415,7 @@ impl Worker {
             let heavy = self.heavy_allowed();
             let mut did = 0;
             if !heavy {
+                self.describe = Slot::Empty;
                 did += self.light();
                 if did == 0 {
                     self.tell("", true);
@@ -523,6 +541,9 @@ impl Worker {
         let again = matches!(self.text, Slot::Broken(_))
             || matches!(self.faces, Slot::Broken(_))
             || matches!(self.speech, Slot::Broken(_));
+        if matches!(self.describe, Slot::Broken(_)) {
+            self.describe = Slot::Empty;
+        }
         if matches!(self.text, Slot::Broken(_)) {
             self.text = Slot::Empty;
         }
@@ -705,6 +726,43 @@ impl Worker {
                     playback::run_queue(writer, &reader, &tools, data, Some(1), stop, |_, _| {})
                         .map_err(|e| e.to_string())?;
                 Ok(c.original + c.copied + c.failed)
+            }
+            "describe" => {
+                if !skrynia_describe::runtime_installed(data) {
+                    self.describe = Slot::Empty;
+                    return Ok(0);
+                }
+                let probe = self
+                    .probe
+                    .get_or_insert_with(|| Probe::detect(data))
+                    .clone();
+                let Some(model) = skrynia_describe::current(data, &probe) else {
+                    return Ok(0);
+                };
+                if !model.installed(data) || !skrynia_describe::runtime_installed(data) {
+                    self.describe = Slot::Empty;
+                    return Ok(0);
+                }
+                describe::queue_all(writer).map_err(|e| e.to_string())?;
+                if !pending(describe::KIND) {
+                    self.describe = Slot::Empty;
+                    return Ok(0);
+                }
+                // the user chose another model: the running one stops
+                if matches!(&self.describe, Slot::Ready(s) if s.model != model.id) {
+                    self.describe = Slot::Empty;
+                }
+                let place = Place::from_key(skrynia_describe::judge(&model, &probe).place);
+                let server = self
+                    .describe
+                    .get(|| Server::start(data, &model, place, probe.threads))?;
+                let c = describe::run_queue(writer, &reader, server, Some(1), stop)
+                    .map_err(|e| e.to_string())?;
+                if let Some(e) = c.engine_error {
+                    self.describe = Slot::Broken(e.clone());
+                    return Err(e);
+                }
+                Ok(c.described + c.skipped + c.failed)
             }
             "groups" => {
                 // after reading is done, and only when files were read or the user changed labels

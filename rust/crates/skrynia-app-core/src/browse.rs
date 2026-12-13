@@ -403,6 +403,9 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     }
     let text = step(&con, fid, "text").and_then(|t| t["text"].as_str().map(str::to_string));
     let ocr = step(&con, fid, "ocr").map(|o| o["text"].clone());
+    // what the photo shows, as the model described it (the Python archive kept only `description`)
+    let described =
+        step(&con, fid, "describe").and_then(|d| d["description"].as_str().map(str::to_string));
     let speech = step(&con, fid, skrynia_speech::job::KIND);
     let faces = step(&con, fid, skrynia_faces::job::KIND)
         .map(|f| f["faces"].clone())
@@ -429,6 +432,7 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
         "labels": labels,
         "text": text,
         "ocr": ocr,
+        "description": described,
         "speech": speech,
         "faces": faces,
     }))

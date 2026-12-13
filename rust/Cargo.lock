@@ -3902,8 +3902,12 @@ dependencies = [
 name = "skrynia-describe"
 version = "0.1.0"
 dependencies = [
+ "rusqlite",
  "serde_json",
  "skrynia-device",
+ "skrynia-import",
+ "skrynia-parse",
+ "skrynia-store",
  "tempfile",
  "ureq",
 ]
