@@ -444,8 +444,6 @@ button.recent { width: 100%; justify-content: flex-start; background: none; bord
 button.recent:hover { background: var(--hover); filter: none; }
 
 /* sidebar counts */
-.side-n { margin-left: auto; font-size: var(--fs-s); color: var(--muted); font-weight: 400; }
-.side-n:empty { display: none; }
 
 /* «Налаштування» like System Settings: grouped rows, name left, control right */
 .settings { max-width: 680px; }
@@ -682,3 +680,140 @@ dialog.sheet input { width: 100%; box-sizing: border-box; }
 .title-row h2 { margin-right: 2px; }
 /* the answers under a group of duplicates */
 .group-actions { margin-top: 8px; }
+
+/* ================================================================ «Темна кімната»: the look picked on 13 Dec 2026
+   (notes/design-loop/final/SPEC.md). Rules here come last and win over the older ones above. */
+.i-sliders { --i: url("icons/sliders-horizontal.svg"); } .i-chevron-down { --i: url("icons/chevron-down.svg"); }
+.i-info { --i: url("icons/info.svg"); } .i-map-pin { --i: url("icons/map-pin.svg"); } .i-calendar { --i: url("icons/calendar.svg"); }
+.i-hard-drive { --i: url("icons/hard-drive.svg"); } .i-scan-text { --i: url("icons/scan-text.svg"); } .i-ellipsis { --i: url("icons/ellipsis.svg"); }
+.i-chevron-left { --i: url("icons/chevron-left.svg"); } .i-chevron-right { --i: url("icons/chevron-right.svg"); }
+
+/* controls: pills. Primary = accent; the rest outlined on the surface. */
+button { border-radius: var(--r-pill); min-height: 38px; padding: 7px 16px; font-size: 14px; }
+button.quiet { border-color: var(--line); background: var(--panel); color: var(--text); }
+button.quiet:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }
+input, select { border-radius: 12px; border-color: var(--line); }
+select { appearance: none; -webkit-appearance: none; padding: 6px 32px 6px 14px; border: 1px solid var(--line); background: var(--panel)
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color: var(--text); font: inherit; font-size: 14px; border-radius: var(--r-pill); height: 38px; }
+h2 { font-weight: 500; }
+.tab { padding: 28px 36px 96px; }
+
+/* ---- «Усі файли»: the grid fills the page and scrolls under the floating search */
+#search.tab.on { display: block; position: relative; padding: 0; overflow: hidden; }
+#search > * { flex-shrink: initial; }
+#hits.hits { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 0 4px 96px; display: flex; flex-wrap: wrap; gap: 3px;
+  align-content: flex-start; outline: none; }
+#search.has-scrub #hits { right: 76px; }
+#hits > .hit:first-of-type { margin-top: 0; }
+#hits > p, #hits > .more { flex-basis: 100%; }
+#hits > .more { margin: 20px auto; flex-basis: auto; }
+
+/* the floating search: glass over the photos */
+#search-top.float { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 16; width: min(820px, calc(100% - 140px)); }
+#search.has-scrub #search-top.float { left: calc(50% - 38px); }
+#search-top .ff-wrap { display: block; position: relative; margin: 0; }
+#search-top .ff { flex-wrap: nowrap; min-height: 54px; margin: 0; padding: 6px 6px 6px 16px; gap: 8px; border-radius: var(--r-f);
+  background: color-mix(in srgb, var(--panel) 55%, transparent); backdrop-filter: blur(22px) saturate(1.5); -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); box-shadow: 0 10px 34px rgba(0, 0, 0, .35); overflow: visible; }
+#search-top .ff.focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent), 0 10px 34px rgba(0, 0, 0, .35); }
+#search-top .ff .ff-icon { width: 18px; height: 18px; color: var(--muted); }
+#search-top .ff input { font-size: 16px; min-width: 80px; padding: 4px 2px; }
+#search-top .ff input::placeholder { color: var(--muted); }
+#search-top .ff .tok { white-space: nowrap; }
+.ff-sep { width: 1px; height: 24px; background: var(--line); flex: none; margin: 0 2px; }
+#search-top details.filters > summary { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 8px 12px; border-radius: var(--r-pill);
+  min-height: 40px; font-size: 14px; white-space: nowrap; cursor: pointer; color: var(--text); }
+#search-top details.filters > summary .ic { width: 18px; height: 18px; color: var(--muted); }
+#search-top details.filters > summary:hover, #search-top details.filters[open] > summary { background: var(--hover); color: var(--text); }
+#search-top details.filters.set > summary { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+#search-top details.filters.set > summary .ic { color: var(--accent); }
+#search-top .filters-panel { top: calc(100% + 12px); right: -60px; border-radius: var(--r-f); }
+#search-top .ff-sort { background-color: transparent; border-color: transparent; min-height: 40px; height: 40px; flex: none; cursor: pointer; }
+#search-top .ff-sort:hover { background-color: var(--hover); }
+
+/* the drop-down under the focused field: choices at the left, «Умови» at the right */
+.ff-pop { position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 30; display: grid; grid-template-columns: minmax(0, 1fr) 188px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-f); box-shadow: 0 18px 50px rgba(0, 0, 0, .28); overflow: hidden; cursor: default; }
+.ff-pop.nolist { grid-template-columns: minmax(0, 1fr) 188px; }
+.ff-pop.nolist .ff-list::before { content: "Допиши ще слово або мітку, а умова скаже, як їх поєднати."; color: var(--muted); font-size: 14px; padding: 12px; display: block; }
+.ff-pop[hidden] { display: none; }
+#search-top .ff-list { position: static; border: 0; box-shadow: none; background: none; padding: 8px; max-height: 380px; overflow: auto; border-radius: 0; }
+.ff-list .sec { font-size: 12px; font-weight: 600; color: var(--muted); padding: 10px 12px 4px; }
+.ff-list .it { padding: 8px 12px; border-radius: 10px; font-size: 15px; gap: 10px; }
+.ff-list .it.hl { background: var(--hi); }
+.ff-list .it.search .ic { color: var(--muted); }
+.ff-list .n { font-size: 13px; }
+#search-top .ff-pal { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 12px; border-left: 1px solid var(--line); background: var(--surf2); }
+#search-top .ff-pal > b { font-size: 12px; color: var(--muted); font-weight: 600; margin: 0 2px 2px; }
+#search-top .ff-pal .tok { display: flex; justify-content: flex-start; gap: 10px; height: auto; min-width: 0; padding: 6px 10px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); border-radius: 10px; font-size: 14px; font-weight: 400; cursor: grab; }
+#search-top .ff-pal .tok:hover { border-color: var(--line-strong); }
+#search-top .ff-pal .tok.add { border-style: dashed; cursor: pointer; }
+#search-top .ff-pal kbd { font: 600 13px/1 inherit; font-family: inherit; min-width: 34px; text-align: center; padding: 4px 0; border-radius: 6px; background: var(--surf2); color: var(--text); }
+#search-top .ff-pal .tok > span { color: var(--muted); font-size: 12.5px; }
+.search-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, .35); z-index: 15; }
+.search-dim[hidden] { display: none; }
+
+/* the slices and labels under the field: pills over the photos, centred, one row; «Ще…» opens the rest */
+#search-top .slice-chips { justify-content: center; margin: 10px 0 0; gap: 6px; flex-wrap: wrap; }
+#search-top .slice-chip, #search-top .slice-chips .tok.pick, #search-top .more-chip { min-height: 36px; padding: 5px 14px; border: 1px solid transparent; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--panel) 72%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--text); font-size: 14px; font-weight: 500; }
+#search-top .slice-chip::before, #search-top .slice-chips .tok.pick::before { display: none; }
+#search-top .slice-chip:hover, #search-top .slice-chips .tok.pick:hover, #search-top .more-chip:hover { border-color: var(--line-strong); }
+#search-top .slice-chip.on, #search-top .slice-chips .tok.pick.on, #search-top .more-chip.on { background: var(--chipa); color: var(--chipai); border-color: transparent; }
+#search-top .more-panel { margin: 10px 0 0; border-radius: var(--r-f); box-shadow: var(--shadow); }
+#search-top .row.tools { justify-content: center; margin: 8px 0 0; gap: 8px; }
+#search-top .row.tools:not(:has(#slice-count:not(:empty), #slice-save:not([hidden]), #slice-name:not([hidden]))) { display: none; }
+#search-top .row.tools #slice-count { margin: 0; padding: 4px 12px; border-radius: var(--r-pill); font-size: 13px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--text); }
+#search-top .row.tools #slice-count:empty { display: none; }
+#search-top .row.tools #slice-save { min-height: 30px; padding: 4px 14px; font-size: 13px; }
+#search-top .ff-warn, #search-top #slice-notes, #search-top #slice-error { text-align: center; margin: 6px auto 0; padding: 4px 12px; width: fit-content;
+  border-radius: var(--r-pill); background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(10px); }
+#search-top .ff-warn:empty, #search-top #slice-notes:empty { display: none; }
+#search-top .label-panel { margin-top: 10px; border-radius: var(--r-f); }
+
+/* the live background: the first photos of the grid, blurred into colour under the search and the first month */
+.aura { position: absolute; left: -60px; right: -60px; top: -80px; height: 420px; display: flex; z-index: 0; pointer-events: none;
+  filter: blur(70px) saturate(1.6); opacity: .75; -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); overflow: hidden; }
+.aura img { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
+#hits > *:not(.aura) { position: relative; z-index: 1; }
+
+/* month headings: big and thin, then the year and how many files */
+.mh { flex-basis: 100%; display: flex; align-items: baseline; gap: 14px; margin: 0; padding: 44px 16px 14px; font-weight: 300; font-size: 52px; line-height: 1;
+  letter-spacing: -.025em; color: var(--text); }
+.mh span { font-size: 15px; color: var(--muted); letter-spacing: 0; font-weight: 400; }
+#hits > .mh:first-of-type, #hits > .aura + .mh { padding-top: var(--top-h, 140px); }
+
+/* tiles of a justified grid: no captions, square corners, the picture fills the tile */
+.jgrid { display: flex !important; flex-wrap: wrap; gap: 3px; align-content: flex-start; }
+.jgrid > .hit { flex: none; width: 200px; height: 200px; padding: 0; margin: 0; border: 0; border-radius: 0; background: var(--surf2); position: relative; overflow: hidden; }
+.jgrid > .hit .thumb { position: absolute; inset: 0; height: 100%; width: 100%; aspect-ratio: auto; border-radius: 0; background: var(--surf2); margin: 0; }
+.jgrid > .hit .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 0; }
+.jgrid > .hit .name { display: none; }
+.jgrid > .hit.noimg .name { display: block; position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; font-size: 12.5px; color: var(--muted);
+  text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; }
+.jgrid > .hit.noimg .tile-icon .ic { width: 44px; height: 44px; }
+.jgrid > .hit .sub { position: absolute; left: 6px; bottom: 6px; z-index: 2; margin: 0; max-width: calc(100% - 12px); font-size: 12px; background: rgba(0, 0, 0, .6); color: #fff;
+  border-radius: 6px; padding: 1px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jgrid > .hit.on { outline: none; }
+.jgrid > .hit.on .thumb::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: 0; box-shadow: none; }
+.jgrid > .hit .tick { position: absolute; top: 8px; left: 8px; z-index: 3; }
+.jgrid > .hit:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+/* the years at the right: their own column beside the photos, with a thumb */
+.scrub { position: absolute; right: 0; top: 0; bottom: 0; width: 76px; z-index: 12; border-left: 1px solid var(--line); background: var(--bg); cursor: pointer; user-select: none; }
+.scrub[hidden] { display: none; }
+.scrub-track { position: absolute; right: 14px; top: 150px; bottom: 30px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+.scrub-y { position: absolute; right: 26px; transform: translateY(-50%); background: none; border: 0; padding: 2px 4px; min-height: 0; font-size: 13px; color: var(--muted); font-weight: 500; border-radius: 6px; }
+.scrub-y:hover:not(:disabled) { color: var(--text); background: none; }
+.scrub-y::after { content: ""; position: absolute; right: -12px; top: 50%; width: 6px; height: 1px; background: var(--muted); }
+.scrub-y.on { color: var(--text); font-weight: 700; }
+.scrub-thumb { position: absolute; right: 11px; width: 8px; height: 44px; border-radius: 4px; background: var(--accent); top: 128px; pointer-events: none; transition: top .12s; }
+.scrub.drag .scrub-thumb { transition: none; }
+
+/* the bar for selected files sits in the middle of the page, past the rail */
+.selbar { left: calc(50% + var(--rail) / 2); border-radius: var(--r-pill); }
+/* «+» in the corner: the accent */
+.fab { background: var(--accent); color: var(--on-accent); }

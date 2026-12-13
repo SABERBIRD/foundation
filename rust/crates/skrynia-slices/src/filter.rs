@@ -473,13 +473,18 @@ impl Sort {
 
     /// SQL `ORDER BY` over the file `f`: one date for each file, the best known one (when it was taken),
     /// and until the file is read its time on the disk it came from, so a file being read does not jump.
-    pub fn order_sql(self) -> &'static str {
+    pub fn order_sql(self) -> String {
         match self {
-            Sort::Newest => "coalesce(f.taken_at,(SELECT min(o.mtime) FROM origins o WHERE o.file_id=f.id),f.added_at) DESC, f.id",
-            Sort::Oldest => "coalesce(f.taken_at,(SELECT min(o.mtime) FROM origins o WHERE o.file_id=f.id),f.added_at), f.id",
+            Sort::Newest => format!("{WHEN_SQL} DESC, f.id"),
+            Sort::Oldest => format!("{WHEN_SQL}, f.id"),
         }
     }
 }
+
+/// SQL over the file `f`: the date a file is sorted and grouped by (ISO text). When it was taken, and until
+/// the file is read its time on the disk it came from, else when it came into the archive.
+pub const WHEN_SQL: &str =
+    "coalesce(f.taken_at,(SELECT min(o.mtime) FROM origins o WHERE o.file_id=f.id),f.added_at)";
 
 /// A filter to run: the condition, whether the archive's open proposals count, the order.
 #[derive(Debug, Clone, PartialEq)]
@@ -509,6 +514,8 @@ impl Filter {
 pub struct Page {
     pub total: i64,
     pub ids: Vec<String>,
+    /// each file's date as it is sorted by (`WHEN_SQL`), beside `ids`
+    pub whens: Vec<Option<String>>,
 }
 
 /// Run a resolved filter: files not in the trash, in its order.
@@ -528,16 +535,44 @@ pub fn run(con: &Connection, f: &Filter, limit: usize, offset: usize) -> Res<Pag
     all.push(Sql::Integer(offset as i64));
     let mut st = con
         .prepare(&format!(
-            "SELECT f.id {base} ORDER BY {} LIMIT ? OFFSET ?",
+            "SELECT f.id, {WHEN_SQL} {base} ORDER BY {} LIMIT ? OFFSET ?",
             f.sort.order_sql()
         ))
         .map_err(err)?;
-    let ids = st
-        .query_map(rusqlite::params_from_iter(all.iter()), |r| r.get(0))
+    let rows = st
+        .query_map(rusqlite::params_from_iter(all.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
         .map_err(err)?
-        .collect::<rusqlite::Result<Vec<String>>>()
+        .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
-    Ok(Page { total, ids })
+    let (ids, whens) = rows.into_iter().unzip();
+    Ok(Page { total, ids, whens })
+}
+
+/// The months a filter's files fall in (`YYYY-MM` of `WHEN_SQL`, "" for a file with no date), in the
+/// filter's order, with how many files each has: the headings of a grid and the years beside it.
+pub fn months(con: &Connection, f: &Filter) -> Res<Vec<(String, i64)>> {
+    register(con)?;
+    let (cond, params) = compile(&f.cond, f.proposals)?;
+    let dir = match f.sort {
+        Sort::Newest => "DESC",
+        Sort::Oldest => "ASC",
+    };
+    let mut st = con
+        .prepare(&format!(
+            "SELECT coalesce(substr({WHEN_SQL},1,7),'') AS m, COUNT(*) FROM files f \
+             WHERE f.trashed_at IS NULL AND {cond} GROUP BY m ORDER BY m {dir}"
+        ))
+        .map_err(err)?;
+    let rows = st
+        .query_map(rusqlite::params_from_iter(params.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(rows)
 }
 
 /// How many files have a label (as the filter counts them).

@@ -293,9 +293,20 @@ pub fn run(core: &Core, v: &Value, limit: usize, offset: usize) -> Res<Value> {
     let page = filter::run(&con, &f, limit, offset)?;
     let mut st = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
     let mut files = Vec::with_capacity(page.ids.len());
-    for id in &page.ids {
-        files.push(st.query_row([id], |r| hit(&con, r)).map_err(err)?);
+    for (id, when) in page.ids.iter().zip(&page.whens) {
+        let mut h = st.query_row([id], |r| hit(&con, r)).map_err(err)?;
+        h["when"] = json!(when);
+        files.push(h);
     }
+    // the months the files fall in, for the grid's headings and the years at its side (with the first page)
+    let months: Vec<Value> = if offset == 0 {
+        filter::months(&con, &f)?
+            .into_iter()
+            .map(|(m, n)| json!({"m": m, "n": n}))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // each label of the query with its own files, so a filter that finds nothing says why
     let index = index(core, &con)?;
     let mut parts = Vec::new();
@@ -305,7 +316,7 @@ pub fn run(core: &Core, v: &Value, limit: usize, offset: usize) -> Res<Value> {
             parts.push(shown(l, None, files, proposed));
         }
     }
-    Ok(json!({"total": page.total, "files": files, "query": f.to_json(false), "parts": parts}))
+    Ok(json!({"total": page.total, "files": files, "query": f.to_json(false), "parts": parts, "months": months}))
 }
 
 /// The saved slices, by name; a file that cannot be read is listed with its error.

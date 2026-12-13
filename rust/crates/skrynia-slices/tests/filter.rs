@@ -516,3 +516,32 @@ fn a_slice_is_renamed_and_its_file_follows() {
     assert_eq!(c.file, b.file);
     assert_eq!(slices::open(w.space(), &c.file).unwrap().name, "вироби");
 }
+
+#[test]
+fn months_and_dates_follow_the_order() {
+    let w = world();
+    let con = w.con();
+    let index = Index::load(&con, w.space()).unwrap();
+    for sort in [Sort::Newest, Sort::Oldest] {
+        let mut f = Filter::from_json(&json!({"filter": {"all": []}})).unwrap();
+        f.sort = sort;
+        f.cond.resolve(&index).unwrap();
+        let page = filter::run(&con, &f, 100, 0).unwrap();
+        assert_eq!(page.ids.len(), page.whens.len());
+        let months = filter::months(&con, &f).unwrap();
+        // every file is in one month, and the months come in the files' order
+        assert_eq!(months.iter().map(|(_, n)| n).sum::<i64>(), page.total);
+        let seen: Vec<String> = page
+            .whens
+            .iter()
+            .map(|w| w.as_deref().unwrap_or("").chars().take(7).collect())
+            .fold(Vec::new(), |mut v, m| {
+                if v.last() != Some(&m) {
+                    v.push(m);
+                }
+                v
+            });
+        let listed: Vec<String> = months.iter().map(|(m, _)| m.clone()).collect();
+        assert_eq!(seen, listed);
+    }
+}

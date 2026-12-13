@@ -375,6 +375,7 @@ function hitCard(h, list) {
     // the same bytes the archive keeps in another folder: shown where the user put it, with where it is kept
     h.copy_of != null ? el("div", { class: "sub", text: h.copy_here ? `та сама, що «${h.copy_name}»` : `та сама, що в «${h.copy_of ? h.copy_of.split("/").pop() : "Архів"}»` }) : null);
   if (h.copy_of != null) card.classList.add("copy");
+  if (!h.thumb) card.classList.add("noimg");
   card._hit = h;
   card._list = list;
   card.addEventListener("click", (e) => { e.stopPropagation(); selectCard(card, e); });
@@ -499,10 +500,19 @@ document.addEventListener("keydown", (e) => {
   const grid = card.parentElement;
   const cards = [...grid.querySelectorAll(":scope > .hit")];
   const i = cards.indexOf(card);
-  const perRow = Math.max(1, Math.round(grid.clientWidth / (card.offsetWidth + 8)));
-  const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: perRow, ArrowUp: -perRow }[e.key];
-  if (step == null) return;
-  const next = cards[i + step];
+  let next = null;
+  if (e.key === "ArrowRight") next = cards[i + 1];
+  else if (e.key === "ArrowLeft") next = cards[i - 1];
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // rows differ in length: the tile straight below (or above), nearest by the middle
+    const r = card.getBoundingClientRect(), mid = r.left + r.width / 2, down = e.key === "ArrowDown";
+    const line = cards.filter((c) => { const q = c.getBoundingClientRect(); return down ? q.top >= r.bottom - 1 : q.bottom <= r.top + 1; });
+    if (line.length) {
+      const edge = down ? Math.min(...line.map((c) => c.getBoundingClientRect().top)) : Math.max(...line.map((c) => c.getBoundingClientRect().top));
+      const row = line.filter((c) => Math.abs(c.getBoundingClientRect().top - edge) < 2);
+      next = row.reduce((b, c) => { const q = c.getBoundingClientRect(), d = Math.abs(q.left + q.width / 2 - mid); return !b || d < b.d ? { c, d } : b; }, null)?.c;
+    }
+  } else return;
   if (next) { e.preventDefault(); selectCard(next, e.shiftKey ? { shiftKey: true } : null); next.scrollIntoView({ block: "nearest" }); }
 });
 
@@ -941,8 +951,8 @@ function render() {
   ff.querySelectorAll(".tok, .ff-mark").forEach((c) => c.remove());
   toks.forEach((tk, i) => ff.insertBefore(tokEl(tk, i), $("ff-input")));
   markChips();
-  $("ff-pal").hidden = !toks.some(isTerm) && !complex;
   drawSaveButton();
+  syncPop();
   const warn = $("ff-warn");
   if (complex) {
     warn.textContent = "Цей зріз складніший, ніж показує поле, тому він працює як є.";
@@ -982,8 +992,22 @@ function tokClick(i, target) {
 function closeList() {
   ffItems = [];
   ffHl = -1;
-  $("ff-list").hidden = true;
+  $("ff-list").replaceChildren();
+  syncPop();
 }
+
+// The drop-down under the focused field: the choices for what is typed, and «Умови» beside them.
+// It shows while the field has focus and there is something to offer; the grid behind it dims.
+function syncPop() {
+  const focused = document.activeElement === $("ff-input");
+  const show = focused && (ffItems.length > 0 || toks.some(isTerm));
+  $("ff-pop").hidden = !show;
+  $("ff-pop").classList.toggle("nolist", !ffItems.length);
+  $("search-dim").hidden = !show;
+  $("ff").classList.toggle("open", show);
+}
+$("ff-pop").addEventListener("mousedown", (e) => e.preventDefault());
+$("search-dim").addEventListener("mousedown", (e) => { e.preventDefault(); $("ff-input").blur(); });
 
 // The choices for the text typed. The first row searches for the text itself (what Enter does); labels
 // with files come next. Nothing is chosen until the user
@@ -1017,7 +1041,7 @@ function drawList() {
     row.addEventListener("mousemove", () => { if (ffHl !== i) { ffHl = i; drawList(); } });
     return row;
   }));
-  box.hidden = false;
+  syncPop();
   const hl = box.querySelector(".hl");
   if (hl) hl.scrollIntoView({ block: "nearest" });
 }
@@ -1066,11 +1090,11 @@ function moveHl(d) {
 }
 
 $("ff-input").addEventListener("input", () => (hintTimer = later(suggest, 120, hintTimer)));
-$("ff-input").addEventListener("focus", () => $("ff").classList.add("focus"));
+$("ff-input").addEventListener("focus", () => { $("ff").classList.add("focus"); syncPop(); });
 $("ff-input").addEventListener("blur", () => { $("ff").classList.remove("focus"); closeList(); });
 $("ff-input").addEventListener("keydown", async (e) => {
   const input = $("ff-input");
-  const open = !$("ff-list").hidden;
+  const open = ffItems.length > 0;
   if (e.key === "ArrowDown" && open) { e.preventDefault(); moveHl(1); }
   else if (e.key === "ArrowUp" && open) { e.preventDefault(); moveHl(-1); }
   else if ((e.key === "Enter" || e.key === "Tab") && input.value.trim()) {
@@ -1160,7 +1184,7 @@ $("ff").addEventListener("pointerdown", (e) => {
   e.preventDefault();
   startPress(e, +c.dataset.i, toks[+c.dataset.i], c);
 });
-$("ff").addEventListener("click", (e) => { if (!e.target.closest(".tok")) $("ff-input").focus(); });
+$("ff").addEventListener("click", (e) => { if (!e.target.closest(".tok, details, select")) $("ff-input").focus(); });
 document.querySelectorAll("#ff-pal .tok[data-t]").forEach((p) =>
   p.addEventListener("pointerdown", (e) => { e.preventDefault(); startPress(e, null, { t: p.dataset.t, v: p.dataset.v }, p); }));
 document.querySelector("#ff-pal [data-add]").addEventListener("click", () => {
@@ -1199,10 +1223,19 @@ async function runFilter() {
     sliceError(null);
     const everything = !toks.length && !complex && query.filter.all && !query.filter.all.length;
     emptyArchive(everything && !r.total);
-    $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? filesText(r.total) : `Знайдено ${r.total}`;
-    $("hits").replaceChildren();
+    // the count shows once something is chosen; «Усі файли» count by month in the headings
+    $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? "" : `Знайдено ${r.total}`;
+    const box = $("hits");
+    box.replaceChildren();
+    box._lastMonth = null;
+    box._months = r.months || [];
+    box._query = query;
+    box._total = r.total;
     shownHits = [];
     showPage(r, 0, query, seq);
+    box.prepend(aura(r.files));
+    drawScrub();
+    box.scrollTop = 0;
   } catch (e) {
     if (seq !== runSeq) return;
     sliceError(e);
@@ -1217,9 +1250,21 @@ function showPage(r, offset, query, seq) {
   const box = $("hits");
   box.querySelector(".more")?.remove();
   shownHits.push(...r.files);
-  box.append(...r.files.map((h) => hitCard(h, shownHits)));
+  // a heading where the month changes, as in Photos: «Грудень» and «2026 · 7 файлів»
+  const counts = new Map((box._months || []).map((x) => [x.m, x.n]));
+  for (const h of r.files) {
+    const m = (h.when || "").slice(0, 7);
+    if (m !== box._lastMonth) {
+      box.append(monthHead(m, counts.get(m)));
+      box._lastMonth = m;
+    }
+    box.append(hitCard(h, shownHits));
+  }
+  box._cards = [...box.querySelectorAll(":scope > .hit")];
+  justify(box);
   const next = offset + r.files.length;
-  if (next >= r.total || !r.files.length) return;
+  box._more = next < r.total && r.files.length ? next : null;
+  if (box._more == null) return;
   let asked = false;
   const load = async () => {
     if (asked) return;
@@ -1232,11 +1277,218 @@ function showPage(r, offset, query, seq) {
     }
   };
   const more = el("button", { class: "quiet more", text: "Показати ще", onclick: load });
+  more._load = load;
   box.append(more);
   new IntersectionObserver((seen, obs) => {
     if (seen.some((x) => x.isIntersecting)) { obs.disconnect(); load(); }
   }, { root: box, rootMargin: "400px" }).observe(more);
 }
+
+const MONTH_NAMES = ["Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"];
+
+function monthHead(m, n) {
+  const h = el("h2", { class: "mh" });
+  h.dataset.month = m;
+  if (!m) return fill(h, "Без дати", n ? el("span", { text: filesText(n) }) : null), h;
+  const [y, mo] = m.split("-");
+  fill(h, MONTH_NAMES[+mo - 1] || m, el("span", { text: n ? `${y} · ${filesText(n)}` : y }));
+  return h;
+}
+
+// The «live background» under the search: the first pictures of the grid, blurred into colour.
+function aura(files) {
+  const pics = files.filter((h) => h.thumb).slice(0, 6);
+  return el("div", { class: "aura", "aria-hidden": "true" },
+    pics.map((h) => el("img", { src: convertFileSrc(h.thumb), alt: "", decoding: "async" })));
+}
+
+// ---- grids in justified rows, as in Google Photos: each picture keeps its shape, every row fills the width,
+// 3px apart; a short last row joins the row above or fills the width, so there is no hole at the end.
+
+const JGAP = 3;
+function tileAspect(h) {
+  if (h && h.width > 0 && h.height > 0) return Math.min(2.6, Math.max(0.5, h.width / h.height));
+  return h && h.kind === "document" ? 0.75 : 1;
+}
+
+function justify(grid) {
+  if (!grid || !grid.isConnected) return;
+  const cs = getComputedStyle(grid);
+  const W = Math.floor(grid.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) - 1;
+  if (W <= 0) return;
+  grid._w = grid.clientWidth;
+  const H = Math.max(140, Math.min(260, W / 6.2));
+  const place = (row, h) => {
+    const ws = row.map((c) => Math.floor(c._a * h));
+    if (h !== H || row._full) {
+      const used = ws.slice(0, -1).reduce((a, b) => a + b, 0) + JGAP * (row.length - 1);
+      ws[ws.length - 1] = W - used;
+    }
+    row.forEach((c, i) => { c.style.width = `${ws[i]}px`; c.style.height = `${Math.round(h)}px`; });
+  };
+  const flush = (tiles) => {
+    const rows = [];
+    let row = [], sum = 0;
+    for (const c of tiles) {
+      c._a = tileAspect(c._hit);
+      row.push(c);
+      sum += c._a;
+      if (sum * H + JGAP * (row.length - 1) < W) continue;
+      // the row is full: end it with this tile or before it, whichever keeps the height nearer the aim
+      const hWith = (W - JGAP * (row.length - 1)) / sum;
+      const hWithout = row.length > 1 ? (W - JGAP * (row.length - 2)) / (sum - c._a) : Infinity;
+      if (Math.abs(Math.log(hWithout / H)) < Math.abs(Math.log(hWith / H))) {
+        row.pop();
+        row._sum = sum - c._a;
+        rows.push(row);
+        row = [c];
+        sum = c._a;
+      } else {
+        row._sum = sum;
+        rows.push(row);
+        row = [];
+        sum = 0;
+      }
+    }
+    for (const r of rows) { r._full = true; place(r, (W - JGAP * (r.length - 1)) / r._sum); }
+    if (!row.length) return;
+    const natural = sum * H + JGAP * (row.length - 1);
+    if (natural >= W * 0.66) { row._full = true; return place(row, (W - JGAP * (row.length - 1)) / sum); }
+    const prev = rows[rows.length - 1];
+    if (prev) {
+      const both = [...prev, ...row], tot = prev._sum + sum;
+      const h = (W - JGAP * (both.length - 1)) / tot;
+      if (h >= H * 0.6) { both._full = true; return place(both, h); }
+    }
+    place(row, H);
+  };
+  let run = [];
+  for (const c of grid.children) {
+    if (c.classList.contains("hit") && !c.classList.contains("folder")) run.push(c);
+    else if (!c.classList.contains("aura") && !c.classList.contains("tick")) { flush(run); run = []; }
+  }
+  flush(run);
+}
+
+function relayoutGrids() {
+  document.querySelectorAll(".jgrid").forEach((g) => { if (g.offsetParent) justify(g); });
+  if (typeof drawScrub === "function") drawScrub();
+}
+// a grid is laid out again when its width changes (the window, the rail, the scroller's bar)
+const jgridSeen = new ResizeObserver((all) => {
+  for (const e of all) if (e.target._w !== e.target.clientWidth) justify(e.target);
+  drawScrub();
+});
+new MutationObserver(() => document.querySelectorAll(".jgrid").forEach((g) => { if (!g._watched) { g._watched = true; jgridSeen.observe(g); } }))
+  .observe(document.body, { childList: true, subtree: true });
+
+// ---- the years at the right of «Усі файли»: a column beside the photos with a thumb; a press or a drag
+// on it goes to that place in time (the files up to it are loaded first).
+
+function scrubYears() {
+  const box = $("hits"), months = box._months || [], total = box._total || 0;
+  const years = [];
+  let before = 0;
+  for (const x of months) {
+    const y = x.m ? x.m.slice(0, 4) : "";
+    if (y && (!years.length || years[years.length - 1].y !== y)) years.push({ y, at: before });
+    before += x.n;
+  }
+  return { years, total };
+}
+
+function drawScrub() {
+  const sc = $("scrub");
+  if (!sc) return;
+  const { years, total } = scrubYears();
+  const on = currentTab() === "search" && years.length > 1 && !$("hits").hidden;
+  sc.hidden = !on;
+  $("search").classList.toggle("has-scrub", on);
+  if (!on) return;
+  sc.querySelectorAll(".scrub-y").forEach((x) => x.remove());
+  const top = 150, h = sc.clientHeight - top - 30;
+  let last = -100;
+  for (const y of years) {
+    const at = top + (y.at / total) * h;
+    if (at - last < 22) continue; // years too close to read are left out
+    last = at;
+    const t = el("button", { class: "scrub-y", text: y.y, onclick: (e) => { e.stopPropagation(); scrubTo(y.at); } });
+    t.style.top = `${at}px`;
+    t.dataset.y = y.y;
+    sc.append(t);
+  }
+  markScrub();
+}
+
+// where the grid is now: the first tile in view, as a share of all the files
+function markScrub() {
+  const sc = $("scrub"), box = $("hits");
+  if (!sc || sc.hidden) return;
+  const total = box._total || 1, top = 150, h = sc.clientHeight - top - 30;
+  const y0 = box.getBoundingClientRect().top + 120;
+  let i = 0, year = "";
+  for (let k = 0; k < shownHits.length; k++) {
+    const c = box._cards?.[k];
+    if (!c) break;
+    if (c.getBoundingClientRect().bottom >= y0) { i = k; year = (shownHits[k].when || "").slice(0, 4); break; }
+  }
+  $("scrub-thumb").style.top = `${top + (i / total) * h - 22}px`;
+  sc.querySelectorAll(".scrub-y").forEach((x) => x.classList.toggle("on", x.dataset.y === year));
+}
+
+async function scrubTo(index) {
+  const box = $("hits");
+  // the start of the month that holds file `index`
+  let at = 0;
+  for (const x of box._months || []) { if (at + x.n > index) break; at += x.n; }
+  while (shownHits.length <= at && box._more != null) {
+    const more = box.querySelector(".more");
+    if (!more || !more._load) break;
+    const before = shownHits.length;
+    await more._load();
+    if (shownHits.length === before) break;
+  }
+  const card = box._cards?.[at];
+  if (!card) return;
+  let head = card.previousElementSibling;
+  while (head && !head.classList.contains("mh")) head = head.previousElementSibling;
+  const target = head || card;
+  const topH = parseFloat(getComputedStyle($("search")).getPropertyValue("--top-h")) || 130;
+  box.scrollTop = target.offsetTop + (head ? parseFloat(getComputedStyle(head).paddingTop) : 0) - topH;
+  markScrub();
+}
+
+{
+  const sc = $("scrub");
+  const pick = (e) => {
+    const { total } = scrubYears(), top = 150, h = sc.clientHeight - top - 30;
+    const f = Math.min(1, Math.max(0, (e.clientY - sc.getBoundingClientRect().top - top) / h));
+    return Math.min(total - 1, Math.floor(f * total));
+  };
+  sc.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".scrub-y")) return;
+    sc.setPointerCapture(e.pointerId);
+    sc.classList.add("drag");
+    const move = (ev) => { $("scrub-thumb").style.top = `${Math.min(sc.clientHeight - 74, Math.max(128, ev.clientY - sc.getBoundingClientRect().top - 22))}px`; };
+    const up = (ev) => {
+      sc.removeEventListener("pointermove", move);
+      sc.removeEventListener("pointerup", up);
+      sc.classList.remove("drag");
+      scrubTo(pick(ev));
+    };
+    move(e);
+    sc.addEventListener("pointermove", move);
+    sc.addEventListener("pointerup", up);
+  });
+  let raf = 0;
+  $("hits").addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; markScrub(); }); });
+}
+
+// the room the floating search takes at the top of the grid
+new ResizeObserver(() => {
+  const r = $("search-top").getBoundingClientRect();
+  if (r.height) $("search").style.setProperty("--top-h", `${Math.round(r.height + 14 + 20)}px`);
+}).observe($("search-top"));
 
 // «Усі файли» and what a search found: the same bar as in Photos while files are selected.
 {
@@ -1376,7 +1628,7 @@ function bump(k) {
 
 let allSlices = [];
 let allLabels = [];
-const TOP_ROWS = 2;
+const TOP_ROWS = 1;
 
 async function loadSlices() {
   if (!$("kinds").childElementCount) {
@@ -2383,7 +2635,7 @@ function markFilters() {
   const parts = [...d.querySelectorAll(".kind-chip.on")].map((b) => b.textContent);
   const when = $("date-when");
   if (when.value && datesOf(when.value)) parts.push(when.value === "pick" ? "свої дати" : when.selectedOptions[0].textContent.toLowerCase());
-  d.querySelector("summary").textContent = parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Тип і дата";
+  d.querySelector("summary .sum").textContent = parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Тип і дата";
   if (typeof drawSaveButton === "function") drawSaveButton();
 }
 document.querySelector("details.filters")?.addEventListener("input", markFilters);

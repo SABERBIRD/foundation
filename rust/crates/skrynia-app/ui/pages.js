@@ -50,7 +50,7 @@ function goBack() {
 // A grid of files like «Усі файли» (a double-click opens Quick Look); `pickable` gives tiles a tick box.
 function gallery(files, pickable) {
   const picked = new Set();
-  const grid = el("div", { class: "hits gallery" }, files.map((h) => {
+  const grid = el("div", { class: "hits gallery jgrid" }, files.map((h) => {
     const card = hitCard(h, files);
     if (pickable) {
       const box = el("input", { type: "checkbox", class: "tick", "aria-label": "Вибрати", onclick: (e) => {
