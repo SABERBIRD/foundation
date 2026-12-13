@@ -243,7 +243,7 @@ pub fn card(core: &Core, args: &Value) -> Res<Value> {
             None
         };
         branches.entry(branch).or_default().push(json!({
-            "id": lid, "shown": shown, "doubts": notes, "ctl": ctl,
+            "id": lid, "shown": shown, "doubts": notes, "ctl": ctl, "kind": r0.kind,
         }));
     }
     // the system asks about these labels: the question is recorded like everywhere else

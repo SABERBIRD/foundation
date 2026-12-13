@@ -42,6 +42,59 @@ fn pair(p: &labelops::Pair) -> Value {
 
 // ---------------------------------------------------------------- «Мітки»
 
+/// «Мітки» as albums: every label the user sees (no service ones: types, formats, folders, months) with
+/// its number of files and a cover, the newest picture among them. Folder names are not labels.
+pub fn albums(core: &Core) -> Res<Value> {
+    let con = core.reader()?;
+    let mut st = con
+        .prepare(
+            "SELECT l.id, coalesce(n.name,l.name), COUNT(DISTINCT fl.file_id)
+             FROM labels l JOIN applied_file_labels fl ON fl.label_id=l.id
+             JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+             LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=1
+             WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
+             AND fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=1) AND NOT EXISTS (
+                 SELECT 1 FROM applied_file_labels no WHERE no.label_id=l.id AND no.file_id=fl.file_id
+                 AND no.user_id=1 AND no.source IN ('set','confirmed') AND no.value<0)
+             GROUP BY l.id",
+        )
+        .map_err(err)?;
+    let rows: Vec<(String, String, i64)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)?;
+    let mut cover = con
+        .prepare(
+            "SELECT f.id FROM applied_file_labels fl JOIN files f ON f.id=fl.file_id
+             WHERE fl.label_id=? AND fl.value>0 AND f.trashed_at IS NULL AND f.kind='image' AND f.sensitive=0
+             ORDER BY f.taken_at DESC LIMIT 8",
+        )
+        .map_err(err)?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, name, files) in rows {
+        let ids: Vec<String> = cover
+            .query_map([&id], |r| r.get(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)?;
+        let thumb = ids.iter().find_map(|fid| crate::browse::thumb(&con, fid)).or_else(|| {
+            ids.first().and_then(|fid| {
+                skrynia_import::import::file_path(&con, fid)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.display().to_string())
+            })
+        });
+        out.push(json!({"id": id, "name": name, "files": files, "thumb": thumb}));
+    }
+    out.sort_by(|a, b| {
+        skrynia_slices::fold(a["name"].as_str().unwrap_or(""))
+            .cmp(&skrynia_slices::fold(b["name"].as_str().unwrap_or("")))
+    });
+    Ok(json!({"labels": out}))
+}
+
 pub fn labels(core: &Core) -> Res<Value> {
     let con = core.reader()?;
     let t = tree::slices(&con).map_err(err)?;

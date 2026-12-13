@@ -406,7 +406,7 @@ fn sql(c: &Cond, proposals: bool, p: &mut Vec<Sql>) -> Res<String> {
             // Files already read are found by the text index; files not read yet by their folder and name.
             let words: Vec<String> = t
                 .split_whitespace()
-                .map(|w| format!("\"{}\"", w.replace('"', "")))
+                .map(|w| format!("\"{}\"*", w.replace('"', "")))
                 .collect();
             p.push(Sql::Text(words.join(" ")));
             p.push(Sql::Text(format!("%{}%", t.replace(['%', '_'], ""))));

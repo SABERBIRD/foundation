@@ -46,8 +46,57 @@ pub fn suggest(core: &Core, text: &str, branch: Option<&str>, limit: usize) -> R
             shown(l, alias, files, proposed),
         ));
     }
-    found.sort_by_key(|(empty, _)| *empty);
-    Ok(found.into_iter().take(limit).map(|(_, v)| v).collect())
+    // labels with files of their own first; a label that is only proposed never leads the list
+    found.sort_by_key(|(empty, v)| (*empty, v["files"].as_i64().unwrap_or(0) == 0));
+    let mut out: Vec<Value> = found.into_iter().map(|(_, v)| v).collect();
+    // the archive's folders, by name: «Шрайк» finds the files of the folder Шрайк
+    let f = fold(text.trim());
+    if !f.is_empty() {
+        let mut st = con
+            .prepare(
+                "SELECT l.id, l.name FROM labels l JOIN label_details d ON d.id=l.id
+                 JOIN labels p ON p.id=d.parent_id
+                 WHERE l.service=1 AND l.role='facet' AND p.name='Папка'",
+            )
+            .map_err(err)?;
+        let rows: Vec<(String, String)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let mut folders: Vec<(u8, Value)> = Vec::new();
+        for (id, name) in rows {
+            let n = fold(&name);
+            let rank = if n == f {
+                0
+            } else if n.starts_with(&f) {
+                1
+            } else if f.chars().count() >= 3 && n.contains(&f) {
+                2
+            } else {
+                continue;
+            };
+            let files = filter::count(&con, &id, false)?;
+            if files == 0 {
+                continue;
+            }
+            folders.push((rank, json!({"id": id, "name": name, "hint": "папка", "folder": true,
+                "files": files, "proposed": 0, "twins": 0})));
+        }
+        folders.sort_by_key(|(r, _)| *r);
+        // a folder whose name is typed whole comes before labels that only start with it
+        let whole = out
+            .iter()
+            .position(|v| fold(v["name"].as_str().unwrap_or("")) != f)
+            .unwrap_or(out.len());
+        let (exact, rest): (Vec<_>, Vec<_>) = folders.into_iter().partition(|(r, _)| *r == 0);
+        for (i, (_, v)) in exact.into_iter().enumerate() {
+            out.insert(whole + i, v);
+        }
+        out.extend(rest.into_iter().map(|(_, v)| v));
+    }
+    out.truncate(limit);
+    Ok(out)
 }
 
 /// Every label, for the «Ще…» panel and the most-used chips: the ones with the most files first, then by name.

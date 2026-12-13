@@ -31,9 +31,8 @@ function facts(target, pairs) {
   target.replaceChildren(...pairs.flatMap(([k, v]) => [el("span", { text: k }), el("span", { text: String(v) })]));
 }
 
-const KINDS = { image: "фото", video: "відео", audio: "звук", document: "документ", archive: "архів", other: "інше" };
-const STEPS = { parse: "Читання файлів", ocr: "Текст на фото", faces: "Обличчя", speech: "Мовлення", playback: "Копії відео" };
-const NOTES = { ...STEPS, story: "Розповіді", voice: "Голосові нотатки", voices: "Голоси", battery: "Живлення", groups: "Групування" };
+const KINDS = { image: "Фото", video: "Відео", audio: "Звук", document: "Документи", archive: "Архіви", other: "Інше" };
+const KIND_ICON = { image: "image", video: "film", audio: "audio-lines", document: "file-text" };
 
 function clock(s) {
   s = Math.floor(s || 0);
@@ -41,13 +40,49 @@ function clock(s) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
 }
 
-function showError(e) {
-  $("archive-error").textContent = String(e);
+// What the user reads when something fails. A message from the core that names a file path, a command,
+// a library or a model file is for the log, not for the person: they get the plain sentence instead.
+function plain(e, fallback = "Не вдалося. Спробуй ще раз.") {
+  const s = String(e && e.message ? e.message : e || "");
+  console.error(s);
+  if (!s || /[\\/]|\.(onnx|dll|so|dylib|sqlite|exe|json)\b|ffmpeg|onnxruntime|skrynia-rs|setup|--|cargo|\bpip\b/i.test(s)) return fallback;
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// ---------------------------------------------------------------- tabs
+// The last part of a folder's path: the name the user gave the folder. The path itself is never shown.
+const folderName = (p) => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Архів";
 
-// Show a tab (also the «view» tab, which has no button of its own).
+const MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"];
+// «13 грудня 2026, 02:18» (the time only when there is one); the year is left out for this year in short form
+function humanDate(v, { time = true, short = false } = {}) {
+  if (v == null || v === "") return "";
+  const d = typeof v === "number" ? new Date(v * 1000) : new Date(String(v).length <= 10 ? `${v}T00:00:00` : v);
+  if (isNaN(d)) return String(v);
+  const year = short && d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`;
+  const hasTime = time && (typeof v === "number" || String(v).length > 10);
+  const hm = hasTime ? `, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}${hm}`;
+}
+function dayRange(a, b) {
+  if (!a) return "";
+  if (!b || a.slice(0, 10) === b.slice(0, 10)) return humanDate(a, { time: false, short: true });
+  return `${humanDate(a, { time: false, short: true })} – ${humanDate(b, { time: false, short: true })}`;
+}
+function bytesText(n) {
+  if (n == null) return "";
+  if (n < 1024) return `${n} Б`;
+  if (n < 1048576) return `${Math.round(n / 1024)} КБ`;
+  if (n < 1073741824) return `${(n / 1048576).toLocaleString("uk-UA", { maximumFractionDigits: 1 })} МБ`;
+  return `${(n / 1073741824).toLocaleString("uk-UA", { maximumFractionDigits: 1 })} ГБ`;
+}
+
+// ---------------------------------------------------------------- pages
+
+function currentTab() {
+  return document.querySelector(".tab.on")?.id || "search";
+}
+
+// Show a page (also «view», which has no button of its own).
 function showTab(name) {
   // leaving a note writes it (and a note left empty goes at once)
   if (name !== "dictate" && $("dictate").classList.contains("on") && typeof leaveNote === "function") leaveNote();
@@ -56,18 +91,22 @@ function showTab(name) {
     if (x.dataset.tab === name) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
   });
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
+  if (name !== "view") document.querySelectorAll(".tree-item.on").forEach((x) => x.classList.remove("on"));
+  closeQuickLook();
 }
 
-for (const b of document.querySelectorAll("nav.pages button")) {
-  b.addEventListener("click", () => {
-    showTab(b.dataset.tab);
-    treeShown(false);
-    if (b.dataset.tab === "search") loadSlices();
-    if (b.dataset.tab === "people") loadPeople();
-    if (window.onPage) window.onPage(b.dataset.tab);
-    if (b.dataset.tab === "story") loadBatches();
-  });
+// Open a page and load what it shows.
+function goTo(name) {
+  showTab(name);
+  treeShown(false);
+  if (name === "search") loadSlices();
+  if (name === "people") loadPeople();
+  if (name === "setup") loadSettings();
+  if (name === "story") loadBatches();
+  if (window.onPage) window.onPage(name);
 }
+
+for (const b of document.querySelectorAll("nav.pages button")) b.addEventListener("click", () => goTo(b.dataset.tab));
 
 // chips and other spans that act as buttons answer Enter and Space from the keyboard, like buttons
 document.addEventListener("keydown", (e) => {
@@ -78,211 +117,393 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// «Налаштування» from anywhere (a shortcut button where a missing setting is the reason)
 function openSettings() {
-  document.querySelector('nav.pages button[data-tab="setup"]').click();
+  goTo("setup");
 }
-document.addEventListener("click", (e) => {
-  if (e.target.closest(".go-setup")) openSettings();
+$("work-line").addEventListener("click", openSettings);
+
+// ---------------------------------------------------------------- the archive
+
+let archive = null; // the overview of the archive open now
+
+async function pickFolder(title) {
+  try {
+    const p = await window.__TAURI__.dialog.open({ directory: true, title });
+    return Array.isArray(p) ? p[0] : p;
+  } catch (e) {
+    console.error(e);
+    return null;
+  }
+}
+
+// Open (or make) the archive in a folder. A folder the user picked, or one from the list of recent ones,
+// is their go for the background work too.
+async function openArchive(data, { create = false, trust } = {}) {
+  welcomeNote();
+  try {
+    const o = await invoke("open_archive", { data, create, trust: trust ?? null });
+    archiveOpened(o);
+    return true;
+  } catch (e) {
+    const s = String(e);
+    if (s.includes("«Оновити архів»")) {
+      welcomeNote("Цей архів створила попередня версія Скрині.", el("button", { text: "Оновити", onclick: (ev) => upgradeArchive(ev, data) }));
+    } else if (s.includes("немає архіву")) {
+      welcomeNote("У цій папці ще немає архіву.", el("button", { text: "Створити тут", onclick: () => openArchive(data, { create: true }) }));
+    } else {
+      welcomeNote(plain(e, "Не вдалося відкрити цей архів."));
+    }
+    showWelcome(true);
+    return false;
+  }
+}
+
+// An archive of the previous version: a copy of its base is made first, then it is brought up to date.
+async function upgradeArchive(ev, data) {
+  ev.target.disabled = true;
+  ev.target.textContent = "Оновлюю…";
+  try {
+    await invoke("upgrade_archive", { data });
+    await openArchive(data, { trust: true });
+  } catch (e) {
+    welcomeNote(plain(e, "Не вдалося оновити архів."));
+  }
+}
+
+function welcomeNote(text, ...extra) {
+  const n = $("w-note");
+  if (!text) { n.hidden = true; return fill(n); }
+  fill(n, el("span", { text }), ...extra);
+  n.hidden = false;
+}
+
+function showWelcome(on) {
+  document.body.classList.toggle("no-archive", on);
+  $("welcome").hidden = !on;
+}
+
+async function drawRecent() {
+  let s = {};
+  try { s = await invoke("settings"); } catch (e) { console.error(e); }
+  const list = (s.recent || []).slice(0, 5);
+  fill($("w-recent"),
+    list.length ? el("p", { class: "welcome-sub", text: "Нещодавні" }) : null,
+    list.map((r) => el("button", { class: "recent", title: "", onclick: () => openArchive(r, { trust: true }) },
+      icon("archive"), el("span", { text: folderName(r) }))));
+  return s;
+}
+
+$("w-create").addEventListener("click", async () => {
+  const p = await pickFolder("Де створити архів");
+  if (p) openArchive(p, { create: true });
+});
+$("w-open").addEventListener("click", async () => {
+  const p = await pickFolder("Відкрити архів");
+  if (p) openArchive(p, { trust: true });
 });
 
-// ---------------------------------------------------------------- archive
-
-async function openArchive(create) {
-  $("archive-error").textContent = "";
-  try {
-    const o = await invoke("open_archive", { data: $("data").value, create });
-    showOverview(o);
-    showWorkGate(o);
-    // device.js: a new or changed device gets its speed test (a proposal only), once the archive may be written to
-    if (typeof deviceOpened === "function") deviceOpened(o);
-    $("hits").replaceChildren();
-    treeOpen.clear();
-    loadTree();
-    loadPlace();
-    // the models' part of «Налаштування» belongs to this archive's folder
-    if ($("setup").classList.contains("on") && window.onPage) window.onPage("setup");
-  } catch (e) {
-    showError(e);
-    // an archive of the previous schema: offered, never done on its own
-    if (String(e).includes("«Оновити архів»")) {
-      $("archive-error").append(" ", el("button", { text: "Оновити архів", onclick: upgradeArchive }));
-    }
-  }
+function archiveOpened(o) {
+  archive = o;
+  showWelcome(false);
+  // device.js: a new or changed device gets its speed test (a proposal only), once the archive may be written to
+  if (typeof deviceOpened === "function") deviceOpened(o);
+  $("hits").replaceChildren();
+  treeOpen.clear();
+  loadTree();
+  loadSideCounts();
+  loadFeatures();
+  if (currentTab() === "setup") loadSettings();
+  else goTo(currentTab() === "view" ? "search" : currentTab());
 }
 
-async function upgradeArchive(ev) {
-  ev.target.disabled = true;
-  ev.target.textContent = "Роблю копію бази й оновлюю…";
-  try {
-    const r = await invoke("upgrade_archive", { data: $("data").value });
-    await openArchive(false);
-    if (r.backup) $("archive-error").replaceChildren(el("span", { class: "muted", text: `Архів оновлено зі схеми ${r.from} до ${r.to}. Копія бази до оновлення: ${r.backup}` }));
-  } catch (e) {
-    showError(e);
-  }
+// The pages that are only there when they have something: «Невпевнено», «Не розібрано»; and the count by «Знахідки».
+async function loadSideCounts() {
+  const side = (tab, n) => {
+    const b = document.querySelector(`nav.pages button[data-tab="${tab}"]`);
+    const badge = $(`n-${tab}`);
+    if (badge) badge.textContent = n ? String(n) : "";
+    if (tab !== "findings" && b) b.hidden = !n;
+  };
+  try { side("findings", (await invoke("page", { name: "findings", args: { limit: 1 } })).total || 0); } catch (e) { console.error(e); }
+  try { side("unsure", (await invoke("page", { name: "unsure", args: {} })).total || 0); } catch (e) { side("unsure", 0); }
+  try { side("unread", (await invoke("page", { name: "service", args: { name: "Вміст не розібрано" } })).total || 0); } catch (e) { side("unread", 0); }
 }
 
-// An archive this window has not worked on: say what was found and wait for the user's go before the
-// background work writes anything to it.
-function showWorkGate(o) {
-  const gate = $("work-gate");
-  fill($("summary-gate"));
-  if (o.work_ok !== false) return fill(gate);
-  fill($("summary-gate"), `Фонова робота чекає на твій дозвіл: поки що архів тільки читається. `, el("button", { class: "go-setup", text: "До налаштувань" }));
-  fill(gate,
-    el("p", { text: `Знайдено архів: схема ${o.schema}, файлів ${o.files}. Поки що Скриня його тільки читає: фонова робота не почнеться, доки ти її не дозволиш, бо вона дописує в архів те, що прочитала з файлів.` }),
-    el("button", { text: "Почати фонову роботу", onclick: async () => {
-      try {
-        paused = await invoke("work_pause", { pause: false });
-        $("pause").textContent = paused ? "Продовжити" : "Призупинити";
-        fill(gate);
-        fill($("summary-gate"));
-      } catch (e) { showError(e); }
-    } }));
-}
+// ---------------------------------------------------------------- «Налаштування»
 
-function showOverview(o) {
-  $("summary").hidden = false;
-  $("no-archive").hidden = true;
-  $("settings-work").hidden = false;
-  const kinds = Object.entries(o.kinds || {}).map(([k, n]) => `${KINDS[k] || k} ${n}`).join(", ");
-  facts($("counts"), [
-    ["Папка", o.data],
-    ["Файлів", o.files],
-    ["За видом", kinds || "—"],
-    ["У кошику", o.trashed],
-    ["Пропозицій міток", o.suggestions],
-  ]);
-  const i = o.installed || {};
-  const yes = (v) => (v ? (v === true ? "так" : v) : "ні");
-  facts($("installed"), [
-    ["ffmpeg (відео, звук)", yes(i.ffmpeg)],
-    ["onnxruntime", yes(i.onnxruntime)],
-    ["Текст на фото", yes(i.text)],
-    ["Обличчя", yes(i.faces)],
-    ["Мовлення", yes(i.speech)],
-    ["Голоси (мовці)", yes(i.voices)],
-  ]);
-  showWaiting(o.waiting || {});
+async function loadSettings() {
+  $("arch-name").textContent = archive ? folderName(archive.data) : "";
+  loadPlace();
+  loadFeatures();
   showPower();
+  showWork();
 }
+
+$("arch-open").addEventListener("click", async () => {
+  const p = await pickFolder("Відкрити архів");
+  if (p) openArchive(p, { trust: true });
+});
+$("arch-create").addEventListener("click", async () => {
+  const p = await pickFolder("Де створити архів");
+  if (p) openArchive(p, { create: true });
+});
 
 async function showPower() {
   try {
     const p = await invoke("power_state");
     $("on-battery").checked = p.on_battery;
-    $("power-line").textContent = p.battery
-      ? (p.heavy ? "Зараз на батареї: фонова робота йде, бо так увімкнено." : "Зараз на батареї: фонова робота чекає на мережу, голосові нотатки розбираються.")
-      : "";
   } catch (e) {
-    $("power-line").textContent = String(e);
+    console.error(e);
   }
 }
-
 $("on-battery").addEventListener("change", async (e) => {
   try {
     await invoke("power_set", { onBattery: e.target.checked });
   } catch (err) {
-    showError(err);
+    toast(plain(err));
   }
   showPower();
 });
 
-function showWaiting(left) {
-  const rows = Object.entries(STEPS).map(([k, name]) => [name, `чекає ${left[k] || 0}`]);
-  facts($("work"), rows);
-}
-
 let paused = false;
 let lastWork = {};
+
+// One line for the background work: in the header and beside its switch.
+function workText(w) {
+  const left = Object.values(w.left || {}).reduce((a, b) => a + b, 0);
+  if (w.paused) return left ? `На паузі. Чекають ${left}` : "На паузі";
+  if (w.notes && w.notes.battery && left) return `Чекаю на живлення від мережі: лишилось ${left}`;
+  if (w.idle) return "Усе розібрано";
+  return `Розбираю файли: лишилось ${left}`;
+}
+
+function showWork() {
+  $("work-on").checked = !paused;
+  $("work-state").textContent = lastWork.left ? workText(lastWork) : "";
+}
+
 listen("work", ({ payload: w }) => {
   paused = w.paused;
   lastWork = w;
-  // the people tab follows the faces as they are found and grouped
+  // the people page follows the faces as they are found and grouped
   if ((w.step === "faces" || w.step === "groups" || w.idle) && $("people").classList.contains("on")) loadPeoplePaced();
-  $("pause").textContent = paused ? "Продовжити" : "Призупинити";
-  const left = w.left || {};
-  const waiting = Object.values(left).reduce((a, b) => a + b, 0);
-  let line;
-  if (w.paused) line = "Робота призупинена";
-  else if (w.idle) line = waiting ? `Чекають ${waiting} (потрібні моделі або ffmpeg: вкладка «Налаштування»)` : "Усе прочитано";
-  else line = `${w.step_ua}… ще ${waiting}`;
-  $("work-line").textContent = line;
-  showWaiting(left);
-  const notes = Object.entries(w.notes || {}).map(([k, v]) => `${NOTES[k] || k}: ${v}`);
-  $("work-line").title = notes.join("\n");
-  if (w.notes && w.notes.battery && !w.paused) line = w.idle && waiting ? `На батареї: ${waiting} чекають на мережу` : `${line} · на батареї`;
-  $("work-line").textContent = line;
+  const line = workText(w);
+  $("work-line").textContent = line === "Усе розібрано" ? "" : line;
+  $("work-line").hidden = line === "Усе розібрано";
+  showWork();
+  if (w.idle) countsTimer = later(loadSideCounts, 500, countsTimer);
   // a story's text is ready: show it and its cards
   if (w.step === "story" && story.name) openStory(story.name);
 });
+let countsTimer = null;
 
-$("pause").addEventListener("click", async () => {
+$("work-on").addEventListener("change", async (e) => {
   try {
-    paused = await invoke("work_pause", { pause: !paused });
-    $("pause").textContent = paused ? "Продовжити" : "Призупинити";
-  } catch (e) {
-    showError(e);
+    paused = await invoke("work_pause", { pause: !e.target.checked });
+  } catch (err) {
+    toast(plain(err));
   }
-});
-
-$("open").addEventListener("click", () => openArchive(false));
-$("create").addEventListener("click", () => openArchive(true));
-$("data").addEventListener("keydown", (e) => e.key === "Enter" && openArchive(false));
-
-$("import").addEventListener("click", async () => {
-  $("import-line").textContent = "Імпорт…";
-  try {
-    await invoke("import_folder", { folder: $("import-folder").value });
-  } catch (e) {
-    $("import-line").textContent = String(e);
-  }
+  showWork();
 });
 
 listen("import", ({ payload: p }) => {
   if (p.error) {
-    $("import-line").textContent = `Не вдалося: ${p.error}`;
-    toast(`Не вдалося додати: ${p.error}`);
+    toast(plain(p.error, "Не вдалося додати файли."));
   } else if (p.finished) {
     const r = p.finished;
-    const done = `Готово: файлів ${r.files}, нових ${r.new}, уже наявних ${r.copies}, без змін ${r.unchanged}, помилок ${r.errors}. `;
-    const tell = () => (r.batch ? el("button", { onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }, icon("mic"), "Розкажи, що це за подія") : null);
-    fill($("import-line"), done, tell());
-    toast(done, tell());
-    invoke("overview").then(showOverview).catch(() => {});
+    const added = r.new || 0;
+    const text = added ? `Додано: ${filesText(added)}` : r.copies ? "Ці файли вже є в архіві" : "Нових файлів немає";
+    const tell = r.batch && added ? el("button", { class: "quiet", onclick: () => { $("toast").hidden = true; tellAbout(r.batch); } }, icon("mic"), "Розказати, що це") : null;
+    toast(text, tell);
+    invoke("overview").then((o) => (archive = o)).catch(() => {});
     loadTree();
+    if (currentTab() === "search") runFilter();
   } else {
-    $("import-line").textContent = `Імпорт: ${p.done} з ${p.total}`;
-    toast(`Додаю в архів: ${p.done} з ${p.total}`);
+    toast(`Додаю: ${p.done} з ${p.total}`);
   }
 });
 
-// ---------------------------------------------------------------- search and one file
-
-let current = null;
+// ---------------------------------------------------------------- files: tiles, Quick Look, one file
 
 // Results are shown a page at a time (more as the list is scrolled), each picture by its small preview,
 // so a search never makes the window lay out and decode hundreds of photos at once.
 const HITS_PAGE = 60;
 
+// A tile's picture: the preview, or the file type's icon (never a word).
 function picture(h) {
-  return h.thumb ? el("img", { src: convertFileSrc(h.thumb), loading: "lazy", decoding: "async", alt: "" }) : KINDS[h.kind] || h.kind;
+  if (h.thumb) return el("img", { src: convertFileSrc(h.thumb), loading: "lazy", decoding: "async", alt: "" });
+  return el("span", { class: "tile-icon" }, icon(KIND_ICON[h.kind] || "file"), h.ext ? el("small", { text: h.ext.toUpperCase() }) : null);
 }
 
-function hitCard(h, target) {
-  return el("div", { class: "hit", onclick: (e) => openFile(h.id, e.currentTarget, target) },
+// A tile in a grid, as in Finder or Photos: a click selects it, a double-click (or Space) opens it in
+// Quick Look, where ← and → go through the same grid. `list` is the grid's files, in order.
+function hitCard(h, list) {
+  const card = el("div", { class: "hit", tabindex: "-1", title: h.name },
     el("div", { class: "thumb" }, picture(h)),
-    el("div", { class: "name", text: h.name, title: h.rel }));
+    el("div", { class: "name", text: h.name }));
+  card._hit = h;
+  card._list = list;
+  card.addEventListener("click", () => selectCard(card));
+  card.addEventListener("dblclick", () => openCard(card));
+  return card;
 }
 
+function selectCard(card) {
+  const grid = card.parentElement;
+  grid?.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
+  card.classList.add("on");
+  card.focus({ preventScroll: true });
+}
+
+function openCard(card) {
+  selectCard(card);
+  quickLook(card._list, card._list.indexOf(card._hit), card.parentElement);
+}
+
+// Keys in a grid: arrows move the selection, Space or Enter opens the file.
+document.addEventListener("keydown", (e) => {
+  if (!$("ql").hidden || e.target.closest?.("input, textarea, select, [contenteditable=true], dialog")) return;
+  const card = e.target.closest?.(".hit") || document.querySelector(".tab.on .hit.on");
+  if (!card || !card._list) return;
+  if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); openCard(card); return; }
+  const grid = card.parentElement;
+  const cards = [...grid.querySelectorAll(":scope > .hit")];
+  const i = cards.indexOf(card);
+  const perRow = Math.max(1, Math.round(grid.clientWidth / (card.offsetWidth + 8)));
+  const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: perRow, ArrowUp: -perRow }[e.key];
+  if (step == null) return;
+  const next = cards[i + step];
+  if (next) { e.preventDefault(); selectCard(next); next.scrollIntoView({ block: "nearest" }); }
+});
+
+// ---- Quick Look
+
+const ql = { list: [], i: 0, grid: null, info: false, seq: 0 };
+
+function quickLook(list, i, grid) {
+  ql.list = list;
+  ql.grid = grid;
+  $("ql").hidden = false;
+  document.body.classList.add("ql-open");
+  showQl(i);
+}
+
+function closeQuickLook() {
+  if ($("ql").hidden) return;
+  $("ql").hidden = true;
+  document.body.classList.remove("ql-open");
+  // stop what plays
+  $("ql-stage").replaceChildren();
+  const card = ql.grid && [...ql.grid.querySelectorAll(":scope > .hit")].find((c) => c._hit === ql.list[ql.i]);
+  if (card) { selectCard(card); card.scrollIntoView({ block: "nearest" }); }
+}
+
+async function showQl(i) {
+  if (i < 0 || i >= ql.list.length) return;
+  ql.i = i;
+  const h = ql.list[i];
+  const seq = ++ql.seq;
+  $("ql-name").textContent = h.name;
+  $("ql-prev").disabled = i === 0;
+  $("ql-next").disabled = i === ql.list.length - 1;
+  fill($("ql-stage"), el("div", { class: "ql-wait" }, picture(h)));
+  let f;
+  try {
+    f = await invoke("file", { id: h.id });
+  } catch (e) {
+    if (seq === ql.seq) fill($("ql-stage"), cannotShow(h));
+    return;
+  }
+  if (seq !== ql.seq) return;
+  fill($("ql-stage"), stageOf(f));
+  $("ql-side").hidden = !ql.info;
+  $("ql-info").classList.toggle("on", ql.info);
+  if (ql.info) fill($("ql-side"), aboutFile(f));
+  ql.file = f;
+}
+
+// What a file looks like on its own: the picture, the player, or the text.
+function stageOf(f) {
+  const fail = () => cannotShow(f);
+  if (f.kind === "image" && f.path) {
+    const img = el("img", { class: "ql-img", src: convertFileSrc(f.path), alt: "" });
+    img.addEventListener("error", () => img.replaceWith(fail()));
+    return img;
+  }
+  if (f.play && f.play.path) {
+    const v = el("video", { controls: "", autoplay: "", src: convertFileSrc(f.play.path) });
+    v.addEventListener("error", () => v.replaceWith(fail()));
+    return v;
+  }
+  if (f.play && f.play.waiting) return el("div", { class: "ql-msg" }, icon("film"), el("p", { text: "Готую відео до перегляду…" }));
+  if (f.play && f.play.failed) return fail();
+  if (f.kind === "audio" && f.path) {
+    const a = el("audio", { controls: "", autoplay: "", src: convertFileSrc(f.path) });
+    const box = el("div", { class: "ql-msg" }, icon("audio-lines"), a);
+    a.addEventListener("error", () => box.replaceWith(fail()));
+    return box;
+  }
+  if (f.text) return el("pre", { class: "ql-text", text: f.text.slice(0, 40000) });
+  return fail(true);
+}
+
+// A file the window cannot show: its icon, and a way to open it where it can be.
+function cannotShow(f, quiet) {
+  return el("div", { class: "ql-msg" },
+    icon(KIND_ICON[f.kind] || "file"),
+    el("p", { text: quiet ? f.name || "" : "Не вдається відтворити" }),
+    el("button", { class: "quiet", text: "Відкрити в іншій програмі", onclick: () => invoke("open_outside", { id: f.id }).catch((e) => toast(plain(e, "Не вдалося відкрити файл."))) }));
+}
+
+// What is known of a file, as Finder's «Відомості»: dates, size, where it lies, its labels.
+function aboutFile(f, media = null) {
+  const rows = [];
+  const own = f.taken_at && f.date_source && f.date_source !== "mtime";
+  if (own) rows.push(["Знято", humanDate(f.taken_at)]);
+  if (f.modified) rows.push(["Змінено", humanDate(f.modified)]);
+  rows.push(["Розмір", bytesText(f.size)]);
+  if (f.width) rows.push(["Розміри", `${f.width} × ${f.height}`]);
+  const where = f.place != null ? (f.place ? f.place.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ") : "Архів") : null;
+  return [
+    el("h3", { class: "about-name", text: f.name || "" }),
+    el("dl", { class: "about" },
+      rows.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
+      where ? [el("dt", { text: "Де" }), el("dd", {}, el("a", { text: where, onclick: () => { closeQuickLook(); openFolder(f.place || ""); } }))] : null),
+    f.labels.length ? [el("p", { class: "about-head", text: "Мітки" }),
+      el("div", { class: "chips" }, f.labels.map((l) => el("span", { class: "label", text: l.name })))] : null,
+    f.ocr ? [el("p", { class: "about-head", text: "Текст на фото" }), el("p", { class: "about-text", text: String(f.ocr).slice(0, 4000) })] : null,
+    speechBlock(f.speech, media),
+    el("p", {}, el("a", { class: "more-link", text: "Усе про файл…", onclick: () => { const id = f.id; closeQuickLook(); window.openFileView(id); } })),
+  ];
+}
+
+$("ql-close").addEventListener("click", closeQuickLook);
+$("ql-prev").addEventListener("click", () => showQl(ql.i - 1));
+$("ql-next").addEventListener("click", () => showQl(ql.i + 1));
+$("ql-info").addEventListener("click", () => {
+  ql.info = !ql.info;
+  $("ql-side").hidden = !ql.info;
+  $("ql-info").classList.toggle("on", ql.info);
+  if (ql.info && ql.file) fill($("ql-side"), aboutFile(ql.file));
+});
+document.addEventListener("keydown", (e) => {
+  if ($("ql").hidden || e.target.closest?.("input, textarea")) return;
+  if (e.key === "Escape" || e.key === " ") { e.preventDefault(); closeQuickLook(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); showQl(ql.i - 1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); showQl(ql.i + 1); }
+  else if (e.key === "i" || e.key === "ш") $("ql-info").click();
+});
 
 function player(f) {
   if (f.kind === "image" && f.path) return el("img", { class: "preview", src: convertFileSrc(f.path), alt: "" });
   if (f.play && f.play.path) return el("video", { controls: "", src: convertFileSrc(f.play.path) });
-  if (f.play && f.play.waiting) return el("p", { class: "muted", text: "Копію цього відео для перегляду ще роблять: файл уже першим у черзі." });
-  if (f.play && f.play.failed) return el("p", { class: "error", text: `Відео не відкривається: ${f.play.failed}` });
-  if (f.kind === "audio" && f.path) return el("audio", { controls: "", src: convertFileSrc(f.path) });
+  if (f.play && f.play.waiting) return el("p", { class: "muted", text: "Готую відео до перегляду…" });
+  if (f.play && f.play.failed) return cannotShow(f);
+  if (f.kind === "audio" && f.path) {
+    const a = el("audio", { controls: "", src: convertFileSrc(f.path) });
+    a.addEventListener("error", () => a.replaceWith(cannotShow(f)));
+    return a;
+  }
   return null;
 }
 
@@ -305,42 +526,22 @@ function speechBlock(s, media) {
         return [el("a", { class: "time", onclick: () => seek(seg.start), text: clock(seg.start) }), seg.text, " "];
       }));
   });
-  return el("div", {},
-    el("h3", { text: `Сказане${s.language ? ` (${s.language})` : ""}` }),
-    speakers.length > 1 ? el("p", { class: "muted", text: `Мовців: ${speakers.length}` }) : null,
-    paras);
+  return el("div", {}, el("p", { class: "about-head", text: "Сказане" }), paras);
 }
 
-async function openFile(id, card, target = "detail") {
-  card?.parentElement?.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
-  card?.classList.add("on");
-  current = id;
+// One file on its page: the picture or player, what is known of it, its text.
+async function openFile(id, card, target = "view-file") {
   try {
     const f = await invoke("file", { id });
-    if (current !== id) return;
     const media = player(f);
-    const date = f.taken_at ? `${f.taken_at.replace("T", " ")}${f.date_source ? ` (${f.date_source})` : ""}` : "невідома";
-    const facesN = f.faces && f.faces.length;
     $(target).replaceChildren(...[
-      el("h2", { text: f.name || f.id }),
+      el("h2", { text: f.name || "" }),
       media,
-      el("div", { class: "facts" },
-        el("span", { text: "Вид" }), el("span", { text: `${KINDS[f.kind] || f.kind}${f.ext ? `, ${f.ext}` : ""}` }),
-        el("span", { text: "Дата" }), el("span", { text: date }),
-        el("span", { text: "Розмір" }), el("span", { text: `${(f.size / 1048576).toFixed(2)} МБ` }),
-        f.width ? [el("span", { text: "Пікселі" }), el("span", { text: `${f.width} × ${f.height}` })] : null,
-        facesN ? [el("span", { text: "Облич" }), el("span", { text: String(facesN) })] : null,
-        f.sensitive ? [el("span", { text: "Чутливе" }), el("span", { text: "так" })] : null),
-      f.labels.length && target !== "view-file" ? el("p", {}, f.labels.map((l) => el("span", { class: "label", text: l.name }))) : null,
-      target !== "view-file" && window.openFileView ? el("p", {}, el("a", { text: "Усе про файл: мітки, дата, поруч", onclick: () => window.openFileView(id) })) : null,
-      el("h3", { text: "Звідки" }),
-      el("pre", { class: "muted", text: f.origins.join("\n") }),
-      f.text ? [el("h3", { text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
-      f.ocr ? [el("h3", { text: "Текст на зображенні" }), el("pre", { text: String(f.ocr).slice(0, 20000) })] : null,
-      speechBlock(f.speech, media && media.tagName !== "IMG" && media.tagName !== "P" ? media : null),
+      aboutFile(f, media && (media.tagName === "VIDEO" || media.tagName === "AUDIO") ? media : null).slice(1, -1),
+      f.text ? [el("p", { class: "about-head", text: "Текст" }), el("pre", { text: f.text.slice(0, 20000) })] : null,
     ].flat(Infinity).filter((x) => x != null));
   } catch (e) {
-    $(target).replaceChildren(el("p", { class: "error", text: String(e) }));
+    $(target).replaceChildren(el("p", { class: "error", text: plain(e, "Не вдалося відкрити файл.") }));
   }
 }
 
@@ -367,7 +568,7 @@ function later(fn, ms, timer) {
 }
 
 function sliceError(e) {
-  $("slice-error").textContent = e ? String(e) : "";
+  $("slice-error").textContent = e ? plain(e) : "";
   $("slice-error").hidden = !e;
 }
 
@@ -517,15 +718,16 @@ function render() {
   ff.querySelectorAll(".tok, .ff-mark").forEach((c) => c.remove());
   toks.forEach((tk, i) => ff.insertBefore(tokEl(tk, i), $("ff-input")));
   markChips();
+  $("ff-pal").hidden = !toks.some(isTerm) && !complex;
   const warn = $("ff-warn");
   if (complex) {
-    warn.textContent = "Цей зріз складніший, ніж показує поле (тип, дата чи місце стоять у дужках): він працює як є, а змінити його можна в його файлі або почати новий фільтр.";
+    warn.textContent = "Цей зріз складніший, ніж показує поле, тому він працює як є.";
     return;
   }
   const { err } = parseToks();
   const unknown = toks.filter((t) => t.t === "unknown").map((t) => `«${t.v}»`);
   warn.textContent = err || (unknown.length
-    ? `${unknown.length > 1 ? "Міток" : "Мітки"} ${unknown.join(", ")} немає. Може, вона пишеться інакше?`
+    ? `${unknown.length > 1 ? "Міток" : "Мітки"} ${unknown.join(", ")} немає.`
     : "");
 }
 
@@ -559,22 +761,22 @@ function closeList() {
   $("ff-list").hidden = true;
 }
 
-// The choices for the text typed. Labels come from the core; the rest is known at once.
+// The choices for the text typed. The first row searches for the text itself (what Enter does); labels
+// with files come next, labels that are only proposals after them. Nothing is chosen until the user
+// moves to it with the arrows or clicks it.
 function listFor(text, labels) {
   const q = text.trim().replace(/^#/, "");
   const ql = q.toLowerCase();
-  const items = [];
-  const ops = OPS.filter(([v]) => v.startsWith(ql));
-  const opItems = ops.length ? [{ sec: "Для формули" }, ...ops.map(([v, note]) => ({ tok: { t: v === "(" || v === ")" ? "paren" : "op", v }, note }))] : [];
-  const labItems = labels && labels.length ? [{ sec: "Мітки" }, ...labels.map((h) => ({
-    tok: { t: "label", id: h.id, name: h.name, hint: h.hint },
-    note: countText(h) + (h.twins && !h.hint ? " · є ще мітка з такою назвою" : ""),
-  }))] : [];
-  if (ops.some(([v]) => v === ql)) items.push(...opItems, ...labItems);
-  else items.push(...labItems, ...opItems);
-  const exact = (labels || []).some((h) => h.name.toLowerCase() === ql);
-  items.push({ sec: "Інше" }, { tok: { t: "text", v: q }, note: "слово всередині файлів" });
-  if (!exact) items.push({ tok: { t: "unknown", v: q }, note: "залишити як є (такої мітки немає)" });
+  const items = [{ tok: { t: "text", v: q }, search: true }];
+  const found = (labels || []).filter((h) => !h.folder);
+  const real = found.filter((h) => h.files > 0);
+  const maybe = found.filter((h) => !(h.files > 0));
+  const lab = (h) => ({ tok: { t: "label", id: h.id, name: h.name, hint: h.hint }, note: h.files > 0 ? filesText(h.files) : "лише в пропозиціях" });
+  if (real.length) items.push({ sec: "Мітки" }, ...real.map(lab));
+  if (maybe.length) items.push({ sec: "Пропозиції" }, ...maybe.map(lab));
+  // «і», «або», «не» once there is something to join them to
+  const ops = toks.some(isTerm) ? OPS.filter(([v]) => v === ql) : [];
+  if (ops.length) items.push({ sec: "Умова" }, ...ops.map(([v, note]) => ({ tok: { t: v === "(" || v === ")" ? "paren" : "op", v }, note })));
   return items;
 }
 
@@ -583,9 +785,11 @@ function drawList() {
   if (!ffItems.length) return closeList();
   box.replaceChildren(...ffItems.map((x, i) => {
     if (x.sec) return el("div", { class: "sec", text: x.sec });
-    const row = el("div", { class: "it" + (i === ffHl ? " hl" : "") },
-      el("span", { class: `tok ${x.tok.t}`, text: tokText(x.tok) }),
-      el("span", { class: "n", text: x.note || "" }));
+    const row = x.search
+      ? el("div", { class: "it search" + (i === ffHl ? " hl" : "") }, icon("search"), el("span", { text: `Шукати «${x.tok.v}»` }))
+      : el("div", { class: "it" + (i === ffHl ? " hl" : "") },
+        el("span", { class: `tok ${x.tok.t}`, text: tokText(x.tok) }),
+        el("span", { class: "n", text: x.note || "" }));
     row.addEventListener("mousedown", (e) => { e.preventDefault(); accept(i); });
     row.addEventListener("mousemove", () => { if (ffHl !== i) { ffHl = i; drawList(); } });
     return row;
@@ -600,22 +804,22 @@ const firstChoice = () => ffItems.findIndex((x) => !x.sec);
 async function suggest() {
   const text = $("ff-input").value;
   if (!text.trim()) return closeList();
-  // what needs no core shows at once; labels join when the core answers
-  ffItems = listFor(text, null);
-  ffHl = firstChoice();
+  // the search row shows at once; labels join when the core answers
+  const kept = ffHl >= 0 && ffItems[ffHl] ? ffItems[ffHl].tok : null;
+  ffItems = listFor(text, ffLabels.text === text ? ffLabels.list : null);
+  ffHl = -1;
   drawList();
   const ask = invoke("label_suggest", { text: text.trim().replace(/^#/, ""), limit: 8 }).catch(() => []);
   ffAsk = ask;
   const labels = await ask;
   if (ffAsk !== ask || $("ff-input").value !== text) return;
   ffAsk = null;
-  const kept = ffItems[ffHl] && ffItems[ffHl].tok;
-  const moved = kept && ffHl !== firstChoice();
+  ffLabels = { text, list: labels };
   ffItems = listFor(text, labels);
-  ffHl = moved ? ffItems.findIndex((x) => x.tok && x.tok.t === kept.t && x.tok.v === kept.v) : firstChoice();
-  if (ffHl < 0) ffHl = firstChoice();
+  ffHl = kept ? ffItems.findIndex((x) => x.tok && x.tok.t === kept.t && (x.tok.id || x.tok.v) === (kept.id || kept.v)) : -1;
   drawList();
 }
+let ffLabels = { text: "", list: [] };
 
 async function accept(i) {
   const x = ffItems[i];
@@ -623,7 +827,7 @@ async function accept(i) {
   toks.push({ ...x.tok });
   if (x.tok.t === "label") bump(`l:${x.tok.id}`);
   $("ff-input").value = "";
-  $("ff-input").placeholder = "почни писати мітку або «і», «або», «не»…";
+  $("ff-input").placeholder = "Шукати";
   closeList();
   complex = null;
   changed();
@@ -632,7 +836,7 @@ async function accept(i) {
 
 function moveHl(d) {
   if (!ffItems.length) return;
-  let i = ffHl;
+  let i = ffHl < 0 && d < 0 ? 0 : ffHl;
   do { i = (i + d + ffItems.length) % ffItems.length; } while (ffItems[i].sec);
   ffHl = i;
   drawList();
@@ -647,11 +851,14 @@ $("ff-input").addEventListener("keydown", async (e) => {
   if (e.key === "ArrowDown" && open) { e.preventDefault(); moveHl(1); }
   else if (e.key === "ArrowUp" && open) { e.preventDefault(); moveHl(-1); }
   else if ((e.key === "Enter" || e.key === "Tab") && input.value.trim()) {
+    // Enter searches for what is typed; a label is taken only when the user moved to it
     e.preventDefault();
-    // a label typed and accepted at once: wait for the core's answer so the first choice is the label
     clearTimeout(hintTimer);
-    if (!open || ffAsk) await suggest();
-    accept(ffHl);
+    if (open && ffHl >= 0) accept(ffHl);
+    else {
+      ffItems = listFor(input.value, null);
+      accept(0);
+    }
   }
   else if (e.key === "Escape") closeList();
   else if (e.key === "Backspace" && !input.value && toks.length) { toks.pop(); changed(); }
@@ -746,6 +953,14 @@ const plural = (n, one, few, many) => {
 const filesText = (n) => `${n} ${plural(n, "файл", "файли", "файлів")}`;
 const countText = (h) => filesText(h.files) + (h.proposed ? `, ще ${h.proposed} лише в пропозиціях` : "");
 
+let shownHits = []; // the files in the grid, in order: Quick Look goes through them
+
+function emptyArchive(on) {
+  $("drop-empty").hidden = !on;
+  $("search-top").hidden = on;
+  $("hits").hidden = on;
+}
+
 async function runFilter() {
   const seq = ++runSeq;
   if (!complex && parseToks().err) {
@@ -760,8 +975,10 @@ async function runFilter() {
     if (seq !== runSeq) return;
     sliceError(null);
     const everything = !toks.length && !complex && query.filter.all && !query.filter.all.length;
-    $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? `Усього файлів: ${r.total}` : `Знайдено ${r.total}`;
+    emptyArchive(everything && !r.total);
+    $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? filesText(r.total) : `Знайдено ${r.total}`;
     $("hits").replaceChildren();
+    shownHits = [];
     showPage(r, 0, query, seq);
   } catch (e) {
     if (seq !== runSeq) return;
@@ -776,7 +993,8 @@ function showPage(r, offset, query, seq) {
   if (seq !== runSeq) return;
   const box = $("hits");
   box.querySelector(".more")?.remove();
-  box.append(...r.files.map((h) => hitCard(h, "detail")));
+  shownHits.push(...r.files);
+  box.append(...r.files.map((h) => hitCard(h, shownHits)));
   const next = offset + r.files.length;
   if (next >= r.total || !r.files.length) return;
   let asked = false;
@@ -787,44 +1005,44 @@ function showPage(r, offset, query, seq) {
     try {
       showPage(await invoke("filter_run", { query, limit: HITS_PAGE, offset: next }), next, query, seq);
     } catch (e) {
-      more.replaceWith(el("p", { class: "error", text: String(e) }));
+      more.replaceWith(el("p", { class: "error", text: plain(e) }));
     }
   };
-  const more = el("button", { class: "quiet more", text: `Показати ще (${r.total - next})`, onclick: load });
+  const more = el("button", { class: "quiet more", text: "Показати ще", onclick: load });
   box.append(more);
   new IntersectionObserver((seen, obs) => {
     if (seen.some((x) => x.isIntersecting)) { obs.disconnect(); load(); }
-  }, { root: box }).observe(more);
+  }, { root: box, rootMargin: "400px" }).observe(more);
 }
 
+$("drop-add").addEventListener("click", () => fabActions.files());
+
 // Labels with one name (left from the old typed labels): merged only when the user presses «Об'єднати».
-async function showTwins(done) {
-  const box = $("twins");
+async function showTwins(box, done) {
   const note = done ? [el("p", { class: "muted", text: done })] : [];
   let groups;
   try {
     groups = await invoke("label_twins");
   } catch (e) {
-    box.replaceChildren(el("p", { class: "error", text: String(e) }));
-    return;
+    console.error(e);
+    return box.replaceChildren();
   }
   if (!groups.length) return box.replaceChildren(...note);
   const act = async (cmd, ids, done) => {
     try {
       await invoke(cmd, { ids });
-      await showTwins(done);
+      await showTwins(box, done);
       runTimer = later(runFilter, 200, runTimer);
     } catch (e) {
-      box.append(el("p", { class: "error", text: String(e) }));
+      box.append(el("p", { class: "error", text: plain(e) }));
     }
   };
   box.replaceChildren(...note,
-    el("p", {}, el("strong", { text: "Мітки з однаковою назвою" }),
-      el("span", { class: "muted", text: " — лишилися від старих типів. Об'єднати чи ні, вирішуєш ти: сама Скриня нічого не зливає." })),
+    el("h3", { text: "Мітки з однаковою назвою" }),
     ...groups.map((g) => el("div", { class: "twin" },
       el("span", {}, el("strong", { text: g.name }), el("span", { class: "muted", text: ": " + g.labels.map((l) =>
         (l.hint ? `${l.hint}, ` : "") + countText(l)).join("  |  ") })),
-      el("button", { text: "Об'єднати", title: "лишиться мітка з найбільшою кількістю файлів, решта файлів і аліасів перейде до неї",
+      el("button", { text: "Об'єднати",
         onclick: () => act("label_merge", g.labels.map((l) => l.id), `«${g.name}»: об'єднано в одну мітку.`) }),
       el("button", { class: "quiet", text: "Це різні", onclick: () => act("label_distinct", g.labels.map((l) => l.id), `«${g.name}»: лишаються різними, більше не пропоную.`) }))));
 }
@@ -836,7 +1054,7 @@ async function showLabel(id) {
   try {
     const l = await invoke("label_info", { id });
     const line = el("p", { class: "error" });
-    const input = el("input", { placeholder: "Ще одне слово для цієї мітки (аліас)", spellcheck: "false" });
+    const input = el("input", { placeholder: "Інша назва цієї мітки", spellcheck: "false" });
     const act = async (cmd, args) => {
       try {
         const r = await invoke(cmd, { id, ...args });
@@ -844,7 +1062,7 @@ async function showLabel(id) {
         if (r.still) $("label-panel").append(el("p", { class: "muted", text: "Це слово записане ще й в архіві, тож воно й далі знаходить мітку." }));
         runTimer = later(runFilter, 200, runTimer);
       } catch (e) {
-        line.textContent = String(e);
+        line.textContent = plain(e);
       }
     };
     const addAlias = () => input.value.trim() && act("label_alias_add", { alias: input.value });
@@ -859,12 +1077,12 @@ async function showLabel(id) {
           el("span", { class: "chip", title: a.in === "note" ? "у нотатці мітки" : "записано в архіві" },
             a.text,
             a.in === "note" ? el("button", { text: "×", title: "прибрати з нотатки", onclick: () => act("label_alias_remove", { alias: a.text }) }) : null))
-          : el("span", { class: "muted", text: "Аліасів ще немає." })),
-      el("div", { class: "row" }, input, el("button", { text: "Додати аліас", onclick: addAlias })),
+          : el("span", { class: "muted", text: "Інших назв ще немає." })),
+      el("div", { class: "row" }, input, el("button", { text: "Додати", onclick: addAlias })),
       ...(l.description ? [el("p", { class: "muted", text: l.description.slice(0, 400) })] : []),
       line);
   } catch (e) {
-    panel.replaceChildren(el("p", { class: "error", text: String(e) }));
+    panel.replaceChildren(el("p", { class: "error", text: plain(e) }));
   }
 }
 
@@ -893,14 +1111,8 @@ async function loadSlices() {
     allLabels = labels;
     drawTop();
     if (!$("more").hidden) drawMore();
-    showTwins();
-    const w = await invoke("slices_warnings");
-    const bad = list.filter((s) => s.error).map((s) => s.error);
-    $("slice-notes").textContent = [
-      ...bad,
-      w.warnings.length ? `Нотатки міток, які не вдалося застосувати: ${w.warnings.join("; ")}` : "",
-    ].filter(Boolean).join(" · ");
-    $("slice-notes").title = `Нотатки міток: ${w.notes}\nЗрізи: ${w.slices}`;
+    // a slice or a label's note that could not be read: for the log, not for the person
+    invoke("slices_warnings").then((w) => w.warnings.length && console.warn(w.warnings)).catch(() => {});
   } catch (e) {
     sliceError(e);
   }
@@ -910,10 +1122,13 @@ async function loadSlices() {
 // The row above the field: «Усі файли», then the most used slices and labels, as many as fit in two lines,
 // and «Ще…» at the end, which opens all of them.
 function drawTop() {
+  // a stable order: the saved slices first, then the labels with the most files; chips never jump around
+  const labels = allLabels.filter((l) => l.files > 0)
+    .sort((a, b) => b.files - a.files || a.name.localeCompare(b.name, "uk"));
   const items = [
-    ...allSlices.filter((s) => !s.error).map((s, i) => ({ use: used[`s:${s.file}`] || 0, kind: 0, i, make: () => sliceChip(s) })),
-    ...allLabels.filter((l) => l.files || l.proposed).map((l, i) => ({ use: used[`l:${l.id}`] || 0, kind: 1, i, make: () => labelPick(l) })),
-  ].sort((a, b) => b.use - a.use || a.i - b.i || a.kind - b.kind);
+    ...allSlices.filter((s) => !s.error).map((s) => ({ make: () => sliceChip(s) })),
+    ...labels.map((l) => ({ make: () => labelPick(l) })),
+  ];
   $("slice-chips").replaceChildren(
     el("span", { class: "slice-chip all", role: "button", tabindex: "0", text: "Усі файли", onclick: allFiles }),
     ...items.slice(0, 40).map((x) => x.make()),
@@ -979,7 +1194,7 @@ function drawMore() {
   const q = $("more-q").value.trim().replace(/^#/, "").toLowerCase();
   const fits = (name) => !q || name.toLowerCase().includes(q);
   const slices = allSlices.filter((s) => !s.error && fits(s.name));
-  const labels = allLabels.filter((l) => fits(l.name) || (l.hint && fits(l.hint)));
+  const labels = allLabels.filter((l) => l.files > 0 && (fits(l.name) || (l.hint && fits(l.hint))));
   $("more-slices").replaceChildren(...(slices.length ? slices.map(sliceChip) : [el("span", { class: "muted small", text: q ? "Немає таких зрізів" : "Зрізів ще немає" })]));
   $("more-labels").replaceChildren(...(labels.length ? labels.slice(0, 300).map(labelPick) : [el("span", { class: "muted small", text: "Немає таких міток" })]));
   if (labels.length > 300) $("more-labels").append(el("span", { class: "muted small", text: `і ще ${labels.length - 300}: уточни пошук` }));
@@ -1139,7 +1354,7 @@ function faceCrop(f) {
     box.style.backgroundImage = `url("${convertFileSrc(f.path)}")`;
     box.style.backgroundSize = `${f.width * k}px ${f.height * k}px`;
     box.style.backgroundPosition = `${S / 2 - (x + w / 2) * k}px ${S / 2 - (y + h / 2) * k}px`;
-  } else box.textContent = KINDS[f.kind] || "";
+  } else box.append(icon("users"));
   return box;
 }
 
@@ -1147,13 +1362,13 @@ async function loadPeople() {
   try {
     const g = await invoke("people_groups", { faces: 12 });
     if (g.groups.length) {
-      $("people-line").replaceChildren(`Облич: ${g.faces}, замалих: ${g.small}, груп: ${g.groups.length}.`);
+      $("people-line").replaceChildren();
     } else {
       $("people-line").replaceChildren(...whyNoPeople(g));
     }
     $("groups").replaceChildren(...g.groups.slice(0, 100).map(groupCard));
   } catch (e) {
-    $("people-line").textContent = String(e);
+    $("people-line").textContent = plain(e);
   }
 }
 
@@ -1165,51 +1380,43 @@ function loadPeoplePaced() {
 }
 
 function whyNoPeople(g) {
-  const note = (lastWork.notes || {}).faces;
-  if (!g.pictures) return [el("p", { text: "В архіві ще немає фото, тож і облич шукати ніде." })];
+  const empty = (title, text, ...extra) => el("div", { class: "empty" }, icon("users"), el("p", { class: "empty-title", text: title }), text ? el("p", { class: "muted", text }) : null, ...extra);
+  if (!g.pictures) return [empty("Тут будуть люди", "Коли в архіві з'являться фото, Скриня згрупує обличчя.")];
   if (!g.model)
-    return [
-      el("p", { text: `Груп облич ще немає, бо не встановлено модель облич. Без неї Скриня не бачить облич на ${g.pictures} фото.` }),
-      el("button", { text: "Встановити в «Налаштуваннях»", onclick: openSettings }),
-    ];
-  if (note) return [el("p", { class: "error", text: `Модель облич не спрацювала: ${note}` })];
+    return [empty("Знайди людей на фото", "Скриня згрупує обличчя, а ти даси їм імена.",
+      el("button", { text: "Увімкнути розпізнавання облич", onclick: async () => { if (await needFeature("faces")) loadPeople(); } }))];
   if (paused)
-    return [
-      el("p", { text: `Модель облич є, але фонова робота на паузі, тож обличчя ще не шукаються (чекають ${g.waiting} фото).` }),
-      el("button", { text: "Почати фонову роботу", onclick: async () => {
+    return [empty("Розбір файлів на паузі", "Обличчя почну шукати, щойно розбір увімкнеться.",
+      el("button", { text: "Увімкнути", onclick: async () => {
         try {
           paused = await invoke("work_pause", { pause: false });
-          $("pause").textContent = paused ? "Продовжити" : "Призупинити";
-          fill($("work-gate"));
-          fill($("summary-gate"));
+          showWork();
           loadPeople();
-        } catch (e) { $("people-line").textContent = String(e); }
-      } }),
-    ];
+        } catch (e) { toast(plain(e)); }
+      } }))];
   if ((lastWork.notes || {}).battery && g.waiting)
-    return [el("p", { text: `Шукати обличчя почну, коли комп'ютер буде від мережі (чекають ${g.waiting} фото). Або дозволь роботу від батареї в «Налаштуваннях».` })];
-  if (g.waiting)
-    return [el("p", { text: `Шукаю обличчя: лишилось ${g.waiting} фото. Групи з'являться тут самі, щойно перші обличчя знайдуться.` })];
-  if (g.faces) return [el("p", { text: `Облич знайдено ${g.faces}, групи складаються. Вкладка оновиться сама.` })];
-  return [el("p", { text: `На ${g.pictures} фото облич не знайшлося.` })];
+    return [empty("Чекаю на живлення від мережі", "Обличчя почну шукати, коли комп'ютер буде від мережі.")];
+  if (g.waiting) return [empty("Шукаю обличчя", `Лишилось ${g.waiting} фото. Групи з'являться тут самі.`)];
+  if (g.faces) return [empty("Складаю групи облич", "Сторінка оновиться сама.")];
+  return [empty("Облич не знайдено", null)];
 }
 
 function groupCard(grp) {
-  const input = el("input", { placeholder: grp.person ? "Інше ім'я для всієї групи" : "Хто це?", spellcheck: "false" });
+  const input = el("input", { placeholder: grp.person ? "Інше ім'я" : "Хто це?", spellcheck: "false" });
   const name = async () => {
     if (!input.value.trim()) return;
     try {
       await invoke("name_group", { number: grp.number, name: input.value });
       loadPeople();
     } catch (e) {
-      $("people-line").textContent = String(e);
+      $("people-line").textContent = plain(e);
     }
   };
   input.addEventListener("keydown", (e) => e.key === "Enter" && name());
   const hints = grp.hints.map((h) => `можливо, ${h.name}`).join("; ");
   return el("div", { class: "group" },
     el("strong", { text: grp.person || `Група ${grp.number}` }),
-    el("span", { class: "muted", text: `  облич ${grp.count}${grp.proposals ? `, нових пропозицій ${grp.proposals}` : ""}${hints ? `; ${hints}` : ""}` }),
+    el("span", { class: "muted", text: `  ${grp.count} фото${hints ? ` · ${hints}` : ""}` }),
     el("div", { class: "faces" },
       grp.faces.map((f, i) =>
         el("div", { class: "face", title: f.name || "" },
@@ -1222,7 +1429,7 @@ function groupCard(grp) {
                     await invoke("not_person", { number: grp.number, position: i });
                     loadPeople();
                   } catch (e) {
-                    $("people-line").textContent = String(e);
+                    $("people-line").textContent = plain(e);
                   }
                 },
               })
@@ -1234,8 +1441,8 @@ function groupCard(grp) {
 //
 // The text is a row of phrases, each editable at once. The grey tail is the quick reading still being
 // heard; when the phrase ends the accurate reading takes its place. A phrase the user typed into is his:
-// nothing the model hears afterwards overwrites it, and the accurate reading is only offered beside it
-// («Взяти»). A phrase he has clicked into is not changed under the cursor.
+// nothing the model hears afterwards overwrites it, and nothing is offered beside it. A phrase he has
+// clicked into is not changed under the cursor.
 
 let dictating = false;
 let savedTxt = null;
@@ -1250,7 +1457,7 @@ function phraseRow(start, end, text, cls) {
     if (!noteMode) {
       p.classList.add("mine");
       p.classList.remove("tail");
-      p.title = "Виправлено тобою: модель цю фразу не змінює";
+      p.title = "";
     }
     edited();
   });
@@ -1270,22 +1477,6 @@ function heard(p, text) {
   if (document.activeElement === p) p.dataset.heard = text;
   else p.textContent = text;
   return true;
-}
-
-function offer(p, text) {
-  if (p.textContent.trim() === text.trim()) return;
-  const row = p.parentElement;
-  row.querySelector(".suggest")?.remove();
-  const box = el("div", { class: "suggest muted small" }, "Модель почула: «", text, "» ",
-    el("button", { class: "quiet", text: "Взяти", onclick: () => {
-      p.textContent = text;
-      p.classList.remove("mine");
-      p.title = "";
-      box.remove();
-      edited();
-    } }),
-    el("button", { class: "quiet", text: "Лишити моє", onclick: () => box.remove() }));
-  row.append(box);
 }
 
 // the text as it stands, with the user's edits: phrases more than 3 s apart start a new paragraph
@@ -1329,17 +1520,17 @@ async function keepNow() {
       if (!savedTxt) {
         if (!text.trim()) return;
         savedTxt = await invoke("note_save", { text });
-        $("saved").textContent = `Збережено: ${savedTxt}`;
+        $("saved").textContent = "Збережено";
       } else {
         const there = await invoke("note_put", { txt: savedTxt, text });
-        $("saved").textContent = there ? `Збережено: ${savedTxt}` : "Нотатка порожня, тож її файлу немає.";
+        $("saved").textContent = there ? "Збережено" : "";
       }
     } else if (savedTxt) {
       await invoke("dictate_rewrite", { txt: savedTxt, text });
-      $("saved").textContent = `Збережено: ${savedTxt}`;
+      $("saved").textContent = "Збережено";
     }
   } catch (e) {
-    $("saved").textContent = String(e);
+    $("saved").textContent = plain(e, "Не вдалося зберегти нотатку.");
   }
 }
 
@@ -1358,28 +1549,32 @@ function clearNote() {
   $("saved").textContent = "";
 }
 
+// Dictation needs speech recognition: when it is not here yet, a dialog asks and installs it first.
 async function startVoice() {
+  if (!(await needFeature("speech"))) return;
   await leaveNote();
   noteMode = false;
   clearNote();
-  $("dictate-line").textContent = "Завантажую модель…";
-  await invoke("dictate_start", { language: $("language").value.trim() || null });
+  $("dictate-line").textContent = "Готуюся…";
+  await invoke("dictate_start", { language: null });
   dictating = true;
-  $("mic").textContent = "Зупинити";
+  $("mic").classList.add("on");
+  $("mic").replaceChildren(icon("square"), "Зупинити");
 }
 
 async function stopVoice() {
   $("dictate-line").textContent = "Дочитую останню фразу…";
   const r = await invoke("dictate_stop");
   dictating = false;
-  $("mic").textContent = "Почати диктування";
-  $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (досягнуто межі в годину)" : ""}. Текст і далі можна правити, він зберігається сам.`;
+  $("mic").classList.remove("on");
+  $("mic").replaceChildren(icon("mic"), "Почати диктування");
+  $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (це межа: година)" : ""}`;
   if (r.wav) {
     savedTxt = r.txt;
-    $("saved").textContent = `Збережено: ${r.txt}`;
+    $("saved").textContent = "Збережено";
     // the last phrase's event may come just after: then keep the user's edits in the saved text
     setTimeout(() => { if ($("phrases").querySelector(".seg.mine")) keep(); }, 500);
-  } else $("saved").textContent = "Нічого не сказано, нічого не збережено.";
+  } else $("saved").textContent = "Нічого не записано.";
 }
 
 $("mic").addEventListener("click", async () => {
@@ -1388,7 +1583,7 @@ $("mic").addEventListener("click", async () => {
     if (!dictating) await startVoice();
     else await stopVoice();
   } catch (e) {
-    $("dictate-line").textContent = String(e);
+    $("dictate-line").textContent = plain(e, "Не вдалося почати запис. Перевір мікрофон.");
   }
   $("mic").disabled = false;
 });
@@ -1406,10 +1601,10 @@ listen("dictation", ({ payload: d }) => {
       tail.dataset.start = ph.start;
       tail.dataset.end = ph.end;
       tail.classList.remove("tail");
-      if (!heard(tail, ph.text)) offer(tail, ph.text);
+      heard(tail, ph.text);
       tail = null;
     } else phraseRow(ph.start, ph.end, ph.text);
-  } else if (d.event === "error") $("dictate-line").textContent = `Помилка моделі: ${d.error}`;
+  } else if (d.event === "error") $("dictate-line").textContent = plain(d.error, "Розпізнавання мовлення зупинилося. Спробуй ще раз.");
 });
 
 // ---------------------------------------------------------------- stories about an import batch
@@ -1419,8 +1614,9 @@ const story = { batch: null, name: null };
 let storyRecording = false;
 
 function storyError(e) {
-  $("story-error").textContent = e ? String(e) : "";
+  $("story-error").textContent = e ? plain(e) : "";
 }
+const batchTitle = (b) => `Додано ${humanDate(b.started, { time: false, short: true })}: ${filesText(b.files)}`;
 
 async function tellAbout(batch) {
   showTab("story");
@@ -1439,9 +1635,10 @@ async function loadBatches() {
   $("batch-list").replaceChildren(...batches.map((b) => el("button", {
     class: b.id === story.batch ? "on" : "",
     onclick: () => selectBatch(b.id),
-    title: b.stories.length ? "є розповідь" : null,
-  }, `${b.folder || "Імпорт"} · ${(b.started || "").slice(0, 10)} · ${b.files} файлів`, b.stories.length ? icon("mic") : null)));
-  if (!batches.length) $("batch-list").append(el("p", { class: "muted", text: "Імпортів ще не було." }));
+  }, el("span", { class: "batch-thumbs" }, (b.samples || []).slice(0, 3).map((h) => el("span", {}, picture(h)))),
+    el("span", { class: "batch-name" }, batchTitle(b), b.folder ? el("small", { text: b.folder }) : null),
+    b.stories.length ? icon("mic") : null)));
+  if (!batches.length) $("batch-list").append(el("p", { class: "muted", text: "Тут з'являться файли, які ти додаси." }));
   else if (story.batch == null) selectBatch(batches[0].id);
 }
 
@@ -1451,7 +1648,8 @@ function selectBatch(id) {
   storyError();
   const b = batches.find((x) => x.id === id);
   document.querySelectorAll("#batch-list button").forEach((x, i) => x.classList.toggle("on", batches[i]?.id === id));
-  $("story-batch").textContent = b ? `Пачка «${b.folder || "Імпорт"}» від ${(b.started || "").slice(0, 16).replace("T", " ")}: ${b.files} файлів.` : "";
+  $("story-batch").textContent = b ? batchTitle(b) : "";
+  fill($("story-strip"), (b?.samples || []).map((h) => el("span", { title: h.name }, picture(h))));
   $("story-tell").hidden = false;
   $("story-note").hidden = true;
   fill($("story-cards"),);
@@ -1465,9 +1663,10 @@ $("story-mic").addEventListener("click", async () => {
   storyError();
   try {
     if (!storyRecording) {
+      if (!(await needFeature("speech", "Щоб розповісти голосом, потрібне розпізнавання мовлення"))) { mic.disabled = false; return; }
       $("story-live").replaceChildren();
       $("story-live").hidden = false;
-      $("story-line").textContent = "Завантажую модель…";
+      $("story-line").textContent = "Готуюся…";
       storyRecording = true;
       await invoke("dictate_start", { language: null });
       mic.classList.add("on");
@@ -1500,7 +1699,7 @@ function storyDictation(d) {
   else if (d.event === "final") {
     $("story-draft").textContent = "";
     $("story-live").append(el("p", { text: d.phrase.text }));
-  } else if (d.event === "error") $("story-line").textContent = `Помилка моделі: ${d.error}`;
+  } else if (d.event === "error") $("story-line").textContent = plain(d.error, "Розпізнавання мовлення зупинилося. Спробуй ще раз.");
 }
 
 $("story-save-typed").addEventListener("click", async () => {
@@ -1552,7 +1751,7 @@ function heardInStory(cues) {
   const parts = [];
   for (const d of cues.days || []) parts.push(d.heard);
   for (const n of cues.named || []) parts.push(n.names.join(" / "));
-  return parts.length ? `Почула в розповіді: ${parts.join("; ")}.` : "У розповіді не знайшлося дат, місць чи міток, які вже є в архіві: картки лише з графів.";
+  return parts.length ? `Почула в розповіді: ${parts.join("; ")}.` : "";
 }
 
 async function openStory(name) {
@@ -1632,23 +1831,18 @@ function showCards(r, done) {
   const list = r.proposals || [];
   fill($("story-cards"),
     done ? el("p", { text: done }) : null,
-    r.waiting ? null : el("p", { class: "muted story-heard", text: heardInStory(r.cues || {}) }),
-    r.waiting ? null : el("p", { class: "muted small", text: "Нічого не зміниться, доки ти не скажеш «Так». Зніми галочки з фото, які не підходять." }),
+    r.waiting || !heardInStory(r.cues || {}) ? null : el("p", { class: "muted story-heard", text: heardInStory(r.cues || {}) }),
     list.map(card),
     !r.waiting && !list.length ? el("p", { class: "muted", text: "Пропозицій немає." }) : null);
 }
 
 // ---------------------------------------------------------------- start
 
+// The archive opened last opens again; with none, the welcome screen asks for one.
 (async () => {
-  const s = await invoke("settings");
-  if (s.data) $("data").value = s.data;
-  $("recent").replaceChildren(
-    ...(s.recent || []).map((r) => el("button", { text: r, onclick: () => { $("data").value = r; openArchive(false); } }))
-  );
-  if (s.data) openArchive(false);
-  // no archive yet: the folder is chosen in «Налаштування»
-  else openSettings();
+  const s = await drawRecent();
+  if (s.data && (await openArchive(s.data))) return;
+  showWelcome(true);
 })();
 
 // ---------------------------------------------------------------- «+»: add files, notes, a space
@@ -1682,7 +1876,7 @@ async function addPaths(paths) {
   try {
     await invoke("import_paths", { paths });
   } catch (e) {
-    toast(String(e));
+    toast(plain(e, "Не вдалося додати файли."));
   }
 }
 
@@ -1692,7 +1886,7 @@ async function newTextNote() {
   showTab("dictate");
   noteMode = true;
   clearNote();
-  $("dictate-line").textContent = "Нова нотатка. Пиши: вона зберігається сама в папку «Нотатки» архіву, а порожня не лишається.";
+  $("dictate-line").textContent = "";
   const p = phraseRow(0, 0, "", "");
   p.previousSibling.remove(); // a typed note has no time in a recording
   p.dataset.placeholder = "Пиши тут…";
@@ -1713,12 +1907,11 @@ const fabActions = {
     try {
       await startVoice();
     } catch (e) {
-      $("dictate-line").textContent = String(e);
+      $("dictate-line").textContent = plain(e, "Не вдалося почати запис. Перевір мікрофон.");
     }
     $("mic").disabled = false;
   },
   text: newTextNote,
-  space: () => toast("Простори будуть пізніше: поки що все лежить в одному архіві."),
 };
 for (const b of document.querySelectorAll(".fab-action")) {
   b.addEventListener("click", async () => {
@@ -1726,7 +1919,7 @@ for (const b of document.querySelectorAll(".fab-action")) {
     try {
       await fabActions[b.dataset.act]();
     } catch (e) {
-      toast(String(e));
+      toast(plain(e));
     }
   });
 }
@@ -1734,6 +1927,7 @@ for (const b of document.querySelectorAll(".fab-action")) {
 // files and folders dropped anywhere on the window are added the same way
 try {
   window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload: d }) => {
+    if (!archive) return;
     if (d.type === "enter" || d.type === "over") $("drop-veil").hidden = false;
     else if (d.type === "leave") $("drop-veil").hidden = true;
     else if (d.type === "drop") {
@@ -1752,7 +1946,7 @@ async function setFullScreen(on) {
     await window.__TAURI__.window.getCurrentWindow().setFullscreen(on);
     fullScreen = on;
   } catch (e) {
-    toast(`Не вдалося перейти на весь екран: ${e}`);
+    console.error(e);
   }
 }
 // caught before any field sees it, so Alt+Enter neither puts a new line in a note nor presses a field's Enter
@@ -1769,7 +1963,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- the archive's folders at the left
 
-// Folders open in place (their files and folders under them); a folder's files also show at the right.
+// Folders open in place in the sidebar (the folders under them); a click also shows the folder at the right.
 const treeOpen = new Set();
 
 function treeShown(open) {
@@ -1783,76 +1977,95 @@ async function treeList(dir, box) {
   try {
     r = await invoke("folder_list", { dir });
   } catch (e) {
-    return fill(box, el("p", { class: "error small", text: String(e) }));
+    console.error(e);
+    return fill(box);
   }
   const rows = [];
   for (const f of r.folders) {
     const kids = el("div", { class: "tree-kids" });
     kids.hidden = !treeOpen.has(f.path);
-    const row = el("div", { class: `tree-item folder${treeOpen.has(f.path) ? " open" : ""}`, title: f.path },
-      el("span", { class: "arrow", text: "▸" }), el("span", { class: "nm", text: f.name }), el("span", { class: "count", text: String(f.files) }));
-    row.addEventListener("click", () => {
-      const open = !treeOpen.has(f.path);
+    const row = el("div", { class: `tree-item folder${treeOpen.has(f.path) ? " open" : ""}` },
+      el("span", { class: "arrow", text: "▸" }), icon("folder"), el("span", { class: "nm", text: f.name }), el("span", { class: "count", text: String(f.files) }));
+    row.dataset.path = f.path;
+    row.addEventListener("click", (e) => {
+      const onArrow = e.target.closest(".arrow");
+      const open = onArrow ? !treeOpen.has(f.path) : true;
       if (open) treeOpen.add(f.path); else treeOpen.delete(f.path);
       row.classList.toggle("open", open);
       kids.hidden = !open;
       if (open) treeList(f.path, kids);
-      openFolder(f.path);
+      if (!onArrow) { treeShown(false); openFolder(f.path); }
     });
     if (treeOpen.has(f.path)) treeList(f.path, kids);
     rows.push(row, kids);
   }
-  for (const h of r.files) {
-    rows.push(el("div", { class: "tree-item file", title: h.disk_name, onclick: () => {
-      treeShown(false);
-      window.openFileView(h.id);
-    } }, el("span", { class: "arrow" }), el("span", { class: "nm", text: h.disk_name })));
-  }
-  if (!rows.length && !dir) rows.push(el("p", { class: "muted small", text: "В архіві ще немає файлів. Додай їх через «+» або перетягни у вікно." }));
   fill(box, ...rows);
+  box.closest(".side")?.querySelector(".side-head")?.toggleAttribute("hidden", !dir && !rows.length);
 }
 
 function loadTree() {
   treeList("", $("tree-root"));
 }
 
-// a folder's own files at the right, as a gallery
+// A folder as Finder shows it: its folders first, then its files, in one grid. A double-click goes into
+// a folder; the line above leads back up by the folders' names.
 function openFolder(path) {
+  document.querySelectorAll(".tree-item.on").forEach((x) => x.classList.remove("on"));
+  document.querySelector(`.tree-item[data-path="${CSS.escape(path)}"]`)?.classList.add("on");
+  const from = currentTab() === "view" ? (back.length ? back.pop() : { tab: "search" }) : { tab: currentTab() };
   openView(async (v) => {
+    let r;
     try {
-      const r = await invoke("folder_list", { dir: path });
-      const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
-      fill(v, backLink("Назад"), el("h2", { text: path.split("/").pop() || "Архів" }),
-        el("p", { class: "muted", text: `${path} · файлів тут: ${files.length}, папок: ${r.folders.length}` }),
-        files.length ? gallery(files, false) : null);
+      r = await invoke("folder_list", { dir: path });
     } catch (e) {
-      fill(v, el("p", { class: "error", text: String(e) }));
+      return fill(v, backLink("Назад"), el("p", { class: "error", text: plain(e, "Не вдалося відкрити папку.") }));
     }
-  }, { tab: currentTab() === "view" ? "archive" : currentTab() });
+    const files = r.files.map((h) => ({ ...h, name: h.disk_name }));
+    const parts = path ? path.split("/") : [];
+    const crumbs = el("nav", { class: "crumbs" },
+      el("a", { text: "Архів", onclick: () => openFolder("") }),
+      parts.map((name, i) => [icon("chevron-right"), i === parts.length - 1 ? el("span", { text: name }) : el("a", { text: name, onclick: () => openFolder(parts.slice(0, i + 1).join("/")) })]));
+    const grid = el("div", { class: "hits folder-grid" },
+      r.folders.map((f) => {
+        const t = el("div", { class: "hit folder", tabindex: "-1", title: f.name },
+          el("div", { class: "thumb" }, el("span", { class: "tile-icon" }, icon("folder"))),
+          el("div", { class: "name", text: f.name }),
+          el("div", { class: "sub", text: filesText(f.files) }));
+        t.addEventListener("click", () => {
+          grid.querySelectorAll(".hit.on").forEach((x) => x.classList.remove("on"));
+          t.classList.add("on");
+        });
+        t.addEventListener("dblclick", () => openFolder(f.path));
+        t.addEventListener("keydown", (e) => e.key === "Enter" && openFolder(f.path));
+        return t;
+      }),
+      files.map((h) => hitCard(h, files)));
+    fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
+      r.folders.length || files.length ? grid : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
+  }, from);
 }
 
-// «Куди класти нові файли»: kept as soon as it is typed or picked
+// «Нові файли класти в»: a list of the archive's folders; kept as soon as one is picked
 async function loadPlace() {
+  const sel = $("new-place");
   try {
-    $("new-place").value = await invoke("new_files_folder", { folder: null });
+    const now = await invoke("new_files_folder", { folder: null });
     const r = await invoke("folder_list", { dir: "" });
-    fill($("new-place-list"), ...r.folders.map((f) => el("option", { value: f.path })));
-    $("settings-place").hidden = false;
-    $("settings-bin").hidden = false;
+    const names = r.folders.map((f) => f.path);
+    if (now && !names.includes(now)) names.push(now);
+    fill(sel, el("option", { value: "", text: "Корінь архіву" }), names.map((n) => el("option", { value: n, text: n })));
+    sel.value = now || "";
   } catch (e) {
-    $("settings-place").hidden = true;
-    $("settings-bin").hidden = true;
+    console.error(e);
   }
 }
-// the bin is a tab of its own; Settings only leads there
-$("open-bin").addEventListener("click", () => { showTab("trash"); window.onPage("trash"); });
+$("open-bin").addEventListener("click", () => goTo("trash"));
 $("new-place").addEventListener("change", async () => {
   try {
-    const kept = await invoke("new_files_folder", { folder: $("new-place").value });
-    $("new-place").value = kept;
-    $("new-place-line").textContent = kept ? `Нові файли лягатимуть у «${kept}».` : "Нові файли лягатимуть у корінь архіву.";
+    await invoke("new_files_folder", { folder: $("new-place").value });
   } catch (e) {
-    $("new-place-line").textContent = String(e);
+    toast(plain(e));
+    loadPlace();
   }
 });
 

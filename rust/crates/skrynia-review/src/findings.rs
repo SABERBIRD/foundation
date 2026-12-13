@@ -58,6 +58,8 @@ pub struct FileRow {
     pub ext: String,
     pub taken_at: Option<String>,
     pub sensitive: bool,
+    /// The date is only the file's modification time (when it was copied or saved), not when it was taken.
+    pub mtime_date: bool,
 }
 
 pub struct Findings {
@@ -104,7 +106,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     let mut files: HashMap<String, FileRow> = HashMap::new();
     {
         let mut st =
-            con.prepare("SELECT id,ext,taken_at,sensitive FROM files WHERE trashed_at IS NULL")?;
+            con.prepare("SELECT id,ext,taken_at,sensitive,date_source FROM files WHERE trashed_at IS NULL")?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
@@ -115,6 +117,9 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                         ext: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                         taken_at: r.get(2)?,
                         sensitive: r.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0,
+                        mtime_date: r
+                            .get::<_, Option<String>>(4)?
+                            .is_none_or(|d| d == "mtime" || d.is_empty()),
                     },
                 );
             }
@@ -208,6 +213,16 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         }
     }
     for (lid, mut g) in pending {
+        // an event only from the dates files were copied or saved on is not an event: those dates say
+        // when the files came, not when anything happened
+        if g.kind == Kind::Event
+            && g
+                .members
+                .iter()
+                .all(|m| files.get(m).is_none_or(|f| f.mtime_date))
+        {
+            continue;
+        }
         g.key = sha(&format!("proposal|{lid}|{}", g.members.join("|")));
         groups.insert(g.key.clone(), g);
     }
@@ -312,11 +327,20 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     Ok(Findings { files, groups })
 }
 
-/// Groups ordered for the page: `recent` (default), `large` or `small`.
+/// Groups ordered for the page: `date` (when it happened, newest first), `recent` (found last first),
+/// `large` or `small`.
 pub fn ranked<'a>(f: &'a Findings, order: &str) -> Vec<&'a Group> {
     let mut out: Vec<&Group> = f.groups.values().collect();
     out.sort_by(|a, b| (&b.updated, &b.key).cmp(&(&a.updated, &a.key)));
+    let when = |g: &Group| {
+        g.members
+            .last()
+            .and_then(|m| f.files.get(m))
+            .and_then(|r| r.taken_at.clone())
+            .unwrap_or_default()
+    };
     match order {
+        "date" => out.sort_by_key(|g| std::cmp::Reverse(when(g))),
         "large" => out.sort_by_key(|g| std::cmp::Reverse(g.members.len())),
         "small" => out.sort_by_key(|a| a.members.len()),
         _ => {}

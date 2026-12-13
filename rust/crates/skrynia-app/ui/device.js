@@ -6,7 +6,7 @@ let deviceTesting = false;
 let deviceLast = null;
 
 function deviceError(e) {
-  $("device-error").textContent = e ? String(e) : "";
+  $("device-error").textContent = e ? plain(e) : "";
 }
 
 function lines(target, list) {
@@ -20,8 +20,8 @@ function placeUk(p) {
 function showDevice(s) {
   deviceLast = s;
   deviceError("");
-  const nav = document.querySelector('nav button[data-tab="device"]');
-  nav.classList.toggle("dot", !!(s.needs_test || (s.differs && s.differs.length && s.tested_at)));
+  const nav = document.querySelector('[data-go="device"]');
+  if (nav) nav.classList.toggle("dot", !!(s.needs_test || (s.differs && s.differs.length && s.tested_at)));
 
   const banner = $("device-banner");
   if (s.never_tested) {
@@ -138,6 +138,9 @@ listen("device", ({ payload: d }) => {
 
 $("device-test").addEventListener("click", testDevice);
 $("device-accept-all").addEventListener("click", () => deviceAccept([]));
-document.querySelector('nav button[data-tab="device"]').addEventListener("click", () => {
-  if (!deviceTesting) loadDevice();
-});
+// «Для розробника» in Settings: overview, journal, folders, device.
+document.querySelectorAll(".set-row.link[data-go]").forEach((row) => row.addEventListener("click", () => {
+  const tab = row.dataset.go;
+  showTab(tab);
+  if (tab === "device") { if (!deviceTesting) loadDevice(); } else window.onPage(tab);
+}));

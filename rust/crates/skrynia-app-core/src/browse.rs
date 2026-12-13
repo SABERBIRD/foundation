@@ -86,6 +86,18 @@ pub(crate) const HIT: &str =
     "SELECT f.id, (SELECT rel FROM origins o WHERE o.file_id=f.id ORDER BY o.id LIMIT 1),
     f.kind, f.taken_at, f.width, f.height, f.sensitive, f.size FROM files f";
 
+/// A few files of an import batch (in the order they were taken), for its thumbnails.
+pub(crate) fn batch_sample(con: &Connection, batch: i64, n: usize) -> Vec<Value> {
+    let Ok(mut st) = con.prepare(&format!(
+        "{HIT} WHERE f.batch_id=?1 AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id LIMIT ?2"
+    )) else {
+        return Vec::new();
+    };
+    st.query_map(params![batch, n as i64], |r| hit(con, r))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+
 /// A picture this small is shown as itself in a grid; a larger one only by its small preview, so a page
 /// of results never makes the window decode hundreds of full photos.
 const SMALL_PICTURE: i64 = 1_500_000;
@@ -99,6 +111,14 @@ pub fn thumb(con: &Connection, fid: &str) -> Option<String> {
         .join(fid.get(..2).unwrap_or(fid))
         .join(format!("{fid}.jpg"));
     p.is_file().then(|| p.display().to_string())
+}
+
+/// Where a file of the archive lies on disk.
+pub fn on_disk(core: &Core, fid: &str) -> Res<std::path::PathBuf> {
+    let con = core.reader()?;
+    import::file_path(&con, fid)
+        .map_err(err)?
+        .ok_or_else(|| "файлу немає на диску".to_string())
 }
 
 pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Value> {
@@ -130,7 +150,8 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
                 path.clone().filter(|_| size.is_some_and(|s| s <= SMALL_PICTURE))
             })
         } else {
-            None
+            // a video's frame, when the frames were made
+            thumb(con, &id)
         },
         "path": path,
     }))
@@ -308,6 +329,27 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     let path = import::file_path(&con, fid)
         .map_err(err)?
         .map(|p| p.display().to_string());
+    // where the file lies in the archive (its folder, by name) and when it was last changed on disk
+    let place: Option<String> = import::volume_path(&con, None)
+        .ok()
+        .and_then(|(vid, _)| {
+            con.query_row(
+                "SELECT rel_path FROM locations WHERE volume_id=?1 AND file_id=?2 ORDER BY rel_path LIMIT 1",
+                params![vid, fid],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+        })
+        .map(|rel| {
+            let rel = rel.replace('\\', "/");
+            rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+        });
+    let modified = path
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
     let play = match playback::serve(&con, &core.data, fid).map_err(err)? {
         Serve::Play { path, mime } => json!({"path": path.display().to_string(), "mime": mime}),
         Serve::Waiting => json!({"waiting": true}),
@@ -318,7 +360,8 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     let mut st = con
         .prepare(
             "SELECT DISTINCT d.name FROM applied_statements s JOIN label_details d ON d.id=s.label_id
-             WHERE s.file_id=? AND s.sign>0 ORDER BY d.name",
+             JOIN labels l ON l.id=s.label_id
+             WHERE s.file_id=? AND s.sign>0 AND l.service=0 ORDER BY d.name",
         )
         .map_err(err)?;
     for r in st
@@ -344,6 +387,8 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
         "size": size,
         "taken_at": taken_at,
         "date_source": date_source,
+        "place": place,
+        "modified": modified,
         "width": width,
         "height": height,
         "sensitive": sensitive != 0,

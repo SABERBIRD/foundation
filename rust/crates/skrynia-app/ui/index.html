@@ -8,71 +8,50 @@
 </head>
 <body>
   <header>
-    <button id="tree-toggle" class="tree-toggle" aria-label="Сторінки й папки" title="Сторінки й папки"><svg viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg></button>
+    <button id="tree-toggle" class="tree-toggle" aria-label="Бічна панель" title="Бічна панель"><svg viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg></button>
     <strong class="brand">Скриня</strong>
-    <span id="work-line" class="muted go-setup" title="Налаштування фонової роботи"></span>
+    <span id="work-line" class="muted go-setup" title="Налаштування"></span>
   </header>
 
+  <!-- the first screen, before any archive is open: what Скриня is and two ways in -->
+  <section id="welcome" class="welcome" hidden>
+    <div class="welcome-box">
+      <div class="welcome-mark"><i class="ic i-archive"></i></div>
+      <h1>Скриня</h1>
+      <p class="welcome-line">Зберігає й розбирає твої фото й документи.</p>
+      <div class="welcome-actions">
+        <button id="w-create" class="wide">Створити архів</button>
+        <button id="w-open" class="wide quiet">Відкрити наявний</button>
+      </div>
+      <div id="w-note" class="welcome-note" hidden></div>
+      <div id="w-recent" class="welcome-recent"></div>
+    </div>
+  </section>
+
   <div class="body-row">
-  <!-- the sidebar, like Finder or Obsidian: the pages, grouped, then the archive's folders as they lie on disk;
-       always shown on a wide window, slid out with ☰ on a narrow one -->
-  <aside id="tree" class="side" aria-label="Сторінки й папки">
+  <!-- the sidebar, like Photos or Finder: the pages, then the archive's folders as they lie on disk -->
+  <aside id="tree" class="side" aria-label="Бічна панель">
     <nav class="pages" aria-label="Сторінки">
-      <button data-tab="archive" class="on" aria-current="page"><i class="ic i-archive"></i>Архів</button>
-      <button data-tab="search"><i class="ic i-search"></i>Пошук</button>
-      <button data-tab="story"><i class="ic i-book-open"></i>Розповіді</button>
+      <button data-tab="search" class="on" aria-current="page"><i class="ic i-images"></i>Усі файли</button>
+      <button data-tab="findings"><i class="ic i-sparkles"></i>Знахідки<span id="n-findings" class="side-n"></span></button>
       <button data-tab="people"><i class="ic i-users"></i>Люди</button>
       <button data-tab="dictate"><i class="ic i-notebook-pen"></i>Нотатки</button>
-      <p class="side-head">Розібрати</p>
-      <button data-tab="findings"><i class="ic i-lightbulb"></i>Знахідки</button>
+      <button data-tab="story"><i class="ic i-book-open"></i>Розповіді</button>
       <button data-tab="labels"><i class="ic i-tag"></i>Мітки</button>
-      <button data-tab="unsure"><i class="ic i-circle-help"></i>Невпевнено</button>
-      <button data-tab="unread"><i class="ic i-inbox"></i>Не розібрано</button>
-      <p class="side-head">Файли</p>
-      <button data-tab="folders"><i class="ic i-folder-tree"></i>Папки</button>
+      <button data-tab="unsure" hidden><i class="ic i-circle-help"></i>Невпевнено<span id="n-unsure" class="side-n"></span></button>
+      <button data-tab="unread" hidden><i class="ic i-inbox"></i>Не розібрано<span id="n-unread" class="side-n"></span></button>
       <button data-tab="trash"><i class="ic i-trash-2"></i>Кошик</button>
-      <button data-tab="journal"><i class="ic i-history"></i>Журнал</button>
-      <button data-tab="overview"><i class="ic i-chart-column"></i>Огляд</button>
     </nav>
-    <p class="side-head">Дерево папок</p>
-    <div id="tree-root" class="tree-list"><p class="muted small">Архів не відкрито.</p></div>
-    <nav class="pages bottom" aria-label="Пристрій і налаштування">
-      <button data-tab="device"><i class="ic i-cpu"></i>Пристрій</button>
+    <p class="side-head">Папки</p>
+    <div id="tree-root" class="tree-list"></div>
+    <nav class="pages bottom" aria-label="Налаштування">
       <button data-tab="setup"><i class="ic i-settings"></i>Налаштування</button>
     </nav>
   </aside>
   <div id="tree-backdrop" class="tree-backdrop"></div>
   <main>
-    <section id="archive" class="tab on">
-      <div id="no-archive">
-        <h2>Архів не відкрито</h2>
-        <p class="muted">Папку архіву вибирають у «Налаштуваннях».</p>
-        <button class="go-setup">Вибрати папку</button>
-      </div>
-      <div id="summary" hidden>
-        <h2>Архів</h2>
-        <div id="summary-gate" class="gate"></div>
-        <div id="counts" class="facts"></div>
-        <h3>Встановлено</h3>
-        <div id="installed" class="facts"></div>
-        <h3>Імпорт</h3>
-        <p class="muted">Файли з папки копіюються в архів; читає їх фонова робота.</p>
-        <div class="row">
-          <input id="import-folder" placeholder="Папка з файлами" spellcheck="false">
-          <button id="import">Імпортувати</button>
-        </div>
-        <p id="import-line" class="muted"></p>
-      </div>
-    </section>
-
     <section id="findings" class="tab">
       <h2>Знахідки</h2>
-      <p class="muted">Мітки та знайдені архівом групи файлів. Пропозиції чекають на тебе: без твого «так» нічого не ставиться.</p>
-      <nav class="sub" id="findings-sort">
-        <button data-sort="recent" class="on">Останні</button>
-        <button data-sort="large">Найбільші</button>
-        <button data-sort="small">Найменші</button>
-      </nav>
       <div id="findings-list" class="findings"></div>
       <div id="findings-pager" class="row"></div>
     </section>
@@ -84,45 +63,52 @@
     <section id="folders" class="tab"></section>
     <section id="trash" class="tab"></section>
 
-    <!-- one finding, one label, one file: opened from the pages, with a way back -->
+    <!-- one finding, one label, one file, one folder: opened from the pages, with a way back -->
     <section id="view" class="tab"></section>
-    <!-- «Налаштування»: everything that decides where the archive is and what may run, in one place -->
+
+    <!-- «Налаштування», laid out like System Settings: groups of rows, the name left, the control right -->
     <section id="setup" class="tab">
-      <div class="setup-part">
-        <h2>Папка архіву</h2>
-        <p class="muted">Папка, де лежить архів (skrynia.sqlite). Для перевірки краще копія справжньої папки.</p>
-        <div class="row">
-          <input id="data" placeholder="Наприклад: D:\Скриня-копія" spellcheck="false">
-          <button id="open">Відкрити</button>
-          <button id="create" class="quiet">Новий архів тут</button>
+      <div class="settings">
+        <h2>Налаштування</h2>
+        <h3 class="set-head">Архів</h3>
+        <div class="set-list">
+          <div class="set-row">
+            <div class="set-name">Архів<small id="arch-name"></small></div>
+            <div class="set-ctl"><button id="arch-open" class="quiet">Відкрити інший…</button><button id="arch-create" class="quiet">Створити новий…</button></div>
+          </div>
+          <div class="set-row">
+            <div class="set-name">Нові файли класти в</div>
+            <div class="set-ctl"><select id="new-place" aria-label="Куди класти нові файли"></select></div>
+          </div>
+          <div class="set-row">
+            <div class="set-name">Кошик</div>
+            <div class="set-ctl"><button id="open-bin" class="quiet">Відкрити</button></div>
+          </div>
         </div>
-        <div id="recent" class="chips"></div>
-        <p id="archive-error" class="error"></p>
-      </div>
-      <div id="settings-place" class="setup-part" hidden>
-        <h2>Куди класти нові файли</h2>
-        <p class="muted">Файли, додані через «+» чи перетягуванням, лягають сюди під своїми іменами, папка разом з усім, що в ній. Уже наявні файли лишаються, де лежать.</p>
-        <div class="row">
-          <input id="new-place" list="new-place-list" placeholder="корінь архіву" spellcheck="false">
-          <datalist id="new-place-list"></datalist>
+        <h3 class="set-head">Можливості</h3>
+        <div id="features" class="set-list"></div>
+        <p id="device-line" class="set-foot"></p>
+        <h3 class="set-head">Фонова робота</h3>
+        <div class="set-list">
+          <div class="set-row">
+            <div class="set-name">Розбирати файли<small id="work-state"></small></div>
+            <div class="set-ctl"><label class="switch"><input type="checkbox" id="work-on"><span></span></label></div>
+          </div>
+          <div class="set-row">
+            <div class="set-name">Працювати від батареї<small>Голосові нотатки розбираються завжди.</small></div>
+            <div class="set-ctl"><label class="switch"><input type="checkbox" id="on-battery"><span></span></label></div>
+          </div>
         </div>
-        <p id="new-place-line" class="muted small"></p>
+        <details class="set-dev">
+          <summary>Для розробника</summary>
+          <div class="set-list">
+            <div class="set-row link" data-go="overview"><div class="set-name">Огляд, голоси графів, карта зв'язків</div><i class="ic i-chevron-right"></i></div>
+            <div class="set-row link" data-go="journal"><div class="set-name">Журнал змін</div><i class="ic i-chevron-right"></i></div>
+            <div class="set-row link" data-go="folders"><div class="set-name">Папки, звідки взято файли</div><i class="ic i-chevron-right"></i></div>
+            <div class="set-row link" data-go="device"><div class="set-name">Пристрій і моделі</div><i class="ic i-chevron-right"></i></div>
+          </div>
+        </details>
       </div>
-      <div id="settings-bin" class="setup-part" hidden>
-        <h2>Кошик</h2>
-        <p class="muted">Файли з кошика лежать у схованій папці .trash в архіві, поки ти їх не відновиш. Сам архів кошик не очищує.</p>
-        <p><a id="open-bin">Відкрити кошик</a></p>
-      </div>
-      <div id="settings-work" class="setup-part" hidden>
-        <h2>Фонова робота</h2>
-        <p class="muted">Читає файли, шукає текст на фото, обличчя й мовлення. На паузі Скриня нічого не обчислює й нічого не дописує в архів.</p>
-        <div id="work-gate" class="gate"></div>
-        <div class="row"><button id="pause">Призупинити</button></div>
-        <div id="work" class="facts"></div>
-        <label class="muted"><input type="checkbox" id="on-battery"> працювати й від батареї (інакше фонова робота чекає на мережу; голосові нотатки й розповіді розбираються завжди)</label>
-        <p id="power-line" class="muted small"></p>
-      </div>
-      <div id="setup-models"></div>
     </section>
     <section id="overview" class="tab"></section>
 
@@ -130,14 +116,15 @@
       <h2>Розповіді</h2>
       <div class="slices">
         <aside>
-          <h3>Пачки імпорту</h3>
+          <h3>Імпорти</h3>
           <div id="batch-list" class="slice-list"></div>
         </aside>
         <div class="slice-main">
-          <p id="story-batch" class="muted">Вибери пачку ліворуч або імпортуй нову.</p>
+          <h3 id="story-batch"></h3>
+          <div id="story-strip" class="strip"></div>
           <div id="story-tell" hidden>
             <button id="story-mic" class="big"><i class="ic i-mic"></i>Розкажи, що це за подія</button>
-            <p id="story-line" class="muted">Говори як є: коли, де, хто був. Запис лишиться оригіналом, текст лише причешу: коми й крапки, без «е» та повторів, слова й порядок ті самі.</p>
+            <p id="story-line" class="muted"></p>
             <div id="story-live" class="phrases" hidden></div>
             <p id="story-draft" class="draft"></p>
             <details class="more">
@@ -154,89 +141,87 @@
       </div>
     </section>
 
-    <section id="search" class="tab">
-      <div id="slice-chips" class="slice-chips"></div>
-      <div id="more" class="more-panel" hidden>
-        <input id="more-q" type="search" placeholder="знайти мітку або зріз…" autocomplete="off" spellcheck="false">
-        <p class="more-sec">Зрізи</p>
-        <div id="more-slices" class="more-chips"></div>
-        <p class="more-sec">Мітки</p>
-        <div id="more-labels" class="more-chips"></div>
+    <section id="search" class="tab on">
+      <!-- an empty archive: one big place to drop files -->
+      <div id="drop-empty" class="drop-empty" hidden>
+        <i class="ic i-images"></i>
+        <p>Перетягни сюди фото й документи</p>
+        <button id="drop-add">Додати файли…</button>
       </div>
-      <p id="slice-notes" class="muted small"></p>
-      <div class="ff-wrap">
-        <div>
-          <div class="muted small">Показати файли, де…</div>
+      <div id="search-top">
+        <div id="slice-chips" class="slice-chips"></div>
+        <div id="more" class="more-panel" hidden>
+          <input id="more-q" type="search" placeholder="Знайти мітку або зріз" autocomplete="off" spellcheck="false">
+          <p class="more-sec">Зрізи</p>
+          <div id="more-slices" class="more-chips"></div>
+          <p class="more-sec">Мітки</p>
+          <div id="more-labels" class="more-chips"></div>
+        </div>
+        <p id="slice-notes" class="muted small"></p>
+        <div class="ff-wrap">
           <div id="ff" class="ff">
-            <input id="ff-input" placeholder="почни писати мітку або «і», «або», «не»…" spellcheck="false" autocomplete="off">
+            <i class="ic i-search ff-icon"></i>
+            <input id="ff-input" placeholder="Шукати" spellcheck="false" autocomplete="off" aria-label="Шукати">
             <div id="ff-list" class="ff-list" hidden></div>
           </div>
-          <p id="ff-warn" class="ff-warn"></p>
+          <div id="ff-pal" class="ff-pal" hidden>
+            <span class="tok op" data-t="op" data-v="і" title="обидві умови">і</span>
+            <span class="tok op" data-t="op" data-v="або" title="хоча б одна">або</span>
+            <span class="tok op" data-t="op" data-v="не" title="виключити">не</span>
+            <span class="tok paren" data-t="paren" data-v="(">(</span>
+            <span class="tok paren" data-t="paren" data-v=")">)</span>
+            <span class="tok add" data-add>+ мітка</span>
+          </div>
         </div>
-        <div id="ff-pal" class="ff-pal">
-          <span class="tok op" data-t="op" data-v="і">і</span>
-          <span class="tok op" data-t="op" data-v="або">або</span>
-          <span class="tok op" data-t="op" data-v="не">не</span>
-          <span class="tok paren" data-t="paren" data-v="(">(</span>
-          <span class="tok paren" data-t="paren" data-v=")">)</span>
-          <span class="tok add" data-add>+ мітка</span>
+        <p id="ff-warn" class="ff-warn"></p>
+        <div id="label-panel" class="label-panel" hidden></div>
+        <!-- one row under the field: what was found, then the extra filters (a dropdown), the order, saving -->
+        <div class="row tools">
+          <span id="slice-count" class="muted"></span>
+          <details class="more filters">
+            <summary>Тип і дата</summary>
+            <div class="filters-panel">
+            <div id="kinds" class="row wrap"></div>
+            <div class="row">
+              <span class="muted">Від</span><input id="date-from" class="mid" placeholder="2024" spellcheck="false">
+              <span class="muted">до</span><input id="date-to" class="mid" placeholder="2024-12" spellcheck="false">
+            </div>
+            <div class="row">
+              <span class="muted">Біля точки</span>
+              <input id="near-lat" class="mid" placeholder="широта" spellcheck="false">
+              <input id="near-lon" class="mid" placeholder="довгота" spellcheck="false">
+              <input id="near-km" class="short" placeholder="км" spellcheck="false">
+            </div>
+            <label class="muted"><input type="checkbox" id="proposals"> разом із пропозиціями</label>
+            </div>
+          </details>
+          <select id="sort" aria-label="Порядок"><option value="newest">Нові спершу</option><option value="oldest">Старі спершу</option></select>
+          <input id="slice-name" placeholder="Назва зрізу" spellcheck="false" hidden>
+          <button id="slice-save" class="quiet">Зберегти зріз</button>
         </div>
+        <p id="slice-error" class="error" hidden></p>
       </div>
-      <div id="label-panel" class="label-panel" hidden></div>
-      <div id="twins" class="twins"></div>
-      <!-- one row under the field: what was found, then the extra filters (a dropdown), the order, saving -->
-      <div class="row tools">
-        <span id="slice-count" class="muted"></span>
-        <details class="more filters">
-          <summary>Тип, дата, місце на мапі</summary>
-          <div class="filters-panel">
-          <div id="kinds" class="row wrap"></div>
-          <div class="row">
-            <span class="muted">Дата від</span><input id="date-from" class="mid" placeholder="2024 чи 2024-05" spellcheck="false">
-            <span class="muted">до</span><input id="date-to" class="mid" placeholder="2024-12-31" spellcheck="false">
-          </div>
-          <div class="row">
-            <span class="muted">Біля точки</span>
-            <input id="near-lat" class="mid" placeholder="широта" spellcheck="false">
-            <input id="near-lon" class="mid" placeholder="довгота" spellcheck="false">
-            <input id="near-km" class="short" placeholder="км" spellcheck="false">
-          </div>
-          <label class="muted"><input type="checkbox" id="proposals"> рахувати й пропозиції Скрині (ще не підтверджені тобою)</label>
-          </div>
-        </details>
-        <select id="sort" aria-label="Порядок"><option value="newest">Нові спершу</option><option value="oldest">Старі спершу</option></select>
-        <input id="slice-name" placeholder="Назва зрізу" spellcheck="false" hidden>
-        <button id="slice-save">Зберегти зріз</button>
-      </div>
-      <p id="slice-error" class="error" hidden></p>
-      <div class="split">
-        <div id="hits" class="hits"></div>
-        <article id="detail" class="detail"><p class="muted">Вибери файл ліворуч.</p></article>
-      </div>
+      <div id="hits" class="hits" tabindex="0"></div>
     </section>
-
 
     <section id="people" class="tab">
       <h2>Люди</h2>
-      <p class="muted">Групи «можливо, одна людина». Нічого не назване без тебе: ім'я з'являється, лише коли ти його даєш.</p>
-      <div id="people-line" class="muted"></div>
+      <div id="people-line"></div>
       <div id="groups"></div>
     </section>
 
     <section id="dictate" class="tab">
       <h2>Нотатки</h2>
       <div class="row">
-        <button id="mic">Почати диктування</button>
-        <label class="muted">Мова: <input id="language" class="short" placeholder="сама" spellcheck="false"></label>
+        <button id="mic"><i class="ic i-mic"></i>Почати диктування</button>
+        <span id="dictate-line" class="muted"></span>
       </div>
-      <p id="dictate-line" class="muted">Текст з'являється, поки говориш, а після паузи замінюється точнішим. Клацни в текст і правь одразу: виправлене тобою модель уже не чіпає.</p>
-      <div id="phrases" class="phrases"></div>
-      <p id="saved" class="muted"></p>
+      <div id="phrases" class="phrases" data-empty="Натисни «Почати диктування» і говори. Текст з'явиться тут, і його одразу можна правити."></div>
+      <p id="saved" class="muted small"></p>
     </section>
 
     <section id="device" class="tab">
       <h2>Пристрій</h2>
-      <p class="muted">Що це за пристрій і які моделі тут підходять. Перевірка лише пропонує: де працюють моделі, змінюється тільки після «Прийняти» або твого вибору. Нічого не завантажується.</p>
       <p id="device-banner" class="banner" hidden></p>
       <p id="device-error" class="error"></p>
       <div class="cols">
@@ -266,18 +251,38 @@
   </main>
   </div>
 
+  <!-- Quick Look: one file over the whole window; ← → go through the files, «i» shows what is known -->
+  <div id="ql" class="ql" hidden>
+    <div class="ql-bar">
+      <span id="ql-name" class="ql-name"></span>
+      <button id="ql-info" class="ql-btn" aria-label="Відомості" title="Відомості (I)"><i class="ic i-info"></i></button>
+      <button id="ql-close" class="ql-btn" aria-label="Закрити" title="Закрити (Esc)"><i class="ic i-x"></i></button>
+    </div>
+    <div class="ql-body">
+      <button id="ql-prev" class="ql-nav" aria-label="Попередній"><i class="ic i-chevron-left"></i></button>
+      <div id="ql-stage" class="ql-stage"></div>
+      <button id="ql-next" class="ql-nav" aria-label="Наступний"><i class="ic i-chevron-right"></i></button>
+      <aside id="ql-side" class="ql-side" hidden></aside>
+    </div>
+  </div>
+
+  <!-- the dialog a feature asks in before it downloads what it needs -->
+  <dialog id="need" class="need">
+    <div id="need-body"></div>
+  </dialog>
+
   <!-- «+»: add files, a voice note, a typed note, a space (later). A click anywhere else closes it. -->
   <div id="fab-backdrop" class="fab-backdrop"></div>
   <div id="fab-actions" class="fab-actions" aria-hidden="true">
     <button class="fab-action" data-act="files"><span class="fab-label">Додати файли</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M6 2h8l6 6v14H6z M14 2v6h6"/></svg></span></button>
     <button class="fab-action" data-act="voice"><span class="fab-label">Записати голосову нотатку</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M5 11a7 7 0 0 0 14 0 M12 18v3"/></svg></span></button>
     <button class="fab-action" data-act="text"><span class="fab-label">Написати текстову нотатку</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z M13 7l4 4"/></svg></span></button>
-    <button class="fab-action" data-act="space"><span class="fab-label">Створити новий простір</span><span class="fab-icon"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3z"/></svg></span></button>
   </div>
   <button id="fab" class="fab" aria-label="Додати"><svg viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg></button>
   <div id="drop-veil" class="drop-veil" hidden>Відпусти, щоб додати в архів</div>
   <div id="toast" class="toast-bar" hidden></div>
   <script src="app.js"></script>
+  <script src="install.js"></script>
   <script src="pages.js"></script>
   <script src="graphmap.js"></script>
   <script src="device.js"></script>

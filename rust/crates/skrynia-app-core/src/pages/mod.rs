@@ -87,7 +87,8 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
     let order = match s(args, "sort") {
         "large" => "large",
         "small" => "small",
-        _ => "recent",
+        "recent" => "recent",
+        _ => "date",
     };
     let ranked = findings::ranked(&f, order);
     let pages = ranked.len().div_ceil(PER_PAGE).max(1);
@@ -106,9 +107,16 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
                        "ext": f.files.get(fid).map(|r| r.ext.trim_start_matches('.').to_uppercase())})
             })
             .collect();
+        let day = |m: Option<&String>| {
+            m.and_then(|m| f.files.get(m))
+                .filter(|r| !r.mtime_date)
+                .and_then(|r| r.taken_at.as_deref().map(|t| t.chars().take(10).collect::<String>()))
+        };
         cards.push(
             json!({"key": g.key, "name": g.name, "reason": g.reason, "updated": g.updated,
-                          "count": count, "kind": g.kind.as_str(), "samples": samples}),
+                   "count": count, "kind": g.kind.as_str(), "samples": samples,
+                   "from": day(g.members.first()), "to": day(g.members.last()),
+                   "proposal": g.proposed_label.is_some(), "label": g.label}),
         );
     }
     Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
@@ -183,6 +191,7 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "findings" => findings_page(core, args),
         "finding" => finding(core, args),
         "labels" => labels::labels(core),
+        "albums" => labels::albums(core),
         "label" => labels::label(core, args),
         "unsure" => labels::unsure_page(core),
         "service" => records::service(core, args),

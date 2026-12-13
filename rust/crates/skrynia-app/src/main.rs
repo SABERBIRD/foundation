@@ -114,6 +114,7 @@ async fn open_archive(
     state: State<'_, App>,
     data: String,
     create: bool,
+    trust: Option<bool>,
 ) -> Res<Value> {
     let path = PathBuf::from(data.trim());
     if path.as_os_str().is_empty() {
@@ -131,11 +132,19 @@ async fn open_archive(
     let core = Arc::new(core);
     allow_files(&app, &core);
     let shown = path.display().to_string();
-    // An archive this window has not worked on before: the background work waits for the user's go,
-    // so nothing is written to it until then.
-    let work_ok = read_settings(&app)["work_ok"]
+    // An archive this window has not worked on before waits for the user's go, so nothing is written to
+    // it until then. Making an archive, or picking a folder in the system dialog, is that go.
+    let mut work_ok = read_settings(&app)["work_ok"]
         .as_array()
         .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(&shown)));
+    if !work_ok && (create || trust == Some(true)) {
+        let mut s = read_settings(&app);
+        let mut ok: Vec<Value> = s["work_ok"].as_array().cloned().unwrap_or_default();
+        ok.push(json!(shown));
+        s["work_ok"] = json!(ok);
+        write_settings(&app, &s)?;
+        work_ok = true;
+    }
     let emitter = app.clone();
     let work = Work::start_with(Arc::clone(&core), !work_ok, move |v| {
         let _ = emitter.emit("work", v);
@@ -442,6 +451,27 @@ async fn setup_install(state: State<'_, App>, part: String, values: Option<Value
 // ---- what the archive can do, installed at one press (the explicit setup step)
 
 /// Every feature with its state and download size.
+/// Open a file of the archive in the program the computer opens it with (a sound or video the window
+/// cannot play).
+#[tauri::command]
+async fn open_outside(state: State<'_, App>, id: String) -> Res<()> {
+    let core = state.core()?;
+    let path = off(move || {
+        skrynia_app_core::browse::on_disk(&core, &id)
+    })
+    .await?;
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("explorer").arg(&path).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(&path).spawn();
+    r.map(|_| ()).map_err(|e| {
+        eprintln!("відкрити {}: {e}", path.display());
+        "failed".to_string()
+    })
+}
+
 #[tauri::command]
 async fn features(state: State<'_, App>) -> Res<Value> {
     let core = state.core()?;
@@ -805,6 +835,7 @@ fn main() {
             act,
             setup_install,
             features,
+            open_outside,
             feature_install,
             feature_stop,
             device_status,
