@@ -600,7 +600,7 @@ async function loadUnsure() {
     card.append(
       el("p", { class: "muted small", text: [d.exact ? "Однакові файли" : "Можлива версія", extra ? `зайве місце: ${bytesText(extra)}` : ""].filter(Boolean).join(" · ") }),
       el("div", { class: "hits" }, d.files.map((h) => {
-        const t = tile(h, el("div", { class: "muted small facts", text: [h.size ? bytesText(h.size) : "", folder(h.rel)].filter(Boolean).join(" · ") }),
+        const t = tile(h, el("div", { class: "muted small facts", text: [h.size ? bytesText(h.size) : "", folder(h.lies || h.rel)].filter(Boolean).join(" · ") }),
           el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group }, line, t).catch(() => {}) }));
         return t;
       })),

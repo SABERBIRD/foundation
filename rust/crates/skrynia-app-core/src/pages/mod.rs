@@ -146,7 +146,7 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
     let pages = ranked.len().div_ceil(PER_PAGE).max(1);
     let page = n(args, "page", 1).clamp(1, pages);
     let mut cards = Vec::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen: HashMap<String, Option<String>> = HashMap::new();
     for g in ranked.iter().skip((page - 1) * PER_PAGE).take(PER_PAGE) {
         let count = g.members.len();
         let k = count.min(4);
@@ -172,18 +172,46 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
         } else {
             (g.name.clone(), None)
         };
-        // two cards never share a title
-        let used = seen.entry(name.clone()).or_default();
-        *used += 1;
-        let name = if *used > 1 { format!("{name} ({used})") } else { name };
+        // two cards never share a title: a later one with the same name says when it was
+        let (from, to) = (day(g.members.first()), day(g.members.last()));
+        let when = period(from.as_deref(), to.as_deref());
+        let name = match seen.get(&name) {
+            Some(first) if when.is_some() && *first != when => {
+                format!("{name} · {}", when.clone().unwrap_or_default())
+            }
+            _ => name,
+        };
+        seen.entry(name.clone()).or_insert(when);
         cards.push(
             json!({"key": g.key, "name": name, "hint": hint, "reason": g.reason, "updated": g.updated,
                    "count": count, "kind": g.kind.as_str(), "samples": samples,
-                   "from": day(g.members.first()), "to": day(g.members.last()),
+                   "from": from, "to": to,
                    "proposal": g.proposed_label.is_some(), "label": g.label}),
         );
     }
     Ok(json!({"sort": order, "page": page, "pages": pages, "total": ranked.len(), "groups": cards}))
+}
+
+/// «березень 2025», «березень–травень 2025» or «2023–2026» for days given as yyyy-mm-dd.
+fn period(from: Option<&str>, to: Option<&str>) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "січень", "лютий", "березень", "квітень", "травень", "червень",
+        "липень", "серпень", "вересень", "жовтень", "листопад", "грудень",
+    ];
+    let parse = |d: &str| -> Option<(String, usize)> {
+        let y = d.get(0..4)?.to_owned();
+        let m: usize = d.get(5..7)?.parse().ok()?;
+        (1..=12).contains(&m).then_some((y, m))
+    };
+    let (a, b) = (parse(from?)?, parse(to.or(from)?)?);
+    let (a, b) = if (a.0.as_str(), a.1) <= (b.0.as_str(), b.1) { (a, b) } else { (b, a) };
+    Some(if a == b {
+        format!("{} {}", MONTHS[a.1 - 1], a.0)
+    } else if a.0 == b.0 {
+        format!("{}–{} {}", MONTHS[a.1 - 1], MONTHS[b.1 - 1], a.0)
+    } else {
+        format!("{}–{}", a.0, b.0)
+    })
 }
 
 /// A name for a «та сама річ» group and the label to offer: the label at least half its files have

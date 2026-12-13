@@ -1029,7 +1029,7 @@ details.more:not(.filters)[open] > summary::before, .set-dev[open] > summary::be
 .ql .ql-nav, .ql .ql-nav:disabled { background: rgba(0,0,0,.45) !important; border: 0; color: #fff; }
 .ql .ql-nav:disabled { opacity: 0 !important; }
 .ql-frame { opacity: .4; }
-.finding .muted .nw { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding .muted .nw { display: block; white-space: normal; }
 #view > .hero ~ p.muted:empty { display: none; }
 .finding { grid-template-rows: minmax(0, 1fr); }
 .finding .samples, .finding .samples > span { min-height: 0; }
@@ -1049,8 +1049,8 @@ body:has(.tab.on .selbar:not([hidden])) .fab { display: none; }
 /* a document tile reads at one size whatever the tile's size; the first line is its title */
 .page-face { font-size: 11.5px !important; line-height: 1.35 !important; }
 .page-face > span::first-line { font-weight: 600; }
-.finding.k-twin { height: 220px; }
-.finding.k-twin .finding-text .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding.k-twin { height: auto; min-height: 220px; }
+.finding.k-twin .finding-text .muted { white-space: normal; }
 .finding.k-twin .finding-q { font-size: 17px; }
 /* «Розповіді»: the two columns start at one line */
 #story .slices > aside > h3:first-child, #story .slice-main > h3:first-child { margin-top: 0; padding-top: 0; }
@@ -1062,3 +1062,17 @@ body:has(.tab.on .selbar:not([hidden])) .fab { display: none; }
   color: var(--accent); font-size: 15px; cursor: pointer; }
 .back-up:hover { filter: none; text-decoration: underline; }
 .back-up .ic { width: 20px; height: 20px; }
+
+/* a small cover sits sharp over its blurred copy: fade its edges into the blur */
+.hero-sharp {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent), linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent), linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+  mask-composite: intersect;
+}
+/* titles and buttons on finding cards: a title may take two lines, a button never breaks */
+.finding-text h3 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.finding .finding-text button { white-space: nowrap; }
+.finding.k-twin { grid-template-columns: 1fr 1fr; }
+.finding.k-twin .finding-actions button { padding: 0 12px; }
+.finding.k-twin .finding-q { margin-top: 12px; }

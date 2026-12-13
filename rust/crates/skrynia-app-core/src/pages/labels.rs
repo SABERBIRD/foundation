@@ -371,7 +371,13 @@ pub fn unsure_page(core: &Core) -> Res<Value> {
                 |r| r.get(0),
             )
             .map_err(err)?;
-        dups.push(json!({"group": g, "files": hits(&con, fs)?, "exact": exact}));
+        // where each copy lies in the archive, the same folder «Дублікати» shows
+        let mut files = hits(&con, fs)?;
+        for (f, id) in files.iter_mut().zip(fs) {
+            let (now, _) = skrynia_import::trash::whereabouts(&con, id).map_err(err)?;
+            f["lies"] = json!(now);
+        }
+        dups.push(json!({"group": g, "files": files, "exact": exact}));
     }
     let mut labels = Vec::new();
     for l in &u.labels {
