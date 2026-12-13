@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use ort::session::Session;
 use ort::value::Tensor as OrtTensor;
 use serde_json::Value;
-use skrynia_ocr::onnx::{runtime, session};
+use skrynia_ocr::onnx::{runtime, session_for};
+use skrynia_ocr::place;
 use skrynia_ocr::pipeline::Tensor;
 use skrynia_parse::pillow::Raster;
 
@@ -83,7 +84,7 @@ impl OnnxFaces {
     pub fn load(data: &Path) -> Result<Self, String> {
         let models = Models::locate(data).map_err(|m| format!("немає {}", m.join(", ")))?;
         runtime(data)?;
-        let det = session(&models.det)?;
+        let det = session_for(&models.det, place::FACES)?;
         // a detector exported with a fixed input (1 × 3 × H × W) gets exactly that size
         let fixed = det
             .inputs
@@ -94,7 +95,7 @@ impl OnnxFaces {
             });
         Ok(Self {
             det,
-            rec: session(&models.rec)?,
+            rec: session_for(&models.rec, place::FACES)?,
             fixed,
             name: models.name,
             levels: models.levels,

@@ -23,7 +23,8 @@ use ort::session::{Session, SessionInputValue};
 use ort::tensor::TensorElementType;
 use ort::value::{DynValue, Tensor as OrtTensor};
 use serde_json::Value;
-use skrynia_ocr::onnx::{runtime, session};
+use skrynia_ocr::onnx::{runtime, session_for};
+use skrynia_ocr::place;
 
 use crate::engine::SpeechEngine;
 use crate::mel::FRAMES;
@@ -113,7 +114,7 @@ impl OnnxSpeech {
             .map_err(|e| format!("{}: {e}", m.tokenizer.display()))
             .and_then(|t| Tokenizer::from_json(&t))?;
         runtime(data)?;
-        let encoder = session(&m.encoder)?;
+        let encoder = session_for(&m.encoder, place::SPEECH)?;
         only_floats(&encoder, "кодер")?;
         let n_mels = encoder
             .inputs
@@ -121,11 +122,11 @@ impl OnnxSpeech {
             .and_then(|i| i.input_type.tensor_shape())
             .and_then(|s| (s.len() == 3 && s[1] > 0).then_some(s[1] as usize))
             .unwrap_or(128);
-        let decoder = session(&m.decoder)?;
+        let decoder = session_for(&m.decoder, place::SPEECH)?;
         only_floats(&decoder, "декодер")?;
         let with_past = match &m.decoder_with_past {
             Some(p) => {
-                let s = session(p)?;
+                let s = session_for(p, place::SPEECH)?;
                 only_floats(&s, "декодер з минулим")?;
                 Some(s)
             }

@@ -18,6 +18,7 @@ use ort::session::Session;
 use ort::value::Tensor as OrtTensor;
 
 use crate::pipeline::{Engine, Tensor};
+use crate::place::{self, Place, Run};
 
 /// Where the setup step puts the text models.
 pub fn models_dir(data: &Path) -> PathBuf {
@@ -105,17 +106,51 @@ pub fn runtime(data: &Path) -> Result<(), String> {
 
 /// A model on the graphics card where it can run there (CUDA, then DirectML), else on the processor.
 pub fn session(path: &Path) -> Result<Session, String> {
-    let gpu = [
-        CUDAExecutionProvider::default().build(),
-        DirectMLExecutionProvider::default().build(),
-    ];
-    Session::builder()
-        .and_then(|b| b.with_execution_providers(gpu))
+    session_on(path, Run::default())
+}
+
+/// A model of one job (`crate::place::OCR`, …), where the user's confirmed choice says it runs.
+pub fn session_for(path: &Path, job: &str) -> Result<Session, String> {
+    session_on(path, place::get(job))
+}
+
+/// A model in a given place. [`Place::Auto`] tries the graphics card, then the processor; any other place
+/// is that place only, and loading fails with the reason when it cannot run there.
+pub fn session_on(path: &Path, run: Run) -> Result<Session, String> {
+    let builder = Session::builder().and_then(|b| match run.threads {
+        Some(n) => b.with_intra_threads(n.max(1)),
+        None => Ok(b),
+    });
+    let builder = match run.place {
+        Place::Cpu => builder,
+        Place::Auto => builder.and_then(|b| {
+            b.with_execution_providers([
+                CUDAExecutionProvider::default().build(),
+                DirectMLExecutionProvider::default().build(),
+            ])
+        }),
+        Place::Cuda => builder.and_then(|b| {
+            b.with_execution_providers([CUDAExecutionProvider::default()
+                .build()
+                .error_on_failure()])
+        }),
+        Place::DirectMl => builder.and_then(|b| {
+            b.with_execution_providers([DirectMLExecutionProvider::default()
+                .build()
+                .error_on_failure()])
+        }),
+    };
+    builder
         // DirectML needs these; they cost nothing measurable elsewhere
         .and_then(|b| b.with_memory_pattern(false))
         .and_then(|b| b.with_parallel_execution(false))
         .and_then(|b| b.commit_from_file(path))
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e| match run.place {
+            Place::Cuda | Place::DirectMl => {
+                format!("{} ({}): {e}", path.display(), run.place.uk())
+            }
+            _ => format!("{}: {e}", path.display()),
+        })
 }
 
 /// The two models in ONNX Runtime.
@@ -133,7 +168,7 @@ impl OnnxEngine {
         let models = Models::locate(data).map_err(|m| format!("немає {}", m.join(", ")))?;
         runtime(data)?;
         let dict = std::fs::read_to_string(&models.dict).map_err(|e| e.to_string())?;
-        let rec = session(&models.rec)?;
+        let rec = session_for(&models.rec, place::OCR)?;
         // the line height the recogniser was exported with (1 × 3 × H × W); model.json may say it too
         let from_model = rec
             .inputs
@@ -146,7 +181,7 @@ impl OnnxEngine {
             .and_then(|v| v["line_height"].as_u64())
             .map(|h| h as usize);
         Ok(Self {
-            det: session(&models.det)?,
+            det: session_for(&models.det, place::OCR)?,
             rec,
             charset: charset(&dict),
             name: models.name,

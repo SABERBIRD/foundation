@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use ort::session::{Session, SessionInputValue};
 use ort::value::Tensor as OrtTensor;
 use serde_json::Value;
-use skrynia_ocr::onnx::{runtime, session};
+use skrynia_ocr::onnx::{runtime, session_for};
+use skrynia_ocr::place;
 
 use crate::fbank::Fbank;
 use crate::speakers::VoiceEngine;
@@ -75,7 +76,7 @@ impl OnnxVoices {
     pub fn load(data: &Path) -> Result<(Self, Option<f32>), String> {
         let m = VoiceModel::locate(data).map_err(|p| format!("немає {p}"))?;
         runtime(data)?;
-        let session = session(&m.path)?;
+        let session = session_for(&m.path, place::VOICES)?;
         let meta = |k: &str| {
             session
                 .metadata()
