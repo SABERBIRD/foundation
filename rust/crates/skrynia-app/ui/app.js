@@ -46,13 +46,17 @@ function showError(e) {
 function showTab(name) {
   // leaving a note writes it (and a note left empty goes at once)
   if (name !== "dictate" && $("dictate").classList.contains("on") && typeof leaveNote === "function") leaveNote();
-  document.querySelectorAll("header nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll("nav.pages button").forEach((x) => {
+    x.classList.toggle("on", x.dataset.tab === name);
+    if (x.dataset.tab === name) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+  });
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === name));
 }
 
-for (const b of document.querySelectorAll("header nav button")) {
+for (const b of document.querySelectorAll("nav.pages button")) {
   b.addEventListener("click", () => {
     showTab(b.dataset.tab);
+    treeShown(false);
     if (b.dataset.tab === "search") loadSlices();
     if (b.dataset.tab === "people") loadPeople();
     if (window.onPage) window.onPage(b.dataset.tab);
@@ -62,7 +66,7 @@ for (const b of document.querySelectorAll("header nav button")) {
 
 // «Налаштування» from anywhere (a shortcut button where a missing setting is the reason)
 function openSettings() {
-  document.querySelector('header nav button[data-tab="setup"]').click();
+  document.querySelector('nav.pages button[data-tab="setup"]').click();
 }
 document.addEventListener("click", (e) => {
   if (e.target.closest(".go-setup")) openSettings();

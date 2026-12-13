@@ -8,34 +8,38 @@
 </head>
 <body>
   <header>
-    <button id="tree-toggle" class="tree-toggle" aria-label="Файли архіву" title="Файли архіву"><svg viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg></button>
+    <button id="tree-toggle" class="tree-toggle" aria-label="Сторінки й папки" title="Сторінки й папки"><svg viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg></button>
     <strong class="brand">Скриня</strong>
-    <nav>
-      <button data-tab="archive" class="on">Архів</button>
-      <button data-tab="findings">Знахідки</button>
-      <button data-tab="labels">Мітки</button>
-      <button data-tab="unsure">Невпевнено</button>
-      <button data-tab="unread">Не розібрано</button>
-      <button data-tab="journal">Журнал</button>
-      <button data-tab="folders">Папки</button>
-      <button data-tab="trash">Кошик</button>
-      <span class="sep"></span>
-      <button data-tab="story">Розповіді</button>
-      <button data-tab="search">Пошук</button>
-      <button data-tab="people">Люди</button>
-      <button data-tab="dictate">Нотатки</button>
-      <button data-tab="device">Пристрій</button>
-      <button data-tab="overview">Огляд</button>
-      <button data-tab="setup">Налаштування</button>
-    </nav>
     <span id="work-line" class="muted go-setup" title="Налаштування фонової роботи"></span>
   </header>
 
   <div class="body-row">
-  <!-- the archive's folders as they lie on disk, like a notes app: always shown on a wide window,
-       slid out with ☰ on a narrow one -->
-  <aside id="tree" class="tree" aria-label="Файли архіву">
+  <!-- the sidebar, like Finder or Obsidian: the pages, grouped, then the archive's folders as they lie on disk;
+       always shown on a wide window, slid out with ☰ on a narrow one -->
+  <aside id="tree" class="side" aria-label="Сторінки й папки">
+    <nav class="pages" aria-label="Сторінки">
+      <button data-tab="archive" class="on" aria-current="page"><i class="ic i-archive"></i>Архів</button>
+      <button data-tab="search"><i class="ic i-search"></i>Пошук</button>
+      <button data-tab="story"><i class="ic i-book-open"></i>Розповіді</button>
+      <button data-tab="people"><i class="ic i-users"></i>Люди</button>
+      <button data-tab="dictate"><i class="ic i-notebook-pen"></i>Нотатки</button>
+      <p class="side-head">Розібрати</p>
+      <button data-tab="findings"><i class="ic i-lightbulb"></i>Знахідки</button>
+      <button data-tab="labels"><i class="ic i-tag"></i>Мітки</button>
+      <button data-tab="unsure"><i class="ic i-circle-help"></i>Невпевнено</button>
+      <button data-tab="unread"><i class="ic i-inbox"></i>Не розібрано</button>
+      <p class="side-head">Файли</p>
+      <button data-tab="folders"><i class="ic i-folder-tree"></i>Папки</button>
+      <button data-tab="trash"><i class="ic i-trash-2"></i>Кошик</button>
+      <button data-tab="journal"><i class="ic i-history"></i>Журнал</button>
+      <button data-tab="overview"><i class="ic i-chart-column"></i>Огляд</button>
+    </nav>
+    <p class="side-head">Дерево папок</p>
     <div id="tree-root" class="tree-list"><p class="muted small">Архів не відкрито.</p></div>
+    <nav class="pages bottom" aria-label="Пристрій і налаштування">
+      <button data-tab="device"><i class="ic i-cpu"></i>Пристрій</button>
+      <button data-tab="setup"><i class="ic i-settings"></i>Налаштування</button>
+    </nav>
   </aside>
   <div id="tree-backdrop" class="tree-backdrop"></div>
   <main>
