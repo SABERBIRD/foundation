@@ -1024,3 +1024,34 @@ the screen and scrolls away, and nothing says what a "подія" is here.
 - The button to tell a story can be reached at any moment, on each batch, not only at the top.
 - One plain line says what a batch or event here is, in his words of 2026-12-12 (a batch of files added together,
   described by voice).
+
+
+### More fixes from testing the window (2026-12-13, 14:20)
+
+- **Models are chosen in one place.** Each thing Скриня can recognise (text on photos, faces, speech, voices,
+  photo descriptions, video and sound) is one row in Settings. The row shows the chosen model with its size and
+  how it will run on this computer, and has one «Встановити». The device check's proposal stands first, marked
+  «рекомендовано», and every row offers a choice, not only photo descriptions. «Пристрій» only shows what was
+  measured. The block gets a name that says what it is (not «Можливості»), and each row says in one line what
+  appears once it is installed.
+- **Every input can be left.** «Додати свою…» and any other field that opens in place has «Скасувати». Esc, a
+  click elsewhere and another tab close it too. A failed attempt never leaves the user stuck. The user had to
+  restart the program to get out of it.
+- **Nothing on «Пристрій» is accepted unless he presses it.** A list he has opened is never rebuilt under him.
+  A choice is a set of options plus «Прийняти», not a dropdown that applies on change. The button says what it
+  accepts. This restates the 2026-12-12 rule, which the window broke: «я просто з відкритим вікном вибору сиджу,
+  воно типу обралося».
+- **A finding is answered inside it.** Every finding, opened or in the list, has «Так» and «Ні» (and «Так, лише
+  вибрані»). Its heading is one plain question that says what the archive thinks («Схоже, це та сама сумка на 3
+  зйомках»). It opens at once, without counting every other finding again. After an answer the list stays where
+  it was.
+- **The graph map shows what really votes.** Colours and numbers on the map are the learned vote of the level a
+  pair falls in, not the level's position on a ±99 scale. A graph with two levels must not look like «certain
+  either way» (2026-12-09 item 14: every graph votes in −0.99 … +0.99). While the map builds, a visible spinner or
+  progress bar shows. Names: «що це» becomes «тип файлу» so it is not confused with «вигляд»; «формат» becomes
+  «формат і розмір»; files a graph knows nothing about are labelled so. A click on a point previews it; making a
+  point the anchor is a separate act, with one line saying what the colours then show.
+- **Settings say what each part is for**: «Фонова робота» (Скриня reads text, faces and speech in the background),
+  the archive's folder, «Нові файли класти в» (where files he adds are put).
+- **One size for the buttons of a bar**: the round «+»/«×» button has the same backing and icon size as the
+  buttons next to it.
