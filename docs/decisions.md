@@ -1092,3 +1092,29 @@ The user, with 6 documents selected: «тільки кнопка «Додати 
   does not think removing was taken away.
 - **The right-click menu offers the same**: «Прибрати мітку ›» with the labels the selected files carry, «Додати
   мітку…», «У кошик», besides «Відкрити».
+
+### One window to look at a file (the user's report, 14:35)
+
+The user: «зробив 2 окремих майже ідентичних вікна… для швидкого перегляду, швидка інформація, швидкі дії. А окремо
+вже, якщо користувач захоче прямо редагувати… не для кожного файлу.»
+
+- **One viewer for every kind of file**: photo, video, audio, note, PDF, DXF and anything else. It shows the file,
+  its quick facts (date, size, W×H, folder, labels, text and speech found in it) and every action «Усе про файл» had:
+  add and remove labels, «Знайти схожі», «У кошик», «Відкрити в іншій програмі», the strip of nearby files.
+- **«Усе про файл» as a second page goes away.** Whatever it showed that the viewer lacks moves into the viewer's
+  side panel. Links that led to it («Усе про файл…», the graph map's button) open the viewer.
+- **Editing is a mode inside the same viewer, only for kinds that need it** (a note's text; later, pointing at a
+  face on a photo). The mode hides the other buttons while it is on; there is no separate editing window.
+- **Adding a label in the viewer works as anywhere else**: the same field with suggestions as the selection bar,
+  «Enter» or a visible «Додати» puts it on, «Esc» or «Скасувати» leaves it. Removing is «×» on the label.
+- **Nothing of the archive's inner markup shows**: no brackets, link marks or ids in «Що на фото» or any text.
+- **Closing the viewer or going back returns exactly where he came from** (the same page, scroll place and
+  selection), never to another tab or page.
+
+### Every round is checked against the basic scenarios
+
+The user: «щось лагодиш одне, при цьому ламаючи інше.»
+
+- The list of basic scenarios that must always work is kept in the repository (docs/ui-scenarios.md). Every
+  change to the window is checked against the whole list, not only against what it changed; a change that breaks
+  a scenario is not pushed. As many scenarios as possible run as automatic window tests.

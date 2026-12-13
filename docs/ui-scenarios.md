@@ -1,0 +1,50 @@
+# Basic scenarios of the Скриня window (checked every round)
+
+Each scenario: what he does → what must happen. "Archive" = a test
+archive with ≥ 40 files of mixed kinds (photo, video, audio, note, PDF, text), ≥ 2 labels, ≥ 1 identical pair.
+Automate each with tauri-driver/WebDriver (the window tests in CI or a script anyone can run); mark the ones that
+can only be checked by eye.
+
+## Files and viewer
+S1  Click a tile → it is selected (outline), nothing opens.
+S2  Double click a tile → the viewer opens on that file. Enter on a selected tile does the same.
+S3  Ctrl+click adds/takes away one tile; Shift+click selects a range; arrows move the selection.
+S4  Drag on empty space or a tile → a frame selects every tile it touches; Esc undoes; the click that ends a drag
+    neither selects nor clears.
+S5  Click on an empty place of the page → the selection is let go.
+S6  Viewer ‹ › and ←/→ go to the previous/next file; the buttons do not move between files of different size or kind.
+S7  Wheel around the picture or over the strip → previous/next file; over the picture after a rest → zoom.
+S8  Viewer opens every kind: photo, video, audio, note, PDF, text; none is blank, each has a name and its facts.
+S9  Esc / ✕ / Back closes the viewer → the same page, the same scroll place, the file just seen is selected.
+S10 In the viewer: add a label (type, suggestions, Enter or «Додати»), it shows at once; × takes it off; Esc leaves
+    the field without a change.
+
+## Labels on many files
+S11 Select several files → one bar everywhere: «Вибрано N», their labels with × (and «+» for «3 з 5»),
+    «Додати мітку…», «У кошик». With no labels: «Міток немає».
+S12 × on a label in the bar → taken off the selected files; toast «Повернути» puts it back.
+S13 Right-click a selected file → «Відкрити», «Прибрати мітку ›», «Додати мітку…», «У кошик».
+
+## Search
+S14 «Пошук»: the chip row shows «Усі файли», then slices and labels; label chips start with «#».
+S15 Click a label chip → it goes into the field, files are filtered, no panel opens; click again → it leaves.
+S16 «Усі файли» → the field is empty and all files show; if already all, nothing jumps.
+S17 Backspace in an empty field removes the last chip; × on a chip removes it.
+S18 «Зберегти зріз» shows only when the field differs from the open slice; saving gives a toast with «Скасувати».
+S19 A new label put on in any page appears in the chip row without reopening the archive.
+
+## Moving around
+S20 Every tab opens at once with its title and layout, never blank, also while the core is busy.
+S21 Back/forward (keys, mouse side buttons, buttons) go through pages in order, and back from a page reached
+    from the viewer returns to the viewer's place.
+S22 The years column scrolls the grid; scrolling is smooth with 1000+ files.
+
+## Bin, duplicates, notes
+S23 «У кошик» / Delete → the files leave the page; toast «Повернути» brings them back to the same place.
+S24 «Кошик»: restore one file → it returns to where it lay; the list does not jump.
+S25 «Дублікати»: each group shows full folder, name, date, size, W×H for photo/video; «Дублікати» and «Схожі» apart.
+S26 «Нотатки»: the tab lists all notes; the field takes typing at once; a new note appears in the list.
+
+## Leaving and the core
+S27 Every field that opens in place can be left: Esc, «Скасувати», a click elsewhere, another tab.
+S28 Nothing shows paths, commands or "install X"; nothing is accepted or merged without a press.
