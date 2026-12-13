@@ -902,3 +902,125 @@ never choose one to take off.
   says how many have it. Any label, not only the page's own. Files stay selected after a change, so
   several labels can be changed in a row; the page shows its files anew once the selection is let go.
 - The same bar (labels, «Додати мітку…», «У кошик») now also shows in a folder.
+
+## Interface rules and fixes from the 2026-12-13 chat
+
+The user asked that everything agreed in chat be written here, so that the interface is checked against the docs
+and nothing else (14:05). This entry collects what was agreed in the chat on 2026-12-13 and not yet written down,
+and the fixes he asked for after testing the window that day. Where it differs from an older entry, it says which.
+
+### Standing rules
+
+- **No paths, commands or installs shown to the user.** The user: «я дурний користувач, які нахрен шляхи і
+  команди?» Either one press installs a thing, or the window says plainly that it is not available. This replaces
+  «Setup installs from files the user downloaded» (2026-12-12): the setup step downloads what it needs with one
+  press, and nothing is downloaded outside that step. Where he needs to know where a file lies (duplicates, the file
+  card), the folder is said in his own words, «Фото › 2020 › Карпати», never a disk letter, a slash or a full path.
+- **A basic behaviour changes only with his word, and the window says it once.** What a click, a double click or
+  the wheel does is not changed without asking him first (the click was changed and put back on 2026-12-13). When
+  such a change is agreed, the window shows one line the first time, for example «Тепер файл відкривається одним
+  кліком». The user: «І ти навіть не сказав, що він тепер інакше працює».
+- **A tab is never blank.** Its title, icons and layout show at once, and the data fills in. Tabs are prepared in
+  the background while the window is idle, so switching is instant.
+- **Back and forward work everywhere**: in every tab, screen and menu; by the window's own arrows, Alt+← and Alt+→,
+  the mouse's side buttons and touchpad swipes. Going back returns to the same place in the list, not to the top.
+- **Nothing applies by itself** (2026-12-12): every label added, merged or deleted by the archive is a proposal he
+  confirms. «користувача вважаємо розумнішим за алгоритм». A colour variant (Shrike red) and its model (Shrike) are
+  different labels and are never offered for a merge.
+- **No extra buttons; familiar patterns** («не треба вигадувати велосипед»), as already recorded.
+
+### The look: «Темна кімната»
+
+He chose the «Темна кімната» design on 2026-12-13 (13:46): «майже в усьому беремо дизайн темної кімнати». The full
+description with pictures is in `notes/design-loop/final/SPEC.md` (project files). In short:
+
+- **The sidebar has two states only**: narrow (icons only, the name as a tip on hover) and wide (icons and names). It
+  is switched by dragging its right edge and snaps to the nearer state; no button. The state is kept between runs.
+  «Параметри» sits at the bottom.
+- **A second panel** beside the sidebar in two tabs only (his ask 13:53): in «Папки» the folder tree, in «Мітки» the
+  list of labels with a search of its own. It is about 240 px wide and can be collapsed; its width and state are
+  kept. Other tabs have no second panel. The tree was there before (design-review.md) and is not to be dropped.
+- The rest as in SPEC.md: floating search with slice chips under it, large month names, an even grid without
+  captions, years in a strip of their own at the right, the file on black with «Відомості» at the right, the label
+  page with a cover, findings as cards with «Так» / «Ні», a light and a dark theme.
+
+### Looking at files
+
+- **The file view's arrows stay put.** ‹ and › sit at the same place at the left and right edges of the view, half
+  way down, whatever the shape of the picture. The user: «мені треба не на фотки дивитися, а на де ж там кнопка
+  перемкнути далі… і знову грати в снайпера».
+- **The wheel in the file view** (his proposal): over the strip of small pictures at the bottom, or over the black
+  around the picture, it goes to the previous or next file; over the picture itself it zooms around the pointer.
+  After the wheel has moved to another file, it keeps moving between files until the pointer has really moved or
+  the wheel has rested for a moment, so a wide picture that lands under the pointer does not start zooming. He
+  named this risk himself: «Це явно буде баг, так не повинно працювати».
+- **The scroll strip at the right of the grid** works like any scroll bar: a press anywhere goes there, dragging
+  moves the grid, the wheel over it scrolls. The years beside it are labels on it. «Прокрутка… працює через одне
+  місце» is the bug this fixes.
+- **«Усі файли» keeps the place.** Pressing it while it is already open changes nothing. Coming back to it from
+  elsewhere returns to the same place in the list.
+- **«Нотатки» opens on the list of the archive's notes**, newest first, the way «Мітки» shows labels and «Дублікати»
+  shows duplicates. The user: «вкладка нотатки звучить так, наче… покаже всі нотатки зі скрині». A note opens with
+  the cursor in it, ready for typing, and the microphone sits in the same field (2026-12-12 notes keep themselves).
+
+### The search field
+
+- **A chip closes with a large ×** at its right end, always at the same place on the chip, at least 24 px. The
+  user: «Я тобі що, снайпер?» Backspace in an empty field removes the chip before it, as recorded.
+- **A label above the field switches on and off.** The first press adds it to the formula and shows it as chosen;
+  the second press takes it out. The same in «Ще…».
+- **A saved slice can be taken back**: after «Зберегти зріз» a short note «Зріз збережено» with «Скасувати»; a
+  slice chip's «…» has «Перейменувати» and «Видалити зріз». The button shows only when the field differs from the
+  slice that is open.
+- **A press on a label chip opens no panel.** The panel with the label's aliases («Шрайк · 4 файли · Закрити ·
+  Інших назв ще немає») is dropped: he read it as «4 файли закриті, інших назв немає». This replaces «Clicking a
+  label chip opens its panel» in rust-core.md. The aliases live on the label page.
+
+### The label page
+
+- **One page per label** (2026-12-08 hide toggle, 2026-12-09 tree block and item 15, the «Темна кімната» label
+  screen): the cover and the label's files, its place among other labels, and its settings in plain sight, not
+  hidden in a menu:
+  - «Чутливе» (its files are kept out of export and shared links, their text is masked);
+  - «18+» (its files are hidden while «Ховати 18+» is on);
+  - «Показувати файли мітки скрізь» on or off, a visible switch. It replaces the menu item «Сховати з усіх файлів»,
+    which he could not understand («де ж тоді перемикач показувати, не показувати?»).
+- **«Інші назви»** are the label's aliases. On the page they sit under one plain line: «Слова, за якими теж
+  знайдеться ця мітка. Їх бачиш лише ти.» They are edited in place on the page, not in a popup at the side.
+- **Renaming** happens in place, in the same size and font as the name; only the name can be selected.
+- **«Об'єднати з іншою міткою» offers existing labels only**, picked from a list with search. A name that is no
+  label is not accepted. It never creates a label, so a merge can never become a rename. Merging into the label he
+  typed by mistake was the bug he hit.
+- **«Період»** (2026-12-08: a label's «з … по …» stops proposals outside it) must say what it is, or go. He read it
+  as: «Що за період? Це що, місячні зберігати?» Open question for him: keep it as «Коли діє мітка: з … по …» with
+  one line saying that outside these dates the archive does not offer the label, or drop it.
+
+### Duplicates and similar files
+
+His words (14:03): «Покажи, що вони однакові… дублікати – це дублікати, а схожі так і назви схожими… Нормально це
+зроби під один формат». This replaces the naming and the display of 2026-12-08 «Дублікати — один список». The
+answers and the learning of «Near-duplicates: two answers» stay as they are.
+
+- **«Дублікати»** are files that really are the same. The group says why: «Вміст збігається байт у байт» or «Ті
+  самі пікселі, відрізняються лише дані файлу».
+- **«Схожі»** are versions and frames of a burst. The group says why: how alike, «та сама камера, 2 с між
+  кадрами», «зменшена копія». They are never called duplicates: not in a heading, not in «Невпевнено», not in the
+  figures. Room taken is counted for each part on its own.
+- **One card for every group**, on every tab and in «Невпевнено». Under each file: the name; «Папка: Фото › 2020 ›
+  Карпати»; the date and where it came from («Знято 12 травня 2020»); the size; for photos and videos the width ×
+  height in pixels, and for videos how long. What differs between the files of a group is marked. A bare year
+  under a picture is not shown: «2020» there was the name of a folder and read as a date.
+- Kept as agreed: the tabs «Пропозиції», «Погоджені», «Видалені»; «Зберегти дублікати» and «Це не дублікати»
+  (the second not for files with the same pixels); learning without a reset; one group per content; a new copy
+  brings its group back to «Пропозиції»; no "new" badge; the date added shown, newest first; «дублі X ГБ, з них
+  навмисних Y».
+
+### «Розповіді»
+
+His complaint (13:45): the stories stand in one long column, the «Розкажи, що це за подія» button takes a sliver of
+the screen and scrolls away, and nothing says what a "подія" is here.
+
+- The page is not one long column. It is laid out like the other pages of files.
+- The button to tell a story can be reached at any moment, on each batch, not only at the top.
+- One plain line says what a batch or event here is, in his words of 2026-12-12 (a batch of files added together,
+  described by voice).
