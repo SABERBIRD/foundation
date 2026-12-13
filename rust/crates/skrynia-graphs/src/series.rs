@@ -327,6 +327,209 @@ pub fn find(visits: &[Visit]) -> (Vec<Vec<usize>>, BTreeMap<Pair, Edge>) {
     (series, edges)
 }
 
+/// A day in seconds.
+const DAY: f64 = 86_400.0;
+
+/// Pieces of one import a few days apart are one shoot, not separate visits: consecutive outings whose
+/// files nearly all (nine in ten) came in the same import, from the same folder, with at most three days
+/// between them, are merged. A shoot spread over a few days and brought in at once stays whole.
+pub fn merge_import_pieces<'a>(mut pieces: Vec<Vec<&'a Facts>>) -> Vec<Vec<&'a Facts>> {
+    let span = |g: &Vec<&Facts>| {
+        g.iter().filter_map(|f| f.t).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+            (lo.min(t), hi.max(t))
+        })
+    };
+    pieces.sort_by(|a, b| span(a).0.total_cmp(&span(b).0));
+    let arrival = |g: &Vec<&Facts>| -> Option<(i64, String)> {
+        let mut c: BTreeMap<&(i64, String), usize> = BTreeMap::new();
+        for f in g {
+            for a in &f.arrivals {
+                *c.entry(a).or_default() += 1;
+            }
+        }
+        c.into_iter()
+            .max_by(|x, y| x.1.cmp(&y.1).then(y.0.cmp(x.0)))
+            .filter(|x| x.1 * 10 >= g.len() * 9)
+            .map(|x| x.0.clone())
+    };
+    let mut merged: Vec<Vec<&Facts>> = Vec::new();
+    for g in pieces {
+        if let Some(last) = merged.last_mut() {
+            let same = arrival(last).is_some() && arrival(last) == arrival(&g);
+            if same && span(&g).0 - span(last).1 <= 3.0 * DAY {
+                last.extend(g);
+                continue;
+            }
+        }
+        merged.push(g);
+    }
+    merged
+}
+
+/// The archive's own bar for "these two look alike as a whole": the 97th percentile of the cosines
+/// between the mean looks of every two visits, never below 0.8.
+fn look_bar(visits: &[Visit]) -> f64 {
+    let mut c = Vec::new();
+    for a in 0..visits.len() {
+        for b in a + 1..visits.len() {
+            if let (Some(x), Some(y)) = (&visits[a].look, &visits[b].look) {
+                c.push(crate::numeric::dot_f32(x, y) as f64);
+            }
+        }
+    }
+    if c.is_empty() {
+        return 0.8;
+    }
+    c.sort_by(f64::total_cmp);
+    c[((c.len() - 1) as f64 * 0.97) as usize].max(0.8)
+}
+
+/// Visits that show the same thing (positions into `visits`; `sizes` is how many files each has; with
+/// `outing`, two visits of the same outing are never linked). Two visits are linked when their mean
+/// looks are each other's nearest (among the three nearest) and look alike more than the archive's own
+/// bar, or they were at the same place (≤300 m) and look alike (≥0.7), or they share a label of his
+/// that few visits carry. The calendar never decides. A group is a clique: every two visits in it are
+/// linked. Measured on a test archive with known answers (notes/graphs-quality.md).
+pub fn linked(
+    visits: &[Visit],
+    sizes: &[usize],
+    outing: Option<&[usize]>,
+) -> (Vec<Vec<usize>>, BTreeMap<Pair, Edge>) {
+    let n = visits.len();
+    let bar = look_bar(visits);
+    let cos = |a: usize, b: usize| match (&visits[a].look, &visits[b].look) {
+        (Some(x), Some(y)) => crate::numeric::dot_f32(x, y) as f64,
+        _ => f64::NAN,
+    };
+    let big = |a: usize| sizes.get(a).copied().unwrap_or(0) >= 2;
+    let apart = |a: usize, b: usize| outing.is_none_or(|o| o[a] != o[b]);
+    let nearest: Vec<Vec<usize>> = (0..n)
+        .map(|a| {
+            let mut o: Vec<(f64, usize)> = (0..n)
+                .filter(|b| *b != a && big(*b) && apart(a, *b))
+                .map(|b| (cos(a, b), b))
+                .filter(|x| x.0.is_finite())
+                .collect();
+            o.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+            o.into_iter().take(3).map(|x| x.1).collect()
+        })
+        .collect();
+    // a label counts only when few visits carry it (a broad one like «товар» says nothing about the thing)
+    let mut carriers: BTreeMap<&String, usize> = BTreeMap::new();
+    for v in visits {
+        for l in &v.labels {
+            *carriers.entry(l).or_default() += 1;
+        }
+    }
+    let rare = |l: &String| carriers.get(l).is_some_and(|c| *c <= 2usize.max(n / 10));
+    let mut edges: BTreeMap<Pair, Edge> = BTreeMap::new();
+    for a in 0..n {
+        for b in a + 1..n {
+            if !big(a) || !big(b) || !apart(a, b) {
+                continue;
+            }
+            let c = cos(a, b);
+            let mut cues = BTreeSet::new();
+            if nearest[a].contains(&b) && nearest[b].contains(&a) && c >= bar {
+                cues.insert("вигляд");
+            }
+            let place = match (visits[a].gps, visits[b].gps) {
+                (Some(p), Some(q)) => graphs::km(p, q) <= 0.3,
+                _ => false,
+            };
+            if place && c >= 0.7 {
+                cues.insert("місце");
+            }
+            let label = visits[a].labels.intersection(&visits[b].labels).any(|l| rare(l));
+            if label {
+                cues.insert("мітки");
+            }
+            if !cues.is_empty() {
+                edges.insert(
+                    (a, b),
+                    Edge {
+                        cues,
+                        look: if c.is_finite() { c } else { 0.0 },
+                        label: if label { 1.0 } else { 0.0 },
+                        calendar: 0.0,
+                        score: if c.is_finite() { c } else { 0.0 } + if label { 1.0 } else { 0.0 },
+                    },
+                );
+            }
+        }
+    }
+    let mut owners: Vec<usize> = (0..n).collect();
+    let mut groups: BTreeMap<usize, BTreeSet<usize>> =
+        (0..n).map(|i| (i, BTreeSet::from([i]))).collect();
+    let mut order: Vec<(&Pair, f64)> = edges.iter().map(|(p, e)| (p, e.score)).collect();
+    order.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(y.0)));
+    for ((a, b), _) in order {
+        let (x, y) = (owners[*a], owners[*b]);
+        if x == y {
+            continue;
+        }
+        let complete = groups[&x].iter().all(|i| {
+            groups[&y]
+                .iter()
+                .all(|j| edges.contains_key(&((*i).min(*j), (*i).max(*j))))
+        });
+        if !complete {
+            continue;
+        }
+        let moved = groups.remove(&y).unwrap();
+        for j in &moved {
+            owners[*j] = x;
+        }
+        groups.get_mut(&x).unwrap().extend(moved);
+    }
+    let found = groups
+        .into_values()
+        .filter(|g| g.len() > 1)
+        .map(|g| g.into_iter().collect())
+        .collect();
+    (found, edges)
+}
+
+/// «Та сама річ на різних зйомках»: whole parts of shoots (the event parts, two files or more), not
+/// single pictures, compared across shoots by the same rule as a series. Groups of positions into
+/// `facts`, each spanning two shoots or more.
+pub fn same_thing_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
+    let ev = crate::fusion::events(facts, true, false);
+    let index: HashMap<&str, usize> = facts.iter().enumerate().map(|(i, f)| (f.id.as_str(), i)).collect();
+    let mut outing_of = vec![usize::MAX; ev.groups.len()];
+    for (o, s) in ev.sessions.iter().enumerate() {
+        for p in s {
+            outing_of[*p] = o;
+        }
+    }
+    let mut parts: Vec<Vec<usize>> = Vec::new();
+    let mut outings: Vec<usize> = Vec::new();
+    for (p, g) in ev.groups.iter().enumerate() {
+        let ix: Vec<usize> = g.iter().filter_map(|id| index.get(id.as_str()).copied()).collect();
+        if ix.len() >= 2 {
+            // a part outside every outing is an outing of its own
+            outings.push(if outing_of[p] == usize::MAX { usize::MAX - p } else { outing_of[p] });
+            parts.push(ix);
+        }
+    }
+    let visits: Vec<Visit> = parts
+        .iter()
+        .map(|m| summarise(&m.iter().map(|i| &facts[*i]).collect::<Vec<_>>()))
+        .collect();
+    let sizes: Vec<usize> = parts.iter().map(Vec::len).collect();
+    let (found, _) = linked(&visits, &sizes, Some(&outings));
+    let mut out: Vec<Vec<usize>> = found
+        .into_iter()
+        .map(|g| {
+            let mut files: Vec<usize> = g.into_iter().flat_map(|v| parts[v].clone()).collect();
+            files.sort_unstable();
+            files
+        })
+        .collect();
+    out.sort_by(|x, y| y.len().cmp(&x.len()).then(x[0].cmp(&y[0])));
+    out
+}
+
 /// The series review: visits from the outings, series from the visits, with when each was first found and
 /// why every two visits were linked. Python keeps the same shape in meta `fusion_series`.
 pub fn review(con: &Connection) -> skrynia_store::Result<Value> {
@@ -348,11 +551,30 @@ pub fn review(con: &Connection) -> skrynia_store::Result<Value> {
 
 /// The series review computed afresh; `cached` gives when earlier series were first found.
 pub fn compute(con: &Connection, revision: &[i64], cached: &Value) -> skrynia_store::Result<Value> {
+    compute_with(con, revision, cached, false)
+}
+
+/// The series review the way the Python app found it (calendar-weighted links between outings), kept
+/// to check the port against the Python reference.
+pub fn compute_python(
+    con: &Connection,
+    revision: &[i64],
+    cached: &Value,
+) -> skrynia_store::Result<Value> {
+    compute_with(con, revision, cached, true)
+}
+
+fn compute_with(
+    con: &Connection,
+    revision: &[i64],
+    cached: &Value,
+    python: bool,
+) -> skrynia_store::Result<Value> {
     let all = crate::facts::load(con, &LoadOptions::default())?;
     let outings = crate::fusion::events(&all, true, true);
     let things = crate::facts::load_with_user_labels(con, 1)?;
     let by_id: HashMap<&str, &Facts> = things.iter().map(|f| (f.id.as_str(), f)).collect();
-    let mut visits = Vec::new();
+    let mut pieces: Vec<Vec<&Facts>> = Vec::new();
     for session in &outings.sessions {
         let frames: Vec<&Facts> = session
             .iter()
@@ -360,10 +582,19 @@ pub fn compute(con: &Connection, revision: &[i64], cached: &Value) -> skrynia_st
             .filter_map(|id| by_id.get(id.as_str()).copied())
             .collect();
         if !frames.is_empty() {
-            visits.push(summarise(&frames));
+            pieces.push(frames);
         }
     }
-    let (series, edges) = find(&visits);
+    if !python {
+        pieces = merge_import_pieces(pieces);
+    }
+    let visits: Vec<Visit> = pieces.iter().map(|f| summarise(f)).collect();
+    let (series, edges) = if python {
+        find(&visits)
+    } else {
+        let sizes: Vec<usize> = pieces.iter().map(Vec::len).collect();
+        linked(&visits, &sizes, None)
+    };
     let now = skrynia_store::now();
     let signature = |group: &Vec<Vec<String>>| {
         let mut s: Vec<Vec<String>> = group

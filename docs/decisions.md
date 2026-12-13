@@ -1118,3 +1118,22 @@ The user: «щось лагодиш одне, при цьому ламаючи �
 - The list of basic scenarios that must always work is kept in the repository (docs/ui-scenarios.md). Every
   change to the window is checked against the whole list, not only against what it changed; a change that breaks
   a scenario is not pushed. As many scenarios as possible run as automatic window tests.
+
+## The archive's job with labels: four checks, and nothing for files he already named (2026-12-13)
+
+The user (14:46): «скриня не повинна пропонувати групувати файли, які вже згруповані… Скриня повинна сама шукати,
+якому файлу не вистачає мітки, який файл навпаки з зайвою міткою. І оце об'єднувати, розділяти готові мітки.»
+This restates the 2026-12-08 entry «"Точно так" — не 100%» (propose alike-but-unlabelled, doubt labelled-but-unlike),
+the 2026-12-09 entry «The archive reviews labels from time to time» and plan stage 7, which the engine did not follow.
+
+- **The main output of the engine is four kinds of label proposal**, all as questions he answers:
+  (1) a file **lacks** a label its neighbours carry (look, time, place); (2) a file **carries a label it does not
+  fit** (scored without that file itself, Confident Learning style); (3) two labels **repeat each other** → join;
+  (4) one label's files **fall into two clear clumps** → split. Colour variants of one model are never join
+  candidates (2026-12-12).
+- **Files that already share one of his labels get no grouping proposal** (no new label, no "event", "same thing"
+  or "series" over them). The one question left about them is (1): add that label to the few that lack it.
+- **New groups are proposed only for files with no shared label**, compared as whole shoots, not single pictures.
+- **Combining graphs counts each kind of evidence once.** Graphs that all say "came in together" (time, folder,
+  format, camera, import) are one comparison, not separate votes; calibration comes from his «Так/Ні». Methods and
+  libraries: notes/graphs-approach.md.

@@ -1408,14 +1408,16 @@ pub fn label_parents(
     Ok(parents)
 }
 
-/// The same-thing review: groups of more than one file, largest first (Python: `Question.review`).
+/// The same-thing review: groups of files that show the same thing in two shoots or more, largest
+/// first, and the learned same-thing model (Python: `Question.review`).
 pub fn review_same_thing(con: &rusqlite::Connection) -> skrynia_store::Result<Value> {
     let facts = crate::facts::load_with_user_labels(con, 1)?;
     let parents = label_parents(con)?;
     let q = same_thing();
-    let (results, a) = q.analyse(&facts, &parents);
-    let mut grouped: Vec<Vec<usize>> = results.into_iter().filter(|g| g.len() > 1).collect();
-    grouped.sort_by(|x, y| y.len().cmp(&x.len()).then(x[0].cmp(&y[0])));
+    // the model is kept for the map; the groups come from whole parts of shoots compared across shoots
+    // (single pictures found the same shoot again, not the same thing: notes/graphs-quality.md)
+    let (_, a) = q.analyse(&facts, &parents);
+    let grouped = crate::series::same_thing_parts(&facts);
     Ok(
         json!({"question": q.key, "files": facts.len(), "pairs": a.pairs.len(),
               "groups": grouped.iter().map(|g| g.iter().map(|i| facts[*i].id.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(),

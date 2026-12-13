@@ -1073,108 +1073,17 @@ fn debug_series(facts: &[Facts], truth: &[Truth]) {
     for (p, e) in edges { println!("edge {p:?} {:?} look {:.2} cal {:.2} score {:.2}", e.cues, e.look, e.calendar, e.score); }
 }
 
-/// The archive's own bar for "these two look alike as a whole": the 97th percentile of the cosines between
-/// the mean looks of all pairs of visits, never below 0.8.
-fn look_bar(visits: &[series::Visit]) -> f64 {
-    let mut c = Vec::new();
-    for a in 0..visits.len() {
-        for b in a + 1..visits.len() {
-            if let (Some(x), Some(y)) = (&visits[a].look, &visits[b].look) {
-                c.push(graphs::cosine(x, y));
-            }
-        }
-    }
-    if c.is_empty() {
-        return 0.8;
-    }
-    c.sort_by(f64::total_cmp);
-    c[((c.len() - 1) as f64 * 0.97) as usize].max(0.8)
+
+
+/// The fix for series, as the app now runs it.
+fn linked_groups(visits: &[series::Visit], members: &[Vec<usize>], _facts: &[Facts]) -> Vec<Vec<usize>> {
+    let sizes: Vec<usize> = members.iter().map(Vec::len).collect();
+    series::linked(visits, &sizes, None).0
 }
 
-/// Fix for series and «та сама річ»: two visits are linked when their mean looks are mutual nearest
-/// neighbours above the archive's own bar, or they were at the same place (≤300 m) and look alike
-/// (≥0.7), or they share a rare label of the owner. The calendar never decides. Groups are cliques.
-fn linked_groups(visits: &[series::Visit], members: &[Vec<usize>], facts: &[Facts]) -> Vec<Vec<usize>> {
-    let bar = look_bar(visits);
-    let n = visits.len();
-    let cos = |a: usize, b: usize| match (&visits[a].look, &visits[b].look) {
-        (Some(x), Some(y)) => graphs::cosine(x, y),
-        _ => f64::NAN,
-    };
-    let big = |a: usize| members[a].len() >= 2;
-    let nearest: Vec<Vec<usize>> = (0..n)
-        .map(|a| {
-            let mut o: Vec<(f64, usize)> = (0..n).filter(|b| *b != a && big(*b)).map(|b| (cos(a, b), b)).filter(|x| x.0.is_finite()).collect();
-            o.sort_by(|x, y| y.0.total_cmp(&x.0));
-            o.into_iter().take(3).map(|x| x.1).collect()
-        })
-        .collect();
-    // a label counts only when few visits carry it (a broad one like «товар» says nothing about the thing)
-    let mut carriers: BTreeMap<&String, usize> = BTreeMap::new();
-    for v in visits {
-        for l in &v.labels {
-            *carriers.entry(l).or_default() += 1;
-        }
-    }
-    let rare = |l: &String| carriers.get(l).is_some_and(|c| *c <= 2usize.max(n / 10));
-    let mut edges: BTreeMap<Pair, f64> = BTreeMap::new();
-    for a in 0..n {
-        for b in a + 1..n {
-            if !big(a) || !big(b) {
-                continue;
-            }
-            let c = cos(a, b);
-            let mutual = nearest[a].contains(&b) && nearest[b].contains(&a);
-            let place = match (visits[a].gps, visits[b].gps) {
-                (Some(p), Some(q)) => graphs::km(p, q) <= 0.3,
-                _ => false,
-            };
-            let label = visits[a].labels.intersection(&visits[b].labels).any(|l| rare(l));
-            if (mutual && c >= bar) || (place && c >= 0.7) || label {
-                edges.insert((a, b), c);
-            }
-        }
-    }
-    let _ = facts;
-    let mut owners: Vec<usize> = (0..n).collect();
-    let mut groups: BTreeMap<usize, BTreeSet<usize>> = (0..n).map(|i| (i, BTreeSet::from([i]))).collect();
-    let mut order: Vec<(Pair, f64)> = edges.iter().map(|(p, c)| (*p, *c)).collect();
-    order.sort_by(|x, y| y.1.total_cmp(&x.1));
-    for ((a, b), _) in order {
-        let (x, y) = (owners[a], owners[b]);
-        if x == y {
-            continue;
-        }
-        let complete = groups[&x].iter().all(|i| groups[&y].iter().all(|j| edges.contains_key(&((*i).min(*j), (*i).max(*j)))));
-        if complete {
-            let moved = groups.remove(&y).unwrap();
-            for j in &moved {
-                owners[*j] = x;
-            }
-            groups.get_mut(&x).unwrap().extend(moved);
-        }
-    }
-    groups.into_values().filter(|g| g.len() > 1).map(|g| g.into_iter().collect()).collect()
-}
-
-/// Fix for «та сама річ»: compare whole parts of shoots (sub-events), not single pictures, and only across
-/// shoots; the same rule as the series. Returns groups of files.
+/// The fix for «та сама річ», as the app now runs it.
 fn thing_by_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
-    let ev = fusion::events(facts, true, false);
-    let index: HashMap<&str, usize> = facts.iter().enumerate().map(|(i, f)| (f.id.as_str(), i)).collect();
-    let mut parts: Vec<Vec<usize>> = ev.groups.iter().map(|g| g.iter().map(|id| index[id.as_str()]).collect()).collect();
-    // which outing each part is in
-    let mut outing_of = vec![usize::MAX; parts.len()];
-    for (o, s) in ev.sessions.iter().enumerate() {
-        for p in s {
-            outing_of[*p] = o;
-        }
-    }
-    parts.retain(|p| p.len() >= 2);
-    let visits: Vec<series::Visit> = parts.iter().map(|m| series::summarise(&m.iter().map(|i| &facts[*i]).collect::<Vec<_>>())).collect();
-    let linked = linked_groups(&visits, &parts, facts);
-    let _ = outing_of;
-    linked.into_iter().map(|g| g.into_iter().flat_map(|v| parts[v].clone()).collect()).collect()
+    series::same_thing_parts(facts)
 }
 
 /// What the app already does for series, for every kind of proposal: one of his labels on nine in ten of
@@ -1217,38 +1126,9 @@ fn series_big(facts: &[Facts], truth: &[Truth], fix: bool, touches: &dyn Fn(&Vec
     (Score::default(), 0, 0, 0, n)
 }
 
-/// Fix: pieces of one import from one folder a few days apart, with nothing else between them, are one
-/// shoot, not separate visits.
-fn merge_import_pieces(facts: &[Facts], mut members: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
-    // Fix: pieces of one import from one folder a few days apart, with nothing else between them, are
-    // one shoot, not separate visits.
-    members.sort_by(|a, b| {
-        let ta = a.iter().filter_map(|i| facts[*i].t).fold(f64::INFINITY, f64::min);
-        let tb = b.iter().filter_map(|i| facts[*i].t).fold(f64::INFINITY, f64::min);
-        ta.total_cmp(&tb)
-    });
-    let key = |g: &Vec<usize>| -> Option<(i64, String)> {
-        let mut c: BTreeMap<(i64, String), usize> = BTreeMap::new();
-        for i in g {
-            for a in &facts[*i].arrivals {
-                *c.entry(a.clone()).or_default() += 1;
-            }
-        }
-        c.into_iter().max_by_key(|x| x.1).filter(|x| x.1 * 10 >= g.len() * 9).map(|x| x.0)
-    };
-    let span = |g: &Vec<usize>| {
-        let t: Vec<f64> = g.iter().filter_map(|i| facts[*i].t).collect();
-        (t.iter().copied().fold(f64::INFINITY, f64::min), t.iter().copied().fold(f64::NEG_INFINITY, f64::max))
-    };
-    let mut merged: Vec<Vec<usize>> = Vec::new();
-    for g in members {
-        if let Some(last) = merged.last_mut() {
-            if key(last).is_some() && key(last) == key(&g) && span(&g).0 - span(last).1 <= 3.0 * DAY {
-                last.extend(g);
-                continue;
-            }
-        }
-        merged.push(g);
-    }
-    merged
+/// Pieces of one import, merged as the app now does it.
+fn merge_import_pieces(facts: &[Facts], members: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let index: HashMap<&str, usize> = facts.iter().enumerate().map(|(i, f)| (f.id.as_str(), i)).collect();
+    let pieces: Vec<Vec<&Facts>> = members.iter().map(|m| m.iter().map(|i| &facts[*i]).collect()).collect();
+    series::merge_import_pieces(pieces).into_iter().map(|g| g.into_iter().map(|f| index[f.id.as_str()]).collect()).collect()
 }

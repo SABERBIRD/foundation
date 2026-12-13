@@ -46,6 +46,8 @@ pub struct Atlas {
     raw: Vec<Box<dyn Graph>>,
     /// (option key, family, index into `raw`; None for the measured look), in display order.
     streams: Vec<(String, String, Option<usize>)>,
+    /// Votes for the raw graphs no question learned (by index into `raw`).
+    probes: HashMap<usize, Vec<f64>>,
     asked: Vec<Asked>,
     options: Vec<Value>,
     links: Vec<Pair>,
@@ -199,34 +201,61 @@ fn atlas(con: &Connection, dates: &[(String, String)]) -> Res<Arc<Atlas>> {
     Ok(atlas)
 }
 
-// ---------------------------------------------------------------- display scale
+// ---------------------------------------------------------------- votes
 
-fn linspace(from: f64, to: f64, n: usize) -> Vec<f64> {
-    match n {
-        0 => vec![],
-        1 => vec![from],
-        _ => (0..n)
-            .map(|i| from + (to - from) * i as f64 / (n - 1) as f64)
-            .collect(),
+/// The cap on one evidence family's vote on the map: several graphs that see the same thing (when and
+/// where the files came in; how they look) count about once, so the map does not shout ±99 because the
+/// same evidence was added five times.
+const FAMILY_CAP: f64 = 2.5;
+
+/// Which kind of evidence a graph gives: «came in together» (time, folder, format, camera, import),
+/// «look alike» (the same frame, colours, look, kind) or its own.
+fn evidence(g: &dyn Graph) -> &str {
+    match g.family() {
+        "time" | "location" | "format" | "device" | "arrival" => "together",
+        "picture" | "colour" | "look" | "kind" => "alike",
+        other => other,
     }
 }
 
-/// The graph's own ordered levels on a signed, exploratory display scale.
-fn level_scale(g: &dyn Graph) -> Vec<f64> {
+/// A graph's learned vote on the map's −1…1 scale (×99 when shown).
+fn shown(w: f64) -> f64 {
+    (w / 2.0).tanh()
+}
+
+/// Votes for a graph that no question learned (a probe shown only on the map): how much more often each
+/// level is seen among pairs the «Одна зйомка» question finds together than among random pairs. The
+/// same m/u as a learned vote, estimated from the question's answer instead of learned with it.
+fn probe_votes(facts: &[Facts], g: &dyn Graph, q: &Asked, links: &[Pair]) -> Option<Vec<f64>> {
+    const EPS: f64 = 1e-3;
     let n = g.levels().len();
-    let any = g.as_any();
-    if any.is::<graphs::Time>() && n == 20 {
-        [(0, 7), (7, 12), (12, 17), (17, 20)]
-            .iter()
-            .flat_map(|(l, r)| linspace(1.0, -1.0, r - l))
-            .collect()
-    } else if any.is::<graphs::People>() && n == 3 {
-        vec![1.0, -1.0, 0.0]
-    } else if any.is::<graphs::SharedLabels>() {
-        linspace(1.0, 0.0, n)
-    } else {
-        linspace(1.0, -1.0, n)
+    if n == 0 {
+        return None;
     }
+    let random = graphs::random_pairs(facts.len(), 10_000, 7);
+    let step = (links.len() / 50_000).max(1);
+    let mut pairs: Vec<Pair> = links.iter().step_by(step).copied().collect();
+    pairs.extend(random.iter().copied());
+    let p = q.model.score(&levels(facts, &pairs, &q.model.graphs));
+    let (mut m, mut u) = (vec![0.0; n], vec![0.0; n]);
+    for (k, (a, b)) in pairs.iter().enumerate() {
+        if let Some(l) = g.level(&facts[*a], &facts[*b]).filter(|l| *l < n) {
+            m[l] += p[k];
+            if k >= pairs.len() - random.len() {
+                u[l] += 1.0;
+            }
+        }
+    }
+    let (sm, su): (f64, f64) = (m.iter().sum(), u.iter().sum());
+    if sm <= 0.0 || su <= 0.0 {
+        return None;
+    }
+    Some(
+        m.iter()
+            .zip(&u)
+            .map(|(m, u)| ((m / sm).clamp(EPS, 1.0 - EPS) / (u / su).clamp(EPS, 1.0 - EPS)).ln())
+            .collect(),
+    )
 }
 
 /// Average the known values of each row; unknown stays unknown, never a zero vote.
@@ -342,6 +371,7 @@ impl Atlas {
             nodes,
             raw,
             streams,
+            probes: HashMap::new(),
             asked,
             options,
             links: Vec::new(),
@@ -349,6 +379,19 @@ impl Atlas {
             layouts: Mutex::new(HashMap::new()),
             label_names,
         };
+        if let Some(outing) = atlas.asked.iter().find(|q| q.key == "outing") {
+            for (c, g) in atlas.raw.iter().enumerate() {
+                let learned = atlas
+                    .asked
+                    .iter()
+                    .any(|q| q.model.graphs.iter().any(|m| m.name() == g.name()));
+                if !learned {
+                    if let Some(w) = probe_votes(&atlas.facts, g.as_ref(), outing, &links) {
+                        atlas.probes.insert(c, w);
+                    }
+                }
+            }
+        }
         let mut scores: HashMap<String, Vec<f32>> = HashMap::new();
         for chunk in links.chunks(16_384) {
             for (key, values) in atlas.score(chunk) {
@@ -368,35 +411,57 @@ impl Atlas {
         atlas
     }
 
-    /// Every view's score for some pairs (NaN where the view knows nothing about the pair).
+    /// Every view's score for some pairs (NaN where the view knows nothing about the pair). A single
+    /// graph shows the vote it has in the archive (learned by «Одна зйомка» or «Та сама річ», or for a
+    /// probe measured against them), never just its level's position; a question shows its verdict with
+    /// each kind of evidence counted about once.
     fn score(&self, pairs: &[Pair]) -> Vec<(String, Vec<f64>)> {
         let f = &self.facts;
         let rows = pairs.len();
         let mut out = Vec::new();
         let mut families: BTreeMap<String, Vec<Vec<f64>>> = BTreeMap::new();
         let raw_levels = levels(f, pairs, &self.raw);
-        for (key, family, at) in &self.streams {
-            let values: Vec<f64> = match at {
-                None => pairs
+        let asked_levels: Vec<_> = self
+            .asked
+            .iter()
+            .map(|q| levels(f, pairs, &q.model.graphs))
+            .collect();
+        let learned = |name: &str| {
+            self.asked.iter().enumerate().find_map(|(qi, q)| {
+                q.model
+                    .graphs
                     .iter()
-                    .map(|(a, b)| match (&f[*a].look, &f[*b].look) {
-                        (Some(x), Some(y)) => cosine(x, y).clamp(-1.0, 1.0),
-                        _ => f64::NAN,
+                    .position(|g| g.name() == name)
+                    .map(|c| (qi, c))
+            })
+        };
+        for (key, family, at) in &self.streams {
+            let values: Vec<f64> = if let Some((qi, c)) = learned(&key[4..]) {
+                let w = &self.asked[qi].weights[c];
+                (0..rows)
+                    .map(|r| {
+                        let l = asked_levels[qi].get(r, c);
+                        if l >= 0 {
+                            w.get(l as usize).copied().map(shown).unwrap_or(f64::NAN)
+                        } else {
+                            f64::NAN
+                        }
                     })
-                    .collect(),
-                Some(c) => {
-                    let scale = level_scale(self.raw[*c].as_ref());
-                    (0..rows)
-                        .map(|r| {
-                            let l = raw_levels.get(r, *c);
-                            if l >= 0 {
-                                scale.get(l as usize).copied().unwrap_or(f64::NAN)
-                            } else {
-                                f64::NAN
-                            }
-                        })
-                        .collect()
-                }
+                    .collect()
+            } else if let Some(w) = at.and_then(|c| self.probes.get(&c).map(|w| (c, w))) {
+                let (c, w) = w;
+                (0..rows)
+                    .map(|r| {
+                        let l = raw_levels.get(r, c);
+                        if l >= 0 {
+                            w.get(l as usize).copied().map(shown).unwrap_or(f64::NAN)
+                        } else {
+                            f64::NAN
+                        }
+                    })
+                    .collect()
+            } else {
+                vec![f64::NAN; rows]
             };
             families
                 .entry(family.clone())
@@ -404,29 +469,46 @@ impl Atlas {
                 .push(values.clone());
             out.push((key.clone(), values));
         }
-        for q in &self.asked {
-            let lv = levels(f, pairs, &q.model.graphs);
-            let p = q.model.score(&lv);
-            let cut = q.cutoff.clamp(f64::EPSILON, 1.0 - f64::EPSILON);
+        for (qi, q) in self.asked.iter().enumerate() {
+            let lv = &asked_levels[qi];
+            let cut = q.cutoff.clamp(1e-6, 1.0 - 1e-6);
+            let prior = q.model.prior.clamp(1e-6, 1.0 - 1e-6);
+            let start = (prior / (1.0 - prior)).ln() - (cut / (1.0 - cut)).ln();
             let cols = q.model.graphs.len();
             let total: Vec<f64> = (0..rows)
                 .map(|r| {
-                    if (0..cols).any(|c| lv.get(r, c) >= 0) {
-                        // Odds relative to this question's own boundary: neutral sits at its cut.
-                        (p[r] - cut) / (p[r] + cut - 2.0 * p[r] * cut)
-                    } else {
-                        f64::NAN
+                    let mut by: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                    for (c, g) in q.model.graphs.iter().enumerate() {
+                        let l = lv.get(r, c);
+                        if l >= 0 {
+                            if let Some(w) = q.weights[c].get(l as usize) {
+                                by.entry(evidence(g.as_ref())).or_default().push(*w);
+                            }
+                        }
                     }
+                    if by.is_empty() {
+                        return f64::NAN;
+                    }
+                    let sum: f64 = by
+                        .values()
+                        .map(|ws| {
+                            let strongest = ws.iter().copied().fold(0.0, |a: f64, w| if w.abs() > a.abs() { w } else { a });
+                            let rest: f64 = ws.iter().sum::<f64>() - strongest;
+                            (strongest + 0.25 * rest).clamp(-FAMILY_CAP, FAMILY_CAP)
+                        })
+                        .sum();
+                    // relative to this question's own boundary: neutral sits at its cut
+                    shown(start + sum)
                 })
                 .collect();
             out.push((q.key.to_string(), total));
-            for (c, g) in q.model.graphs.iter().enumerate() {
+            for (c, g) in q.model.graphs.iter().enumerate().take(cols) {
                 let w = &q.weights[c];
                 let v = (0..rows)
                     .map(|r| {
                         let l = lv.get(r, c);
                         if l >= 0 {
-                            (w[l as usize] / 2.0).tanh()
+                            w.get(l as usize).copied().map(shown).unwrap_or(f64::NAN)
                         } else {
                             f64::NAN
                         }
@@ -609,7 +691,8 @@ impl Atlas {
                 .map(|(c, g)| {
                     let score = g
                         .level(a, b)
-                        .map(|l| (99.0 * (q.weights[c][l] / 2.0).tanh()).round() as i64);
+                        .and_then(|l| q.weights[c].get(l))
+                        .map(|w| (99.0 * shown(*w)).round() as i64);
                     json!({"graph": g.name(), "level": self.measure(g.as_ref(), a, b), "score": score})
                 })
                 .collect();

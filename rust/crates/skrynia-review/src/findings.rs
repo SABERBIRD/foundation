@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -242,7 +242,11 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         g.key = sha(&format!("proposal|{lid}|{}", g.members.join("|")));
         groups.insert(g.key.clone(), g);
     }
+    let mut completions: Vec<Group> = Vec::new();
     for g in merge_events(events, &files) {
+        if named_already(con, &g.members, &g.updated, &mut completions)? {
+            continue;
+        }
         let mut lids = vec![g.proposed_label.clone().unwrap_or_default()];
         lids.extend(g.also.iter().cloned());
         let mut members = g.members.clone();
@@ -277,7 +281,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 .unwrap_or(&computed)
                 .to_owned();
             let key = sha(&format!("Збіг між зйомками|{}", members.join("|")));
-            if dismissed.contains(&key) {
+            if dismissed.contains(&key) || named_already(con, &members, &updated, &mut completions)? {
                 continue;
             }
             groups.insert(
@@ -321,7 +325,10 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 .filter(|v| !v.is_empty())
                 .collect();
             visits.sort();
-            if visits.len() < 2 || !separate_in_time(&visits, &files) || named_already(con, &visits)? {
+            if visits.len() < 2
+                || !separate_in_time(&visits, &files)
+                || named_already(con, &visits.concat(), proposal["found"].as_str().unwrap_or(""), &mut completions)?
+            {
                 continue;
             }
             let key = sha(&format!("series|{}", py_dumps(&visits)));
@@ -344,6 +351,21 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 },
             );
         }
+    }
+    for mut g in completions {
+        g.members.retain(|f| visible(f));
+        let lid = g.proposed_label.clone().unwrap_or_default();
+        // the archive may already propose this label for these files: one card is enough
+        let asked = groups.values().any(|o| {
+            o.proposed_label.as_deref() == Some(lid.as_str())
+                && o.members.iter().any(|m| g.members.contains(m))
+        });
+        if g.members.is_empty() || asked {
+            continue;
+        }
+        g.members.sort();
+        g.key = sha(&format!("complete|{lid}|{}", g.members.join("|")));
+        groups.entry(g.key.clone()).or_insert(g);
     }
     for g in groups.values_mut() {
         g.members.sort_by(|a, b| {
@@ -382,21 +404,65 @@ fn separate_in_time(visits: &[Vec<String>], files: &HashMap<String, FileRow>) ->
     spans.windows(2).all(|w| w[0].1 < w[1].0)
 }
 
-/// The user has named it already: one of his labels is on nearly all of the series' files (nine in
-/// ten or more), so asking him to name it again would only ask for what he did.
-fn named_already(con: &Connection, visits: &[Vec<String>]) -> Result<bool> {
-    let all: Vec<&String> = visits.iter().flatten().collect();
-    let most: i64 = con.query_row(
-        "SELECT coalesce(max(n), 0) FROM (
-           SELECT COUNT(DISTINCT s.file_id) AS n FROM trusted_label_statements s
-           JOIN labels l ON l.id = s.label_id
-           JOIN json_each(?1) j ON j.value = s.file_id
-           WHERE s.value > 0 AND s.user_id = 1 AND (l.level = 'shared' OR l.author IS NULL OR l.author = 1)
-           GROUP BY s.label_id)",
-        [serde_json::to_string(&all).unwrap_or_default()],
-        |r| r.get(0),
-    )?;
-    Ok(most * 10 >= all.len() as i64 * 9)
+/// The user has named the group already: one of his labels is on nearly all of its files (nine in ten
+/// or more), so asking him to name it again, as an event, the same thing or a series, would only ask
+/// for what he did. When a few files still lack that label (and he has said nothing about it on them),
+/// the one question left is whether to add it to them: that proposal goes into `completions`.
+fn named_already(
+    con: &Connection,
+    members: &[String],
+    updated: &str,
+    completions: &mut Vec<Group>,
+) -> Result<bool> {
+    if members.is_empty() {
+        return Ok(false);
+    }
+    let all = serde_json::to_string(members).unwrap_or_default();
+    let top: Option<(String, i64, String)> = con
+        .query_row(
+            "SELECT s.label_id, COUNT(DISTINCT s.file_id) AS n,
+                    coalesce(pn.name, l.name, '')
+             FROM trusted_label_statements s
+             JOIN labels l ON l.id = s.label_id
+             LEFT JOIN personal_label_names pn ON pn.label_id = l.id AND pn.user_id = 1
+             JOIN json_each(?1) j ON j.value = s.file_id
+             WHERE s.value > 0 AND s.user_id = 1 AND l.service = 0
+               AND (l.level = 'shared' OR l.author IS NULL OR l.author = 1)
+             GROUP BY s.label_id ORDER BY n DESC, s.label_id LIMIT 1",
+            [&all],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((lid, most, name)) = top else {
+        return Ok(false);
+    };
+    if most * 10 < members.len() as i64 * 9 {
+        return Ok(false);
+    }
+    // files he has not answered about this label either way
+    let missing: Vec<String> = con
+        .prepare(
+            "SELECT j.value FROM json_each(?1) j
+             WHERE NOT EXISTS (SELECT 1 FROM trusted_label_statements s
+                               WHERE s.file_id = j.value AND s.label_id = ?2 AND s.user_id = 1)",
+        )?
+        .query_map(rusqlite::params![&all, &lid], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !missing.is_empty() {
+        completions.push(Group {
+            key: String::new(),
+            name,
+            reason: "Пропозиція мітки".into(),
+            updated: updated.to_owned(),
+            kind: Kind::Proposal,
+            members: missing,
+            visits: Vec::new(),
+            proposed_label: Some(lid),
+            label: None,
+            also: Vec::new(),
+        });
+    }
+    Ok(true)
 }
 
 /// Fewer files than this are not offered as an event.
@@ -551,6 +617,49 @@ mod tests {
         })
         .unwrap();
         assert!(!series(&mut a, apart, "exif"));
+    }
+
+    #[test]
+    fn a_group_he_named_asks_only_for_the_files_left() {
+        let (_d, mut a, ids) = archive(10);
+        let groups = serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string();
+        a.write(|con| {
+            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&groups])?;
+            mark(con, None, &ids[..9], Target::Name("Рюкзак"), "tag", 1, false).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let f = collect(a.connection(), &HashSet::new()).unwrap();
+        assert!(f.groups.values().all(|g| g.kind != Kind::Same));
+        let ask: Vec<&Group> = f.groups.values().filter(|g| g.kind == Kind::Proposal).collect();
+        assert_eq!(ask.len(), 1);
+        assert_eq!(ask[0].members, vec![ids[9].clone()]);
+        assert_eq!(ask[0].name, "Рюкзак");
+        let key = ask[0].key.clone();
+        // «так» puts his label on the one file left; then nothing is asked any more
+        a.write(|con| {
+            review_finding(con, None, &key, "all", &[]).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let f = collect(a.connection(), &HashSet::new()).unwrap();
+        assert!(f.groups.values().all(|g| g.kind == Kind::Label));
+        // «ні» on the file left is remembered too: the group is not offered again
+        let (_d, mut a, ids) = archive(10);
+        a.write(|con| {
+            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string()])?;
+            mark(con, None, &ids[..9], Target::Name("Рюкзак"), "tag", 1, false).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let key = collect(a.connection(), &HashSet::new()).unwrap().groups.values().find(|g| g.kind == Kind::Proposal).unwrap().key.clone();
+        a.write(|con| {
+            review_finding(con, None, &key, "reject", &[]).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let f = collect(a.connection(), &HashSet::new()).unwrap();
+        assert!(f.groups.values().all(|g| g.kind == Kind::Label));
     }
 
     #[test]

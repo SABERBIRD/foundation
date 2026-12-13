@@ -390,7 +390,7 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
     assert_eq!(why["file"], json!(first_file));
 
     // series over the outings
-    let found = series::compute(&con, &suggest::thing_revision(&con).unwrap(), &json!({})).unwrap();
+    let found = series::compute_python(&con, &suggest::thing_revision(&con).unwrap(), &json!({})).unwrap();
     let ours: Vec<Value> = found["groups"]
         .as_array()
         .unwrap()
