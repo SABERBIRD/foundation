@@ -79,17 +79,18 @@
             <div class="set-ctl"><button id="arch-open" class="quiet">Відкрити інший…</button><button id="arch-create" class="quiet">Створити новий…</button></div>
           </div>
           <div class="set-row">
-            <div class="set-name">Нові файли класти в</div>
+            <div class="set-name">Нові файли класти в<small>Куди Скриня кладе файли, які ти додаєш.</small></div>
             <div class="set-ctl"><select id="new-place" aria-label="Куди класти нові файли"></select></div>
           </div>
         </div>
-        <h3 class="set-head">Можливості</h3>
+        <h3 class="set-head">Що Скриня розпізнає</h3>
         <div id="features" class="set-list"></div>
         <p id="device-line" class="set-foot"></p>
         <h3 class="set-head">Фонова робота</h3>
+        <p class="set-foot top">Поки ти не працюєш, Скриня читає текст на фото, шукає обличчя й розбирає мовлення в записах.</p>
         <div class="set-list">
           <div class="set-row">
-            <div class="set-name">Розбирати файли<small id="work-state"></small></div>
+            <div class="set-name">Розбирати файли у фоні<small id="work-state"></small></div>
             <div class="set-ctl"><label class="switch"><input type="checkbox" id="work-on"><span></span></label></div>
           </div>
           <div class="set-row">
@@ -253,10 +254,8 @@
         </div>
       </div>
       <ul id="device-notes" class="lines muted"></ul>
-      <div class="row">
-        <h3>Що де працює</h3>
-        <button id="device-accept-all">Прийняти всю пропозицію</button>
-      </div>
+      <h3>Що де працює</h3>
+      <p class="muted small">Змінити модель можна в Параметрах, у розділі «Що Скриня розпізнає».</p>
       <div id="device-picks"></div>
       <div id="device-later"></div>
     </section>

@@ -1,5 +1,6 @@
 // The «Пристрій» tab: what this device is, the speed test, and which models run where for each job.
-// The test only proposes; where the models run changes only on «Прийняти» or the user's own pick.
+// The test only proposes and this page only shows: which model runs where is chosen in «Параметри», one row
+// per part, and changes only on «Прийняти» there (docs/decisions.md, 2026-12-13 14:20).
 // Uses invoke, listen, $, el, fill from app.js.
 
 let deviceTesting = false;
@@ -19,6 +20,8 @@ function placeUk(p) {
 
 function showDevice(s) {
   deviceLast = s;
+  // the rows in «Параметри» show the same picks; an open choice sheet is left as it is
+  if (typeof deviceInfo !== "undefined") { deviceInfo = s; if (typeof drawFeatures === "function") drawFeatures(); }
   deviceError("");
   const nav = document.querySelector('[data-go="device"]');
   if (nav) nav.classList.toggle("dot", !!(s.needs_test || (s.differs && s.differs.length && s.tested_at)));
@@ -44,9 +47,6 @@ function showDevice(s) {
   $("device-test").disabled = deviceTesting;
   lines($("device-notes"), s.notes);
 
-  const differs = (s.picks || []).filter((p) => p.ready && p.differs);
-  $("device-accept-all").hidden = !differs.length;
-
   fill($("device-picks"), (s.picks || []).filter((p) => p.ready).map(pickCard));
   const later = (s.picks || []).filter((p) => !p.ready && p.suggested);
   fill($("device-later"), later.length
@@ -55,26 +55,14 @@ function showDevice(s) {
     : []);
 }
 
+// One job, as text only: what runs now and what the check proposes. Changing it is in «Параметри».
 function pickCard(p) {
   const sug = p.suggested, conf = p.confirmed;
-  const now = conf
-    ? el("p", { class: "now" + (p.differs ? " differs" : ""), text: `Зараз: ${placeUk(conf)}` })
-    : el("p", { class: "now differs", text: "Зараз: як до перевірки (відеокарта, де вона є)." });
-  const select = el("select", { onchange: (e) => choose(p.job, e.target.value) },
-    el("option", { value: "", text: "Обрати інший варіант…" }),
-    p.options.map((o) => {
-      const opt = el("option", { value: o.id, text: o.what });
-      if (conf && conf.id === o.id) opt.selected = true;
-      return opt;
-    }));
   return el("div", { class: "card pick" },
     el("h4", { text: p.job_uk[0].toUpperCase() + p.job_uk.slice(1) }),
-    sug ? el("p", { text: `Пропозиція: ${sug.what}` }) : null,
-    sug ? el("p", { class: "why", text: sug.why }) : null,
-    now,
-    el("div", { class: "row wrap" },
-      p.differs && sug ? el("button", { text: "Прийняти пропозицію", onclick: () => deviceAccept([p.job]) }) : null,
-      p.options.length ? select : null));
+    el("p", { class: "now" + (p.differs ? " differs" : ""), text: conf ? `Зараз: ${placeUk(conf)}` : "Зараз: як до перевірки (відеокарта, де вона є)." }),
+    sug && p.differs ? el("p", { text: `Перевірка пропонує: ${sug.what}` }) : null,
+    sug && p.differs ? el("p", { class: "why", text: sug.why }) : null);
 }
 
 async function loadDevice() {
@@ -102,23 +90,6 @@ async function testDevice() {
   }
 }
 
-async function deviceAccept(jobs) {
-  try {
-    showDevice(await invoke("device_accept", { jobs }));
-  } catch (e) {
-    deviceError(e);
-  }
-}
-
-async function choose(job, id) {
-  if (!id) return;
-  try {
-    showDevice(await invoke("device_choose", { job, id }));
-  } catch (e) {
-    deviceError(e);
-  }
-}
-
 // When an archive opens: a device Скриня has not seen, or whose hardware changed, gets its speed test
 // right away (a proposal only, nothing changes), unless it runs on battery now or the window may not
 // write to this archive yet (the test keeps its result in the data folder).
@@ -137,7 +108,6 @@ listen("device", ({ payload: d }) => {
 });
 
 $("device-test").addEventListener("click", testDevice);
-$("device-accept-all").addEventListener("click", () => deviceAccept([]));
 // «Для розробника» in Settings: overview, journal, folders, device.
 document.querySelectorAll(".set-row.link[data-go]").forEach((row) => row.addEventListener("click", () => {
   const tab = row.dataset.go;

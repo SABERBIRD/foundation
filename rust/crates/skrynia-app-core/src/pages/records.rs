@@ -396,6 +396,28 @@ struct Member {
     was: Option<String>,
 }
 
+/// What tells files of a duplicate group apart, beside what a tile already has: where the date came
+/// from, when the file was last changed on disk (its first origin), when it was added to the archive.
+pub(crate) fn dup_facts(con: &rusqlite::Connection, f: &mut Value, id: &str) -> Res<()> {
+    let (source, added, mtime): (Option<String>, Option<String>, Option<String>) = con
+        .query_row(
+            "SELECT f.date_source, f.added_at,
+                    (SELECT o.mtime FROM origins o WHERE o.file_id=f.id ORDER BY o.mtime LIMIT 1)
+             FROM files f WHERE f.id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?
+        .unwrap_or((None, None, None));
+    f["date_from"] = json!(source);
+    f["changed_at"] = json!(mtime);
+    if f.get("added_at").map_or(true, Value::is_null) {
+        f["added_at"] = json!(added);
+    }
+    Ok(())
+}
+
 fn folder_of(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
@@ -496,6 +518,8 @@ pub fn dups(core: &Core) -> Res<Value> {
     // shown (and takes no room in the figures); the surest groups come first
     let model = skrynia_import::dupmodel::Model::load(&core.data);
     let (mut bytes, mut agreed_bytes, mut bin_bytes) = (0i64, 0i64, 0i64);
+    // the same room said apart for real duplicates (the same pixels) and for similar files
+    let (mut same_bytes, mut similar_bytes) = (0i64, 0i64);
     let (mut proposed, mut agreed, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
     let (mut n_proposed, mut n_agreed) = (0usize, 0usize);
     for g in &all {
@@ -517,6 +541,11 @@ pub fn dups(core: &Core) -> Res<Value> {
             - active.iter().map(|m| m.size).max().unwrap_or(0);
         if shown {
             bytes += extra;
+            if exact {
+                same_bytes += extra;
+            } else {
+                similar_bytes += extra;
+            }
             if is_agreed {
                 agreed_bytes += extra;
             }
@@ -537,6 +566,7 @@ pub fn dups(core: &Core) -> Res<Value> {
                 f["size"] = json!(m.size);
                 f["added_at"] = json!(m.added);
                 f["lies"] = json!(m.lies);
+                dup_facts(&con, f, &m.id)?;
                 if m.trashed {
                     f["why"] = json!(m.why);
                     f["was"] = json!(m.was);
@@ -592,7 +622,8 @@ pub fn dups(core: &Core) -> Res<Value> {
     }
     let exact: Vec<String> = by_file.iter().map(|(id, _, _)| id.clone()).collect();
     let mut places = Vec::new();
-    for (f, (_, kept, also)) in hits(&con, &exact)?.into_iter().zip(&by_file) {
+    for (mut f, (id, kept, also)) in hits(&con, &exact)?.into_iter().zip(&by_file) {
+        dup_facts(&con, &mut f, id)?;
         places.push(json!({"file": f, "kept": kept, "places": also}));
     }
     // a file added from several folders that lands in one place anyway (files laid out by date): the
@@ -611,7 +642,8 @@ pub fn dups(core: &Core) -> Res<Value> {
         .into_iter()
         .filter(|id| !exact.contains(id))
         .collect();
-    for (f, id) in hits(&con, &more)?.into_iter().zip(&more) {
+    for (mut f, id) in hits(&con, &more)?.into_iter().zip(&more) {
+        dup_facts(&con, &mut f, id)?;
         let mut st = con
             .prepare("SELECT path FROM origins WHERE file_id=? ORDER BY mtime, id")
             .map_err(err)?;
@@ -648,6 +680,8 @@ pub fn dups(core: &Core) -> Res<Value> {
         "bytes": bytes,
         "agreed_bytes": agreed_bytes,
         "bin_bytes": bin_bytes,
+        "same_bytes": same_bytes,
+        "similar_bytes": similar_bytes,
         "places": places,
     }))
 }

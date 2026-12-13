@@ -51,6 +51,9 @@ pub struct Core {
     touched: AtomicU64,
     /// Pages already read, each with the [`Core::generation`] it was read at (see [`Core::memo`]).
     kept: Mutex<HashMap<String, (u64, serde_json::Value)>>,
+    /// The archive's findings as last collected, with the generation they were collected at: opening one
+    /// finding, or a page of them, reads them from here instead of collecting every finding again.
+    found: Mutex<Option<(u64, std::sync::Arc<skrynia_review::findings::Findings>)>>,
 }
 
 /// How many read pages [`Core::memo`] keeps; past it the oldest are forgotten.
@@ -90,6 +93,7 @@ impl Core {
             writer,
             touched: AtomicU64::new(0),
             kept: Mutex::new(HashMap::new()),
+            found: Mutex::new(None),
         })
     }
 
@@ -279,6 +283,21 @@ impl Core {
         }
         kept.insert(key.to_owned(), (at, v.clone()));
         Ok(v)
+    }
+
+    /// All findings of the archive (files of hidden labels left out), collected once per generation.
+    pub fn findings(&self) -> Res<std::sync::Arc<skrynia_review::findings::Findings>> {
+        let at = self.generation();
+        if let Some((g, f)) = self.found.lock().unwrap().as_ref() {
+            if *g == at {
+                return Ok(f.clone());
+            }
+        }
+        let con = self.reader()?;
+        let hidden = skrynia_review::findings::hidden(&con).map_err(err)?;
+        let f = std::sync::Arc::new(skrynia_review::findings::collect(&con, &hidden).map_err(err)?);
+        *self.found.lock().unwrap() = Some((at, f.clone()));
+        Ok(f)
     }
 
     pub fn reader(&self) -> Res<Connection> {

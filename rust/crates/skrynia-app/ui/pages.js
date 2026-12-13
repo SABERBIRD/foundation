@@ -116,22 +116,26 @@ function findingCard(g) {
   };
   const named = (ev) => away("name_finding", { key: g.key, name: g.hint }, ev);
   const dismiss = (ev) => away("dismiss_finding", { key: g.key }, ev);
-  const isEvent = g.kind === "event";
-  const card = el("div", { class: `finding k-${g.kind}`, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
+  const card = el("div", { class: `finding k-${g.kind}`, "data-key": g.key, tabindex: "0", onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
     el("div", { class: "samples n" + Math.min(3, g.samples.length) }, g.samples.slice(0, 3).map((s) => el("span", {}, thumbOf(s)))),
     el("div", { class: "finding-text" },
       el("h3", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
       el("p", { class: "muted" }, filesText(g.count), g.name && dayRange(g.from, g.to) ? el("span", { class: "nw", text: dayRange(g.from, g.to) }) : null),
-      el("p", { class: "finding-q", text: g.proposal
-        ? (isEvent ? "Це одна подія?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?")
-        : g.hint ? `Поставити мітку «${g.hint}» на всі?`
-        : g.kind === "same" ? "Це та сама річ на різних зйомках?" : g.kind === "series" ? "Це одна серія відвідувань?" : g.reason || "Подивитися, що знайдено?" }),
+      el("p", { class: "finding-q", text: findingQuestion(g) }),
       // every card is answered right here: a proposal by itself; the same thing by its label, or on its
       // page, where it gets a name; «Ні» puts it away until its files change
       el("div", { class: "finding-actions" },
         el("button", { class: "yes", text: "Так", onclick: (e) => (g.proposal ? answer("all", e) : g.hint ? named(e) : (e.stopPropagation(), openView((v) => showFinding(v, g.key, { name: true }), { tab: "findings" }))) }),
         el("button", { class: "no", text: "Ні", onclick: (e) => (g.proposal ? answer("reject", e) : dismiss(e)) }))));
   return card;
+}
+
+// What Скриня asks about a finding, the same words on its card and on its page.
+function findingQuestion(g) {
+  return g.proposal
+    ? (g.kind === "event" ? "Це одна подія?" : g.label ? `Поставити мітку «${g.label}»?` : "Зібрати їх під однією міткою?")
+    : g.hint ? `Поставити мітку «${g.hint}» на всі?`
+    : g.kind === "same" ? "Це та сама річ на різних зйомках?" : g.kind === "series" ? "Це одна серія відвідувань?" : g.reason || "Подивитися, що знайдено?";
 }
 
 async function showFinding(v, key, opts = {}) {
@@ -152,7 +156,9 @@ async function showFinding(v, key, opts = {}) {
     try {
       await act(name, args);
       status.textContent = "";
-      $("findings-list").replaceChildren();
+      // the list stays where it was: only the answered finding leaves it
+      for (const c of $("findings-list").querySelectorAll(".finding")) if (c.dataset.key === key) c.remove();
+      loadSideCounts();
       goBack();
     } catch (e) {
       status.className = "error";
@@ -175,7 +181,8 @@ async function showFinding(v, key, opts = {}) {
     if (opts.name) setTimeout(() => name.focus(), 0);
     const put = () => name.value.trim() && done("name_finding", { key, name: name.value }, "Ставлю мітку…");
     name.addEventListener("keydown", (e) => e.key === "Enter" && put());
-    actions = el("div", { class: "row actions" }, name, el("button", { text: `Поставити на ${filesText(g.count)}`, onclick: put }));
+    actions = el("div", { class: "row actions" }, name, el("button", { text: `Поставити на ${filesText(g.count)}`, onclick: put }),
+      el("button", { class: "quiet", text: "Ні", title: "Прибрати цю знахідку, поки її файли не зміняться", onclick: () => done("dismiss_finding", { key }, "") }));
     // only some of them: select the files and give the label to those
     bar = selectionBar(body, (ids) => [
       labelPicker(ids, (n) => done("mark", { files: ids, name: n, sign: 1 }, "Ставлю мітку…")),
@@ -190,6 +197,7 @@ async function showFinding(v, key, opts = {}) {
     backLink("← До знахідок"),
     el("h2", { text: g.name || dayRange(g.from, g.to) || "Подія" }),
     el("p", { class: "muted", text: [g.name ? dayRange(g.from, g.to) : "", filesText(g.count)].filter(Boolean).join(" · ") }),
+    g.proposal || g.can_name ? el("p", { class: "finding-q", text: findingQuestion(g) }) : null,
     actions, status, bar, body);
 }
 
@@ -507,8 +515,7 @@ async function showLabelPage(v, id) {
     });
     go.onclick = () => picked && change("merge", { id, into_id: picked.id }, err)
       .then((r) => { d.close(); showLabelPage(v, r.label); toast(`«${l.name}» тепер у «${picked.name}».`); }).catch(() => {});
-    d = sheet(`Об'єднати «${l.name}» з іншою міткою`, [el("p", { class: "muted small", text: "Вибери мітку, у яку перейдуть усі файли цієї." }), input, list, ask, err], [go]);
-    d.querySelector(".sheet-actions .quiet").textContent = "Скасувати";
+    d = sheet(`Об'єднати «${l.name}» з іншою міткою`, [el("p", { class: "muted small", text: "Вибери мітку, у яку перейдуть усі файли цієї." }), input, list, ask, err], [go], { cancel: "Скасувати" });
     input.focus();
     load();
   };
@@ -624,22 +631,18 @@ async function loadUnsure() {
           el("button", { class: "no", text: "Ні", onclick: sign(add ? -1 : 1) }))));
     return card;
   });
-  // the same look as on «Дублікати»: what kind of group, the room it takes; under each picture its size and folder
+  // the same card as on «Дублікати»
   const dups = u.dups.map((d) => {
-    const card = el("div", { class: "group" });
+    let card;
     const sizes = d.files.map((h) => h.size || 0);
-    const extra = sizes.reduce((a, b) => a + b, 0) - Math.max(0, ...sizes);
-    const folder = (rel) => placeText(rel).replace(/^у папці /, "").replace(/^у головній папці$/, "Архів");
-    card.append(
-      el("p", { class: "muted small", text: [d.exact ? "Однакові файли" : "Можлива версія", extra ? `зайве місце: ${bytesText(extra)}` : ""].filter(Boolean).join(" · ") }),
-      el("div", { class: "hits" }, d.files.map((h) => {
-        const t = tile(h, el("div", { class: "muted small facts", text: [h.size ? bytesText(h.size) : "", folder(h.lies || h.rel)].filter(Boolean).join(" · ") }),
-          el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group, how: "dups" }, line, t).catch(() => {}) }));
-        return t;
-      })),
-    el("div", { class: "row group-actions" },
-      el("button", { class: "quiet", text: "Зберегти дублікати", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }),
-      d.exact ? null : el("button", { class: "quiet", text: "Це не дублікати", onclick: () => change("not_dups", { group: d.group }, line, card).catch(() => {}) })));
+    d.extra_bytes = sizes.reduce((a, b) => a + b, 0) - Math.max(0, ...sizes);
+    card = dupCard(d, {
+      acts: [
+        el("button", { class: "quiet", text: d.exact ? "Зберегти дублікати" : "Зберегти всі", onclick: () => change("keep_all", { group: d.group }, line, card).catch(() => {}) }),
+        d.exact ? null : el("button", { class: "quiet", text: "Це різні файли", onclick: () => change("not_dups", { group: d.group }, line, card).catch(() => {}) }),
+      ].filter(Boolean),
+      fileButton: (h, t) => el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: d.group, how: "dups" }, line, t).catch(() => {}) }),
+    });
     return card;
   });
   const labels = u.labels.map((g) => {
@@ -662,9 +665,9 @@ async function loadUnsure() {
 
     line,
     questions.length ? [el("h3", { text: "Уточнити мітки" }), el("div", { class: "findings" }, questions)] : null,
-    dups.length ? [el("h3", { text: `Можливі дублікати (${dups.length})` }),
+    dups.length ? [el("h3", { text: `Дублікати і схожі файли (${dups.length})` }),
 
-      el("p", {}, el("a", { text: "Усі групи дублікатів і що пішло в кошик", onclick: () => openView((v) => showDups(v, "proposed"), { tab: "unsure" }) })), dups] : null,
+      el("p", {}, el("a", { text: "Усі групи й що пішло в кошик", onclick: () => openView((v) => showDups(v, "proposed"), { tab: "unsure" }) })), dups] : null,
     labels,
     u.other.length ? el("div", { class: "group" }, el("strong", { text: "Дати не збігаються" }),
 
@@ -854,10 +857,64 @@ async function loadTrash() {
   recount();
 }
 
+// ---------------------------------------------------------------- one card for duplicates and similar files
+
+// Every group of copies or similar files, here and in «Невпевнено», is the same card: a line that says what
+// kind of group it is and why Скриня thinks so, then each file in the same format — picture, name, folder,
+// date (and where the date came from), size, width × height for pictures and videos, when it was added.
+// What differs inside a group is marked, so it is plain how alike the files are.
+const DATE_FROM = { exif: "Знято", video: "Знято", document: "Створено", filename: "Дата з назви файлу", mtime: "Змінено", import: "Додано" };
+function dupFacts(h) {
+  const date = h.taken_at ? `${DATE_FROM[h.date_from] || "Дата"}: ${humanDate(h.taken_at)}` : h.changed_at ? `Змінено: ${humanDate(h.changed_at)}` : "Дата невідома";
+  const pixels = h.width && h.height ? `${h.width} × ${h.height}` : "";
+  const long = h.duration ? `${Math.floor(h.duration / 60)}:${String(Math.round(h.duration % 60)).padStart(2, "0")}` : "";
+  const where = h.trashed ? `У кошику${h.was ? `, був ${placeText(h.was)}` : ""}` : `Папка: ${placeText(h.lies || h.rel).replace(/^у папці /, "").replace(/^у головній папці$/, "головна папка архіву")}`;
+  return { name: h.name, where, date, size: bytesText(h.size), pixels, long, added: h.added_at ? `Додано в архів: ${humanDate(h.added_at, { short: true })}` : "" };
+}
+function dupProof(g) {
+  if (g.place) return "Вміст збігається байт у байт. Скриня зберігає такий файл один раз, тому зайвого місця він не займає.";
+  if (g.exact) return "Ті самі пікселі: картинка однакова до крапки, різняться лише дані файлу (назва, дата, папка).";
+  const out = [];
+  const px = g.files.filter((h) => h.width && h.height).map((h) => [h.width * h.height, `${h.width} × ${h.height}`]).sort((a, b) => a[0] - b[0]);
+  if (px.length > 1 && px[0][0] !== px[px.length - 1][0]) out.push(`Зменшена копія: ${px[0][1]} проти ${px[px.length - 1][1]}`);
+  const times = g.files.filter((h) => h.taken_at && (h.date_from === "exif" || h.date_from === "video")).map((h) => Date.parse(h.taken_at)).filter((t) => !isNaN(t));
+  if (times.length > 1) {
+    const gap = Math.round((Math.max(...times) - Math.min(...times)) / 1000);
+    if (gap === 0) out.push("Знято в ту саму секунду");
+    else if (gap < 120) out.push(`${gap} с між кадрами`);
+  }
+  const how = new Set(g.files.map((h) => h.how).filter(Boolean));
+  if (!out.length) out.push(how.has("схожий кадр серії") ? "Кадри однієї серії, майже однакові на вигляд" : "Схоже, це інша версія того самого знімка");
+  if (g.sure != null && g.sure < 1) out.push(`Скриня впевнена на ${Math.round(g.sure * 100)} %`);
+  return out.join(". ") + ".";
+}
+// `acts` gives the buttons under the card; `fileButton(h, t)` the button under a file
+function dupCard(g, { acts = [], fileButton = null } = {}) {
+  const facts = g.files.map(dupFacts);
+  const differs = (k) => new Set(facts.map((f) => f[k])).size > 1;
+  const keys = ["name", "where", "date", "size", "pixels", "long", "added"].filter((k) => facts.some((f) => f[k]));
+  const marked = new Set(keys.filter(differs));
+  const head = g.place ? (g.files.length > 1 ? `Той самий файл у ${g.files.length} папках` : "Той самий файл, доданий кілька разів") : filesText(g.files.length);
+  const room = g.extra_bytes ? ` · зайве місце ${bytesText(g.extra_bytes)}` : "";
+  const box = el("div", { class: "group dupcard" },
+    el("p", { class: "dup-head" }, el("b", { text: head }), el("span", { class: "muted", text: room })),
+    el("p", { class: "dup-proof", text: dupProof(g) }),
+    el("div", { class: "dup-files" }, g.files.map((h, i) => {
+      const t = el("div", { class: "dup-file" + (h.trashed ? " gone" : "") },
+        el("div", { class: "thumb", onclick: () => openView((v) => fileView(v, h.id), { tab: currentTab() }, `file:${h.id}`) }, thumbOf(h)),
+        el("ul", { class: "dup-facts" }, keys.map((k) => facts[i][k] ? el("li", { class: (k === "name" ? "nm " : "") + (marked.has(k) ? "diff" : ""), text: facts[i][k], title: marked.has(k) ? "Цим файли групи відрізняються" : "" }) : null)));
+      if (fileButton) t.append(fileButton(h, t));
+      return t;
+    })),
+    acts.length ? el("div", { class: "row group-actions" }, acts) : null);
+  return box;
+}
+
 // One group per set of copies or similar shots, in three tabs. A group moves between them only by what
-// the user does: «Зберегти дублікати» → «Погоджені»; «Це не дублікати» → gone (the archive remembers the
+// the user does: «Зберегти дублікати» → «Погоджені»; «Це різні файли» → gone (the archive remembers the
 // set and learns from both answers); a new file in the group brings it back to «Пропозиції»; files in
-// the bin show under «Видалені» with where they were. The surest groups come first. No badges, no warnings.
+// the bin show under «Видалені» with where they were. Real duplicates (the same bytes or the same pixels)
+// and similar files are two parts with their own names; the surest groups come first. No badges.
 let dupsTab = "proposed";
 const capital = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 
@@ -872,19 +929,10 @@ async function showDups(v, tab = dupsTab) {
   }
   const line = el("p", { class: "muted" });
   const again = () => { showDups(v, dupsTab); loadSideCounts(); };
-  const fileTile = (h) => {
-    // two lines under the picture: the name, then size and folder; the rest is in «Відомості»
-    const folder = (rel) => placeText(rel).replace(/^у папці /, "").replace(/^у головній папці$/, "Архів");
-    const where = h.trashed ? "у кошику" : folder(h.lies);
-    const facts = [bytesText(h.size), where].filter(Boolean).join(" · ");
-    const t = tile(h,
-      el("div", { class: "muted small facts", text: facts }),
-      h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
-        : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group, how: "dups" }, line).then(again).catch(() => {}) }));
-    if (h.trashed) t.classList.add("gone");
-    return t;
-  };
-  // «Це не дублікати»: the group goes at once; the toast can take it back, and so can «Знову шукати дублі»
+  const fileButton = (canAct) => (h) => !canAct ? null
+    : h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
+    : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group, how: "dups" }, line).then(again).catch(() => {}) });
+  // «Це різні файли»: the group goes at once; the toast can take it back, and so can «Знову шукати дублі»
   // in the «…» menu of any of its files later
   const notDups = (g, box) => change("not_dups", { group: g.group }, line, box).then(() => {
     const ids = g.files.filter((h) => !h.trashed).map((h) => h.id);
@@ -893,53 +941,62 @@ async function showDups(v, tab = dupsTab) {
       try { await act("dups_again", { files: ids }); } catch (e) { return toast(plain(e)); }
       again();
     } }, icon("undo-2"), "Повернути");
-    toast("Більше не пропоную ці файли як дублікати", undo);
+    toast("Більше не пропоную ці файли разом", undo);
     again();
   }).catch(() => {});
   const card = (g, canAgree) => {
-    const box = el("div", { class: "group" });
     for (const h of g.files) h._group = canAgree ? g.group : "";
-    box.append(
-      el("p", { class: "muted small", text: capital([[...new Set(g.files.map((h) => h.how).filter(Boolean))].join(", "),
-        g.extra_bytes ? `зайве місце: ${bytesText(g.extra_bytes)}` : "", g.one_folder ? "в одній папці" : ""].filter(Boolean).join(" · ")) }),
-      el("div", { class: "hits" }, g.files.map(fileTile)),
-      canAgree ? el("div", { class: "row group-actions" },
-        el("button", { class: "quiet", text: "Зберегти дублікати", title: "Це копії, вони потрібні. Група перейде в «Погоджені».",
-          onclick: () => change("keep_all", { group: g.group }, line, box).then(again).catch(() => {}) }),
-        // the same pixels in every file cannot be a mistake of the search
-        g.exact ? null : el("button", { class: "quiet", text: "Це не дублікати", title: "Це різні файли. Разом їх більше не запропоную.",
-          onclick: () => notDups(g, box) })) : null);
+    let box;
+    const acts = canAgree ? [
+      el("button", { class: "quiet", text: g.exact ? "Зберегти дублікати" : "Зберегти всі", title: "Ці файли потрібні всі. Група перейде в «Погоджені».",
+        onclick: () => change("keep_all", { group: g.group }, line, box).then(again).catch(() => {}) }),
+      // the same pixels in every file cannot be a mistake of the search
+      g.exact ? null : el("button", { class: "quiet", text: "Це різні файли", title: "Разом їх більше не запропоную.", onclick: () => notDups(g, box) }),
+    ].filter(Boolean) : [];
+    box = dupCard(g, { acts, fileButton: fileButton(tab !== "agreed") });
     return box;
   };
+  // the same file added in several folders: one record, shown in each place; said as one card like the rest
+  const placeCard = (p) => {
+    const files = p.places.length
+      ? [p.kept, ...p.places.filter((x) => x !== p.kept)].map((rel) => ({ ...p.file, lies: rel, rel, name: String(rel).split(/[\\/]/).pop() }))
+      : [{ ...p.file, lies: p.kept || p.file.rel }];
+    const box = dupCard({ place: true, files });
+    if (p.from && p.from.length > 1) box.querySelector(".dup-proof").append(` Додано з папок ${p.from.map((x) => `«${x || "без назви"}»`).join(", ")}.`);
+    return box;
+  };
+  const split = (list) => [list.filter((g) => g.exact), list.filter((g) => !g.exact)];
+  const parts = {
+    proposed: split(r.proposed),
+    agreed: split(r.agreed),
+    deleted: split(r.deleted),
+  };
+  const [same, similar] = parts[tab];
+  const places = tab === "proposed" ? r.places : [];
+  const nSame = same.length + places.length;
+  const section = (title, about, items, empty) => el("section", { class: "dup-part" },
+    el("h3", { text: `${title} (${items.length})` }),
+    el("p", { class: "muted small", text: about }),
+    items.length ? items : el("p", { class: "muted", text: empty }));
+  const room = [
+    r.same_bytes ? `Дублікати займають ${bytesText(r.same_bytes)}` : "Дублікати зайвого місця не займають",
+    r.similar_bytes ? `схожі файли ще ${bytesText(r.similar_bytes)}` : "",
+    r.agreed_bytes ? `з усього цього навмисних ${bytesText(r.agreed_bytes)}` : "",
+  ].filter(Boolean).join(", ") + ".";
+  const bin = r.bin_bytes ? ` У кошику з них лежить ще ${bytesText(r.bin_bytes)}.` : "";
   const t = r.totals;
   const tabBtn = (id, text, n) => el("button", { class: id === tab ? "on" : "", text: `${text} (${n})`, onclick: () => showDups(v, id) });
-  const lists = {
-    proposed: [
-      // the same file added in several folders: the archive keeps its bytes once, so it takes no room;
-      // each place it was added to still shows it (folder view marks it «та сама, що в …»)
-      r.places.length ? [el("h3", { text: "Однакові файли в різних папках" }),
-        el("p", { class: "muted small", text: "Ці файли додано в кілька папок. Архів зберігає кожен один раз, тому зайвого місця вони не займають. У кожній папці файл видно." }),
-        r.places.map((p) => {
-          return el("div", { class: "group placed" }, tile(p.file),
-            el("div", { class: "muted small", style: "white-space: pre-line",
-              text: [`зберігається ${placeText(p.kept)}`, ...p.places.map((x) => (placeText(x) === placeText(p.kept) ? `додано також як «${x.split(/[\\/]/).pop()}»` : `додано також ${placeText(x)}`)),
-                p.from && p.from.length ? `додано з папок ${p.from.map((x) => `«${x || "без назви"}»`).join(", ")}` : ""].filter(Boolean).join("\n") }));
-        })] : null,
-      r.places.length && r.proposed.length ? el("h3", { text: "Схожі файли" }) : null, r.proposed.map((g) => card(g, true))],
-    agreed: r.agreed.map((g) => card(g, false)),
-    deleted: r.deleted.map((g) => card(g, false)),
-  };
-  const empty = { proposed: "Пропозицій немає.", agreed: "Тут будуть групи, які ти позначиш «Зберегти дублікати».", deleted: "У кошику немає файлів із дублікатів." };
-  const room = r.bytes ? `Дублі займають ${bytesText(r.bytes)}${r.agreed_bytes ? `, з них навмисних ${bytesText(r.agreed_bytes)}` : ""}.` : "Дублі зайвого місця не займають.";
-  const bin = r.bin_bytes ? ` У кошику з них лежить ще ${bytesText(r.bin_bytes)}.` : "";
-  const shown = lists[tab];
+  const word = { proposed: "Пропозицій немає.", agreed: "Тут будуть групи, які ти вирішиш зберегти.", deleted: "У кошику немає файлів із цих груп." }[tab];
   fill(v,
     page_ ? null : backLink("← Назад"),
-    el("h2", { text: "Дублікати" }),
+    el("h2", { text: "Дублікати і схожі файли" }),
     el("p", { class: "muted", text: room + bin }),
     el("nav", { class: "sub" }, tabBtn("proposed", "Пропозиції", t.proposed + r.places.length), tabBtn("agreed", "Погоджені", t.agreed), tabBtn("deleted", "Видалені", t.deleted)),
     line,
-    (Array.isArray(shown) ? shown.flat().filter(Boolean).length : shown) ? shown : el("p", { class: "muted", text: empty[tab] }));
+    section("Дублікати", "Однакові файли: той самий вміст байт у байт або ті самі пікселі.",
+      [...places.map(placeCard), ...same.map((g) => card(g, tab === "proposed"))], word),
+    section("Схожі", "Не однакові, але дуже схожі: зменшені копії, інші версії, кадри однієї серії.",
+      similar.map((g) => card(g, tab === "proposed")), word));
 }
 
 // ---------------------------------------------------------------- which page to fill when its tab opens

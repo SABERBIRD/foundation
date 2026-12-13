@@ -410,7 +410,7 @@ async function loadSideCounts() {
 // ---------------------------------------------------------------- «Налаштування»
 
 async function loadSettings() {
-  $("arch-name").textContent = archive ? folderName(archive.data) : "";
+  $("arch-name").textContent = archive ? `Папка «${folderName(archive.data)}»: тут лежать твої файли.` : "";
   loadPlace();
   loadFeatures();
   showPower();
@@ -764,11 +764,18 @@ function moreMenu(items) {
 }
 
 // A small sheet over the page (like a macOS sheet): `body` and the buttons under it.
-function sheet(title, body, buttons) {
+// A small sheet over the window. `cancel` names the button that closes it without doing anything
+// («Скасувати» where the sheet asks for a choice). Esc and a click outside it close it too.
+function sheet(title, body, buttons, { cancel = "Готово" } = {}) {
   const d = el("dialog", { class: "sheet" },
     el("h3", { text: title }), body,
-    el("div", { class: "sheet-actions" }, el("button", { class: "quiet", text: "Готово", onclick: () => d.close() }), ...(buttons || [])));
+    el("div", { class: "sheet-actions" }, el("button", { class: "quiet", text: cancel, onclick: () => d.close() }), ...(buttons || [])));
   d.addEventListener("close", () => d.remove());
+  d.addEventListener("pointerdown", (e) => {
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+  });
   document.body.append(d);
   d.showModal();
   return d;

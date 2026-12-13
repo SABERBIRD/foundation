@@ -19,22 +19,24 @@ async function loadFeatures(withDescribe = true) {
     features = [];
   }
   if (withDescribe) {
-    try {
-      describeOpts = await invoke("describe_options");
-    } catch (e) {
-      describeOpts = null;
-    }
+    const [o, dv] = await Promise.all([invoke("describe_options").catch(() => null), invoke("device_status").catch(() => null)]);
+    describeOpts = o;
+    if (dv) deviceInfo = dv;
   }
   drawFeatures();
   return features;
 }
 
-// «Опис фото»: which model describes photos. Each model says, before any download, whether it fits this
-// computer («Піде добре» / «Буде повільно» / «Не влізе»), worked out from its size and the device check.
-// One is preselected as recommended; the last entry adds the user's own model by its Hugging Face name.
+// Which model each part uses is chosen here, in one place (docs/decisions.md, 2026-12-13 14:20). The device
+// check only proposes: its proposal stands first in each list, marked «рекомендовано», and nothing changes
+// until «Прийняти» is pressed in the sheet. The sheet is drawn once from what is known when it opens and is
+// never rebuilt under the user, whatever the background work reports meanwhile.
 let describeOpts = null;
-let describeAdding = false;
-let describeError = "";
+let deviceInfo = null; // the device check as last read (picks per job), for the rows and the sheets
+
+// a part of Скриня → the jobs of the device check whose choice it shows (the first is the model)
+const FEATURE_JOBS = { text: ["ocr"], faces: ["faces"], speech: ["speech", "dictation"], voices: ["voices"], video: ["frames"] };
+const JOB_HEAD = { dictation: "Як часто оновлювати текст під час диктування", frames: "Кадри з відео" };
 
 function hoursText(h) {
   if (!h) return "";
@@ -43,58 +45,131 @@ function hoursText(h) {
 }
 
 function describeLabel(m) {
-  const bits = [m.fit_uk];
-  if (m.fit !== "nofit") bits.push(hoursText(m.hours_1000));
-  if (m.recommended) bits.push("рекомендовано");
-  return `${m.name} — ${bits.filter(Boolean).join(", ")}`;
+  return [m.fit_uk, m.fit !== "nofit" ? hoursText(m.hours_1000) : ""].filter(Boolean).join(", ");
 }
 
-async function describeCall(cmd, args) {
-  try {
-    const v = await invoke(cmd, args);
-    describeOpts = v;
-    if (v.features) features = v.features;
-    describeError = "";
-    describeAdding = false;
-  } catch (e) {
-    describeError = String(e);
+function pickOf(job) {
+  return (deviceInfo?.picks || []).find((p) => p.job === job && p.ready);
+}
+
+// the row's own line under its name: what is chosen now, and whether the check proposes something else
+function modelLine(f) {
+  if (f.key === "describe") {
+    const cur = describeOpts?.models.find((m) => m.current);
+    if (!cur) return "";
+    return `Модель: ${cur.name}${cur.installed ? "" : `, завантажиться ~${mbText(cur.mb)}`}. ${cur.fit_uk}.`;
   }
-  drawFeatures();
+  const p = pickOf((FEATURE_JOBS[f.key] || [])[0]);
+  if (!p) return "";
+  const now = p.confirmed?.what || p.suggested?.what;
+  return [now ? `Зараз: ${now}.` : "", p.differs && p.confirmed && p.suggested ? "Перевірка пристрою пропонує інше." : ""].filter(Boolean).join(" ");
 }
 
-function describeRow() {
-  const o = describeOpts;
-  const cur = o.models.find((m) => m.current);
-  if (describeAdding) {
-    const input = el("input", { style: "width: 340px", placeholder: "Назва з Hugging Face, як-от Qwen/Qwen3-VL-8B-Instruct-GGUF" });
-    const add = () => input.value.trim() && describeCall("describe_add", { name: input.value.trim() });
-    input.onkeydown = (e) => {
-      if (e.key === "Enter") add();
-      if (e.key === "Escape") { describeAdding = false; describeError = ""; drawFeatures(); }
+function hasChoice(f) {
+  if (f.state === "unavailable") return false;
+  if (f.key === "describe") return !!describeOpts?.models?.length;
+  return (FEATURE_JOBS[f.key] || []).some((j) => pickOf(j)?.options?.length);
+}
+
+// One group of choices: radio rows, the recommended one first. Answers the picked id through `on`.
+function choiceGroup(name, items, on) {
+  const box = el("div", { class: "choices", role: "radiogroup" });
+  for (const it of items) {
+    const input = el("input", { type: "radio", name, value: it.id });
+    if (it.checked) input.checked = true;
+    if (it.disabled) input.disabled = true;
+    input.addEventListener("change", () => on(it.id));
+    box.append(el("label", { class: "choice" + (it.disabled ? " off" : "") }, input,
+      el("span", { class: "choice-text" }, el("span", { text: it.what.charAt(0).toUpperCase() + it.what.slice(1) }),
+        it.recommended ? el("span", { class: "tag", text: "рекомендовано" }) : null,
+        it.current ? el("span", { class: "tag quiet", text: "зараз" }) : null,
+        it.note ? el("small", { text: it.note }) : null)));
+  }
+  return box;
+}
+
+function openModelSheet(key) {
+  const f = featureOf(key);
+  if (!f) return;
+  const err = el("p", { class: "error small" });
+  const accept = el("button", { text: "Прийняти", disabled: true });
+  const want = new Map(); // job (or "describe") → picked id
+  const groups = [];
+  let d;
+  const changed = () => { accept.disabled = ![...want.values()].some((v) => v.changed); };
+
+  if (key === "describe") {
+    const models = [...describeOpts.models].sort((a, b) => (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0));
+    const cur = models.find((m) => m.current);
+    const own = el("div", { class: "own", hidden: true },
+      el("input", { placeholder: "Назва з Hugging Face, як-от Qwen/Qwen3-VL-8B-Instruct-GGUF", spellcheck: "false" }),
+      el("small", { class: "muted", text: "Скриня перевірить, чи модель бачить картинки і чи влізе в цей комп'ютер." }));
+    const ownInput = own.querySelector("input");
+    ownInput.addEventListener("input", () => { want.set("describe", { id: "__add", changed: !!ownInput.value.trim() }); changed(); });
+    ownInput.addEventListener("keydown", (e) => { if (e.key === "Enter" && !accept.disabled) accept.click(); });
+    groups.push(choiceGroup("describe", [
+      ...models.map((m) => ({ id: m.id, what: m.name, note: [describeLabel(m), m.installed ? "" : `завантажиться ~${mbText(m.mb)}`].filter(Boolean).join(", "),
+        recommended: m.recommended, current: m.current, checked: m.current, disabled: m.fit === "nofit" })),
+      { id: "__add", what: "Своя модель з Hugging Face…" },
+    ], (id) => {
+      own.hidden = id !== "__add";
+      if (id === "__add") { ownInput.focus(); want.set("describe", { id, changed: !!ownInput.value.trim() }); }
+      else want.set("describe", { id, changed: id !== cur?.id });
+      changed();
+    }), own);
+    accept.onclick = async () => {
+      const w = want.get("describe");
+      accept.disabled = true;
+      err.textContent = "";
+      try {
+        describeOpts = w.id === "__add"
+          ? await invoke("describe_add", { name: ownInput.value.trim() })
+          : await invoke("describe_choose", { id: w.id });
+        if (describeOpts.features) features = describeOpts.features;
+        d.close();
+        drawFeatures();
+      } catch (e) {
+        err.textContent = plain(e);
+        accept.disabled = false;
+      }
     };
-    setTimeout(() => input.focus(), 0);
-    return el("div", { class: "set-row", id: "describe-model" },
-      el("div", { class: "set-name" }, "Своя модель",
-        el("small", { class: describeError ? "error" : "", text: describeError || "Скриня перевірить, чи модель бачить картинки і чи влізе в цей комп'ютер." })),
-      el("div", { class: "set-ctl" }, input,
-        el("button", { class: "quiet", text: "Додати", onclick: add })));
+  } else {
+    for (const job of FEATURE_JOBS[key] || []) {
+      const p = pickOf(job);
+      if (!p?.options?.length) continue;
+      const cur = p.confirmed?.id ?? null;
+      const sug = p.suggested?.id ?? null;
+      const opts = [...p.options].sort((a, b) => (b.id === sug ? 1 : 0) - (a.id === sug ? 1 : 0));
+      if (groups.length) groups.push(el("h4", { class: "choice-head", text: JOB_HEAD[job] || p.job_uk }));
+      groups.push(choiceGroup(`job-${job}`, opts.map((o) => ({
+        id: o.id, what: o.what, recommended: o.id === sug, current: o.id === cur, checked: o.id === (cur ?? sug),
+        note: o.id === sug ? p.suggested?.why : "",
+      })), (id) => { want.set(job, { id, changed: id !== (cur ?? sug) || (!cur && id === sug), sug: id === sug }); changed(); }));
+      // nothing accepted on this device yet: the proposal is ready for one press of «Прийняти»
+      if (!cur && sug) want.set(job, { id: sug, changed: true, sug: true });
+    }
+    accept.onclick = async () => {
+      accept.disabled = true;
+      err.textContent = "";
+      try {
+        for (const [job, w] of want) {
+          if (!w.changed) continue;
+          deviceInfo = w.sug ? await invoke("device_accept", { jobs: [job] }) : await invoke("device_choose", { job, id: w.id });
+        }
+        if (typeof showDevice === "function" && deviceInfo) showDevice(deviceInfo);
+        d.close();
+        drawFeatures();
+      } catch (e) {
+        err.textContent = plain(e);
+        accept.disabled = false;
+      }
+    };
   }
-  const select = el("select", { style: "max-width: 380px", "aria-label": "Модель опису фото" },
-    o.models.map((m) => {
-      const opt = el("option", { value: m.id, text: describeLabel(m) });
-      if (m.fit === "nofit") opt.disabled = true;
-      if (m.current) opt.selected = true;
-      return opt;
-    }),
-    el("option", { value: "__add", text: "Додати свою…" }));
-  select.onchange = () => {
-    if (select.value === "__add") { describeAdding = true; describeError = ""; drawFeatures(); }
-    else describeCall("describe_choose", { id: select.value });
-  };
-  const note = cur ? [cur.note, cur.installed ? "" : `завантажиться ~${mbText(cur.mb)}`].filter(Boolean).join(" ") : "";
-  return el("div", { class: "set-row", id: "describe-model" },
-    el("div", { class: "set-name" }, "Модель", el("small", { class: describeError ? "error" : "", text: describeError || note })),
-    el("div", { class: "set-ctl" }, select));
+  d = sheet(`${f.name}: яку модель використовувати`, [
+    el("p", { class: "muted small", text: "Перевірка пристрою пропонує варіант, позначений «рекомендовано». Зміниться лише після «Прийняти»." }),
+    ...groups, err], [accept], { cancel: "Скасувати" });
+  changed();
+  d.classList.add("models");
 }
 
 function featureOf(key) {
@@ -124,13 +199,13 @@ function featureControl(f) {
 function drawFeatures() {
   const box = $("features");
   if (!box) return;
-  if (!features.length) return fill(box, el("div", { class: "set-row" }, el("div", { class: "set-name muted", text: "Відкрий архів, щоб побачити можливості." })));
-  fill(box, features.flatMap((f) => {
-    const row = el("div", { class: "set-row", id: `feature-${f.key}` },
-      el("div", { class: "set-name" }, f.name, el("small", { text: f.error || f.gives })),
-      featureControl(f));
-    if (f.key !== "describe" || !describeOpts || f.state === "unavailable" || installing.has(f.key)) return [row];
-    return [row, describeRow()];
+  if (!features.length) return fill(box, el("div", { class: "set-row" }, el("div", { class: "set-name muted", text: "Відкрий архів, щоб побачити, що Скриня може розпізнавати." })));
+  fill(box, features.map((f) => {
+    const line = f.error || [f.gives, modelLine(f)].filter(Boolean).join(". ");
+    const ctl = featureControl(f);
+    if (hasChoice(f) && !installing.has(f.key)) ctl.prepend(el("button", { class: "quiet", text: "Модель…", title: "Вибрати модель", onclick: () => openModelSheet(f.key) }));
+    return el("div", { class: "set-row", id: `feature-${f.key}` },
+      el("div", { class: "set-name" }, f.name, el("small", { class: f.error ? "error" : "", text: line })), ctl);
   }));
   const any = features.some((f) => f.state === "installed");
   $("device-line").textContent = any ? "Налаштовано під цей комп'ютер." : "";

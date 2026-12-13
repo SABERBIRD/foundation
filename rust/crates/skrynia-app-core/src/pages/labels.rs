@@ -419,6 +419,7 @@ pub fn unsure_page(core: &Core) -> Res<Value> {
         for (f, id) in files.iter_mut().zip(fs) {
             let (now, _) = skrynia_import::trash::whereabouts(&con, id).map_err(err)?;
             f["lies"] = json!(now);
+            super::records::dup_facts(&con, f, id)?;
         }
         dups.push(json!({"group": g, "files": files, "exact": exact}));
     }

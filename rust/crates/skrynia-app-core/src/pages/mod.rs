@@ -130,8 +130,7 @@ const SHOWN: usize = 1500;
 
 fn findings_page(core: &Core, args: &Value) -> Res<Value> {
     let con = core.reader()?;
-    let hidden = findings::hidden(&con).map_err(err)?;
-    let f = findings::collect(&con, &hidden).map_err(err)?;
+    let f = core.findings()?;
     let order = match s(args, "sort") {
         "large" => "large",
         "small" => "small",
@@ -282,8 +281,7 @@ fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
 
 fn finding(core: &Core, args: &Value) -> Res<Value> {
     let con = core.reader()?;
-    let hidden = findings::hidden(&con).map_err(err)?;
-    let f = findings::collect(&con, &hidden).map_err(err)?;
+    let f = core.findings()?;
     let Some(g) = f.groups.get(s(args, "key")) else {
         return Err("Склад цієї групи змінився. Повернись до знахідок.".into());
     };
