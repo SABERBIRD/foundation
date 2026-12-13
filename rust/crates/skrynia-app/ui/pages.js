@@ -102,6 +102,8 @@ async function loadFindings() {
 // «merge» — «A» and «B» hold nearly the same files; «split» — «A» falls into two parts «B» and «C».
 // Under the question one line says what «Так» and «Ні» do to the files. No kinds of groups reach the window.
 const nameOf = (l) => (l && typeof l === "object" ? l.name : "") || "";
+// the label a question is about: «about» from the core ({id, name}); «label» there is only its id
+const aboutOf = (g) => g.about || (g.label && typeof g.label === "object" ? g.label : null);
 function askKind(g) {
   return ["add", "missing", "extra", "merge", "split"].includes(g.ask) ? g.ask : "add";
 }
@@ -113,7 +115,7 @@ function nameField(value, label) {
 }
 function labelAsk(g, { files = g.count, onYes, onNo, focus = false, fields = true } = {}) {
   const kind = askKind(g);
-  const x = nameOf(g.label), y = nameOf(g.other);
+  const x = nameOf(aboutOf(g)), y = nameOf(g.other);
   const what = el("p", { class: "ask-what muted small" });
   const yes = el("button", { class: "yes", text: "Так" });
   const no = el("button", { class: "no", text: "Ні" });
@@ -129,7 +131,7 @@ function labelAsk(g, { files = g.count, onYes, onNo, focus = false, fields = tru
     say = () => (what.textContent = `Так — з ${filesText(files)} зникне мітка «${x}», самі файли лишаться. ${never}`);
   } else if (kind === "merge") {
     // which name stays: the one in the field, «A» to start with (2026-12-09: he picks the name)
-    const name = nameField(g.suggest || x, "Назва спільної мітки");
+    const name = nameField(g.after?.[0]?.name || g.suggest || x, "Назва спільної мітки");
     inputs = [name];
     q = `Злити «${x}» і «${y}» в одну?`;
     rows = [el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Одна мітка" }), name)];
@@ -145,16 +147,23 @@ function labelAsk(g, { files = g.count, onYes, onNo, focus = false, fields = tru
     const [b0, c0] = g.names || [];
     const b = nameField(b0, "Назва першої частини"), c = nameField(c0, "Назва другої частини");
     inputs = [b, c];
-    q = `Розділити мітку «${x}» на «${b0 || "…"}» і «${c0 || "…"}»?`;
+    const partN = g.after?.[1]?.count ?? g.sets?.[1]?.count;
+    const splitQ = (bn, cn) => bn === x
+      ? `Відокремити ${partN ? filesText(partN) + " " : ""}від мітки «${x}» у нову мітку «${cn || "…"}»?`
+      : `Розділити мітку «${x}» на «${bn || "…"}» і «${cn || "…"}»?`;
+    q = splitQ(b0 || "", c0 || "");
     rows = [el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Перша" }), b),
       el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Друга" }), c)];
     answer = () => ({ name: b.value.trim(), names: [b.value.trim(), c.value.trim()] });
     say = () => {
       const [bn, cn] = [b.value.trim(), c.value.trim()];
-      qn.textContent = `Розділити мітку «${x}» на «${bn || "…"}» і «${cn || "…"}»?`;
+      qn.textContent = splitQ(bn, cn);
+      const keep = [bn, cn].includes(x) ? (bn === x ? cn : bn) : "";
       what.textContent = bn && cn && bn !== cn
-        ? `Так — замість «${x}» стануть дві мітки, «${bn}» і «${cn}», кожна на своїх файлах. Ні — «${x}» лишиться як є, і цього більше не пропоную.`
-        : "Введи дві різні назви. Ні — мітка лишиться як є, і цього більше не пропоную.";
+        ? keep
+          ? `Так — «${x}» лишиться на файлах своєї частини, а файли другої отримають мітку «${keep}». Ні — «${x}» лишиться як є, і цього більше не пропоную.`
+          : `Так — замість «${x}» стануть дві мітки, «${bn}» і «${cn}», кожна на своїх файлах. Ні — «${x}» лишиться як є, і цього більше не пропоную.`
+        : "Дай другій частині свою назву. Ні — мітка лишиться як є, і цього більше не пропоную.";
       yes.disabled = !(bn && cn && bn !== cn);
     };
   } else {
@@ -191,7 +200,7 @@ function labelAsk(g, { files = g.count, onYes, onNo, focus = false, fields = tru
 
 // what «Так» did, said once in a toast
 function answered(kind, a, n, g) {
-  const x = nameOf(g.label), y = nameOf(g.other);
+  const x = nameOf(aboutOf(g)), y = nameOf(g.other);
   if (kind === "extra") return `Мітку «${x}» прибрано з ${filesText(n)}`;
   if (kind === "merge") return `«${x}» і «${y}» тепер одна мітка «${a.name}»`;
   if (kind === "split") return `«${x}» розділено на «${a.names[0]}» і «${a.names[1]}»`;
@@ -228,22 +237,29 @@ function findingCard(g) {
 
 // A merge or a split shows what is now and what will be, on one screen (docs 2026-12-13, 15:30): every set
 // under its caption, and a file that is on one side only is marked, so the difference is seen, not counted.
-function setsView(g, body, ask) {
-  const before = g.before || [], after = g.after || [];
+function setsView(g, body, ask, before = g.before || [], after = g.after || []) {
   const ids = (sets) => new Set(sets.flatMap((s) => s.files.map((h) => h.id)));
   const inAfter = ids(after);
   const kind = ask.kind;
+  // marks only where every set came whole (a long set is cut to its first files, and a file cut from one
+  // list would look as if it were on one side only)
+  const whole = [...before, ...after].every((s) => (s.count ?? s.files.length) === s.files.length);
   // a file in only one of the two labels (merge), or in neither part (split)
-  const lone = (h, set) => set !== "before" ? false : kind === "merge" ? before.filter((s) => s.files.some((f) => f.id === h.id)).length === 1 && before.length > 1
+  const lone = (h, set) => !whole || set !== "before" ? false
+    : kind === "merge" ? before.length > 1 && before.filter((s) => s.files.some((f) => f.id === h.id)).length === 1
     : kind === "split" ? !inAfter.has(h.id) : false;
   const mark = (h, set) => {
     if (!lone(h, set)) return null;
     const where = kind === "merge" ? before.find((s) => s.files.some((f) => f.id === h.id)) : null;
     return el("span", { class: "set-mark", text: kind === "merge" ? `лише в «${where.name}»` : "не пасує жодній частині" });
   };
+  const about = nameOf(aboutOf(g));
+  const chip = (n) => el("span", { class: "tok label" }, "#" + n);
   const setBox = (s, side, caption) => el("section", { class: "set" },
-    el("h4", { class: "set-cap" }, caption || el("span", { class: "tok label" }, "#" + s.name), el("span", { class: "muted small", text: filesText(s.files.length) })),
+    el("h4", { class: "set-cap" }, caption || (s.name ? chip(s.name) : s.caption === about && about ? chip(about) : el("span", { text: s.caption || "" })),
+      el("span", { class: "muted small", text: filesText(s.count ?? s.files.length) })),
     el("div", { class: "set-files" }, s.files.map((h) => tile(h, mark(h, side)))));
+  if (!after.length) return fill(body, el("div", { class: "sets n" + before.length }, before.map((s) => setBox(s, "set"))));
   // the captions of what will be follow the names typed above, so «Так» does what the screen shows
   const capOf = (i) => {
     const t = el("span", { class: "tok label" });
@@ -305,6 +321,7 @@ function drawFinding(v, key, g, opts = {}) {
     el("button", { text: "Так, лише вибраним", onclick: () => ask.ready() ? done(true, ask.answer(), ids) : ask.inputs[0]?.focus() }),
   ], { changed: () => showFinding(v, key, opts) });
   if ((ask.kind === "merge" || ask.kind === "split") && g.before) setsView(g, body, ask);
+  else if (g.sets && g.sets.length && g.sets.every((x) => x && x.files)) setsView(g, body, ask, g.sets, []);
   else fill(body, gallery(g.files, false));
   fill(v,
     backLink("← До знахідок"),

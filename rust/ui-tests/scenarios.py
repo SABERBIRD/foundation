@@ -302,8 +302,8 @@ def s29(w):
     or splits on the small test archive), and nothing is answered."""
     home(w)
     w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
-      const g={key:'t-split',ask:'split',label:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
-        before:[{name:'Море',files:h.slice(0,6)}],after:[{name:'Пляж',files:h.slice(0,3)},{name:'Пірс',files:h.slice(3,5)}]};
+      const g={key:'t-split',ask:'split',label:'x',about:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
+        before:[{label_id:'x',name:'Море',count:6,files:h.slice(0,6)}],after:[{label_id:'x',name:'Пляж',count:3,files:h.slice(0,3)},{label_id:null,name:'Пірс',count:2,files:h.slice(3,5)}]};
       openView((v)=>drawFinding(v,'t-split',g),{tab:'findings'})""")
     w.wait("return document.querySelectorAll('#view .set').length===3", "розділення: на екрані немає трьох наборів (зараз один, після два)")
     heads = w.js("return [...document.querySelectorAll('#view .sets-head')].map(x=>x.textContent)")
@@ -321,8 +321,8 @@ def s29(w):
     check(cap == "#beach", f"нова назва не змінила підпис набору: «{cap}»")
     w.key(KEY["esc"])
     w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
-      const g={key:'t-merge',ask:'merge',label:{id:'a',name:'Море'},other:{id:'b',name:'Узбережжя'},suggest:'Море',count:5,files:h.slice(0,5),
-        before:[{name:'Море',files:h.slice(0,4)},{name:'Узбережжя',files:h.slice(1,5)}],after:[{name:'Море',files:h.slice(0,5)}]};
+      const g={key:'t-merge',ask:'merge',label:'a',about:{id:'a',name:'Море'},other:{id:'b',name:'Узбережжя'},suggest:'Море',count:5,files:h.slice(0,5),
+        before:[{label_id:'a',name:'Море',count:4,files:h.slice(0,4)},{label_id:'b',name:'Узбережжя',count:4,files:h.slice(1,5)}],after:[{label_id:null,name:'Море',count:5,files:h.slice(0,5)}]};
       openView((v)=>drawFinding(v,'t-merge',g),{tab:'findings'})""")
     w.wait("return document.querySelector('#view .label-ask.k-merge') && document.querySelectorAll('#view .set').length===3", "злиття: на екрані немає трьох наборів (зараз два, після один)")
     q = w.js("return document.querySelector('#view .finding-q').textContent")
@@ -595,8 +595,8 @@ def pictures(w, out):
     # a split proposal: what is now and what will be (made-up data, as in S29)
     home(w)
     w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
-      const g={key:'t-split',ask:'split',label:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
-        before:[{name:'Море',files:h.slice(0,6)}],after:[{name:'Пляж',files:h.slice(0,3)},{name:'Пірс',files:h.slice(3,5)}]};
+      const g={key:'t-split',ask:'split',label:'x',about:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
+        before:[{label_id:'x',name:'Море',count:6,files:h.slice(0,6)}],after:[{label_id:'x',name:'Пляж',count:3,files:h.slice(0,3)},{label_id:null,name:'Пірс',count:2,files:h.slice(3,5)}]};
       openView((v)=>drawFinding(v,'t-split',g),{tab:'findings'})""")
     time.sleep(1.2)
     w.js("let e=document.querySelector('#view .label-ask');while(e){e.scrollTop=0;e=e.parentElement}")
