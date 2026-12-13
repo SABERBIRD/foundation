@@ -95,6 +95,49 @@ pub fn albums(core: &Core) -> Res<Value> {
     Ok(json!({"labels": out}))
 }
 
+/// The labels the selected files carry (the same ones «Мітки» counts), each with how many of them have it,
+/// and which of them (`files`), so the selection bar can offer to take a label off them, or put it on the rest. Most shared first.
+pub fn selection_labels(core: &Core, files: &[String]) -> Res<Value> {
+    let con = core.reader()?;
+    if files.is_empty() {
+        return Ok(json!({"labels": [], "files": 0}));
+    }
+    let list = serde_json::to_string(files).map_err(err)?;
+    let mut st = con
+        .prepare(
+            "SELECT l.id, coalesce(n.name,l.name), COUNT(DISTINCT fl.file_id), json_group_array(DISTINCT fl.file_id)
+             FROM json_each(?1) sel
+             JOIN applied_file_labels fl ON fl.file_id=sel.value
+             JOIN labels l ON l.id=fl.label_id
+             JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+             LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=1
+             WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
+             AND fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=1) AND NOT EXISTS (
+                 SELECT 1 FROM applied_file_labels no WHERE no.label_id=l.id AND no.file_id=fl.file_id
+                 AND no.user_id=1 AND no.source IN ('set','confirmed') AND no.value<0)
+             GROUP BY l.id",
+        )
+        .map_err(err)?;
+    let mut rows: Vec<(String, String, i64, String)> = st
+        .query_map([&list], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)?;
+    rows.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| skrynia_slices::fold(&a.1).cmp(&skrynia_slices::fold(&b.1)))
+    });
+    let distinct: HashSet<&String> = files.iter().collect();
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, count, has)| {
+            let has: Value = serde_json::from_str(&has).unwrap_or(Value::Null);
+            json!({"id": id, "name": name, "count": count, "files": has})
+        })
+        .collect();
+    Ok(json!({"labels": out, "files": distinct.len()}))
+}
+
 pub fn labels(core: &Core) -> Res<Value> {
     let con = core.reader()?;
     let t = tree::slices(&con).map_err(err)?;

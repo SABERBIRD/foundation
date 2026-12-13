@@ -884,3 +884,21 @@ The user ran the one-time script «Перекласти в корінь» many t
 - Old files still go into one main folder under their own names, as decided. New files keep the folders they
   came from. The old Python app still files new imports by year and month, so the bar will come back if it is
   used to add files.
+
+## 2026-12-13 — Selecting files: frame and labels of the selection
+
+The user: dragging the left button over files did nothing; with files selected he could only add a label,
+never choose one to take off.
+
+- **Click stays as it was**: a click selects one file, a double click opens it (Quick Look), Ctrl/⌘ and
+  Shift as before, arrows move the selection. A first try at «a click opens» (Google Photos) was undone
+  the same day; the user: changing such a basic thing needs his word first.
+- **The frame** starts on any empty place of a page with one list of files, or on a tile; tiles it touches
+  are selected; Ctrl adds/takes away, Shift adds; near the top or bottom edge the list scrolls; Esc undoes.
+  The click that ends a drag neither selects nor clears. A click on any empty place of the page clears
+  the selection.
+- **The selection bar lists the labels the selected files carry** (core page `selection_labels`): «×»
+  takes one off (a «не» mark, «Повернути» undoes), «+» puts a label only some have on the rest, «3 з 5»
+  says how many have it. Any label, not only the page's own. Files stay selected after a change, so
+  several labels can be changed in a row; the page shows its files anew once the selection is let go.
+- The same bar (labels, «Додати мітку…», «У кошик») now also shows in a folder.

@@ -364,6 +364,7 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "finding" => finding(core, args),
         "labels" => labels::labels(core),
         "albums" => labels::albums(core),
+        "selection_labels" => labels::selection_labels(core, &strings(args, "files")),
         "label" => labels::label(core, args),
         "unsure" => labels::unsure_page(core),
         "service" => records::service(core, args),

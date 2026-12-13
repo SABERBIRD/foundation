@@ -169,7 +169,7 @@ async function showFinding(v, key, opts = {}) {
     // part of it: select the files, as anywhere else, and answer for them only
     bar = selectionBar(body, (ids) => [
       el("button", { text: "Так, лише вибрані", onclick: () => done("review_finding", { key, act: "selected", files: ids }, "Записую…") }),
-    ]);
+    ], { changed: () => showFinding(v, key, opts) });
   } else if (g.can_name) {
     const name = el("input", { maxlength: "165", placeholder: "Як це назвати?", spellcheck: "false" });
     if (opts.name) setTimeout(() => name.focus(), 0);
@@ -179,7 +179,7 @@ async function showFinding(v, key, opts = {}) {
     // only some of them: select the files and give the label to those
     bar = selectionBar(body, (ids) => [
       labelPicker(ids, (n) => done("mark", { files: ids, name: n, sign: 1 }, "Ставлю мітку…")),
-    ]);
+    ], { changed: () => showFinding(v, key, opts) });
   } else if (g.label) {
     actions = el("div", { class: "row actions" }, el("button", { class: "quiet", text: "Сторінка мітки", onclick: () => window.openLabel(g.label, { open: (x) => showFinding(x, key) }) }));
   }
@@ -498,7 +498,7 @@ async function showLabelPage(v, id) {
 
   // the files; what to do with them shows only once some are selected
   const body = el("div", { "data-selscope": "" });
-  const bar = selectionBar(body, (ids, clear) => {
+  const bar = selectionBar(body, (ids, clear, changed) => {
     const after = () => { clear(); again(); };
     const nearIds = new Set(l.near.map((h) => h.id));
     const vetoIds = new Set(l.vetoed.map((h) => h.id));
@@ -507,11 +507,11 @@ async function showLabelPage(v, id) {
     return [
       inNear ? el("button", { text: `Додати до «${l.name}»`, onclick: () => change("mark", { files: ids, label: id, sign: 1 }, line).then(after).catch(() => {}) }) : null,
       inVeto ? el("button", { text: `Повернути в «${l.name}»`, onclick: () => change("unmark", { files: ids, label: id }, line).then(after).catch(() => {}) }) : null,
-      !inNear && !inVeto ? el("button", { class: "quiet", text: `Прибрати з «${l.name}»`, onclick: () => change("mark", { files: ids, label: id, sign: -1 }, line).then(after).catch(() => {}) }) : null,
-      labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(after).catch(() => {})),
+      // «Прибрати» this label, or any other the files carry: the label chips in the bar
+      labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(changed).catch(() => {})),
       el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids }, line).then(after).catch(() => {}) }),
     ];
-  });
+  }, { changed: again });
   const grid = (files) => gallery(files, false);
   fill(body,
     l.sections.length
@@ -648,10 +648,10 @@ async function loadUnread() {
   }
   const body = el("div", { "data-selscope": "" });
   const line = el("p", { class: "muted" });
-  const bar = selectionBar(body, (ids, clear) => [
-    labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(() => { clear(); loadUnread(); }).catch(() => {})),
+  const bar = selectionBar(body, (ids, clear, changed) => [
+    labelPicker(ids, (name) => change("mark", { files: ids, name, sign: 1 }, line).then(changed).catch(() => {})),
     el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: ids }, line).then(() => { clear(); loadUnread(); loadSideCounts(); }).catch(() => {}) }),
-  ]);
+  ], { changed: loadUnread });
   fill(body, r.files.length ? gallery(r.files, false) : null);
   fill(box,
     el("h2", { text: "Не вдалося прочитати" }),
@@ -755,7 +755,7 @@ async function loadTrash() {
   const body = el("div", { "data-selscope": "" });
   const bar = selectionBar(body, (ids, clear) => [
     el("button", { text: "Відновити", onclick: () => change("restore", { files: ids }, line).then(() => { clear(); loadTrash(); loadSideCounts(); }).catch(() => {}) }),
-  ]);
+  ], { labels: false });
   const g = r.files.length ? gallery(r.files, false) : null;
   if (g) for (const [i, t] of [...g.querySelectorAll(".hit")].entries()) {
     const f = r.files[i];

@@ -590,21 +590,76 @@ const selectedIn = (scope) => [...new Set([...scope.querySelectorAll(".hit.on")]
 
 // The bar for the selected files of `scope`: hidden while nothing is selected, then «Вибрано 3» and the
 // page's own actions (`build(ids)` returns the buttons). Esc or a click on an empty place clears it.
-function selectionBar(scope, build) {
+// Unless `opts.labels` is false, the bar also lists the labels the selected files carry, as in the keyword
+// panel of Lightroom or Photos: «#Neon ×» takes a label off them; «#Шрайк 2 з 5 + ×» also puts it on the
+// rest. The files stay selected, so several labels can be changed in a row; once the selection is let go,
+// `opts.changed()` runs (the page shows its files anew), so nothing jumps while the user works.
+function selectionBar(scope, build, opts = {}) {
   const bar = el("div", { class: "selbar", hidden: true });
-  const draw = () => {
+  const chips = el("span", { class: "selbar-labels" });
+  let seq = 0, timer = null, dirty = false;
+  function draw() {
     const ids = selectedIn(scope);
     bar.hidden = !ids.length;
-    if (!ids.length) return bar.replaceChildren();
+    if (!ids.length) {
+      seq++;
+      if (dirty) { dirty = false; if (opts.changed) opts.changed(); }
+      return bar.replaceChildren();
+    }
     bar.replaceChildren(
       el("span", { class: "selbar-n", text: `Вибрано ${ids.length}` }),
-      ...build(ids, () => clearSelection(scope)).filter(Boolean),
+      opts.labels === false ? null : chips,
+      ...build(ids, () => clearSelection(scope), changed).filter(Boolean),
       el("button", { class: "selbar-x", title: "Зняти вибір", "aria-label": "Зняти вибір", onclick: () => clearSelection(scope) }, icon("x")));
+    if (opts.labels === false) return;
+    // the labels come from the core a moment later; the bar never waits for them
+    const n = ++seq;
+    clearTimeout(timer);
+    timer = setTimeout(() => invoke("page", { name: "selection_labels", args: { files: ids } })
+      .then((r) => { if (n === seq) drawLabels(r, ids); })
+      .catch(() => { if (n === seq) chips.replaceChildren(); }), scope._marquee ? 120 : 0);
+  }
+  function changed() { dirty = true; draw(); }
+  const drawLabels = (r, ids) => {
+    fill(chips, r.labels.map((l) => {
+      const some = l.count < ids.length;
+      return el("span", { class: "selchip" + (some ? " some" : ""), title: some ? `Мітка «${l.name}» є на ${l.count} з ${ids.length} вибраних` : `Мітка «${l.name}» є на всіх вибраних` },
+        el("span", { class: "selchip-name", text: l.name }),
+        some ? el("small", { text: `${l.count} з ${ids.length}` }) : null,
+        some ? el("button", { class: "selchip-btn", title: "Поставити на решту вибраних", "aria-label": `Поставити «${l.name}» на решту`, onclick: (e) => {
+          e.stopPropagation();
+          const rest = ids.filter((i) => !l.files.includes(i));
+          act("mark", { files: rest, label: l.id, sign: 1 })
+            .then(() => { toast(`Мітку «${l.name}» поставлено на ${filesText(rest.length)}`); changed(); })
+            .catch((err) => toast(plain(err)));
+        } }, icon("plus")) : null,
+        el("button", { class: "selchip-btn", title: "Прибрати з вибраних", "aria-label": `Прибрати «${l.name}»`, onclick: (e) => {
+          e.stopPropagation();
+          const from = l.files.slice();
+          act("mark", { files: from, label: l.id, sign: -1 })
+            .then(() => {
+              const undo = el("button", { class: "quiet", onclick: () => {
+                $("toast").hidden = true;
+                act("unmark", { files: from, label: l.id }).then(changed).catch((err) => toast(plain(err)));
+              } }, icon("undo-2"), "Повернути");
+              toast(`Мітку «${l.name}» прибрано з ${filesText(from.length)}`, undo);
+              changed();
+            })
+            .catch((err) => toast(plain(err)));
+        } }, icon("x")));
+    }));
   };
   scope.addEventListener("selchange", draw);
   scope.addEventListener("click", (e) => { if (!e.target.closest(".hit, .selbar, button, input, a, select")) clearSelection(scope); });
   return bar;
 }
+
+// A click on any empty place of the page (not only between the tiles) lets the selection go, as in Finder.
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element) || t.closest(".hit, .selbar, .toast-bar, #ql, button, input, textarea, select, a, label, summary, dialog, [contenteditable=true]")) return;
+  document.querySelectorAll(".tab.on [data-selscope]").forEach((scope) => clearSelection(scope));
+});
 
 // «Додати мітку…» in a selection bar: the button turns into a field; Enter puts the label on the files.
 function labelPicker(ids, done) {
@@ -689,6 +744,127 @@ document.addEventListener("keydown", (e) => {
   } else return;
   if (next) { e.preventDefault(); selectCard(next, e.shiftKey ? { shiftKey: true } : null); next.scrollIntoView({ block: "nearest" }); }
 });
+
+// Selecting with a frame, as in Explorer, Finder or Google Photos: press the left button on an empty place
+// of a grid (or on a tile) and drag; every tile the frame touches is selected. Ctrl/⌘ while dragging adds
+// or takes away the tiles under the frame, Shift adds them to what was already selected. Near the top or
+// bottom edge the list scrolls by itself. A plain click still selects one file (or, on an empty place,
+// clears the selection); fields, buttons and links are left alone, so text in a field selects as before.
+const MQ_START = 5, MQ_EDGE = 44;
+let mq = null, mqClickOff = false;
+
+function mqScroller(node) {
+  for (let n = node; n && n !== document.body; n = n.parentElement) {
+    const o = getComputedStyle(n).overflowY;
+    if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight) return n;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+function mqView(sc) {
+  if (sc === document.scrollingElement || sc === document.documentElement) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  return sc.getBoundingClientRect();
+}
+
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || e.altKey || !$("ql").hidden) return;
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  if (t.closest("input, textarea, select, button, a, label, summary, [contenteditable=true], dialog, .selbar, .omenu, .tick")) return;
+  // on the files, or anywhere else on a page that has one list of files (its margins, under its title)
+  let scope = t.closest("[data-selscope]") || t.closest(".hits");
+  if (!scope) {
+    const lists = t.closest(".tab.on")?.querySelectorAll("[data-selscope]") || [];
+    if (lists.length === 1 && !t.closest("nav, header, .search-top, #search-top, .rail")) scope = lists[0];
+  }
+  if (!scope || ![...scope.querySelectorAll(".hit")].some((c) => c._list)) return;
+  // a press on a scroll bar scrolls, it does not select
+  if (t.clientWidth && e.offsetX > t.clientWidth) return;
+  const sc = mqScroller(scope);
+  const mode = e.ctrlKey || e.metaKey ? "toggle" : e.shiftKey ? "add" : "new";
+  mq = { scope, sc, x0: e.clientX, y0: e.clientY, sx: sc.scrollLeft, sy: sc.scrollTop, x: e.clientX, y: e.clientY,
+    mode, base: new Set(scope.querySelectorAll(".hit.on")), started: false, box: null, raf: 0 };
+});
+
+function mqUpdate() {
+  if (!mq?.started) return;
+  const { sc } = mq;
+  // where the press was, as it is on the screen now that the list may have scrolled
+  const x0 = mq.x0 - (sc.scrollLeft - mq.sx), y0 = mq.y0 - (sc.scrollTop - mq.sy);
+  const r = { left: Math.min(x0, mq.x), right: Math.max(x0, mq.x), top: Math.min(y0, mq.y), bottom: Math.max(y0, mq.y) };
+  const v = mqView(sc);
+  const l = Math.max(r.left, v.left), tp = Math.max(r.top, v.top), rt = Math.min(r.right, v.right), bt = Math.min(r.bottom, v.bottom);
+  Object.assign(mq.box.style, { left: `${l}px`, top: `${tp}px`, width: `${Math.max(0, rt - l)}px`, height: `${Math.max(0, bt - tp)}px` });
+  let changed = false;
+  for (const c of mq.scope.querySelectorAll(".hit")) {
+    if (!c._list) continue;
+    const q = c.getBoundingClientRect();
+    const inside = q.right >= r.left && q.left <= r.right && q.bottom >= r.top && q.top <= r.bottom && q.width > 0;
+    const was = mq.base.has(c);
+    const on = mq.mode === "toggle" ? was !== inside : mq.mode === "add" ? was || inside : inside;
+    if (c.classList.contains("on") !== on) { c.classList.toggle("on", on); changed = true; }
+    if (inside && !mq.first) mq.first = c;
+  }
+  if (changed) mq.scope.dispatchEvent(new CustomEvent("selchange", { bubbles: true }));
+}
+
+// near an edge of the list, it scrolls by itself while the button is held, faster the closer it gets
+function mqScroll() {
+  if (!mq?.started) return;
+  const v = mqView(mq.sc);
+  let dy = 0;
+  if (mq.y < v.top + MQ_EDGE) dy = -Math.ceil(Math.min(MQ_EDGE, v.top + MQ_EDGE - mq.y) / 3);
+  else if (mq.y > v.bottom - MQ_EDGE) dy = Math.ceil(Math.min(MQ_EDGE, mq.y - (v.bottom - MQ_EDGE)) / 3);
+  if (dy) {
+    const before = mq.sc.scrollTop;
+    mq.sc.scrollTop += dy;
+    if (mq.sc.scrollTop !== before) mqUpdate();
+  }
+  mq.raf = requestAnimationFrame(mqScroll);
+}
+
+function mqEnd(cancel) {
+  const m = mq;
+  mq = null;
+  if (!m?.started) return;
+  cancelAnimationFrame(m.raf);
+  m.box.remove();
+  document.body.classList.remove("marqueeing");
+  m.scope._marquee = false;
+  if (cancel) for (const c of m.scope.querySelectorAll(".hit")) c.classList.toggle("on", m.base.has(c));
+  // Shift-click after a frame goes on from the first tile the frame touched
+  const first = m.first && m.first.classList.contains("on") ? m.first : m.scope.querySelector(".hit.on");
+  if (first?.parentElement) { first.parentElement._anchor = first; first.focus({ preventScroll: true }); }
+  m.scope.dispatchEvent(new CustomEvent("selchange", { bubbles: true }));
+  // the click that ends the drag neither selects the tile under it nor clears the selection
+  mqClickOff = true;
+  setTimeout(() => (mqClickOff = false), 0);
+}
+
+document.addEventListener("mousemove", (e) => {
+  if (!mq) return;
+  if (!(e.buttons & 1)) return mqEnd(false); // the button was let go outside the window
+  mq.x = e.clientX;
+  mq.y = e.clientY;
+  if (!mq.started) {
+    if (Math.hypot(mq.x - mq.x0, mq.y - mq.y0) < MQ_START) return;
+    mq.started = true;
+    mq.box = el("div", { class: "marquee" });
+    document.body.append(mq.box);
+    document.body.classList.add("marqueeing");
+    mq.scope._marquee = true;
+    getSelection()?.removeAllRanges();
+    mq.raf = requestAnimationFrame(mqScroll);
+  }
+  e.preventDefault();
+  mqUpdate();
+});
+document.addEventListener("mouseup", (e) => { if (mq && e.button === 0) mqEnd(false); });
+document.addEventListener("keydown", (e) => { if (mq?.started && e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); mqEnd(true); } }, true);
+// pictures are not dragged out of the window while a frame is drawn
+document.addEventListener("dragstart", (e) => { if (mq) e.preventDefault(); });
+window.addEventListener("click", (e) => { if (mqClickOff) { e.stopPropagation(); e.preventDefault(); mqClickOff = false; } }, true);
+window.addEventListener("blur", () => mq && mqEnd(false));
 
 // ---- Quick Look
 
@@ -1722,12 +1898,12 @@ new ResizeObserver(() => {
 {
   const hits = $("hits");
   hits.dataset.selscope = "";
-  const bar = selectionBar(hits, (ids, clear) => [
+  const bar = selectionBar(hits, (ids, clear, changed) => [
     labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
-      .then(() => { clear(); toast(`Мітку «${name}» поставлено`); loadSlices(); runTimer = later(runFilter, 200, runTimer); })
+      .then(() => { toast(`Мітку «${name}» поставлено`); changed(); })
       .catch((e) => toast(plain(e)))),
     el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(hits) }),
-  ]);
+  ], { changed: () => { loadSlices(); runTimer = later(runFilter, 200, runTimer); } });
   hits.before(bar);
 }
 
@@ -2901,8 +3077,15 @@ function openFolder(path) {
       el("div", { class: "name", text: f.name }),
       el("div", { class: "sub", text: filesText(f.files) })))) : null;
     const grid = files.length ? el("div", { class: "hits jgrid folder-files", "data-selscope": "" }, files.map((h) => hitCard(h, files))) : null;
+    // selected files: labels on and off, or into the bin, as on «Усі файли» (the folder itself stays as it is)
+    const bar = grid ? selectionBar(grid, (ids, clear, changed) => [
+      labelPicker(ids, (name) => act("mark", { files: ids, name, sign: 1 })
+        .then(() => { toast(`Мітку «${name}» поставлено`); changed(); })
+        .catch((e) => toast(plain(e)))),
+      el("button", { class: "quiet", text: "У кошик", onclick: () => trashSelected(grid) }),
+    ], { changed: () => loadSlices() }) : null;
     fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
-      albums, grid,
+      albums, bar, grid,
       albums || grid ? null : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
   }, null, `folder:${path}`);
 }
