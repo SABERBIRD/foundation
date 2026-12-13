@@ -17,8 +17,81 @@ async function loadFeatures() {
     console.warn("features:", e);
     features = [];
   }
+  try {
+    describeOpts = await invoke("describe_options");
+  } catch (e) {
+    describeOpts = null;
+  }
   drawFeatures();
   return features;
+}
+
+// «Опис фото»: which model describes photos. Each model says, before any download, whether it fits this
+// computer («Піде добре» / «Буде повільно» / «Не влізе»), worked out from its size and the device check.
+// One is preselected as recommended; the last entry adds the user's own model by its Hugging Face name.
+let describeOpts = null;
+let describeAdding = false;
+let describeError = "";
+
+function hoursText(h) {
+  if (!h) return "";
+  if (h < 1) return `~${Math.max(1, Math.round(h * 60))}\u00a0хв на 1000 фото`;
+  return `~${h.toLocaleString("uk-UA", { maximumFractionDigits: h < 10 ? 1 : 0 })}\u00a0год на 1000 фото`;
+}
+
+function describeLabel(m) {
+  const bits = [m.fit_uk];
+  if (m.fit !== "nofit") bits.push(hoursText(m.hours_1000));
+  if (m.recommended) bits.push("рекомендовано");
+  return `${m.name} — ${bits.filter(Boolean).join(", ")}`;
+}
+
+async function describeCall(cmd, args) {
+  try {
+    const v = await invoke(cmd, args);
+    describeOpts = v;
+    if (v.features) features = v.features;
+    describeError = "";
+    describeAdding = false;
+  } catch (e) {
+    describeError = String(e);
+  }
+  drawFeatures();
+}
+
+function describeRow() {
+  const o = describeOpts;
+  const cur = o.models.find((m) => m.current);
+  if (describeAdding) {
+    const input = el("input", { style: "width: 340px", placeholder: "Назва з Hugging Face, як-от Qwen/Qwen3-VL-8B-Instruct-GGUF" });
+    const add = () => input.value.trim() && describeCall("describe_add", { name: input.value.trim() });
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") add();
+      if (e.key === "Escape") { describeAdding = false; describeError = ""; drawFeatures(); }
+    };
+    setTimeout(() => input.focus(), 0);
+    return el("div", { class: "set-row", id: "describe-model" },
+      el("div", { class: "set-name" }, "Своя модель",
+        el("small", { class: describeError ? "error" : "", text: describeError || "Скриня перевірить, чи модель бачить картинки і чи влізе в цей комп'ютер." })),
+      el("div", { class: "set-ctl" }, input,
+        el("button", { class: "quiet", text: "Додати", onclick: add })));
+  }
+  const select = el("select", { style: "max-width: 380px", "aria-label": "Модель опису фото" },
+    o.models.map((m) => {
+      const opt = el("option", { value: m.id, text: describeLabel(m) });
+      if (m.fit === "nofit") opt.disabled = true;
+      if (m.current) opt.selected = true;
+      return opt;
+    }),
+    el("option", { value: "__add", text: "Додати свою…" }));
+  select.onchange = () => {
+    if (select.value === "__add") { describeAdding = true; describeError = ""; drawFeatures(); }
+    else describeCall("describe_choose", { id: select.value });
+  };
+  const note = cur ? [cur.note, cur.installed ? "" : `завантажиться ~${mbText(cur.mb)}`].filter(Boolean).join(" ") : "";
+  return el("div", { class: "set-row", id: "describe-model" },
+    el("div", { class: "set-name" }, "Модель", el("small", { class: describeError ? "error" : "", text: describeError || note })),
+    el("div", { class: "set-ctl" }, select));
 }
 
 function featureOf(key) {
@@ -49,9 +122,13 @@ function drawFeatures() {
   const box = $("features");
   if (!box) return;
   if (!features.length) return fill(box, el("div", { class: "set-row" }, el("div", { class: "set-name muted", text: "Відкрий архів, щоб побачити можливості." })));
-  fill(box, features.map((f) => el("div", { class: "set-row", id: `feature-${f.key}` },
-    el("div", { class: "set-name" }, f.name, el("small", { text: f.error || f.gives })),
-    featureControl(f))));
+  fill(box, features.flatMap((f) => {
+    const row = el("div", { class: "set-row", id: `feature-${f.key}` },
+      el("div", { class: "set-name" }, f.name, el("small", { text: f.error || f.gives })),
+      featureControl(f));
+    if (f.key !== "describe" || !describeOpts || f.state === "unavailable" || installing.has(f.key)) return [row];
+    return [row, describeRow()];
+  }));
   const any = features.some((f) => f.state === "installed");
   $("device-line").textContent = any ? "Налаштовано під цей комп'ютер." : "";
 }
@@ -98,6 +175,7 @@ listen("install", ({ payload: p }) => {
 // (already, or installed in the dialog), false when the user cancels or it cannot be installed here.
 const NEED_TEXT = {
   speech: "Для диктування потрібне розпізнавання мовлення",
+  describe: "Щоб описувати фото, потрібна модель опису",
   faces: "Щоб знаходити людей, потрібне розпізнавання облич",
   text: "Щоб читати текст на фото, потрібне розпізнавання тексту",
   voices: "Щоб розрізняти, хто говорить, потрібне розпізнавання голосів",

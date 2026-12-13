@@ -532,6 +532,29 @@ async fn feature_install(app: AppHandle, state: State<'_, App>, key: String) -> 
     r
 }
 
+/// The photo description models: each with whether it fits this computer, the recommended one and the one
+/// in use. Nothing is downloaded.
+#[tauri::command]
+async fn describe_options(state: State<'_, App>) -> Res<Value> {
+    let core = state.core()?;
+    off(move || skrynia_app_core::describe::options(&core)).await
+}
+
+/// The user picks the model that describes photos (installed with «Встановити» of «Опис фото»).
+#[tauri::command]
+async fn describe_choose(state: State<'_, App>, id: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || skrynia_app_core::describe::choose(&core, &id)).await
+}
+
+/// The user adds a model by its Hugging Face name: only its list of files is read; the error is a plain
+/// sentence the window shows.
+#[tauri::command]
+async fn describe_add(state: State<'_, App>, name: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || skrynia_app_core::describe::add(&core, &name)).await
+}
+
 /// Stop an install under way (what was downloaded of it is thrown away).
 #[tauri::command]
 async fn feature_stop(state: State<'_, App>, key: String) -> Res<()> {
@@ -852,6 +875,9 @@ fn main() {
             open_outside,
             feature_install,
             feature_stop,
+            describe_options,
+            describe_choose,
+            describe_add,
             device_status,
             device_test,
             device_accept,

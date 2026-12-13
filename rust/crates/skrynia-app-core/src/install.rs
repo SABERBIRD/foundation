@@ -53,6 +53,13 @@ pub const FEATURES: &[Feature] = &[
         job: Some(Job::Voices),
     },
     Feature {
+        key: "describe",
+        name: "Опис фото",
+        gives: "Описує, що на фото, і знаходить фото за цим описом",
+        parts: &["llama", "describe"],
+        job: None,
+    },
+    Feature {
         key: "video",
         name: "Відео й звук",
         gives: "Кадри з відео, відтворення відео з iPhone і звук із записів",

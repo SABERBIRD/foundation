@@ -257,6 +257,26 @@ pub fn plan(data: &Path, key: &str, model: Option<&str>, variant: Option<&str>) 
                 name,
             })
         }
+        "llama" => {
+            let (url, mb) = skrynia_describe::runtime_asset(&skrynia_device::Probe::detect(data))?;
+            let to = skrynia_describe::runtime_dir(data);
+            let f = Fetch::packed(
+                url,
+                Pack::Zip,
+                vec![("llama-server.exe", to.join("llama-server.exe")), ("*.dll", to)],
+                mb,
+            );
+            Some(Plan { files: vec![f], then: None, name: format!("llama.cpp {}", skrynia_describe::RUNTIME_BUILD) })
+        }
+        "describe" => {
+            let m = skrynia_describe::current(data, &skrynia_device::Probe::detect(data))?;
+            let files = skrynia_describe::files(data, &m)
+                .into_iter()
+                .map(|(url, to, mb)| Fetch::file(url, to, mb))
+                .collect();
+            let about = json!({ "id": m.id, "name": m.name, "model": m.model, "mmproj": m.mmproj });
+            Some(Plan { files, then: Some((m.folder(data).join("model.json"), about)), name: m.name })
+        }
         _ => None,
     }
 }
@@ -323,7 +343,11 @@ pub fn download(
 /// Whether a member's path matches a `take` entry.
 fn matches(member: &str, spec: &str) -> bool {
     let member = member.replace('\\', "/");
-    if let Some((dir, ext)) = spec.split_once("/*") {
+    if let Some(ext) = spec.strip_prefix('*') {
+        // `*.dll`: every member with this ending, at any depth
+        let name = member.rsplit('/').next().unwrap_or(&member);
+        name.to_lowercase().ends_with(&ext.to_lowercase())
+    } else if let Some((dir, ext)) = spec.split_once("/*") {
         let Some((parent, name)) = member.rsplit_once('/') else {
             return false;
         };
@@ -335,7 +359,7 @@ fn matches(member: &str, spec: &str) -> bool {
 }
 
 fn place(spec: &str, dest: &Path, member: &str) -> PathBuf {
-    if spec.contains("/*") {
+    if spec.contains('*') {
         dest.join(member.replace('\\', "/").rsplit('/').next().unwrap_or(member))
     } else {
         dest.to_path_buf()
@@ -482,6 +506,10 @@ mod tests {
         assert!(matches("ffmpeg-x/bin/avcodec-61.dll", "bin/*.dll"));
         assert!(!matches("ffmpeg-x/lib/avcodec.dll", "bin/*.dll"));
         assert!(matches("runtimes/win-x64/native/onnxruntime.dll", "runtimes/win-x64/native/onnxruntime.dll"));
+        assert!(matches("llama-server.exe", "llama-server.exe"));
+        assert!(matches("ggml-vulkan.dll", "*.dll"));
+        assert!(matches("build/bin/llama.dll", "*.dll"));
+        assert!(!matches("llama-server.exe", "*.dll"));
     }
 
     #[test]
@@ -534,5 +562,10 @@ mod tests {
         assert!(s.files.iter().any(|f| f.optional && f.url.ends_with("encoder_model.onnx_data")));
         assert_eq!(s.name, "whisper-large-v3-turbo");
         assert!(plan(d.path(), "nothing", None, None).is_none());
+        let p = plan(d.path(), "describe", None, None).unwrap();
+        assert_eq!(p.files.len(), 2);
+        assert!(p.files.iter().all(|f| f.url.starts_with("https://huggingface.co/") && f.url.ends_with(".gguf")));
+        // the runtime has a tested build for Windows only; elsewhere the window says it is not available
+        assert_eq!(plan(d.path(), "llama", None, None).is_some(), cfg!(all(windows, target_arch = "x86_64")));
     }
 }

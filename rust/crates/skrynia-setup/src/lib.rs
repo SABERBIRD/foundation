@@ -129,6 +129,23 @@ pub fn parts(data: &Path) -> Vec<Part> {
             ],
         },
         Part {
+            key: "llama",
+            name: "llama.cpp",
+            gives: "запуск моделі, що описує фото",
+            installed: skrynia_describe::runtime_installed(data)
+                .then(|| skrynia_describe::server_path(data).display().to_string()),
+            fields: vec![],
+        },
+        Part {
+            key: "describe",
+            name: "Модель опису фото",
+            gives: "опис того, що на фото",
+            installed: skrynia_describe::current(data, &skrynia_device::Probe::detect(data))
+                .filter(|m| m.installed(data))
+                .map(|m| shown(&m.name, Some(&m.folder(data)))),
+            fields: vec![],
+        },
+        Part {
             key: "voice",
             name: "Модель голосів",
             gives: "хто говорить у записі",
@@ -152,6 +169,8 @@ pub fn parts_json(data: &Path) -> Value {
     Value::Array(
         parts(data)
             .into_iter()
+            // the parts installed only by their feature's button have nothing to point at
+            .filter(|p| !p.fields.is_empty())
             .map(|p| {
                 json!({
                     "key": p.key, "name": p.name, "gives": p.gives, "installed": p.installed,
@@ -287,6 +306,7 @@ pub fn install(data: &Path, key: &str, values: &HashMap<String, String>) -> Res<
             std::fs::write(dir.join("model.json"), model.to_string()).map_err(err)?;
             Ok(format!("Модель голосів ({name}) → {}", dir.display()))
         }
+        "llama" | "describe" => Err("це встановлюється кнопкою «Встановити» в «Опис фото»".into()),
         _ => Err(format!("невідома частина налаштування: {key}")),
     }
 }

@@ -20,6 +20,7 @@ use skrynia_import::import;
 use skrynia_store::{Archive, Priority, Writer};
 
 pub mod browse;
+pub mod describe;
 pub mod device;
 pub mod dictate;
 pub mod install;
