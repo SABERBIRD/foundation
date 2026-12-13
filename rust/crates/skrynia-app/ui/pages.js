@@ -465,15 +465,52 @@ async function showLabelPage(v, id) {
     load();
     input.focus();
   };
+  // merge: only into a label that already exists, picked from the list; typing only filters it
   const mergeWith = () => {
-    const input = el("input", { placeholder: "Назва іншої мітки", spellcheck: "false" });
+    const input = el("input", { placeholder: "Знайти мітку", spellcheck: "false", role: "combobox", "aria-expanded": "true" });
+    const list = el("div", { class: "merge-list", role: "listbox" });
     const err = el("p", { class: "error small" });
-    let d;
-    const go = () => input.value.trim() && change("merge", { id, into: input.value }, err).then((r) => { d.close(); showLabelPage(v, r.label); }).catch(() => {});
-    input.addEventListener("keydown", (e) => e.key === "Enter" && go());
-    d = sheet(`Об'єднати «${l.name}» з іншою міткою`, [el("p", { class: "muted small", text: "Файли обох міток опиняться в одній." }), input, err],
-      [el("button", { text: "Об'єднати", onclick: go })]);
+    const ask = el("p", { class: "small", hidden: true });
+    const go = el("button", { text: "Об'єднати", disabled: true });
+    let rows = [], at = 0, picked = null, seq = 0, d;
+    const mark = () => rows.forEach((r, i) => { r.classList.toggle("on", i === at); r.setAttribute("aria-selected", i === at); if (i === at) r.scrollIntoView({ block: "nearest" }); });
+    const pick = (t) => {
+      picked = t;
+      ask.hidden = false;
+      const n = l.count ?? 0;
+      const goes = n % 10 === 1 && n % 100 !== 11 ? "перейде" : "перейдуть";
+      ask.textContent = `${filesText(n)} мітки «${l.name}» ${goes} у «${t.name}» (зараз ${filesText(t.files)}). Мітки «${l.name}» більше не буде.`;
+      go.disabled = false;
+      go.focus();
+    };
+    const load = async () => {
+      const my = ++seq;
+      const text = input.value.trim();
+      let found;
+      try {
+        found = text ? await invoke("label_suggest", { text, limit: 12 }) : (await invoke("labels_all")).slice(0, 40);
+      } catch (e) { err.textContent = plain(e); return; }
+      if (my !== seq) return;
+      const seen = new Set();
+      found = found.filter((t) => t.id && t.id !== id && !seen.has(t.id) && seen.add(t.id));
+      picked = null; go.disabled = true; ask.hidden = true; at = 0;
+      rows = found.map((t, i) => el("div", { class: "merge-row", role: "option", onclick: () => { at = i; mark(); pick(t); } },
+        el("span", { class: "name", text: t.name }), el("span", { class: "muted small", text: filesText(t.files) })));
+      list.replaceChildren(...(rows.length ? rows : [el("p", { class: "muted small", text: text ? "Такої мітки немає. Щоб змінити назву, є «Перейменувати»." : "Інших міток ще немає." })]));
+      rows._data = found;
+      mark();
+    };
+    input.addEventListener("input", load);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1))); mark(); }
+      if ((e.key === "Enter" || e.key === "Tab") && rows.length) { e.preventDefault(); pick(rows._data[at]); }
+    });
+    go.onclick = () => picked && change("merge", { id, into_id: picked.id }, err)
+      .then((r) => { d.close(); showLabelPage(v, r.label); toast(`«${l.name}» тепер у «${picked.name}».`); }).catch(() => {});
+    d = sheet(`Об'єднати «${l.name}» з іншою міткою`, [el("p", { class: "muted small", text: "Вибери мітку, у яку перейдуть усі файли цієї." }), input, list, ask, err], [go]);
+    d.querySelector(".sheet-actions .quiet").textContent = "Скасувати";
     input.focus();
+    load();
   };
   const period = () => {
     const from = el("input", { type: "date", value: l.period?.from || "" });

@@ -208,3 +208,68 @@ pub fn save(space: &Path, name: &str, filter: &Filter, over: Option<&str>) -> Re
     front::write(&path, &doc)?;
     Ok(Slice::from_doc(&path, doc))
 }
+
+/// The folder a deleted slice is kept in, so «Скасувати» can bring it back (hidden: not listed as a slice).
+fn deleted_dir(space: &Path) -> PathBuf {
+    dir(space).join(".deleted")
+}
+
+/// Delete a slice: its file goes to the slices' hidden `.deleted` folder, nothing is lost. Returns the name
+/// it is kept under there, for [`restore`].
+pub fn delete(space: &Path, file: &str) -> Res<String> {
+    let p = path_of(space, file)?;
+    if !p.is_file() {
+        return Err("такого зрізу немає".into());
+    }
+    let keep = deleted_dir(space);
+    std::fs::create_dir_all(&keep).map_err(|e| e.to_string())?;
+    let to = front::free_path(&keep, file);
+    std::fs::rename(&p, &to).map_err(|e| e.to_string())?;
+    Ok(to
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// Bring a deleted slice back (under a free name if another slice took its name meanwhile).
+pub fn restore(space: &Path, kept: &str) -> Res<Slice> {
+    if kept.is_empty() || kept.contains(['/', '\\', ':']) || kept.starts_with('.') {
+        return Err("такого зрізу немає".into());
+    }
+    let from = deleted_dir(space).join(format!("{kept}.md"));
+    if !from.is_file() {
+        return Err("цього зрізу вже немає серед видалених".into());
+    }
+    let doc = front::read(&from)?;
+    let name = doc
+        .head
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(kept)
+        .to_string();
+    if let Some(same) = list(space)
+        .into_iter()
+        .flatten()
+        .find(|o| fold(&o.name) == fold(&name))
+    {
+        return Err(format!("зріз «{}» уже є", same.name));
+    }
+    let to = front::free_path(&dir(space), &name);
+    std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+    Ok(Slice::from_doc(&to, doc))
+}
+
+/// The text of a slice's file as it is now (to put it back after a save the user takes back).
+pub fn text(space: &Path, file: &str) -> Res<String> {
+    let p = path_of(space, file)?;
+    std::fs::read_to_string(&p).map_err(|e| e.to_string())
+}
+
+/// Put back a slice's file as it was before a save (the text from [`text`]); it must still read as a slice.
+pub fn put_back(space: &Path, file: &str, text: &str) -> Res<Slice> {
+    let p = path_of(space, file)?;
+    let doc = front::parse(text)?;
+    front::write(&p, &doc)?;
+    Ok(Slice::from_doc(&p, doc))
+}

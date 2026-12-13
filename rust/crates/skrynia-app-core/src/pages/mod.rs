@@ -448,7 +448,10 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
         }
         "merge" => {
             let lid = write(core, move |con| {
-                labelops::merge_into(con, Some(session), s(&a, "id"), s(&a, "into"))
+                match a.get("into_id").and_then(|v| v.as_str()) {
+                    Some(t) => labelops::merge_with(con, Some(session), s(&a, "id"), t),
+                    None => labelops::merge_into(con, Some(session), s(&a, "id"), s(&a, "into")),
+                }
             })?;
             Ok(json!({"label": lid}))
         }

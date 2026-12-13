@@ -96,7 +96,6 @@ input.mid { width: 130px; flex: none; }
 .slice-main { display: flex; flex-direction: column; min-height: 0; }
 .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent); border-radius: var(--r-pill); padding: 2px 4px 2px 10px; font-size: var(--fs-m); cursor: pointer; }
 .chip button { border: none; background: none; color: var(--accent); padding: 0 4px; font-size: 13px; }
-.label-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); padding: 12px 16px; margin: 4px 0 8px; }
 .more { margin: 4px 0; }
 .more summary { cursor: pointer; color: var(--muted); }
 .twins { margin: 6px 0; }
@@ -781,7 +780,6 @@ h2 { font-weight: 500; }
 #search-top .ff-warn, #search-top #slice-notes, #search-top #slice-error { text-align: center; margin: 6px auto 0; padding: 4px 12px; width: fit-content;
   border-radius: var(--r-pill); background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(10px); }
 #search-top .ff-warn:empty, #search-top #slice-notes:empty { display: none; }
-#search-top .label-panel { margin-top: 10px; border-radius: var(--r-f); }
 
 /* the live background: the first photos of the grid, blurred into colour under the search and the first month */
 .aura { position: absolute; left: -60px; right: -60px; top: -80px; height: 420px; display: flex; z-index: 0; pointer-events: none;
@@ -1049,7 +1047,7 @@ details.more:not(.filters)[open] > summary::before, .set-dev[open] > summary::be
 .omenu-list > * { white-space: nowrap; }
 .findings { grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); }
 /* file view: the ‹ › are whole round buttons inside the picture, seen on light photos and on black */
-.ql .ql-nav, .ql .ql-nav:disabled { background: rgba(20,20,22,.55) !important; box-shadow: 0 0 0 1px rgba(255,255,255,.22); backdrop-filter: blur(6px); transition: left .12s, right .12s; }
+.ql .ql-nav, .ql .ql-nav:disabled { background: rgba(20,20,22,.55) !important; box-shadow: 0 0 0 1px rgba(255,255,255,.22); backdrop-filter: blur(6px); }
 .hero-img.soft { filter: blur(24px) brightness(.8); transform: scale(1.15); }
 .hero-sharp { position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); height: 100%; width: auto; max-width: 100%; object-fit: contain; }
 /* «+» lives where files are: hidden on settings, notes, people, stories, trash, findings and answers, and while files are selected */
@@ -1140,3 +1138,31 @@ body:has(.tab.on .selbar:not([hidden])) .toast-bar { bottom: 92px; }
   background: rgba(0, 0, 0, .62); color: #fff; padding: 3px 7px; border-radius: 6px; width: fit-content; max-width: calc(100% - 12px); }
 .jgrid > .hit.on .trash-why { left: 34px; max-width: calc(100% - 40px); }
 .trash-group h3 { margin: 18px 0 8px; }
+
+/* search chips: the × is a round button of its own at the chip's right end, always in the same place,
+   24 px, lit on hover; a press anywhere on it takes the chip out */
+#ff .tok { padding-right: 3px; }
+#ff .tok.op, #ff .tok.paren { padding-right: 3px; }
+#ff .tok .x { order: 9; flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -2px 0 -2px 4px;
+  border-radius: 50%; opacity: .7; cursor: pointer; }
+#ff .tok .x .ic { width: 14px; height: 14px; }
+#ff .tok .x:hover { opacity: 1; background: color-mix(in srgb, currentColor 18%, transparent); }
+#ff .tok.text .x { margin-left: 6px; }
+/* a slice chip has «…» at its end, for «Перейменувати» and «Видалити зріз» */
+.slice-chip { padding-right: 4px; }
+.slice-chip.all { padding-right: 12px; }
+.slice-chip .dots { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; opacity: .55; }
+.slice-chip .dots .ic { width: 14px; height: 14px; }
+.slice-chip .dots:hover, .slice-chip .dots:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 16%, transparent); }
+/* a menu at the pointer (right click) */
+.omenu-list.pop { position: fixed; z-index: 90; }
+
+/* merge a label: pick the other label from a list, no free text */
+.merge-list { max-height: 240px; overflow-y: auto; margin: 8px 0 4px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 8px; }
+.merge-list:empty { display: none; }
+.merge-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; cursor: default; }
+.merge-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-row:hover { background: rgba(127,127,127,.12); }
+.merge-row.on { background: var(--accent, #3b82f6); color: #fff; }
+.merge-row.on .muted { color: rgba(255,255,255,.8); }
+.merge-list > p { padding: 8px 10px; margin: 0; }

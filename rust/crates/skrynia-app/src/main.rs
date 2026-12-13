@@ -912,6 +912,24 @@ async fn slice_rename(state: State<'_, App>, file: String, name: String) -> Res<
 }
 
 #[tauri::command]
+async fn slice_delete(state: State<'_, App>, file: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::delete(&core, &file)).await
+}
+
+#[tauri::command]
+async fn slice_restore(state: State<'_, App>, kept: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::restore(&core, &kept)).await
+}
+
+#[tauri::command]
+async fn slice_put_back(state: State<'_, App>, file: String, text: String) -> Res<Value> {
+    let core = state.core()?;
+    off(move || slices::put_back(&core, &file, &text)).await
+}
+
+#[tauri::command]
 async fn slices_warnings(state: State<'_, App>) -> Res<Value> {
     let core = state.core()?;
     off(move || slices::warnings(&core)).await
@@ -961,6 +979,9 @@ fn main() {
             slice_save,
             slices_warnings,
             slice_rename,
+            slice_delete,
+            slice_restore,
+            slice_put_back,
             story_batches,
             story_get,
             story_write,

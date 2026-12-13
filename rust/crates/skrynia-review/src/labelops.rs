@@ -329,9 +329,24 @@ pub fn merge_into(
         Some(t) => t,
         None => match crate::actions::find_label(con, into, "tag")? {
             Some(t) => t,
-            None => label_id(con, "tag", into, None, None, Some(1), Scope::Own)?,
+            // Merge only joins two labels that already exist. A new name
+            // here would quietly turn the merge into a rename.
+            None => return refuse("Такої мітки немає. Щоб змінити назву, є «Перейменувати»."),
         },
     };
+    merge_with(con, session, lid, &tgt)
+}
+
+/// Merge `lid` into the label `tgt` the user picked from the list of existing labels. Both must exist:
+/// this never makes a label.
+pub fn merge_with(con: &Connection, session: Option<&str>, lid: &str, tgt: &str) -> Result<String> {
+    if visible_label(con, lid)?.is_none() {
+        return refuse("Такої мітки вже немає.");
+    }
+    let Some(picked) = visible_label(con, tgt)? else {
+        return refuse("Такої мітки немає. Щоб змінити назву, є «Перейменувати».");
+    };
+    let tgt = tgt.to_owned();
     if tgt == lid {
         return refuse("Це та сама мітка.");
     }
@@ -342,7 +357,8 @@ pub fn merge_into(
         json!({}),
         Some("merge"),
     )?;
-    Ok(merge(con, lid, &tgt, None)?.0)
+    // the label the user picked keeps its name
+    Ok(merge(con, lid, &tgt, Some(&picked.name))?.0)
 }
 
 /// Delete a label (`web.delete_label`): the user's own from every file; an automatic event becomes
@@ -866,6 +882,31 @@ mod tests {
                 ),
                 0
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn merge_into_never_makes_a_new_label() {
+        let (_d, mut a, ids) = archive(3);
+        a.write(|con| {
+            let cat = mark(con, None, &ids, Target::Name("Кіт"), "tag", 1, false).unwrap();
+            let before = count(con, "SELECT COUNT(*) FROM labels");
+            let err = merge_into(con, None, &cat, "Такої немає").unwrap_err();
+            assert!(err.to_string().contains("Такої мітки немає"), "{err}");
+            assert_eq!(count(con, "SELECT COUNT(*) FROM labels"), before);
+            let name: String =
+                con.query_row("SELECT name FROM labels WHERE id=?", [&cat], |r| r.get(0))?;
+            assert_eq!(name, "Кіт", "a refused merge must not rename");
+            let dog = mark(con, None, &ids[..1], Target::Name("Пес"), "tag", 1, false).unwrap();
+            assert_eq!(merge_into(con, None, &cat, "Пес").unwrap(), dog);
+            let fox = mark(con, None, &ids[..1], Target::Name("Лис"), "tag", 1, false).unwrap();
+            assert!(merge_with(con, None, &fox, "немає-такого-id").is_err());
+            assert_eq!(merge_with(con, None, &fox, &dog).unwrap(), dog);
+            let name: String =
+                con.query_row("SELECT name FROM labels WHERE id=?", [&dog], |r| r.get(0))?;
+            assert_eq!(name, "Пес", "the picked label keeps its name");
             Ok(())
         })
         .unwrap();

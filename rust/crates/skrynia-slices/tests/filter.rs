@@ -545,3 +545,33 @@ fn months_and_dates_follow_the_order() {
         assert_eq!(seen, listed);
     }
 }
+
+#[test]
+fn a_deleted_slice_comes_back_and_a_save_can_be_taken_back() {
+    let w = world();
+    let con = w.con();
+    let index = Index::load(&con, w.space()).unwrap();
+    let mut f = Filter::from_json(&json!({"filter": {"place": "Карпати"}})).unwrap();
+    f.cond.resolve(&index).unwrap();
+    let s = slices::save(w.space(), "Гори", &f, None).unwrap();
+    // saved over: the old text can be put back as it was
+    let before = slices::text(w.space(), &s.file).unwrap();
+    f.sort = Sort::Oldest;
+    slices::save(w.space(), "Гори", &f, Some(&s.file)).unwrap();
+    assert_ne!(slices::text(w.space(), &s.file).unwrap(), before);
+    slices::put_back(w.space(), &s.file, &before).unwrap();
+    assert_eq!(slices::open(w.space(), &s.file).unwrap().doc.head.get("sort"), Some(&json!("newest")));
+    // deleted: gone from the list, kept aside, and back with «Скасувати»
+    let kept = slices::delete(w.space(), &s.file).unwrap();
+    assert!(slices::list(w.space()).is_empty());
+    assert!(slices::open(w.space(), &s.file).is_err());
+    let back = slices::restore(w.space(), &kept).unwrap();
+    assert_eq!(back.name, "Гори");
+    assert_eq!(slices::list(w.space()).len(), 1);
+    assert!(slices::restore(w.space(), &kept).is_err());
+    // a name taken meanwhile is not overwritten by a restore
+    let kept = slices::delete(w.space(), &back.file).unwrap();
+    slices::save(w.space(), "Гори", &f, None).unwrap();
+    assert!(slices::restore(w.space(), &kept).unwrap_err().contains("уже є"));
+    assert!(slices::restore(w.space(), "../x").is_err());
+}

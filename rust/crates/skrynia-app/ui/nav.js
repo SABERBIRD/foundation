@@ -284,7 +284,7 @@ async function backToSearch(step) {
 // ---------------------------------------------------------------- back and forward
 
 // What is open over the page closes first, one thing per step back: a sheet, «+», a file in Quick Look,
-// a «…» menu, the list under the search field, «Ще…», «Тип і дата», a label's panel.
+// a «…» menu, the list under the search field, «Ще…», «Тип і дата».
 function closeOver() {
   const dlg = [...document.querySelectorAll("dialog[open]")].pop();
   if (dlg) { dlg.close(); return true; }
@@ -297,7 +297,6 @@ function closeOver() {
     if (!$("more").hidden) { closeMore(); return true; }
     const filters = document.querySelector("#search details.filters[open]");
     if (filters) { filters.removeAttribute("open"); return true; }
-    if (!$("label-panel").hidden) { $("label-panel").hidden = true; return true; }
   }
   return false;
 }

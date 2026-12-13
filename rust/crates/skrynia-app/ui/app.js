@@ -37,6 +37,8 @@ async function invoke(cmd, args = {}) {
   if (!READS.has(cmd)) {
     if (cmd === "open_archive") { kept.clear(); asking.clear(); knownGen = null; }
     if (!QUIET.has(cmd)) userChanges++;
+    // slices are files beside the archive, not in it: a change to one never moves the generation on
+    if (cmd.startsWith("slice_")) for (const k of [...kept.keys()]) if (k.startsWith("slices_list ")) kept.delete(k);
     try {
       return await coreInvoke(cmd, args);
     } finally {
@@ -1347,7 +1349,6 @@ function resetFilter() {
   for (const id of ["date-from", "date-to", "ff-input"]) $(id).value = "";
   $("sort").value = "newest";
   closeList();
-  $("label-panel").hidden = true;
   markFilters();
 }
 
@@ -1427,8 +1428,43 @@ function tokEl(tk, i) {
   if (tk.t === "op" && tk.v !== "не") s.title = "Клацни, щоб змінити на «" + (tk.v === "і" ? "або" : "і") + "»";
   if (tk.t === "unknown") s.title = "Такої мітки немає";
   if (tk.t === "text") s.title = "Слово всередині файлів";
-  s.append(el("span", { class: "x", text: "×", title: "прибрати" }));
+  s.append(el("span", { class: "x", "aria-label": "Прибрати", title: "Прибрати" }, icon("x")));
+  if (tk.t === "label" && tk.id) s.addEventListener("contextmenu", (e) => labelMenu(e, tk.id));
   return s;
+}
+
+// Take a chip out of the formula with the «і», «або» or «не» that joined it, so what is left still reads.
+function removeTok(i) {
+  if (i < 0 || i >= toks.length) return;
+  let from = i, to = i + 1;
+  while (from > 0 && toks[from - 1].t === "op" && toks[from - 1].v === "не") from--;
+  if (from > 0 && toks[from - 1].t === "op") from--;
+  else if (toks[to] && toks[to].t === "op" && toks[to].v !== "не") to++;
+  toks.splice(from, to - from);
+}
+
+// Right click on a label chip: its page (aliases, settings) is one step away; the chip itself only filters.
+function labelMenu(e, id) {
+  e.preventDefault();
+  popMenu(e.clientX, e.clientY, [["Відкрити сторінку мітки", () => window.openLabel?.(id, { tab: "search" })]]);
+}
+
+// A small menu at the pointer, like a right-click menu: `items` are [text, action, {danger}].
+function popMenu(x, y, items) {
+  document.querySelector(".omenu-list.pop")?.remove();
+  const list = el("div", { class: "omenu-list pop", role: "menu" });
+  const close = () => { list.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", esc, true); };
+  const away = (ev) => { if (!list.contains(ev.target)) close(); };
+  const esc = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); } };
+  for (const [text, run, opt] of items.filter(Boolean)) {
+    list.append(el("button", { role: "menuitem", class: opt?.danger ? "danger" : "", text, onclick: () => { close(); run(); } }));
+  }
+  document.body.append(list);
+  const r = list.getBoundingClientRect();
+  list.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
+  list.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+  setTimeout(() => { document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", esc, true); });
+  list.querySelector("button")?.focus();
 }
 
 function changed() {
@@ -1438,9 +1474,8 @@ function changed() {
 
 function tokClick(i, target) {
   const tk = toks[i];
-  if (target.classList.contains("x")) { toks.splice(i, 1); return changed(); }
+  if (target.closest(".x")) { removeTok(i); return changed(); }
   if (tk.t === "op" && tk.v !== "не") { tk.v = tk.v === "і" ? "або" : "і"; return changed(); }
-  if (tk.t === "label" && tk.id) showLabel(tk.id);
 }
 
 // ---- the list under the field
@@ -1892,7 +1927,7 @@ function drawScrub() {
 // where the grid is now: the first tile in view, as a share of all the files
 function markScrub() {
   const sc = $("scrub"), box = $("hits");
-  if (!sc || sc.hidden) return;
+  if (!sc || sc.hidden || sc.classList.contains("drag")) return;
   const total = box._total || 1, top = 150, h = sc.clientHeight - top - 30;
   const y0 = box.getBoundingClientRect().top + 120;
   let i = 0, year = "";
@@ -1907,10 +1942,12 @@ function markScrub() {
 
 async function scrubTo(index) {
   const box = $("hits");
-  // the start of the month that holds file `index`
-  let at = 0;
-  for (const x of box._months || []) { if (at + x.n > index) break; at += x.n; }
-  while (shownHits.length <= at && box._more != null) {
+  // the month that holds file `index`, and how far into it the file is
+  let at = 0, n = 1;
+  for (const x of box._months || []) { n = x.n || 1; if (at + x.n > index) break; at += x.n; }
+  const frac = Math.min(1, Math.max(0, (index - at) / n));
+  // the files up to the end of that month are loaded first, so a drag can move through its rows
+  while (shownHits.length < Math.min(at + n, box._total || 0) && box._more != null) {
     const more = box.querySelector(".more");
     if (!more || !more._load) break;
     const before = shownHits.length;
@@ -1922,8 +1959,12 @@ async function scrubTo(index) {
   let head = card.previousElementSibling;
   while (head && !head.classList.contains("mh")) head = head.previousElementSibling;
   const target = head || card;
+  let end = card.nextElementSibling;
+  while (end && !end.classList.contains("mh") && !end.classList.contains("more")) end = end.nextElementSibling;
   const topH = parseFloat(getComputedStyle($("search")).getPropertyValue("--top-h")) || 130;
-  box.scrollTop = target.offsetTop + (head ? parseFloat(getComputedStyle(head).paddingTop) : 0) - topH;
+  const y = target.offsetTop + (head ? parseFloat(getComputedStyle(head).paddingTop) : 0) - topH;
+  const span = (end ? end.offsetTop : box.scrollHeight) - target.offsetTop;
+  box.scrollTop = y + span * frac;
   markScrub();
 }
 
@@ -1934,21 +1975,48 @@ async function scrubTo(index) {
     const f = Math.min(1, Math.max(0, (e.clientY - sc.getBoundingClientRect().top - top) / h));
     return Math.min(total - 1, Math.floor(f * total));
   };
+  // like a scroll bar: a press anywhere goes there at once, a drag moves the grid as it goes, the wheel
+  // over it scrolls the grid; the years beside it are only signposts
+  let want = null, busy = false;
+  const go = async () => {
+    if (busy) return;
+    busy = true;
+    while (want != null) {
+      const i = want;
+      want = null;
+      await scrubTo(i);
+    }
+    busy = false;
+  };
+  const thumbAt = (ev) => { $("scrub-thumb").style.top = `${Math.min(sc.clientHeight - 74, Math.max(128, ev.clientY - sc.getBoundingClientRect().top - 22))}px`; };
   sc.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".scrub-y")) return;
+    if (e.button !== 0 || e.target.closest(".scrub-y")) return;
+    e.preventDefault();
     sc.setPointerCapture(e.pointerId);
     sc.classList.add("drag");
-    const move = (ev) => { $("scrub-thumb").style.top = `${Math.min(sc.clientHeight - 74, Math.max(128, ev.clientY - sc.getBoundingClientRect().top - 22))}px`; };
+    let last = -1;
+    const move = (ev) => {
+      thumbAt(ev);
+      const i = pick(ev);
+      if (i !== last) { last = i; want = i; go(); }
+    };
     const up = (ev) => {
       sc.removeEventListener("pointermove", move);
       sc.removeEventListener("pointerup", up);
+      sc.removeEventListener("pointercancel", up);
       sc.classList.remove("drag");
-      scrubTo(pick(ev));
+      want = pick(ev);
+      go().then(markScrub);
     };
     move(e);
     sc.addEventListener("pointermove", move);
     sc.addEventListener("pointerup", up);
+    sc.addEventListener("pointercancel", up);
   });
+  sc.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    $("hits").scrollTop += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  }, { passive: false });
   let raf = 0;
   $("hits").addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; markScrub(); }); });
 }
@@ -2058,45 +2126,6 @@ async function showTwins(box, done) {
     })));
 }
 
-// One label: its words (aliases) and description; aliases are kept in the label's note.
-async function showLabel(id) {
-  const panel = $("label-panel");
-  panel.hidden = false;
-  try {
-    const l = await invoke("label_info", { id });
-    const line = el("p", { class: "error" });
-    const input = el("input", { placeholder: "Інша назва цієї мітки", spellcheck: "false" });
-    const act = async (cmd, args) => {
-      try {
-        const r = await invoke(cmd, { id, ...args });
-        await showLabel(id);
-        if (r.still) $("label-panel").append(el("p", { class: "muted", text: "Це слово записане ще й в архіві, тож воно й далі знаходить мітку." }));
-        runTimer = later(runFilter, 200, runTimer);
-      } catch (e) {
-        line.textContent = plain(e);
-      }
-    };
-    const addAlias = () => input.value.trim() && act("label_alias_add", { alias: input.value });
-    input.addEventListener("keydown", (e) => e.key === "Enter" && addAlias());
-    panel.replaceChildren(
-      el("div", { class: "row" },
-        el("strong", { text: l.name }),
-        el("span", { class: "muted", text: `${l.hint ? `${l.hint} · ` : ""}${countText(l)}` }),
-        el("button", { class: "quiet", text: "Закрити", onclick: () => (panel.hidden = true) })),
-      el("div", { class: "chips" },
-        l.aliases.length ? l.aliases.map((a) =>
-          el("span", { class: "chip", title: a.in === "note" ? "у нотатці мітки" : "записано в архіві" },
-            a.text,
-            a.in === "note" ? el("button", { text: "×", title: "прибрати з нотатки", onclick: () => act("label_alias_remove", { alias: a.text }) }) : null))
-          : el("span", { class: "muted", text: "Інших назв ще немає." })),
-      el("div", { class: "row" }, input, el("button", { text: "Додати", onclick: addAlias })),
-      ...(l.description ? [el("p", { class: "muted", text: l.description.slice(0, 400) })] : []),
-      line);
-  } catch (e) {
-    panel.replaceChildren(el("p", { class: "error", text: plain(e) }));
-  }
-}
-
 // How often each slice is opened and each label picked, so the row above the field shows the most used.
 // Kept in this window for now (not in the archive).
 const USED_KEY = "skrynia.used";
@@ -2171,7 +2200,8 @@ function drawSaveButton() {
   const d = document.querySelector("details.filters");
   const any = toks.some(isTerm) || !!complex || !!d?.querySelector(".kind-chip.on") || !!datesOf($("date-when").value) || !!keptNear;
   const save = $("slice-save");
-  if (save && $("slice-name").hidden) save.hidden = !any;
+  const same = openSlice && openSlice.q === JSON.stringify(buildQuery());
+  if (save && $("slice-name").hidden) save.hidden = !any || !!same;
 }
 window.addEventListener("resize", () => (fitTimer = later(fitTop, 100, fitTimer)));
 let fitTimer = null;
@@ -2183,13 +2213,22 @@ function labelPick(l) {
     title: countText(l) + (l.twins && !l.hint ? " · є ще мітка з такою назвою" : ""),
   });
   chip.dataset.label = l.id;
+  chip.setAttribute("aria-pressed", "false");
   chip.addEventListener("click", () => addLabel(l));
+  chip.addEventListener("contextmenu", (e) => labelMenu(e, l.id));
   return chip;
 }
 
+// A label chip is a switch, as a filter in Photos: the first press adds the label, the second takes it out.
 function addLabel(l) {
-  closeMore();
-  if (toks.some((t) => t.t === "label" && t.id === l.id)) return;
+  const at = toks.findIndex((t) => t.t === "label" && t.id === l.id);
+  if (at >= 0) {
+    removeTok(at);
+    complex = null;
+    changed();
+    markChips();
+    return;
+  }
   toks.push({ t: "label", id: l.id, name: l.name, hint: l.hint });
   bump(`l:${l.id}`);
   complex = null;
@@ -2236,7 +2275,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("more
 // Light up the chip of the slice shown. The chips are not rebuilt, so a double-click still reaches the same chip.
 function markChips() {
   for (const c of document.querySelectorAll("#slice-chips .tok.pick, #more .tok.pick")) {
-    c.classList.toggle("on", toks.some((t) => t.t === "label" && t.id === c.dataset.label));
+    const on = toks.some((t) => t.t === "label" && t.id === c.dataset.label);
+    c.classList.toggle("on", on);
+    c.setAttribute("aria-pressed", String(on));
   }
   for (const c of document.querySelectorAll("#slice-chips .slice-chip, #more .slice-chip")) {
     c.classList.toggle("on", openSlice ? c.dataset.file === openSlice.file : !c.dataset.file && !toks.length && !complex);
@@ -2249,6 +2290,8 @@ async function loadSlice(file) {
     openSlice = { file: s.file, name: s.name };
     bump(`s:${s.file}`);
     fromQuery(s);
+    openSlice.q = JSON.stringify(buildQuery());
+    drawSaveButton();
     $("slice-name").value = s.name;
     $("slice-name").hidden = true;
     markChips();
@@ -2259,7 +2302,14 @@ async function loadSlice(file) {
   }
 }
 
+// «Усі файли» when all files are already shown changes nothing: the grid keeps its place.
+function showsEverything() {
+  const q = buildQuery();
+  return !openSlice && !toks.length && !complex && !keptNear && !!q.filter.all && !q.filter.all.length
+    && q.sort === "newest" && !!$("hits").childElementCount;
+}
 function allFiles() {
+  if (showsEverything()) { $("ff-input").value = ""; closeList(); markChips(); return; }
   openSlice = null;
   resetFilter();
   $("slice-name").value = "";
@@ -2284,11 +2334,31 @@ async function saveSlice() {
   const over = openSlice && openSlice.name.toLowerCase() === name.toLowerCase() ? openSlice.file : null;
   try {
     const s = await invoke("slice_save", { name, query: buildQuery(), over });
-    openSlice = s;
+    const was = openSlice;
+    openSlice = { file: s.file, name: s.name, q: JSON.stringify(buildQuery()) };
     sliceError(null);
     $("slice-name").hidden = true;
-    await loadSlices();
-    $("slice-count").textContent += ` · збережено як «${s.name}»`;
+    await loadSlices(false);
+    drawSaveButton();
+    // «Скасувати» takes the save back: a new slice goes, one saved over is as it was
+    const undo = async () => {
+      $("toast").hidden = true;
+      try {
+        if (s.before != null) {
+          await invoke("slice_put_back", { file: s.file, text: s.before });
+          openSlice = was;
+        } else {
+          await invoke("slice_delete", { file: s.file });
+          openSlice = null;
+        }
+        await loadSlices(false);
+        markChips();
+        drawSaveButton();
+      } catch (e) {
+        sliceError(e);
+      }
+    };
+    toast(`Зріз «${s.name}» збережено`, el("button", { class: "quiet", text: "Скасувати", onclick: undo }));
   } catch (e) {
     sliceError(e);
   }
@@ -2345,12 +2415,28 @@ function renameChip(chip, s) {
   input.select();
 }
 
+// A slice chip: a press opens the slice (a second press goes back to «Усі файли»); «…» or a right click
+// has «Перейменувати» and «Видалити зріз»; a double-click renames in place, as before.
 function sliceChip(s) {
-  const chip = el("span", { class: "slice-chip", role: "button", tabindex: "0", text: s.name, title: s.description || "" });
+  const chip = el("span", { class: "slice-chip", role: "button", tabindex: "0", title: s.description || "" }, el("span", { class: "sname", text: s.name }));
   chip.dataset.file = s.file;
+  const menu = (x, y) => popMenu(x, y, [
+    ["Перейменувати", () => renameChip(chip, s)],
+    ["Видалити зріз", () => deleteSlice(s), { danger: true }],
+  ]);
+  const dots = el("span", { class: "dots", role: "button", tabindex: "0", "aria-label": "Ще дії" }, icon("ellipsis"));
+  dots.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const r = dots.getBoundingClientRect();
+    menu(r.left, r.bottom + 4);
+  });
+  dots.addEventListener("dblclick", (e) => e.stopPropagation());
+  chip.append(dots);
+  chip.addEventListener("contextmenu", (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   // in «Ще…» the panel closes a moment later, so a double-click can still rename
   let closing = null;
   chip.addEventListener("click", () => {
+    if (openSlice && openSlice.file === s.file && !chip.closest("#more")) return allFiles();
     loadSlice(s.file);
     if (chip.closest("#more")) closing = setTimeout(closeMore, 300);
   });
@@ -2361,6 +2447,33 @@ function sliceChip(s) {
   });
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) chip.addEventListener(ev, () => clearTimeout(hold));
   return chip;
+}
+
+// A deleted slice is kept aside, so «Скасувати» brings it back as it was.
+async function deleteSlice(s) {
+  try {
+    const r = await invoke("slice_delete", { file: s.file });
+    const was = openSlice && openSlice.file === s.file ? openSlice : null;
+    if (was) openSlice = null;
+    await loadSlices(false);
+    markChips();
+    drawSaveButton();
+    toast(`Зріз «${s.name}» видалено`, el("button", { class: "quiet", text: "Скасувати", onclick: async () => {
+      $("toast").hidden = true;
+      try {
+        const back = await invoke("slice_restore", { kept: r.kept });
+        // the slice that was open comes back open, if nothing was changed meanwhile
+        if (was && !openSlice && was.q === JSON.stringify(buildQuery())) openSlice = { ...was, file: back?.file || was.file };
+        await loadSlices(false);
+        markChips();
+        drawSaveButton();
+      } catch (e) {
+        sliceError(e);
+      }
+    } }));
+  } catch (e) {
+    sliceError(e);
+  }
 }
 
 for (const id of ["date-from", "date-to"]) $(id).addEventListener("change", changed);
@@ -3360,24 +3473,7 @@ for (const b of document.querySelectorAll("nav.pages button")) {
   b.setAttribute("aria-label", b.querySelector(".lbl")?.childNodes[0]?.textContent || "");
 }
 
-// the ‹ › of the file view sit inside the picture, 16 px from its edge, whatever its shape
-function placeQlNav() {
-  const body = document.querySelector(".ql-body");
-  if (!body || $("ql").hidden) return;
-  const pic = $("ql-stage").querySelector("img.ql-img, video, .ql-wait img");
-  const b = body.getBoundingClientRect();
-  let l = 20, r = 20;
-  if (pic && pic.offsetWidth) {
-    const p = pic.getBoundingClientRect();
-    if (p.width > 140) { l = Math.max(12, p.left - b.left + 16); r = Math.max(12, b.right - p.right + 16); }
-  }
-  $("ql-prev").style.left = `${Math.round(l)}px`;
-  $("ql-next").style.right = `${Math.round(r)}px`;
-}
-$("ql-stage").addEventListener("load", placeQlNav, true);
-$("ql-stage").addEventListener("loadedmetadata", placeQlNav, true);
-new MutationObserver(() => requestAnimationFrame(placeQlNav)).observe($("ql-stage"), { childList: true, subtree: true });
-new ResizeObserver(() => placeQlNav()).observe(document.querySelector(".ql-body"));
+// the ‹ › of the file view stay at fixed places by the window edges (style.css), whatever the picture
 
 // Zoom in the file view, as in Photos: the wheel over the picture (or a pinch) zooms at the pointer,
 // a double click zooms in there and out again, + and − zoom, 0 fits the picture back; a zoomed picture
@@ -3424,9 +3520,10 @@ new ResizeObserver(() => placeQlNav()).observe(document.querySelector(".ql-body"
     const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // a sideways swipe is the file view's own
     const now = Date.now();
-    if (step.going && (now - step.at > 400 || Math.hypot(e.clientX - step.x, e.clientY - step.y) > 12)) step.going = false;
+    if (step.going && (now - step.at > 400 || Math.hypot(e.clientX - step.x, e.clientY - step.y) > 5)) step.going = false;
     const film = e.currentTarget.id === "ql-film";
-    if (!film && !step.going && (z.k > 1 || overPicture(e) || e.ctrlKey)) {
+    // Ctrl+wheel zooms wherever the pointer is
+    if (e.ctrlKey || (!film && !step.going && (z.k > 1 || overPicture(e)))) {
       e.preventDefault();
       zoomTo(z.k * Math.pow(1.0015, -dy), e.clientX, e.clientY);
       return;

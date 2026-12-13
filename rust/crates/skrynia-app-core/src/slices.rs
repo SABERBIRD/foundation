@@ -364,10 +364,33 @@ pub fn open(core: &Core, file: &str) -> Res<Value> {
 }
 
 /// Save a filter as a slice: a new one (a name already taken is refused), or over `over`.
+/// `before`: the slice's file as it was, when saved over one, so «Скасувати» can put it back.
 pub fn save(core: &Core, name: &str, v: &Value, over: Option<&str>) -> Res<Value> {
     let con = core.reader()?;
     let f = resolved(core, &con, v)?;
+    let before = match over {
+        Some(file) => Some(slices::text(&core.data, file)?),
+        None => None,
+    };
     let s = slices::save(&core.data, name, &f, over)?;
+    Ok(json!({"file": s.file, "name": s.name, "before": before}))
+}
+
+/// Delete a slice; it is kept aside so [`restore`] can bring it back. Returns what to pass to it.
+pub fn delete(core: &Core, file: &str) -> Res<Value> {
+    let kept = slices::delete(&core.data, file)?;
+    Ok(json!({"kept": kept}))
+}
+
+/// Bring a deleted slice back.
+pub fn restore(core: &Core, kept: &str) -> Res<Value> {
+    let s = slices::restore(&core.data, kept)?;
+    Ok(json!({"file": s.file, "name": s.name}))
+}
+
+/// A slice's file back as it was before a save.
+pub fn put_back(core: &Core, file: &str, text: &str) -> Res<Value> {
+    let s = slices::put_back(&core.data, file, text)?;
     Ok(json!({"file": s.file, "name": s.name}))
 }
 
