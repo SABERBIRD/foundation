@@ -855,7 +855,38 @@ def s42(w):
         check(got == [False], f"після «Додати мітку» на {names[idx.index(i)]} «Озеро» показано як {got} (True = запропонована)")
 
 
-SCENARIOS = {"S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
+def s43(w):
+    """Paging through photos in the viewer: each step puts one picture on the stage, already decoded; nothing is
+    drawn first and then drawn again (docs/decisions.md, «Paging in the viewer: one draw per file»)."""
+    home(w)
+    at = w.js("""const hs=[...document.querySelectorAll('#hits .hit')].map(c=>c._hit&&c._hit.kind);
+        for(let i=0;i+3<hs.length;i++) if(hs[i]==='image'&&hs[i+1]==='image'&&hs[i+2]==='image'&&hs[i+3]==='image') return i; return -1""")
+    check(at >= 0, "у тестовому архіві немає чотирьох фото поспіль")
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", at), count=2)
+    w.wait("const i=document.querySelector('#ql-stage img.ql-img');return i&&i.complete&&i.naturalWidth>0", "фото не з'явилося в перегляді", 8)
+    for step, key in enumerate(["right", "right", "left"]):
+        time.sleep(1.2)  # the next pictures are read ahead meanwhile
+        w.js("""window.__draws=[];const s=document.getElementById('ql-stage');
+            window.__drawsObs&&window.__drawsObs.disconnect();
+            window.__drawsObs=new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>window.__draws.push(
+              {cls:n.className||n.nodeName,ready:n.tagName==='IMG'?(n.complete&&n.naturalWidth>0):null}))));
+            window.__drawsObs.observe(s,{childList:true});""")
+        name = w.js("return document.getElementById('ql-name').textContent")
+        w.key(KEY[key])
+        w.wait("return document.getElementById('ql-name').textContent!==arguments[0]", "стрілка не перейшла до іншого файлу", 5, name)
+        time.sleep(0.8)
+        draws = w.js("window.__drawsObs.disconnect();return window.__draws")
+        check(len(draws) == 1, f"крок {step + 1}: сцена малювалася {len(draws)} рази: {draws}")
+        check(draws[0]["cls"] == "ql-img" and draws[0]["ready"], f"крок {step + 1}: на сцену стало не готове фото: {draws}")
+    # held arrow: many steps at once end on the right picture, drawn
+    for _ in range(3):
+        w.key(KEY["right"])
+    w.wait("""const i=document.querySelector('#ql-stage img.ql-img');const f=document.querySelector('#ql-film [aria-current] img');
+        return i&&i.complete&&i.naturalWidth>0&&document.getElementById('ql-name').textContent.trim()""", "після швидкого гортання фото не з'явилося", 8)
+    w.key(KEY["esc"])
+
+
+SCENARIOS = {"S43": s43, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40}

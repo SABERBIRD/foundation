@@ -1323,8 +1323,10 @@ function closeQuickLook() {
   if ($("ql").hidden) return;
   $("ql").hidden = true;
   document.body.classList.remove("ql-open");
-  // stop what plays
+  // stop what plays, and let go of the pictures read ahead
   $("ql-stage").replaceChildren();
+  $("ql-film").replaceChildren();
+  qlPics.clear();
   // the file just seen is selected in the page it was opened from, which stays where it was scrolled
   const h = ql.list[ql.i];
   let grid = ql.grid;
@@ -1348,8 +1350,107 @@ window.openFileView = (id, list) => {
   quickLook(l, Math.max(0, l.findIndex((h) => h.id === id)), null);
 };
 
+// Paging through pictures (docs/decisions.md, «Paging in the viewer: one draw per file»). Done as the known
+// viewers do it: PhotoSwipe keeps the next two and the previous picture loaded ahead (its `preload: [1, 2]`), and
+// a picture goes on the stage only once it is decoded (img.decode(), as MDN advises), so the window never shows
+// an empty or half-drawn picture and then draws it again. A picture not ready yet is stood in for by its small
+// preview at the very size the picture will have (as Photos and PhotoSwipe's placeholder do), and the sharp
+// picture takes its place in the same spot.
+const QL_KEEP = 5; // the picture shown, the next two, the one before, and the one just left
+const qlPics = new Map(); // path -> { img, done, failed, ready }, the most recently used last
+function qlPicture(path) {
+  let p = qlPics.get(path);
+  if (p) { qlPics.delete(path); qlPics.set(path, p); return p; }
+  const img = new Image();
+  img.className = "ql-img";
+  img.alt = "";
+  img.decoding = "async";
+  img.src = convertFileSrc(path);
+  p = { img, done: false, failed: false };
+  p.ready = img.decode().then(() => true, () => img.complete && img.naturalWidth > 0)
+    .then((ok) => { p.done = ok; p.failed = !ok; return ok; });
+  qlPics.set(path, p);
+  for (const [k, old] of qlPics) {
+    if (qlPics.size <= QL_KEEP) break;
+    if (old.img.isConnected) continue;
+    qlPics.delete(k);
+    if (!old.done) old.img.src = ""; // a picture paged past before it loaded is not loaded on
+  }
+  return p;
+}
+
+// What the core says of a file, read once per change of the archive: the files around the one shown are read
+// ahead, so the name, the facts and «Відомості» of the next file are there when it comes.
+const qlInfos = new Map(); // id -> { gen, p }
+// A file read ahead asks the core only (no check of the archive's generation after it, so reading ahead never
+// makes a page behind the viewer draw itself again); the file shown asks as every read does.
+function qlInfo(id, ahead) {
+  const k = qlInfos.get(id);
+  if (k && k.gen === knownGen && knownGen != null) return k.p;
+  const p = ahead ? coreInvoke("file", { id }) : invoke("file", { id });
+  qlInfos.set(id, { gen: knownGen, p });
+  p.catch(() => qlInfos.delete(id));
+  if (qlInfos.size > 40) qlInfos.delete(qlInfos.keys().next().value);
+  return p;
+}
+
+// the small preview standing in for a picture that is not decoded yet, at the size the picture will have
+function standIn(h) {
+  if (!h.thumb) return null;
+  const img = el("img", { class: "ql-standin", src: convertFileSrc(h.thumb), alt: "" });
+  const size = () => {
+    const stage = $("ql-stage");
+    const tw = img.naturalWidth, th = img.naturalHeight;
+    if (!tw || !th) return;
+    // the picture's own size (turned as the preview is), never larger than the stage
+    let w = h.width || tw, ht = h.height || th;
+    if ((w > ht) !== (tw > th)) [w, ht] = [ht, w];
+    const k = Math.min(1, stage.clientWidth / w, stage.clientHeight / ht);
+    img.style.width = `${Math.round(w * k)}px`;
+    img.style.height = `${Math.round(ht * k)}px`;
+  };
+  if (img.complete) size(); else img.addEventListener("load", size, { once: true });
+  return img;
+}
+
+// Put a decoded picture on the stage, in one step.
+function putPicture(p) {
+  p.img.style.transform = "";
+  // decoded already: drawn in the same frame it is put in (WebKit would otherwise decode a large picture again
+  // on the side and paint it empty first)
+  p.img.decoding = "sync";
+  if ($("ql-stage").firstChild !== p.img) fill($("ql-stage"), p.img);
+}
+
+// a picture on the stage: at once when it is decoded, else its stand-in now and the picture when decoded
+function showPicture(p, h, seq) {
+  if (p.done) return putPicture(p);
+  if (p.failed) return fill($("ql-stage"), cannotShow(h));
+  const s = standIn(h);
+  const stand = () => { if (seq === ql.seq && !p.done && !p.failed) fill($("ql-stage"), s); };
+  // the stand-in only after its own small decode, so it too is drawn once; a picture that decodes in that
+  // time goes straight on the stage
+  if (s) s.decode().then(stand, () => {}); else fill($("ql-stage"));
+  p.ready.then((ok) => {
+    if (seq !== ql.seq) return;
+    if (ok) putPicture(p); else fill($("ql-stage"), cannotShow(h));
+  });
+}
+
+// the files around the one shown: pictures loaded and decoded ahead, their facts read ahead
+function readAhead(i, seq) {
+  const way = ql.way || 1;
+  for (const d of [way, 2 * way, -way]) {
+    const n = ql.list[i + d];
+    if (!n || seq !== ql.seq) continue;
+    if (n.kind === "image" && n.path) qlPicture(n.path);
+    if (n.id) qlInfo(n.id, true).catch(() => {});
+  }
+}
+
 async function showQl(i) {
   if (i < 0 || i >= ql.list.length) return;
+  ql.way = i < ql.i ? -1 : 1;
   ql.i = i;
   const h = ql.list[i];
   const seq = ++ql.seq;
@@ -1358,16 +1459,28 @@ async function showQl(i) {
   drawFilm();
   $("ql-prev").disabled = i === 0;
   $("ql-next").disabled = i === ql.list.length - 1;
-  fill($("ql-stage"), el("div", { class: "ql-wait" }, picture(h)));
+  // a picture whose place on disk the list already knows goes on the stage without waiting for the core
+  let pic = h.kind === "image" && h.path ? qlPicture(h.path) : null;
+  if (pic) {
+    showPicture(pic, h, seq);
+    pic.ready.then(() => readAhead(i, seq));
+  } else fill($("ql-stage"), el("div", { class: "ql-wait" }, picture(h)));
   let f;
   try {
-    f = await invoke("file", { id: h.id });
+    f = await qlInfo(h.id);
   } catch (e) {
-    if (seq === ql.seq) fill($("ql-stage"), cannotShow(h));
+    if (seq === ql.seq && !pic) fill($("ql-stage"), cannotShow(h));
     return;
   }
   if (seq !== ql.seq) return;
-  fill($("ql-stage"), stageOf(f));
+  if (!pic && f.kind === "image" && f.path) {
+    pic = qlPicture(f.path);
+    showPicture(pic, { ...h, thumb: h.thumb, width: f.width, height: f.height }, seq);
+    pic.ready.then(() => readAhead(i, seq));
+  } else if (!pic) {
+    fill($("ql-stage"), stageOf(f));
+    readAhead(i, seq);
+  }
   ql.file = f;
   if (!$("ql-name").textContent) $("ql-name").textContent = f.name || "";
   if (!$("ql-date").textContent && (f.taken_at || f.modified)) $("ql-date").textContent = humanDate(f.taken_at || f.modified, { time: false });
@@ -1404,14 +1517,21 @@ function showInfo(fresh) {
   }).catch(() => {});
 }
 
-// the strip under the picture: the neighbours in the grid, as squares; a click goes there
+// the strip under the picture: the neighbours in the grid, as squares; a click goes there. The squares already
+// there are kept (moved, not made again), so a step only moves the outline and the strip does not blink.
 function drawFilm() {
   const from = Math.max(0, Math.min(ql.i - 6, ql.list.length - 13)), to = Math.min(ql.list.length, from + 13);
   const film = $("ql-film");
   if (ql.list.length < 2) return film.replaceChildren();
+  const had = new Map([...film.children].map((b) => [b._h, b]));
   fill(film, ql.list.slice(from, to).map((h, k) => {
-    const b = el("button", { class: "ql-frame", "aria-label": h.name, title: h.name, onclick: () => showQl(from + k) }, picture(h));
-    if (from + k === ql.i) b.setAttribute("aria-current", "true");
+    let b = had.get(h);
+    if (!b) {
+      b = el("button", { class: "ql-frame", "aria-label": h.name, title: h.name }, picture(h));
+      b._h = h;
+      b.addEventListener("click", () => showQl(ql.list.indexOf(h)));
+    }
+    if (from + k === ql.i) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
     return b;
   }));
 }
@@ -4137,7 +4257,7 @@ for (const b of document.querySelectorAll("nav.pages button")) {
       return;
     }
     // a note or other text in the view scrolls as usual
-    if (!film && !pic() && e.target !== stage && e.target.closest(".ql-stage *")) return;
+    if (!film && !pic() && e.target !== stage && e.target.closest(".ql-stage *") && !e.target.closest(".ql-standin, .ql-wait")) return;
     e.preventDefault();
     if (now - step.at > 400) step.sum = 0;
     step.at = now;

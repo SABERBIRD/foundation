@@ -840,6 +840,8 @@ h2 { font-weight: 500; }
 .ql-body { grid-column: 1; grid-row: 2; position: relative; display: block; }
 .ql-stage { position: absolute; inset: 0 8px; padding: 0; }
 .ql-stage video, .ql-img { border-radius: 0; }
+/* the small preview standing in, at the size the picture will have (app.js, standIn) */
+.ql-standin { display: block; flex: none; object-fit: contain; }
 .ql-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 44px; height: 44px; padding: 0;
   border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; opacity: 1; display: inline-flex; align-items: center; justify-content: center; }
 .ql-nav.l { left: 20px; } .ql-nav.r { right: 20px; }
@@ -1131,7 +1133,7 @@ body:has(.tab.on .selbar:not([hidden])) .toast-bar { bottom: 92px; }
 .omenu-list.ctx { position: fixed; top: 0; left: 0; z-index: 60; }
 /* Pictures take no pointer of their own: the tile or the viewer around them answers clicks, and the
    browser's own image tools (its «Збільшити зображення: Ctrl, Ctrl» hint over a picture) never show. */
-.hit img, .thumb img, .cover img, .ql-img, .preview, .hero-img, .hero-sharp, .ql-frame img { pointer-events: none; -webkit-user-drag: none; }
+.hit img, .thumb img, .cover img, .ql-img, .ql-standin, .preview, .hero-img, .hero-sharp, .ql-frame img { pointer-events: none; -webkit-user-drag: none; }
 .ql-stage { overflow: hidden; }
 .ql-stage .ql-img { transform-origin: center center; transition: transform .08s ease-out; will-change: transform; }
 .ql-stage.zoomed { cursor: grab; }

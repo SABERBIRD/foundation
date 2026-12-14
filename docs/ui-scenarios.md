@@ -16,6 +16,8 @@ S6  Viewer ‹ › and ←/→ go to the previous/next file; the buttons do not 
 S7  Wheel around the picture or over the strip → previous/next file; over the picture after a rest → zoom.
 S8  Viewer opens every kind: photo, video, audio, note, PDF, text; none is blank, each has a name and its facts.
 S9  Esc / ✕ / Back closes the viewer → the same page, the same scroll place, the file just seen is selected.
+S43 Paging through photos with ← → (after a moment on each): every step puts one picture on the stage, already
+    decoded; nothing shows first and is then drawn again. Holding → ends on the right picture, drawn.
 S10 In the viewer: add a label (type, suggestions, Enter or «Додати»), it shows at once; × takes it off; Esc leaves
     the field without a change.
 

@@ -1508,3 +1508,27 @@ His words: «бачив баг з тим, що я обирав купу фото
   on: on one file, on many, from a label page, by answering a question, or by merging labels.
 - Nothing changes in how he works: the clicks, keys and pages are as before. What he sees: a label he puts on
   shows as his at once, with no question mark next to it.
+
+
+## Paging in the viewer: one draw per file (the user, 2026-12-14 15:27)
+
+His words: «При перелистуванні фоток у вікні перегляду таке враження наче наступна відмальовуєтся миттєво, а тоді
+наново малюється… чи можна процес гортання зробити значно плавнішим і швидшим?»
+
+- **The cause.** Each step put the small preview on the stage (at its own small size), then asked the core about
+  the file, then put a new picture element there that was not decoded yet, so WebKit painted it empty or in parts
+  and then again. The strip under the picture was also made anew at every step, so its squares blinked. Window
+  scenario S43 showed it: two draws per step, the second one a picture not ready.
+- **How others do it, and we follow it.** PhotoSwipe loads the next two and the previous picture ahead
+  (`preload: [1, 2]`, photoswipe.com/options) and shows a small placeholder at the picture's size until the big
+  one is there. MDN: `img.decode()` resolves once the picture «is decoded and is safe to be appended to the DOM»;
+  insert it only then to avoid the empty picture (developer.mozilla.org, HTMLImageElement.decode).
+- **What Скриня does now.** The viewer keeps five pictures: the one shown, the next two, the one before and the
+  one just left, loaded and decoded ahead in the direction he goes; their facts are read ahead too. A picture goes
+  on the stage only once decoded, in one step. When it is not ready yet (the first one opened, or arrows held
+  down), its small preview stands in at exactly the size the picture will have, and the sharp picture takes its
+  place in the same spot. The strip keeps its squares and only moves the outline. On closing the viewer the
+  pictures read ahead are let go.
+- Reading ahead never makes the page behind the viewer draw itself again, and the window never waits for it (the
+  rule of 2026-12-12 01:08).
+- **Nothing basic changes:** clicks, keys, the wheel and the layout work as before.
