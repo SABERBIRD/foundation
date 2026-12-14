@@ -1532,3 +1532,36 @@ His words: «При перелистуванні фоток у вікні пер
 - Reading ahead never makes the page behind the viewer draw itself again, and the window never waits for it (the
   rule of 2026-12-12 01:08).
 - **Nothing basic changes:** clicks, keys, the wheel and the layout work as before.
+
+
+## Pictures on the screen: small ones stay sharp («спершу кратне збільшення, тоді згладжене зменшення») (the user, 2026-12-14 16:01–16:07)
+
+His words (voice call): «картинку збільшуємо до потрібного… до кратного розміру, а тоді зі згладжуванням її
+зменшуємо»; «малі картинки будуть розтягуватися на весь екран. Але в обох режимах… будемо застосовувати…
+механізм»; about the gallery: «там же ж теж піксель-арт розтягувався і в мило перетворювався. Так що треба і там
+застосувати цей прийом»; «Запиши.» He rejected finding pixel art by its look and rejected doing it by labels:
+the same way of drawing holds for every picture.
+
+- **One setting, two positions** (in «Параметри», not a new button in the viewer). How a file opens:
+  1. **By default:** a picture larger than the screen shrinks to fit; a smaller one stays at its own size
+     («не розтягувати… залишати в оригінальному розмірі»).
+  2. **«Розтягувати малі на весь екран»:** a larger one shrinks to fit, a smaller one is stretched to fill the
+     screen.
+- **How any picture is made larger, in both positions and everywhere** (the viewer, the grid, lists, the strip,
+  cards, «Дублікати», PDF pages once they are drawn as pictures): first enlarged by a whole number of times with
+  no smoothing (each pixel becomes an n×n square, n the smallest whole number at or above the needed scale), then
+  made smaller to the exact size with smoothing. So a pixel-art picture keeps hard, even pixels at any size, and a
+  photo looks as it did. Making a picture smaller stays the ordinary smoothed drawing.
+- **Zoom by hand stays smooth and continuous**, as for any photo («мені не треба, щоб воно скакало… 2x, 4x…»):
+  the wheel, + and − change the scale a little at a time, and each scale is drawn the same two-step way.
+- **How others do it, and we follow it.** The libretro «sharp-bilinear» shader (used in RetroArch and mpv
+  setups for pixel games) does exactly this: «scaling the image up with nearest neighbor to an integer multiple,
+  then scaling down/up with bilinear». CSS `image-rendering: pixelated` alone gives uneven pixels at scales that
+  are not whole numbers, and smoothing alone gives «мило»; the two steps together give neither. In the window it
+  is done with a canvas: `imageSmoothingEnabled = false` for the whole-number step, then smoothing on
+  (`imageSmoothingQuality = "high"`) for the step down (MDN, CanvasRenderingContext2D.imageSmoothingEnabled).
+- **Small previews.** A picture that is small in pixels shows in the grid as the file itself, not as its JPEG
+  preview (JPEG blurs pixel art before any scaling).
+- No detection of pixel art and no labels for this (he rejected both).
+- **Nothing basic changes:** clicks, keys, the wheel and the layout work as before; what he sees is sharper small
+  pictures.
