@@ -2078,6 +2078,8 @@ fn combine_report() {
         "E. D + 40 ваших відповідей",
         "F. D + 150 ваших відповідей",
         "G. усі графи + сусіди, без часток",
+        "H. D + його мітки на третині зйомок",
+        "I. D + мітки речей (як «Шрайк»)",
     ];
     let mut rows: Vec<Vec<[f64; 9]>> = vec![Vec::new(); names.len()];
     for seed in seeds {
@@ -2115,6 +2117,22 @@ fn combine_report() {
             },
             &[],
         ));
+        // he labels a third of his shoots by hand (one label per shoot), no button pressed
+        let mut by_shoot = facts.clone();
+        for (f, t) in by_shoot.iter_mut().zip(&truth) {
+            if t.shoot % 3 == 0 {
+                f.user_labels.insert(format!("label:shoot{}", t.shoot));
+            }
+        }
+        runs.push(run_combine(&by_shoot, None, weigh::Combine::ALL, &[]));
+        // he labels things across shoots (a model of a bag), as in the label checks
+        let mut by_thing = facts.clone();
+        for (f, t) in by_thing.iter_mut().zip(&truth) {
+            if let Some(th) = t.thing {
+                f.user_labels.insert(format!("label:thing{th}"));
+            }
+        }
+        runs.push(run_combine(&by_thing, None, weigh::Combine::ALL, &[]));
         for (k, run) in runs.iter().enumerate() {
             let sc = pairwise(&run.outings, &shoot, &|_, _| true);
             let same: Vec<bool> = run

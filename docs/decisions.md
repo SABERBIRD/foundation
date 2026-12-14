@@ -773,6 +773,14 @@ The user: «автоматичні тести нового пристрою, а�
 - **On an NVIDIA card DirectML is the default** on Windows: it needs only the DirectML build of ONNX Runtime.
   CUDA can be faster but needs CUDA 12 and cuDNN; the test measures it when they are installed. Pascal cards
   (GTX 10xx) get full precision, since half precision is slow on them.
+- **Planned, not now (the user, 2026-12-14: «Так і зробиш, документуй документацію на майбутнє»; «За
+  замовчуванням Куда, якшо вона буде кращою для пристрою»):** on an NVIDIA card (his GTX 1070) Скриня gets the
+  matching CUDA and cuDNN runtime itself, in the explicit setup step where models are downloaded (one button,
+  into the data folder), and the device test measures it. **CUDA becomes the default on that device whenever the
+  test finds it better there; DirectML is the fallback** when CUDA is not available or not better. Until this is
+  built, DirectML stays the default because it needs no install. The user never installs anything by hand and
+  never sees a version number or a path (rule of 2026-12-13). CUDA gains most on the big models (speech, search
+  by what is in a picture), little on PP-OCR.
 
 ## A working app, from one branch (2026-12-13)
 
@@ -1422,8 +1430,8 @@ His words: «поки модель в чомусь не впевнена, ніч
 
 - **This replaces the default of 2026-12-13** ("with every graph and no answers the archive groups by day"): there
   is no default grouping, by days or by imports.
-- **Before his answers have taught the graphs** (step 4 of "All graphs vote": at least ten answered pairs, with both
-  a «так» and a «ні» among them) Скриня proposes no group of files at all: no «Поставити мітку на N файлів?» for a
+- **Before the graphs are taught** (step 4 of "All graphs vote": at least ten pairs, with both a «так» and a «ні»
+  among them, from his answers and from his own labels, below) Скриня proposes no group of files at all: no «Поставити мітку на N файлів?» for a
   group, no related files across shoots, no series. Proposals made earlier that he has not answered go away with
   the next grouping (and are not shown meanwhile); groups he named stay his labels.
 - **Once taught,** a group is proposed only when all the graphs together are sure of it: the mean of its files'
@@ -1432,6 +1440,16 @@ His words: «поки модель в чомусь не впевнена, ніч
 - **What still asks before that:** the four checks of his own labels (a label missing on files like its others, a
   label that seems extra, two labels on nearly the same files, a label that covers two things) do not group files
   by themselves and keep asking; their answers are what teaches the graphs.
+- **His own labels teach first, with no button pressed.** Waiting for answers alone would be a dead end (no
+  proposal, so nothing to answer). The labels he sets himself are already answers: two files that carry one of his
+  labels are a «так», two labelled files that share none of his labels are a «ні» (files with no label say
+  nothing). A bounded, even sample is taken (at most 40 pairs inside one label, 300 of each kind); an answer he
+  gave about the same two files wins. In those rows the label graphs themselves are left out, since they would
+  only repeat the answer: the other graphs (time, folder, camera, format, look …) learn what his labels mean. So
+  once he has put a label on a few files, the archive starts learning; with nothing labelled and nothing
+  answered it proposes nothing. On the made-up test archive (examples/graphs_quality.rs, `COMBINE=1`): with a
+  label on a third of the shoots and no answers, shoots are found with F1 84 % (60 % with nothing, 88 % with 150
+  answers); labels of things across shoots (like «Шрайк») leave it at 60 %, not worse.
 
 ### After a change the page stays where it was
 

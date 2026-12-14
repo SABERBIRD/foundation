@@ -1168,6 +1168,8 @@ pub struct Events {
     pub model: Model,
     /// Graphs that vote almost the same on almost every pair.
     pub echoes: Vec<crate::weigh::Echo>,
+    /// His answers and his own labels were enough for the votes to learn from (step 4).
+    pub taught: bool,
     pub trace: Trace,
 }
 
@@ -1177,7 +1179,7 @@ impl Events {
                "outing": self.outing, "member_support": self.member_support,
                "weights": self.model.table(),
                "params": self.model.graphs.iter().map(|g| (g.name().to_string(), g.params())).collect::<serde_json::Map<_, _>>(),
-               "prior": self.model.prior, "trace": self.trace,
+               "prior": self.model.prior, "trace": self.trace, "taught": self.taught,
                "echoes": self.echoes.iter().map(|e| json!({"a": e.a, "b": e.b, "correlation": e.correlation, "pairs": e.pairs})).collect::<Vec<_>>()})
     }
 }
@@ -1294,6 +1296,7 @@ pub fn events_with(
         member_support,
         model,
         echoes,
+        taught: crate::weigh::taught_by(facts, answers),
         trace,
     }
 }

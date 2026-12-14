@@ -122,7 +122,7 @@ fn py_dumps(visits: &[Vec<String>]) -> String {
 }
 
 /// Whether the archive may propose a group of files yet (the user, 2026-12-14): nothing until his answers
-/// have taught the graphs, and then a group only when all the graphs together are sure of it. The groups
+/// and his own labels have taught the graphs, and then a group only when all the graphs together are sure of it. The groups
 /// are never made by one graph (day, month, camera …) alone: every graph votes in the fused model.
 pub struct Sure {
     pub taught: bool,
@@ -131,8 +131,11 @@ pub struct Sure {
 
 impl Sure {
     pub fn read(con: &Connection) -> Result<Sure> {
-        let taught = skrynia_graphs::weigh::taught(&skrynia_graphs::weigh::answers(con));
-        let support = meta(con, "fusion_events")?
+        let events = meta(con, "fusion_events")?;
+        // taught by his answers, or by his own labels when the graphs were last put together
+        let taught = events.as_ref().and_then(|v| v.get("taught")).and_then(Value::as_bool) == Some(true)
+            || skrynia_graphs::weigh::taught(&skrynia_graphs::weigh::answers(con));
+        let support = events
             .and_then(|v| v.get("member_support").cloned())
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();

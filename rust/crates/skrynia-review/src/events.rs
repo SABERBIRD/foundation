@@ -753,7 +753,7 @@ pub fn regroup(con: &Connection, res: &fusion::Events) -> Result<Value> {
     let best = &res.member_support;
     // nothing is proposed until his answers have taught the graphs, and then only groups all the graphs
     // together are sure of (the user, 2026-12-14); unnamed proposals made before go with the next grouping
-    let taught = skrynia_graphs::weigh::taught(&skrynia_graphs::weigh::answers(con));
+    let taught = res.taught;
     let mut stats = Stats {
         new: 0,
         named_kept: 0,

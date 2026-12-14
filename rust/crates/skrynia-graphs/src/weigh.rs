@@ -291,11 +291,10 @@ pub fn default_combine() -> Combine {
 
 /// Answers that start to move the shares (fewer are kept and wait for more).
 pub const MIN_ANSWERS: usize = 10;
-/// Whether his answers are enough for the votes to learn from them (step 4): enough pairs, and both a
-/// «так» and a «ні» among them. Until then the archive proposes no group of files at all (the user,
-/// 2026-12-14: «поки модель в чомусь не впевнена, нічого мені не пропонувати»).
+/// Whether his answers alone are enough to learn from: enough pairs, with a «так» and a «ні». The archive
+/// asks `taught_by`, which counts his own labels too.
 pub fn taught(answers: &[Answer]) -> bool {
-    answers.len() >= MIN_ANSWERS && answers.iter().any(|a| a.yes) && answers.iter().any(|a| !a.yes)
+    enough(&answers.iter().map(|a| a.yes).collect::<Vec<_>>())
 }
 /// How sure the fused graphs must be that a group's files belong together before it is proposed: the
 /// mean of every member's probability among the other files of the group.
@@ -509,29 +508,133 @@ pub fn combine(
             refit_prior(model, levels, facts.len());
         }
     }
-    if answers.len() >= MIN_ANSWERS {
-        let index: std::collections::HashMap<&str, usize> = facts
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (f.id.as_str(), i))
+    let (asked, yes, from_labels) = examples(facts, answers);
+    if enough(&yes) {
+        let mut answered = crate::fusion::levels(facts, &asked, &model.graphs);
+        // a pair taken from his labels says nothing about the label graphs themselves: they would only
+        // repeat the answer, so they are left out of those rows and the other graphs learn from them
+        let label_cols: Vec<usize> = (0..model.graphs.len())
+            .filter(|c| model.graphs[*c].family() == "label")
             .collect();
-        let mut asked = Vec::new();
-        let mut yes = Vec::new();
-        for x in answers {
-            if let (Some(a), Some(b)) = (index.get(x.a.as_str()), index.get(x.b.as_str())) {
-                if a != b {
-                    asked.push(((*a).min(*b), (*a).max(*b)));
-                    yes.push(x.yes);
-                }
+        for row in asked.len() - from_labels..asked.len() {
+            for c in &label_cols {
+                answered.set(row, *c, -1);
             }
         }
-        if asked.len() >= MIN_ANSWERS && yes.iter().any(|y| *y) && yes.iter().any(|y| !*y) {
-            let answered = crate::fusion::levels(facts, &asked, &model.graphs);
-            teach(model, &answered, &yes, PULL);
-            refit_prior(model, levels, facts.len());
-        }
+        teach(model, &answered, &yes, PULL);
+        refit_prior(model, levels, facts.len());
     }
     echoes
+}
+
+/// Pairs of files his own labels already answer, at most this many of each kind.
+const FROM_LABELS: usize = 300;
+/// Pairs inside one label at most (so one big label does not speak for all).
+const PER_LABEL: usize = 40;
+
+/// What his labels already say about pairs of files, with no button pressed (the user, 2026-12-14: the
+/// archive learns from the labels he sets himself). Two files that carry one label of his: «так». Two
+/// labelled files that share no label of his: «ні». A bounded, even sample, always the same for the same
+/// labels.
+pub fn label_examples(facts: &[crate::facts::Facts]) -> Vec<(usize, usize, bool)> {
+    let mut by_label: std::collections::BTreeMap<&str, Vec<usize>> = Default::default();
+    for (i, f) in facts.iter().enumerate() {
+        for l in &f.user_labels {
+            by_label.entry(l.as_str()).or_default().push(i);
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // «так»: inside each label, files a step apart (neighbours and far ones alike)
+    for files in by_label.values().filter(|f| f.len() >= 2) {
+        let n = files.len();
+        let want = PER_LABEL.min(n * (n - 1) / 2);
+        let mut got = 0;
+        'label: for gap in 1..n {
+            let stride = (n / want.max(1)).max(1);
+            let mut i = 0;
+            while i + gap < n {
+                let (a, b) = (files[i].min(files[i + gap]), files[i].max(files[i + gap]));
+                if seen.insert((a, b)) {
+                    out.push((a, b, true));
+                    got += 1;
+                    if got >= want || out.len() >= FROM_LABELS {
+                        break 'label;
+                    }
+                }
+                i += stride;
+            }
+        }
+        if out.len() >= FROM_LABELS {
+            break;
+        }
+    }
+    let yes = out.len();
+    // «ні»: labelled files with no label in common, as many as the «так» (at least a few)
+    let labelled: Vec<usize> = (0..facts.len())
+        .filter(|i| !facts[*i].user_labels.is_empty())
+        .collect();
+    let n = labelled.len();
+    let want = yes.max(MIN_ANSWERS).min(FROM_LABELS);
+    let mut got = 0;
+    'no: for gap in 1..n {
+        let stride = (n / want.max(1)).max(1);
+        let mut i = 0;
+        while i + gap < n {
+            let (a, b) = (labelled[i], labelled[i + gap]);
+            if facts[a].user_labels.is_disjoint(&facts[b].user_labels) && seen.insert((a.min(b), a.max(b))) {
+                out.push((a.min(b), a.max(b), false));
+                got += 1;
+                if got >= want {
+                    break 'no;
+                }
+            }
+            i += stride;
+        }
+    }
+    out
+}
+
+/// His answers and what his labels say, as rows to learn from: (pairs, «так»/«ні», how many of the last
+/// rows come from his labels). An answer he gave wins over his labels for the same two files.
+fn examples(facts: &[crate::facts::Facts], answers: &[Answer]) -> (Vec<(usize, usize)>, Vec<bool>, usize) {
+    let index: std::collections::HashMap<&str, usize> = facts
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id.as_str(), i))
+        .collect();
+    let mut asked = Vec::new();
+    let mut yes = Vec::new();
+    for x in answers {
+        if let (Some(a), Some(b)) = (index.get(x.a.as_str()), index.get(x.b.as_str())) {
+            if a != b {
+                asked.push(((*a).min(*b), (*a).max(*b)));
+                yes.push(x.yes);
+            }
+        }
+    }
+    let given: std::collections::HashSet<(usize, usize)> = asked.iter().copied().collect();
+    let mut from_labels = 0;
+    // the check against the Python program learns from answers only, as it did
+    let labels = if reference() { Vec::new() } else { label_examples(facts) };
+    for (a, b, y) in labels {
+        if !given.contains(&(a, b)) {
+            asked.push((a, b));
+            yes.push(y);
+            from_labels += 1;
+        }
+    }
+    (asked, yes, from_labels)
+}
+
+fn enough(yes: &[bool]) -> bool {
+    yes.len() >= MIN_ANSWERS && yes.iter().any(|y| *y) && yes.iter().any(|y| !*y)
+}
+
+/// Whether his answers and his own labels together are enough for the votes to learn from (step 4).
+/// Until then the archive proposes no group of files at all (the user, 2026-12-14).
+pub fn taught_by(facts: &[crate::facts::Facts], answers: &[Answer]) -> bool {
+    enough(&examples(facts, answers).1)
 }
 
 /// Answers kept (the newest win).
@@ -652,6 +755,39 @@ mod tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+    }
+
+    #[test]
+    fn his_own_labels_teach_with_no_button_pressed() {
+        // nine files: four with «Море», four with «Гори», one with none
+        let mut facts: Vec<Facts> = (0..9)
+            .map(|i| Facts {
+                id: format!("f{i}"),
+                ..Default::default()
+            })
+            .collect();
+        for (i, f) in facts.iter_mut().enumerate().take(8) {
+            f.user_labels.insert(if i < 4 { "sea" } else { "hills" }.to_string());
+        }
+        let got = label_examples(&facts);
+        assert!(got.iter().any(|x| x.2) && got.iter().any(|x| !x.2));
+        for (a, b, yes) in &got {
+            let shared = !facts[*a].user_labels.is_disjoint(&facts[*b].user_labels);
+            assert_eq!(*yes, shared, "{a}-{b}");
+            assert!(*a != 8 && *b != 8, "a file with no label says nothing");
+        }
+        assert!(taught_by(&facts, &[]), "labels alone are enough to start learning");
+        // no labels and no answers: nothing to learn from, nothing proposed
+        let bare: Vec<Facts> = facts
+            .iter()
+            .map(|f| Facts {
+                user_labels: Default::default(),
+                ..f.clone()
+            })
+            .collect();
+        assert!(!taught_by(&bare, &[]));
+        // the same labels always give the same pairs
+        assert_eq!(label_examples(&facts), got);
     }
 
     fn model(graphs: Vec<Box<dyn Graph>>) -> Model {
