@@ -66,3 +66,6 @@ S39 The label page's «…» menu has no «Коли діє мітка…».
 S40 In «Усі файли», scrolled down: deleting a selected file, or putting a label on selected files and letting the selection go, redraws the grid in place: no empty page, the files at the top of the window stay there.
 S41 On a label page scrolled down, putting a file in the bin or taking a label off keeps the page where it was. (By eye.)
 
+## His labels first (2026-12-14 13:15)
+S42 Two labels named «Озеро», the archive asking about one of them on three files (shown as a question in the viewer). Selecting those three files and «Додати мітку…» → «Озеро» → Enter makes it his on each: the viewer shows «Озеро» once, as his, with no question.
+

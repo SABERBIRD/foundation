@@ -155,7 +155,7 @@ fn open(data: &Path) -> Res<(Writer, Connection)> {
 }
 
 fn schema_message(found: i64, expected: i64) -> String {
-    if found == skrynia_store::upgrade::PREVIOUS_VERSION {
+    if skrynia_store::upgrade::upgradable(found) {
         format!(
             "архів має схему {found}, а ядро працює зі схемою {expected}. Онови його командою upgrade: \
              спершу поруч буде записано повну копію бази, тоді архів оновиться."
@@ -361,7 +361,7 @@ fn to_root_cmd(data: &Path, args: &Args) -> Res<()> {
     let path = db(data);
     if path.is_file() {
         if let Err(skrynia_store::Error::SchemaVersion { found, .. }) = Archive::open(&path) {
-            if found == skrynia_store::upgrade::PREVIOUS_VERSION {
+            if skrynia_store::upgrade::upgradable(found) {
                 println!("Архів створила попередня версія Скрині: спершу роблю копію бази й оновлюю його…");
                 skrynia_store::upgrade::upgrade(&path).map_err(err)?;
             }

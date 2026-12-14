@@ -71,6 +71,8 @@ fn python_and_rust_share_one_archive() {
 
     // 1. A new archive made by Rust is the archive Python makes, and Python opens it without migrating.
     run(&py, &["create", p]);
+    // Python makes schema 9; schema 10 only adds the user's own store (schema/v10.sql)
+    skrynia_store::upgrade::upgrade(&python_dir.path().join("skrynia.sqlite")).unwrap();
     let mut made = Archive::create(rust_dir.path().join("skrynia.sqlite")).unwrap();
     made.ensure_defaults(&rust_dir.path().join("Оригінали"))
         .unwrap();

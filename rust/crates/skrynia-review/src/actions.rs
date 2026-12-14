@@ -74,6 +74,56 @@ pub fn find_label(con: &Connection, text: &str, typ: &str) -> Result<Option<Stri
     Ok(ids.into_iter().next())
 }
 
+/// The label a mark by name goes to. When several labels share the name (the page «Мітки з однаковою
+/// назвою» lists them until the user merges or keeps them), the one these files already carry wins: a
+/// label of the archive, its question or its proposal on them. Otherwise [`find_label`] decides. Without
+/// this a label put on many files by name could land on a twin while the archive's question about the
+/// other one stayed on the files (the user, 2026-12-14).
+pub fn pick_label(con: &Connection, text: &str, typ: &str, fids: &[String]) -> Result<Option<String>> {
+    let (name, _) = parse_link(text)?;
+    let first = find_label(con, text, typ)?;
+    let twins: Vec<String> = {
+        let mut st = con.prepare(
+            "SELECT id FROM label_details WHERE name=? AND (level='shared' OR author IS NULL OR author=1)
+             AND type IN ('event','tag','collection','entity')",
+        )?;
+        let rows = st
+            .query_map([&name], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    if twins.len() < 2 || fids.is_empty() {
+        return Ok(first);
+    }
+    let unsure = uncertain(con)?;
+    let mut best: Option<(i64, String)> = None;
+    for lid in &twins {
+        let mut n = 0i64;
+        for fid in fids {
+            let carries: bool = con.query_row(
+                "SELECT EXISTS(SELECT 1 FROM file_labels WHERE file_id=?1 AND label_id=?2 AND value>0)
+                     OR EXISTS(SELECT 1 FROM file_labels WHERE file_id=?1 AND label_id=?3
+                               AND json_extract(properties,'$.мітка')=?2)
+                     OR EXISTS(SELECT 1 FROM label_suggestions WHERE file_id=?1 AND label_id=?2 AND sign>0)",
+                params![fid, lid, unsure],
+                |r| r.get(0),
+            )?;
+            n += carries as i64;
+        }
+        let better = match &best {
+            None => true,
+            Some((m, b)) => n > *m || (n == *m && Some(lid) == first.as_ref() && Some(b) != first.as_ref()),
+        };
+        if better {
+            best = Some((n, lid.clone()));
+        }
+    }
+    Ok(match best {
+        Some((n, lid)) if n > 0 => Some(lid),
+        _ => first,
+    })
+}
+
 /// Python's `str.casefold` for the alias lookup (the store keeps aliases folded this way).
 fn caseless_fold(s: &str) -> String {
     caseless::default_case_fold_str(s)
@@ -114,7 +164,7 @@ pub fn mark(
                 return refuse("Назва мітки — коротка фраза, не шлях до файлу.");
             }
             alias = a;
-            match find_label(con, text, typ)? {
+            match pick_label(con, text, typ, &fids)? {
                 Some(id) => id,
                 None => label_id(con, typ, &name, None, None, Some(1), Scope::Own)?,
             }
@@ -181,10 +231,7 @@ pub fn mark(
             fid,
             json!({"label": lid, "sign": sign}),
         )?;
-        con.execute(
-            "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='model' AND model IN (?,?)",
-            params![fid, unsure, format!("events:{lid}"), format!("suggest:{lid}")],
-        )?;
+        answered(con, fid, &lid, &unsure)?;
         if sign == -1 {
             con.execute(
                 "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='model'
@@ -206,6 +253,26 @@ pub fn mark(
     }
     recheck_later(con, Some(&lid))?;
     Ok(lid)
+}
+
+/// The user answered about `lid` on `fid`: whatever the archive still asks or proposes about it there is
+/// gone at once — its question («Невпевнено» about this label), its proposal on «Знахідки» and its
+/// suggestion. The archive's own guesses (labels it applied itself) stay in its layer under the answer.
+fn answered(con: &Connection, fid: &str, lid: &str, unsure: &str) -> Result<()> {
+    con.execute(
+        "DELETE FROM file_labels WHERE file_id=? AND label_id=? AND provenance='model'
+         AND json_extract(properties,'$.мітка')=?",
+        params![fid, unsure, lid],
+    )?;
+    con.execute(
+        "DELETE FROM file_labels WHERE file_id=? AND label_id=? AND provenance='model' AND source='proposal'",
+        params![fid, lid],
+    )?;
+    con.execute(
+        "DELETE FROM label_suggestions WHERE file_id=? AND label_id=?",
+        params![fid, lid],
+    )?;
+    Ok(())
 }
 
 /// Take back the user's own mark: the decision is the archive's again (`web.unmark`).
@@ -1258,6 +1325,45 @@ mod tests {
         assert_eq!(iso_date("2024-05-31").unwrap(), "2024-05-31T00:00:00");
         assert_eq!(iso_date("2024-05-31 14:30").unwrap(), "2024-05-31T14:30:00");
         assert!(iso_date("вчора").is_none());
+    }
+
+    /// The user, 2026-12-14: «обирав купу фоток, натискав додати мітку, а потім по цих же фотках ходив, і
+    /// ця ж мітка стояла як запропонована». Two labels named «Море» (one the archive asks about on these
+    /// files); the batch by name goes to the one on the files, and nothing about it is asked any more.
+    #[test]
+    fn a_batch_by_name_answers_the_question_on_those_files() {
+        use skrynia_store::labels::{assign, label_id, mark_uncertain, Assign, Scope};
+        let (_d, mut a, ids) = archive(4);
+        let (asked, unsure) = a
+            .write(|con| {
+                // the twin: the same name made earlier as a label of another kind
+                label_id(con, "tag", "Море", None, None, Some(1), Scope::Own)?;
+                let asked = label_id(con, "event", "Море", None, None, Some(1), Scope::Own)?;
+                for fid in &ids[..3] {
+                    assign(con, fid, &asked, "model", &Assign { model: "events", sign: 1, confidence: 0.6, ..Default::default() })?;
+                    mark_uncertain(con, fid, &format!("events:{asked}"), "схоже на інші", 0.6, Some(&asked))?;
+                    con.execute(
+                        "INSERT INTO label_suggestions VALUES(?,?,1,.7,.5,.1,'[]')",
+                        params![fid, asked],
+                    )?;
+                }
+                Ok((asked, crate::uncertain(con).unwrap()))
+            })
+            .unwrap();
+        let lid = a
+            .write(|con| {
+                Ok(mark(con, Some("s"), &ids[..3], Target::Name("Море"), "tag", 1, false).map_err(|e| match e {
+                    Error::Store(e) => e,
+                    Error::Refused(m) => panic!("{m}"),
+                })?)
+            })
+            .unwrap();
+        assert_eq!(lid, asked, "the label the files carry, not its twin");
+        let con = a.connection();
+        let q = |sql: &str| con.query_row(sql, params![asked, unsure], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(q("SELECT COUNT(*) FROM trusted_label_statements WHERE label_id=?1 AND ?2 IS NOT NULL"), 3);
+        assert_eq!(q("SELECT COUNT(*) FROM file_labels WHERE label_id=?2 AND json_extract(properties,'$.мітка')=?1"), 0);
+        assert_eq!(q("SELECT COUNT(*) FROM label_suggestions WHERE label_id=?1 AND ?2 IS NOT NULL"), 0);
     }
 
     #[test]

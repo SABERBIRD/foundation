@@ -9,10 +9,13 @@ use skrynia_labels::{name_key, tree};
 use crate::{functions, labels, now, Error, Result};
 
 /// The schema version this core reads and writes.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// The schema of a new archive, dumped from the Python code by `rust/tools/python_reference.py`.
 pub const SCHEMA_SQL: &str = include_str!("../../../schema/v9.sql");
+
+/// What schema 10 adds on top of [`SCHEMA_SQL`]: the user's own labels kept apart (`user_labels`).
+pub const SCHEMA_10_SQL: &str = include_str!("../../../schema/v10.sql");
 
 /// One archive database with its writing connection.
 pub struct Archive {
@@ -106,6 +109,7 @@ impl Archive {
         prepare(&con)?;
         in_transaction(&con, |con| {
             con.execute_batch(SCHEMA_SQL)?;
+            con.execute_batch(SCHEMA_10_SQL)?;
             seed_slices(con)?;
             con.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",

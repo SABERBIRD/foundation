@@ -1469,3 +1469,42 @@ His words: «Після видалення перезавантажується 
   before, the second click fell on the bar and opened «Додати мітку…».
 - This is a change of basic behaviour he was told about with the change.
 
+
+## His labels first; the archive's labels only over them (the user, 2026-12-14 13:15)
+
+His words: «бачив баг з тим, що я обирав купу фоток, натискав додати мітку, а потім по цих же фотках ходив, і ця
+ж мітка стояла як запропонована… LLM-ки це ж тільки обгортка навколо архіву… Мітки користувача на першому місці…
+мітки автоматичні повинні бути обгорткою над мітками користувача, а не навпаки… мітки ті, що ставить користувач,
+вони записуються просто як 100% так чи 100% ні, просто в окремому місці… А архів вже буде в іншому місці, в інший
+граф записувати… Архів вже може записувати, що оця мітка користувача поставлена з такою-то впевненістю. І свої
+мітки з такою-то впевненістю.»
+
+- **The rule:** what the user says about a file is the source of truth and is kept on its own: «так» or «точно
+  ні», nothing else (no confidence, no model). Everything the archive works out (its own labels, its questions,
+  proposals and suggestions, the graphs, and how sure it is about his labels) is a separate layer over his, and
+  never writes into his store. With no AI at all his labels are all there and work (see «The core works with no AI
+  at all» above).
+- **How others do it, and we follow it.** Label Studio keeps the people's *annotations* apart from the model's
+  *predictions*: predictions are read-only, and a person accepting one makes a new annotation from it
+  (labelstud.io/guide/predictions). digiKam shows an unrecognised face's suggested name only as «Unconfirmed»; no
+  tag is assigned until the person confirms it (bugs.kde.org 423386). Lightroom's keyword suggestions are a panel
+  beside the photo's keywords, not keywords. So in Скриня: his answer is written into his store, and an
+  answer to the archive's question removes that question; the archive's guess is never turned into his word.
+- **Where it is kept (schema 10).** A new table `user_labels` (file, label, «так»/«ні», when, set or confirmed)
+  is his store. The rows the pages read (`file_labels`) still carry a copy of each of his statements; the
+  database itself keeps that copy an echo of his store and refuses any other attempt to create, change or
+  re-attribute a statement of his. The archive may keep its own confidence on that copy; whether it is «так» or
+  «ні» only he decides. His labels also teach the graphs (see «His own labels teach first» above); that is the
+  archive reading them, never writing them.
+- **The upgrade.** An archive at schema 9 (or 8) is upgraded only through «Оновити архів», after a full copy of
+  its database is written next to it. Every statement of his is copied into his store one for one; the labels of
+  unknown origin from the Python years («Звідки ця мітка, невідомо») stay as they were, waiting for his «так»;
+  nothing in the archive's layer changes. Checked by a test that compares every row before and after.
+- **The bug he saw.** His archive has labels of the same name (the page «Мітки з однаковою назвою» lists them
+  until he merges or keeps them). «Додати мітку» on many files sent only the name, and the name went to one of the
+  twins while the archive's question stood on the other, so the files showed «Озеро» twice, once as a question.
+  Now a label put on by name goes to the label of that name the files already carry, and the archive's question,
+  proposal and suggestion about that label on those files go at once. The same holds whatever way he puts a label
+  on: on one file, on many, from a label page, by answering a question, or by merging labels.
+- Nothing changes in how he works: the clicks, keys and pages are as before. What he sees: a label he puts on
+  shows as his at once, with no question mark next to it.

@@ -340,7 +340,7 @@ pub(crate) fn stats_json(s: &import::ImportStats) -> serde_json::Value {
 
 /// Why an archive cannot be opened; «Оновити архів» in the text tells the window to offer the upgrade.
 pub fn schema_message(found: i64, expected: i64) -> String {
-    if found == skrynia_store::upgrade::PREVIOUS_VERSION {
+    if skrynia_store::upgrade::upgradable(found) {
         format!(
             "архів має схему {found}, а програма працює зі схемою {expected}. Його можна оновити кнопкою \
              «Оновити архів»: спершу поруч буде записано повну копію бази, тоді архів оновиться."

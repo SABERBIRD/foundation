@@ -1,10 +1,17 @@
-//! Bringing an archive of schema 8 up to schema 9 (Python: `db.migrate`, step 9, `event_review.install`
-//! and `label_links_text.install`, commit af272c2).
+//! Bringing an archive of schema 8 or 9 up to schema 10.
+//!
+//! Step 9 (Python: `db.migrate`, step 9, `event_review.install` and `label_links_text.install`, commit
+//! af272c2):
 //!
 //! Schema 9 keeps the event engine's evidence apart from the memberships shown as applied: an open
 //! proposal of the archive (`source='proposal'`, not a service label) is a candidate on «Знахідки», not a
 //! label on the file, until the user accepts it. Events the user already renamed keep the members he saw
 //! when he named them. It also adds the user's label aliases.
+//!
+//! Step 10 (2026-12-14, «мітки користувача на першому місці»): the user's own statements move into a store
+//! of their own, `user_labels` (plain «так» / «точно ні»), copied from his rows of `file_labels` one for
+//! one; nothing of his is dropped or changed. The rows stay where they were as the copy the pages read,
+//! and from then on only `user_labels` may write them (schema/v10.sql).
 //!
 //! Unlike the Python code, this never runs on its own: the caller asks for it, and a full copy of the
 //! database is written next to it first.
@@ -15,10 +22,18 @@ use rusqlite::{params, Connection};
 use skrynia_labels::name_key;
 
 use crate::archive::{in_transaction, prepare, schema_version};
-use crate::{Error, Result, SCHEMA_VERSION};
+use crate::{Error, Result, SCHEMA_10_SQL, SCHEMA_VERSION};
 
-/// The schema this module upgrades from.
-pub const PREVIOUS_VERSION: i64 = 8;
+/// The schema one step before the current one.
+pub const PREVIOUS_VERSION: i64 = 9;
+
+/// The oldest schema this module brings up (older archives stay with the Python code).
+pub const OLDEST_VERSION: i64 = 8;
+
+/// Whether an archive of schema `found` can be brought up with [`upgrade`].
+pub fn upgradable(found: i64) -> bool {
+    (OLDEST_VERSION..SCHEMA_VERSION).contains(&found)
+}
 
 /// What an upgrade did.
 #[derive(Debug, Clone, PartialEq)]
@@ -197,15 +212,35 @@ fn to_9(con: &Connection) -> Result<()> {
     for fid in files {
         reindex_labels(con, &fid)?;
     }
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
-        [SCHEMA_VERSION.to_string()],
-    )?;
     Ok(())
 }
 
-/// Bring the archive at `path` from schema 8 to the current schema. A full copy of the database is
-/// written next to it first (`<name>-before-schema-9-<time>.sqlite`), and the upgrade runs in one
+/// His statements as they stand in `file_labels` (provenance 'user', model '', attribution 'user'):
+/// `(file, label, user, yes, how, at)`, the newest first when one file and label has more than one row.
+const HIS_ROWS: &str = "SELECT file_id,label_id,coalesce(user_id,1),value>0,
+        CASE source WHEN 'confirmed' THEN 'confirmed' ELSE 'set' END,updated_at
+    FROM file_labels WHERE provenance='user' AND model='' AND attribution='user'
+    ORDER BY updated_at DESC,rowid DESC";
+
+/// Step 10: the user's own labels get their own store, filled from his rows, then the triggers that keep
+/// the rows an echo of it.
+fn to_10(con: &Connection) -> Result<()> {
+    let (table, triggers) = SCHEMA_10_SQL
+        .split_once("-- his statement written")
+        .expect("schema/v10.sql: the table, then its triggers");
+    con.execute_batch(table)?;
+    con.execute(
+        &format!(
+            "INSERT OR IGNORE INTO user_labels(file_id,label_id,user_id,yes,how,at) {HIS_ROWS}"
+        ),
+        [],
+    )?;
+    con.execute_batch(&format!("-- his statement written{triggers}"))?;
+    Ok(())
+}
+
+/// Bring the archive at `path` from schema 8 or 9 to the current schema. A full copy of the database is
+/// written next to it first (`<name>-before-schema-10-<time>.sqlite`), and the upgrade runs in one
 /// transaction, so it either happens whole or not at all. An archive that is already current is left
 /// alone; any other version is refused.
 pub fn upgrade(path: &Path) -> Result<Upgraded> {
@@ -218,7 +253,7 @@ pub fn upgrade(path: &Path) -> Result<Upgraded> {
             backup: None,
         });
     }
-    if found != PREVIOUS_VERSION {
+    if !upgradable(found) {
         return Err(Error::SchemaVersion {
             found,
             expected: SCHEMA_VERSION,
@@ -226,7 +261,17 @@ pub fn upgrade(path: &Path) -> Result<Upgraded> {
     }
     let backup = backup_path(path);
     con.execute("VACUUM INTO ?", [backup.to_string_lossy()])?;
-    in_transaction(&con, to_9)?;
+    in_transaction(&con, |con| {
+        if found < 9 {
+            to_9(con)?;
+        }
+        to_10(con)?;
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
+            [SCHEMA_VERSION.to_string()],
+        )?;
+        Ok(())
+    })?;
     Ok(Upgraded {
         from: found,
         backup: Some(backup),

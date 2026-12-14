@@ -60,6 +60,8 @@ fn run(python: &str, args: &[&str]) -> Value {
 }
 
 fn writer_on(dir: &Path) -> Writer {
+    // an archive Python made is schema 9; schema 10 only adds the user's own store
+    skrynia_store::upgrade::upgrade(&dir.join("skrynia.sqlite")).unwrap();
     Writer::start(Archive::open(dir.join("skrynia.sqlite")).unwrap())
 }
 

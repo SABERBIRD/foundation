@@ -4,9 +4,10 @@
 //! other: they meet only here, so every record this crate writes has the form the Python code writes.
 //!
 //! - The schema snapshot in `rust/schema/` is dumped from the Python code by `rust/tools/python_reference.py`
-//!   (the Python side is no longer developed; its last schema, 9, is the one this core keeps).
+//!   (the Python side is no longer developed; its last schema, 9, is the base of this core). Schema 10
+//!   adds `schema/v10.sql` on top: the user's own labels kept apart in `user_labels`.
 //!   [`Archive::open`] accepts only [`SCHEMA_VERSION`] and never changes the schema of an existing archive on
-//!   its own; [`upgrade::upgrade`] brings a schema 8 archive up when the user asks, after copying it.
+//!   its own; [`upgrade::upgrade`] brings a schema 8 or 9 archive up when the user asks, after copying it.
 //!   [`Archive::create`] makes a new archive from the snapshot.
 //! - The schema's triggers call SQL functions that both sides register ([`functions`]).
 //! - Every write runs in one `BEGIN IMMEDIATE` transaction ([`Archive::write`]); the functions that write
@@ -24,7 +25,7 @@ mod time;
 pub mod upgrade;
 pub mod writer;
 
-pub use archive::{Archive, SCHEMA_SQL, SCHEMA_VERSION};
+pub use archive::{Archive, SCHEMA_10_SQL, SCHEMA_SQL, SCHEMA_VERSION};
 pub use time::{dumps, now};
 pub use writer::{Pending, Priority, Writer};
 

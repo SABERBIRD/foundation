@@ -820,7 +820,42 @@ def s37(w):
     check("інший формат" in text.lower(), f"картка не каже, що формати різні: {text[:200]}")
 
 
-SCENARIOS = {"S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
+def s42(w):
+    """A label put on several files at once is his, as one put by hand: the archive's question about that label
+    on those files is gone, also when another label has the same name (the user, 2026-12-14)."""
+    home(w)
+    names = ["місто-00.jpg", "місто-01.jpg", "місто-02.jpg"]
+    idx = w.js("const h=[...document.querySelectorAll('#hits .hit')];return arguments[0].map(n=>h.findIndex(x=>x._hit&&x._hit.name===n))", names)
+    check(all(i >= 0 for i in idx), f"у тестовому архіві немає {names}")
+    hit = lambda i: w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i)
+    chip = "return [...document.querySelectorAll('#ql .labs .label')].filter(x=>x.textContent.includes('Озеро')).map(x=>x.classList.contains('unsure'))"
+
+    def viewer(i):
+        w.click(hit(i), count=2)
+        w.wait("return !document.getElementById('ql').hidden", "подвійний клік не відкрив перегляд")
+        w.wait(chip.replace("return ", "return (") + ").length>0", "у перегляді немає мітки «Озеро»", 10)
+        got = w.js(chip)
+        w.key(KEY["esc"])
+        w.wait("return document.getElementById('ql').hidden", "Esc не закрив перегляд")
+        return got
+
+    check(viewer(idx[0]) == [True], "до початку «Озеро» мало бути питанням архіву")
+    w.click(hit(idx[0]))
+    for i in idx[1:]:
+        w.click(hit(i), mods=[KEY["ctrl"]])
+    w.click(w.find("#search .selbar .selbar-pick > button", 5))
+    w.wait("return document.activeElement && document.activeElement.matches('#search .selbar input')", "поле мітки не отримало курсор")
+    w.keys("Озеро")
+    w.key(KEY["enter"])
+    w.wait("return !document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes('Озеро')",
+           "мітку не поставлено")
+    w.key(KEY["esc"])
+    for i in idx:
+        got = viewer(i)
+        check(got == [False], f"після «Додати мітку» на {names[idx.index(i)]} «Озеро» показано як {got} (True = запропонована)")
+
+
+SCENARIOS = {"S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40}

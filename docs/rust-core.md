@@ -70,13 +70,13 @@ Milestone 1 already has the writer thread with two priorities ([`skrynia-store`]
 
 ## How Python and Rust share one database
 
-- **The schema is 9, and an upgrade is always asked for.** The Rust core opens only a database at schema 9 and
+- **The schema is 10, and an upgrade is always asked for.** The Rust core opens only a database at schema 10 and
   refuses any other version, so it never upgrades or downgrades an archive behind the user's back. An archive at
-  schema 8 is upgraded only when the user asks: `skrynia-rs --data FOLDER upgrade`, or the «Оновити архів» button
-  that the window shows when it refuses a schema 8 archive. The upgrade first copies the database next to it
-  (`skrynia-before-schema-9-YYYYMMDD-HHMMSS.sqlite`, made with SQLite's `VACUUM INTO`), then does the same steps as
-  Codex's Python migration in one transaction (`skrynia-store/src/upgrade.rs`). Older archives still need the
-  Python `migrate-labels` first.
+  schema 8 or 9 is upgraded only when the user asks: `skrynia-rs --data FOLDER upgrade`, or the «Оновити архів»
+  button that the window shows when it refuses such an archive. The upgrade first copies the database next to it
+  (`skrynia-before-schema-10-YYYYMMDD-HHMMSS.sqlite`, made with SQLite's `VACUUM INTO`), then, in one transaction,
+  does the same steps as Codex's Python migration to 9 when needed and adds the user's own store of schema 10
+  (`skrynia-store/src/upgrade.rs`). Older archives still need the Python `migrate-labels` first.
 - **The schema snapshot.** `rust/schema/v9.sql` is the exact schema that the Python code creates for a new
   archive, dumped by `rust/tools/dump_schema.py`. The Rust core uses it to create a new, empty archive (tests
   do this), and a test checks the snapshot against the current Python code when Python is available. When the
@@ -782,6 +782,15 @@ card and the search index read `applied_statements`, so an open event proposal i
 label. Adding or removing an alias in the window writes both the label's note and the archive's `label_aliases` row
 (the note stays where the user's aliases live; the row is what search and the Python code read). The upgrade from
 schema 8 was checked against Codex's Python migration on the same archive: every table and view came out the same.
+
+### Schema 10: his labels in a store of their own (2026-12-14)
+
+`rust/schema/v10.sql` adds `user_labels` on top of schema 9: the user's own statements, «так» or «точно ні», and
+nothing the archive works out (docs/decisions.md, «His labels first»). `labels::assign` writes a statement of his
+there first; triggers keep its copy in `file_labels` (provenance `user`, model `''`, attribution `user`) an exact
+echo and refuse any other write that would create, flip or re-attribute it; deleting the copy (unmark, a deleted
+label or file) takes it out of his store too. Readers keep reading `file_labels` and the views. Python makes
+schema 9; the interop tests bring its archive up to 10 before Rust opens it.
 
 ### Planned: reading notes (decided on the call of 2026-12-12)
 

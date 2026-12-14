@@ -5,10 +5,12 @@ use skrynia_store::labels::{assign, label_id, Assign, Scope};
 use skrynia_store::upgrade::{upgrade, Upgraded};
 use skrynia_store::{Archive, Error};
 
-/// Turn a new archive back into schema 8: schema 9 only adds these objects.
+/// Turn a new archive back into schema 8: schemas 9 and 10 only add these objects.
 fn as_schema_8(con: &Connection) {
     con.execute_batch(
-        "DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
+        "DROP TRIGGER user_labels_guard_insert; DROP TRIGGER user_labels_guard_update;
+         DROP TRIGGER user_labels_copy_gone; DROP TABLE user_labels;
+         DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
          DROP VIEW finding_candidates; DROP TABLE previously_adopted_events; DROP TABLE label_aliases;
          UPDATE meta SET value='8' WHERE key='schema_version';",
     )
@@ -50,7 +52,7 @@ fn schema_8_is_copied_then_upgraded_once() {
         Archive::open(&path),
         Err(Error::SchemaVersion {
             found: 8,
-            expected: 9
+            expected: 10
         })
     ));
 
@@ -121,7 +123,7 @@ fn schema_8_is_copied_then_upgraded_once() {
     assert_eq!(
         upgrade(&path).unwrap(),
         Upgraded {
-            from: 9,
+            from: 10,
             backup: None
         }
     );
@@ -139,7 +141,7 @@ fn other_versions_are_refused() {
         upgrade(&path),
         Err(Error::SchemaVersion {
             found: 7,
-            expected: 9
+            expected: 10
         })
     ));
     assert_eq!(
@@ -147,4 +149,132 @@ fn other_versions_are_refused() {
         1,
         "no copy for a refused archive"
     );
+}
+
+/// Turn a new archive back into schema 9: schema 10 only adds the user's own store.
+fn as_schema_9(con: &Connection) {
+    con.execute_batch(
+        "DROP TRIGGER user_labels_guard_insert; DROP TRIGGER user_labels_guard_update;
+         DROP TRIGGER user_labels_copy_gone; DROP TABLE user_labels;
+         UPDATE meta SET value='9' WHERE key='schema_version';",
+    )
+    .unwrap();
+}
+
+/// The user, 2026-12-14: «мітки ті, що ставить користувач, вони записуються просто як 100% так чи 100%
+/// ні, просто в окремому місці». His statements move into their own store one for one; the archive's
+/// layer stays as it was; nothing is lost; afterwards nothing but his store can change them.
+#[test]
+fn schema_9_keeps_every_label_of_his_in_his_own_store() {
+    let (dir, mut archive) = common::new_archive();
+    let (sea, cat, old, f) = archive
+        .write(|con| {
+            let f: Vec<String> = ['a', 'b', 'c'].iter().map(|c| common::add_file(con, *c)).collect();
+            let sea = label_id(con, "tag", "Море", None, None, Some(1), Scope::Own)?;
+            let cat = label_id(con, "tag", "Кіт", None, None, Some(1), Scope::Own)?;
+            let old = label_id(con, "tag", "Старе", None, None, Some(1), Scope::Own)?;
+            Ok((sea, cat, old, f))
+        })
+        .unwrap();
+    as_schema_9(archive.connection());
+    // rows as schema 9 holds them: his yes, his «точно ні», a confirmed one, a historical one and the
+    // archive's own guess beside his
+    {
+        let con = archive.connection();
+        let row = |fid: &str, lid: &str, prov: &str, model: &str, src: &str, value: f64, attr: &str| {
+            con.execute(
+                "INSERT INTO file_labels(file_id,label_id,user_id,source,model,provenance,value,confidence,
+                 confirmations,created_at,updated_at,attribution,solid) VALUES(?,?,?,?,?,?,?,.8,1,'2026','2026',?,?)",
+                params![fid, lid, (prov == "user").then_some(1), src, model, prov, value, attr, prov == "user"],
+            )
+            .unwrap();
+        };
+        row(&f[0], &sea, "user", "", "set", 0.8, "user");
+        row(&f[1], &sea, "user", "", "confirmed", 0.8, "user");
+        row(&f[2], &sea, "user", "", "set", -0.8, "user");
+        row(&f[0], &old, "user", "", "set", 0.5, "historical");
+        row(&f[1], &cat, "model", "clip", "derived", 0.6, "archive");
+        row(&f[0], &cat, "model", "clip", "derived", 0.6, "archive");
+    }
+    let before: Vec<(String, String, String, f64, String)> = all_rows(archive.connection());
+    let path = common::db_path(&dir);
+    drop(archive);
+    let done = upgrade(&path).unwrap();
+    assert_eq!(done.from, 9);
+    assert!(done.backup.is_some(), "a copy first");
+
+    let mut archive = Archive::open(&path).unwrap();
+    assert_eq!(all_rows(archive.connection()), before, "the rows of the archive are as they were");
+    let his = |con: &Connection| -> Vec<(String, String, i64, String)> {
+        let mut st = con
+            .prepare("SELECT file_id,label_id,yes,how FROM user_labels ORDER BY file_id,label_id")
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    assert_eq!(
+        his(archive.connection()),
+        vec![
+            (f[0].clone(), sea.clone(), 1, "set".into()),
+            (f[1].clone(), sea.clone(), 1, "confirmed".into()),
+            (f[2].clone(), sea.clone(), 0, "set".into()),
+        ],
+        "his three statements, the historical one and the archive's left out"
+    );
+
+    // the archive cannot write or turn a statement of his
+    let con = archive.connection();
+    assert!(con
+        .execute("UPDATE file_labels SET value=-0.5 WHERE file_id=? AND label_id=? AND provenance='user'", params![f[0], sea])
+        .is_err());
+    assert!(con
+        .execute("UPDATE file_labels SET attribution='archive' WHERE file_id=? AND label_id=? AND provenance='user'", params![f[1], sea])
+        .is_err());
+    assert!(con
+        .execute(
+            "INSERT INTO file_labels(file_id,label_id,user_id,source,model,provenance,value,confidence,
+             confirmations,created_at,updated_at,attribution,solid) VALUES(?,?,1,'set','','user',.9,.9,1,'x','x','user',1)",
+            params![f[2], cat],
+        )
+        .is_err());
+    // the archive's own confidence about his label it may keep
+    con.execute("UPDATE file_labels SET confidence=.42 WHERE file_id=? AND label_id=? AND provenance='user'", params![f[0], sea])
+        .unwrap();
+
+    // his own acts go through his store: a new «так», a changed mind, a label taken back
+    archive
+        .write(|con| {
+            let user = Assign { sign: 1, confidence: 0.7, statement_source: Some("set"), attribution: Some("user"), ..Default::default() };
+            assign(con, &f[2], &cat, "user", &user)?;
+            assign(con, &f[2], &sea, "user", &user)?;
+            con.execute("DELETE FROM file_labels WHERE file_id=? AND label_id=? AND provenance='user'", params![f[1], sea])?;
+            Ok(())
+        })
+        .unwrap();
+    let now = his(archive.connection());
+    assert!(now.contains(&(f[2].clone(), cat.clone(), 1, "set".into())));
+    assert!(now.contains(&(f[2].clone(), sea.clone(), 1, "set".into())));
+    assert!(!now.iter().any(|r| r.0 == f[1] && r.1 == sea), "taken back: gone from his store too");
+    let copies: i64 = archive
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM trusted_label_statements t JOIN user_labels u USING(file_id,label_id)
+             WHERE (t.value>0)=(u.yes=1)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(copies as usize, now.len(), "every statement of his has its copy for the pages");
+}
+
+fn all_rows(con: &Connection) -> Vec<(String, String, String, f64, String)> {
+    let mut st = con
+        .prepare("SELECT file_id,label_id,provenance||' '||model||' '||source,value,attribution FROM file_labels ORDER BY rowid")
+        .unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
 }

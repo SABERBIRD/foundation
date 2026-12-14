@@ -11,6 +11,7 @@ python3 "$here/make_archive.py" "$work/src"
 ./target/debug/skrynia-rs --data "$work/arch" import "$work/src" >/dev/null
 ./target/debug/skrynia-rs --data "$work/arch" parse >/dev/null 2>&1 || true
 ./target/debug/skrynia-rs --data "$work/arch" duplicates >/dev/null
+python3 "$here/twins.py" "$work/arch"
 mkdir -p "$work/shots"
 status=0
 SHOTS="$work/shots" python3 "$here/scenarios.py" ./target/debug/skrynia "$work/arch" "$@" || status=$?

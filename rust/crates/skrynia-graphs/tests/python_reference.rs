@@ -123,6 +123,7 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
     let built = run(&python, &["build", folder]);
     assert_eq!(built["files"], 240);
     let py = run(&python, &["compute", folder]);
+    skrynia_store::upgrade::upgrade(&dir.path().join("skrynia.sqlite")).unwrap();
     let con = Archive::reader(dir.path().join("skrynia.sqlite")).unwrap();
 
     // facts

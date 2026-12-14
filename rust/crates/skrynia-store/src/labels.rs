@@ -209,14 +209,48 @@ pub fn assign(
     require_write(con)?;
     let t = now();
     let user = (source == "user").then_some(opt.user_id);
-    let row: Option<(i64, bool, String)> = con
-        .query_row(
-            "SELECT rowid,solid,source FROM file_labels WHERE file_id=? AND label_id=?
+    let find = || -> rusqlite::Result<Option<(i64, bool, String, String)>> {
+        con.query_row(
+            "SELECT rowid,solid,source,attribution FROM file_labels WHERE file_id=? AND label_id=?
              AND provenance=? AND model=? AND user_id IS ?",
             params![file_id, label, source, opt.model, user],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
-        .optional()?;
+        .optional()
+    };
+    let mut row = find()?;
+    // the user's own statement lives in user_labels (schema 10); the row here is its copy
+    if source == "user" && opt.model.is_empty() {
+        let was_his = row.as_ref().is_some_and(|r| r.3 == "user");
+        let his = match opt.attribution {
+            Some(a) => a == "user",
+            None => was_his,
+        };
+        if his {
+            let how = match opt.statement_source.filter(|s| !s.is_empty()) {
+                Some("confirmed") => "confirmed",
+                Some(_) => "set",
+                None => match row.as_ref().map(|r| r.2.as_str()) {
+                    Some("confirmed") => "confirmed",
+                    _ => "set",
+                },
+            };
+            con.execute(
+                "INSERT INTO user_labels(file_id,label_id,user_id,yes,how,at) VALUES(?,?,?,?,?,?)
+                 ON CONFLICT(file_id,label_id,user_id) DO UPDATE SET yes=excluded.yes,how=excluded.how,at=excluded.at",
+                params![file_id, label, opt.user_id, opt.sign > 0, how, t],
+            )?;
+            row = find()?;
+        } else if was_his {
+            // he takes his word back (an undo to what was before it): it leaves his store
+            con.execute(
+                "DELETE FROM user_labels WHERE file_id=? AND label_id=? AND user_id=?",
+                params![file_id, label, opt.user_id],
+            )?;
+            row = find()?;
+        }
+    }
+    let row = row.map(|(id, solid, src, _)| (id, solid, src));
     if let Some((_, true, _)) = row {
         if source != "user" {
             return Ok(());

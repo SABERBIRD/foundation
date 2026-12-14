@@ -128,7 +128,9 @@ fn a_schema_8_archive_is_brought_up_and_its_old_folders_moved() {
     {
         let con = rusqlite::Connection::open(Core::db(&data)).unwrap();
         con.execute_batch(
-            "DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
+            "DROP TRIGGER user_labels_guard_insert; DROP TRIGGER user_labels_guard_update;
+             DROP TRIGGER user_labels_copy_gone; DROP TABLE user_labels;
+             DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
              DROP VIEW finding_candidates; DROP TABLE previously_adopted_events; DROP TABLE label_aliases;
              UPDATE meta SET value='8' WHERE key='schema_version';",
         )

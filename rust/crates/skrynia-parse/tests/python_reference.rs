@@ -84,6 +84,7 @@ fn parsing_matches_python() {
 
     let rust = PathBuf::from(dirs["rust"].as_str().unwrap());
     let db = rust.join("skrynia.sqlite");
+    skrynia_store::upgrade::upgrade(&db).unwrap();
     let writer = Writer::start(Archive::open(&db).unwrap());
     let reader = Archive::reader(&db).unwrap();
     let counts = run_queue(
