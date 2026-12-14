@@ -125,8 +125,7 @@ impl Core {
     /// How many files of an archive (of this schema or the previous one) lie in old year/month folders,
     /// read without opening it for work; 0 when that cannot be read.
     pub fn old_folders(data: &Path) -> usize {
-        let flags =
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
         Connection::open_with_flags(Self::db(data), flags)
             .ok()
             .and_then(|con| skrynia_import::arrange::dated_files(&con).ok())
@@ -211,11 +210,9 @@ impl Core {
 
     fn check_volume(&self) -> Res<()> {
         if !self.own_originals()? {
-            return Err(
-                "Оригінали цього архіву лежать в іншій папці: це копія архіву. Додавати файли \
+            return Err("Оригінали цього архіву лежать в іншій папці: це копія архіву. Додавати файли \
                         можна лише в самому архіві."
-                    .into(),
-            );
+                .into());
         }
         Ok(())
     }
@@ -252,11 +249,9 @@ impl Core {
     /// gets (files done, files in all).
     pub fn to_root_run(&self, progress: impl FnMut(usize, usize)) -> Res<serde_json::Value> {
         if !self.own_originals()? {
-            return Err(
-                "Оригінали цього архіву лежать в іншій папці: це копія архіву. Перекласти \
+            return Err("Оригінали цього архіву лежать в іншій папці: це копія архіву. Перекласти \
                         файли можна лише в самому архіві."
-                    .into(),
-            );
+                .into());
         }
         let done = skrynia_import::arrange::run(&self.writer, progress).map_err(err)?;
         Ok(done.to_json())

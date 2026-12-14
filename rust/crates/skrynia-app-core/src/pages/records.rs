@@ -48,10 +48,9 @@ pub fn service(core: &Core, args: &Value) -> Res<Value> {
         )
         .map_err(err)?;
     let rows = st
-        .query_map(
-            params![lid, SERVICE_FILES, i64::from(name == UNPARSED)],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-        )
+        .query_map(params![lid, SERVICE_FILES, i64::from(name == UNPARSED)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
@@ -140,8 +139,7 @@ fn num_of(v: &Value, key: &str) -> i64 {
 }
 
 fn label_name(con: &rusqlite::Connection, id: &str) -> Option<String> {
-    con.query_row("SELECT name FROM labels WHERE id=?", [id], |r| r.get(0))
-        .ok()
+    con.query_row("SELECT name FROM labels WHERE id=?", [id], |r| r.get(0)).ok()
 }
 
 /// What a journal row is about, in words: a file by its name, a label by its name, an import by its number.
@@ -158,9 +156,7 @@ fn what_of(con: &rusqlite::Connection, entity: &str, id: &str) -> String {
             .ok()
             .map(|rel| rel.rsplit('/').next().unwrap_or(&rel).to_owned())
             .unwrap_or_else(short),
-        "label" => label_name(con, id)
-            .map(|n| format!("мітка «{n}»"))
-            .unwrap_or_else(short),
+        "label" => label_name(con, id).map(|n| format!("мітка «{n}»")).unwrap_or_else(short),
         "batch" => format!("імпорт {id}"),
         _ => short(),
     }
@@ -347,9 +343,7 @@ fn trash_origin(con: &rusqlite::Connection, id: &str, old_dups: bool) -> Res<Val
         (_, Some((_, at, folder))) if newest(&with_folder) > newest(&by_hand) => {
             json!({"kind": "folder", "folder": folder, "at": at, "restored": restored})
         }
-        (Some((_, at, how)), _) => {
-            json!({"kind": "user", "how": how, "at": at, "restored": restored})
-        }
+        (Some((_, at, how)), _) => json!({"kind": "user", "how": how, "at": at, "restored": restored}),
         _ if old_dups => json!({"kind": "old-dups", "restored": restored}),
         _ => json!({"kind": "unknown", "restored": restored}),
     })
@@ -386,9 +380,7 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
         f["was"] = json!(before);
         f["origin"] = trash_origin(&con, &id, f["why"].as_str() != Some("у кошику"))?;
     }
-    Ok(
-        json!({"auto": auto, "total": files.len(), "files": files, "folder": skrynia_import::trash::TRASH}),
-    )
+    Ok(json!({"auto": auto, "total": files.len(), "files": files, "folder": skrynia_import::trash::TRASH}))
 }
 
 const DUP_GROUPS: usize = 300;
@@ -504,11 +496,7 @@ pub fn dups(core: &Core) -> Res<Value> {
                     _ => "",
                 }
                 .into(),
-                why: if trashed {
-                    dedupe_why(extra)
-                } else {
-                    String::new()
-                },
+                why: if trashed { dedupe_why(extra) } else { String::new() },
                 id,
                 trashed,
                 size,
@@ -537,7 +525,8 @@ pub fn dups(core: &Core) -> Res<Value> {
     let (mut n_proposed, mut n_agreed) = (0usize, 0usize);
     for g in &all {
         let active: Vec<&Member> = g.members.iter().filter(|m| !m.trashed).collect();
-        let ids: std::collections::HashSet<String> = active.iter().map(|m| m.id.clone()).collect();
+        let ids: std::collections::HashSet<String> =
+            active.iter().map(|m| m.id.clone()).collect();
         let is_agreed = active.len() >= 2 && agreed_sets.iter().any(|set| ids.is_subset(set));
         // the same pixels in every file: nothing for the model to doubt. Still not «Дублікати»: those are
         // the same bytes, and the same bytes are one record here (shown as `places` below), so a group of
@@ -552,8 +541,7 @@ pub fn dups(core: &Core) -> Res<Value> {
         } else {
             1.0
         };
-        let shown =
-            active.len() >= 2 && (is_agreed || score >= skrynia_import::dupmodel::THRESHOLD);
+        let shown = active.len() >= 2 && (is_agreed || score >= skrynia_import::dupmodel::THRESHOLD);
         let extra = active.iter().map(|m| m.size).sum::<i64>()
             - active.iter().map(|m| m.size).max().unwrap_or(0);
         if shown {
@@ -568,12 +556,7 @@ pub fn dups(core: &Core) -> Res<Value> {
             }
         }
         let gone = g.members.iter().filter(|m| m.trashed).count();
-        bin_bytes += g
-            .members
-            .iter()
-            .filter(|m| m.trashed)
-            .map(|m| m.size)
-            .sum::<i64>();
+        bin_bytes += g.members.iter().filter(|m| m.trashed).map(|m| m.size).sum::<i64>();
         let render = |only_active: bool| -> Res<Value> {
             let chosen: Vec<&Member> = g
                 .members

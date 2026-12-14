@@ -40,18 +40,11 @@ mod tests {
         let v = options(&core).unwrap();
         assert!(v["models"].as_array().unwrap().len() >= 5);
         assert!(v["current"].is_string());
-        let f = v["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|f| f["key"] == "describe")
-            .unwrap();
+        let f = v["features"].as_array().unwrap().iter().find(|f| f["key"] == "describe").unwrap();
         assert_ne!(f["state"], "installed");
         let v = choose(&core, "qwen3-vl-2b").unwrap();
         assert_eq!(v["current"], "qwen3-vl-2b");
         assert!(choose(&core, "nothing").is_err());
-        assert!(add(&core, "not a name")
-            .unwrap_err()
-            .contains("Hugging Face"));
+        assert!(add(&core, "not a name").unwrap_err().contains("Hugging Face"));
     }
 }

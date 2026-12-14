@@ -82,9 +82,7 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
         .into_iter()
         .map(|mut b| {
             let id = b["id"].as_i64();
-            b["samples"] = json!(id
-                .map(|i| crate::browse::batch_sample(&con, i, 8))
-                .unwrap_or_default());
+            b["samples"] = json!(id.map(|i| crate::browse::batch_sample(&con, i, 8)).unwrap_or_default());
             b["stories"] = stories
                 .iter()
                 .filter(|s| s.batch == id)

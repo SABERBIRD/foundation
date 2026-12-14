@@ -291,19 +291,11 @@ fn a_linked_file_goes_to_the_bin_with_its_links_and_comes_back_with_them() {
     let a = dir.path().join("а");
     write(&a.join("IMG_1.txt"), "кадр\n");
     write(&a.join("IMG_9.txt"), "без посилань\n");
-    core.add_paths(
-        &[a.join("IMG_1.txt"), a.join("IMG_9.txt")],
-        "Фото",
-        |_, _| {},
-    )
-    .unwrap();
+    core.add_paths(&[a.join("IMG_1.txt"), a.join("IMG_9.txt")], "Фото", |_, _| {})
+        .unwrap();
     let b = dir.path().join("б");
     write(&b.join("IMG_1.txt"), "кадр\n");
-    let q = questions(
-        &core
-            .add_paths(&[b.join("IMG_1.txt")], "Карпати", |_, _| {})
-            .unwrap(),
-    );
+    let q = questions(&core.add_paths(&[b.join("IMG_1.txt")], "Карпати", |_, _| {}).unwrap());
     conflicts::answer(&core, &q[0], "link").unwrap();
     let fid = q[0]["new_id"].as_str().unwrap().to_string();
     let other = browse::folder(&core, "Фото").unwrap()["files"]
@@ -317,12 +309,7 @@ fn a_linked_file_goes_to_the_bin_with_its_links_and_comes_back_with_them() {
         .to_string();
 
     // the window learns which files to ask about: only the one with a link
-    let l = pages::page(
-        &core,
-        "links_of",
-        &serde_json::json!({"files": [fid, other]}),
-    )
-    .unwrap();
+    let l = pages::page(&core, "links_of", &serde_json::json!({"files": [fid, other]})).unwrap();
     let asked = l["files"].as_array().unwrap();
     assert_eq!(asked.len(), 1, "{l}");
     assert_eq!(asked[0]["id"], fid.as_str());
@@ -330,12 +317,7 @@ fn a_linked_file_goes_to_the_bin_with_its_links_and_comes_back_with_them() {
     assert_eq!(asked[0]["links"][0], "Карпати");
 
     // «У кошик разом з посиланнями»
-    pages::act(
-        &core,
-        "trash",
-        &serde_json::json!({"files": [fid], "how": "key"}),
-    )
-    .unwrap();
+    pages::act(&core, "trash", &serde_json::json!({"files": [fid], "how": "key"})).unwrap();
     assert!(!originals.join("Карпати/IMG_1.txt.skrynia").exists());
     assert!(names(&core, "Карпати").is_empty());
     let rep = skrynia_import::import::check(&core.reader().unwrap(), false, |_| {}).unwrap();
@@ -347,8 +329,5 @@ fn a_linked_file_goes_to_the_bin_with_its_links_and_comes_back_with_them() {
     assert_eq!(skrynia_import::places::read_link(&link).unwrap().0, fid);
     assert!(originals.join("Фото/IMG_1.txt").is_file());
     assert_eq!(names(&core, "Карпати"), ["IMG_1.txt"]);
-    assert_eq!(
-        browse::folder(&core, "Карпати").unwrap()["files"][0]["place_kind"],
-        "link"
-    );
+    assert_eq!(browse::folder(&core, "Карпати").unwrap()["files"][0]["place_kind"], "link");
 }

@@ -166,11 +166,7 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
         let day = |m: Option<&String>| {
             m.and_then(|m| f.files.get(m))
                 .filter(|r| !r.mtime_date)
-                .and_then(|r| {
-                    r.taken_at
-                        .as_deref()
-                        .map(|t| t.chars().take(10).collect::<String>())
-                })
+                .and_then(|r| r.taken_at.as_deref().map(|t| t.chars().take(10).collect::<String>()))
         };
         // «та сама річ» gets a name one can tell apart: the label most of its files already have, or
         // what its file names share; that label is what «Так» puts on all of them
@@ -210,18 +206,8 @@ fn findings_page(core: &Core, args: &Value) -> Res<Value> {
 /// «березень 2025», «березень–травень 2025» or «2023–2026» for days given as yyyy-mm-dd.
 fn period(from: Option<&str>, to: Option<&str>) -> Option<String> {
     const MONTHS: [&str; 12] = [
-        "січень",
-        "лютий",
-        "березень",
-        "квітень",
-        "травень",
-        "червень",
-        "липень",
-        "серпень",
-        "вересень",
-        "жовтень",
-        "листопад",
-        "грудень",
+        "січень", "лютий", "березень", "квітень", "травень", "червень",
+        "липень", "серпень", "вересень", "жовтень", "листопад", "грудень",
     ];
     let parse = |d: &str| -> Option<(String, usize)> {
         let y = d.get(0..4)?.to_owned();
@@ -229,11 +215,7 @@ fn period(from: Option<&str>, to: Option<&str>) -> Option<String> {
         (1..=12).contains(&m).then_some((y, m))
     };
     let (a, b) = (parse(from?)?, parse(to.or(from)?)?);
-    let (a, b) = if (a.0.as_str(), a.1) <= (b.0.as_str(), b.1) {
-        (a, b)
-    } else {
-        (b, a)
-    };
+    let (a, b) = if (a.0.as_str(), a.1) <= (b.0.as_str(), b.1) { (a, b) } else { (b, a) };
     Some(if a == b {
         format!("{} {}", MONTHS[a.1 - 1], a.0)
     } else if a.0 == b.0 {
@@ -255,29 +237,19 @@ fn suggest_name(con: &Connection, g: &findings::Group) -> String {
     if g.proposed_label.is_some() {
         let own = findings::short_name(&g.name);
         // «Рюкзак 2» is «Рюкзак»: the next set of the same thing gets the same label
-        let own = own
-            .trim_end_matches(|c: char| c.is_ascii_digit())
-            .trim_end()
-            .to_owned();
+        let own = own.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_owned();
         // an existing label of these files wins over a new name of the archive's
         if real && label_exists(con, &existing) {
             return existing;
         }
         return own;
     }
-    if real {
-        existing
-    } else {
-        String::new()
-    }
+    if real { existing } else { String::new() }
 }
 
 /// A card of the label checks that is not «поставити мітку»: take one off, merge two, split one.
 fn is_check(g: &findings::Group) -> bool {
-    matches!(
-        g.kind,
-        findings::Kind::Extra | findings::Kind::Merge | findings::Kind::Split
-    )
+    matches!(g.kind, findings::Kind::Extra | findings::Kind::Merge | findings::Kind::Split)
 }
 
 /// A label's name as he sees it.
@@ -295,74 +267,42 @@ fn label_name(con: &Connection, id: &str) -> String {
 /// missing, extra, merge or split; `about` the label it is about, `other` the second label (merge; for
 /// extra, the label the files look like); `sets` the file sets to show side by side, each with its
 /// caption. `files` gives each set's files (thumbnails on the list, all files on the card).
-fn add_ask(
-    con: &Connection,
-    card: &mut Value,
-    g: &findings::Group,
-    files: impl Fn(&[String]) -> Value,
-) {
+fn add_ask(con: &Connection, card: &mut Value, g: &findings::Group, files: impl Fn(&[String]) -> Value) {
     let about = g.proposed_label.as_ref().or(g.label.as_ref()).map(|id| {
-        let name = if g.kind == findings::Kind::Event {
-            g.name.clone()
-        } else {
-            label_name(con, id)
-        };
+        let name = if g.kind == findings::Kind::Event { g.name.clone() } else { label_name(con, id) };
         json!({"id": id, "name": name})
     });
-    let other = g
-        .other
-        .as_ref()
-        .map(|id| json!({"id": id, "name": label_name(con, id)}));
-    let name_of = |v: &Option<Value>| {
-        v.as_ref()
-            .and_then(|x| x["name"].as_str())
-            .unwrap_or("")
-            .to_owned()
-    };
+    let other = g.other.as_ref().map(|id| json!({"id": id, "name": label_name(con, id)}));
+    let name_of = |v: &Option<Value>| v.as_ref().and_then(|x| x["name"].as_str()).unwrap_or("").to_owned();
     let (a, b) = (name_of(&about), name_of(&other));
     let set = |caption: &str, list: &[String]| json!({"caption": caption, "count": list.len(), "files": files(list)});
     let sets: Vec<Value> = match g.kind {
         // the two labels as they are; «Так» makes them one
-        findings::Kind::Merge if g.sets.len() == 2 => {
-            vec![set(&a, &g.sets[0]), set(&b, &g.sets[1])]
-        }
+        findings::Kind::Merge if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set(&b, &g.sets[1])],
         // the label as it stays and the part that would get its own name
-        findings::Kind::Split if g.sets.len() == 2 => {
-            vec![set(&a, &g.sets[0]), set("", &g.sets[1])]
-        }
+        findings::Kind::Split if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set("", &g.sets[1])],
         // the label's own files and the ones it seems not to fit
-        findings::Kind::Extra if g.sets.len() == 2 => vec![
-            set(&a, &g.sets[0]),
-            set(&format!("схожі на «{b}»"), &g.sets[1]),
-        ],
+        findings::Kind::Extra if g.sets.len() == 2 => vec![set(&a, &g.sets[0]), set(&format!("схожі на «{b}»"), &g.sets[1])],
         _ => Vec::new(),
     };
     // the same, as before / after (the window marks a file on one side by its id)
     let union = |sets: &[Vec<String>]| -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
-        sets.iter()
-            .flatten()
-            .filter(|f| seen.insert(f.as_str()))
-            .cloned()
-            .collect()
+        sets.iter().flatten().filter(|f| seen.insert(f.as_str())).cloned().collect()
     };
-    let side = |id: Option<&String>, name: &str, list: &[String]| json!({"label_id": id, "name": name, "count": list.len(), "files": files(list)});
+    let side = |id: Option<&String>, name: &str, list: &[String]| {
+        json!({"label_id": id, "name": name, "count": list.len(), "files": files(list)})
+    };
     match g.kind {
         findings::Kind::Merge if g.sets.len() == 2 => {
             let (na, nb) = (g.sets[0].len(), g.sets[1].len());
             let kept = if na >= nb { a.clone() } else { b.clone() };
-            card["before"] = json!([
-                side(g.label.as_ref(), &a, &g.sets[0]),
-                side(g.other.as_ref(), &b, &g.sets[1])
-            ]);
+            card["before"] = json!([side(g.label.as_ref(), &a, &g.sets[0]), side(g.other.as_ref(), &b, &g.sets[1])]);
             card["after"] = json!([side(None, &kept, &union(&g.sets))]);
         }
         findings::Kind::Split if g.sets.len() == 2 => {
             card["before"] = json!([side(g.label.as_ref(), &a, &union(&g.sets))]);
-            card["after"] = json!([
-                side(g.label.as_ref(), &a, &g.sets[0]),
-                side(None, "", &g.sets[1])
-            ]);
+            card["after"] = json!([side(g.label.as_ref(), &a, &g.sets[0]), side(None, "", &g.sets[1])]);
             card["names"] = json!([a.clone(), ""]);
         }
         _ => {}
@@ -373,10 +313,7 @@ fn add_ask(
     card["sets"] = json!(sets);
     if g.kind == findings::Kind::Merge {
         // the name that stays: the label with more files (he can pick the other one)
-        let (na, nb) = (
-            g.sets.first().map_or(0, Vec::len),
-            g.sets.get(1).map_or(0, Vec::len),
-        );
+        let (na, nb) = (g.sets.first().map_or(0, Vec::len), g.sets.get(1).map_or(0, Vec::len));
         card["suggest"] = json!(if na >= nb { a } else { b });
     } else if is_check(g) {
         card["suggest"] = json!("");
@@ -419,11 +356,7 @@ fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
     };
     let mut best: Option<(String, i64, f64)> = None;
     if let Ok(rows) = st.query_map([&ids], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, i64>(2)?,
-        ))
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
     }) {
         for (name, n, total) in rows.flatten() {
             let n_us = n as usize;
@@ -431,10 +364,7 @@ fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
                 continue;
             }
             let score = (n * n) as f64 / total.max(1) as f64;
-            if best
-                .as_ref()
-                .map_or(true, |b| score > b.2 || (score == b.2 && name < b.0))
-            {
+            if best.as_ref().map_or(true, |b| score > b.2 || (score == b.2 && name < b.0)) {
                 best = Some((name, n, score));
             }
         }
@@ -463,10 +393,7 @@ fn same_name(con: &Connection, members: &[String]) -> (String, Option<String>) {
             }
         }
     }
-    match stems
-        .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
-    {
+    match stems.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))) {
         Some((stem, n)) if n * 2 >= members.len() => (stem, None),
         _ => (String::new(), None),
     }
@@ -483,11 +410,7 @@ fn finding(core: &Core, args: &Value) -> Res<Value> {
     let day = |m: Option<&String>| {
         m.and_then(|m| f.files.get(m))
             .filter(|r| !r.mtime_date)
-            .and_then(|r| {
-                r.taken_at
-                    .as_deref()
-                    .map(|t| t.chars().take(10).collect::<String>())
-            })
+            .and_then(|r| r.taken_at.as_deref().map(|t| t.chars().take(10).collect::<String>()))
     };
     let mut card = json!({
         "from": day(g.members.first()), "to": day(g.members.last()),
@@ -527,9 +450,7 @@ pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
     if name == "setup" {
         return read_page(core, name, args);
     }
-    core.memo(&format!("page:{name}:{args}"), || {
-        read_page(core, name, args)
-    })
+    core.memo(&format!("page:{name}:{args}"), || read_page(core, name, args))
 }
 
 fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
@@ -568,17 +489,13 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
 fn notes_page(core: &Core) -> Res<Value> {
     let mut own: Vec<(String, Value)> = Vec::new();
     for dir in [crate::dictate::NOTES, crate::dictate::FOLDER] {
-        let Ok(rd) = std::fs::read_dir(core.data.join(dir)) else {
-            continue;
-        };
+        let Ok(rd) = std::fs::read_dir(core.data.join(dir)) else { continue };
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().is_none_or(|x| x != "txt") {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&p) else {
-                continue;
-            };
+            let Ok(text) = std::fs::read_to_string(&p) else { continue };
             if text.trim().is_empty() {
                 continue;
             }
@@ -586,16 +503,9 @@ fn notes_page(core: &Core) -> Res<Value> {
             let when = meta
                 .as_ref()
                 .and_then(|m| m.modified().ok())
-                .map(|t| {
-                    chrono::DateTime::<chrono::Local>::from(t)
-                        .format("%Y-%m-%dT%H:%M:%S")
-                        .to_string()
-                })
+                .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%dT%H:%M:%S").to_string())
                 .unwrap_or_default();
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let voice = p.with_extension("wav");
             own.push((
                 when.clone(),
@@ -631,14 +541,7 @@ fn notes_page(core: &Core) -> Res<Value> {
     let when: HashMap<String, String> = rows.into_iter().collect();
     let mut all: Vec<(String, Value)> = hits(&con, &ids)?
         .into_iter()
-        .map(|h| {
-            (
-                when.get(h["id"].as_str().unwrap_or(""))
-                    .cloned()
-                    .unwrap_or_default(),
-                h,
-            )
-        })
+        .map(|h| (when.get(h["id"].as_str().unwrap_or("")).cloned().unwrap_or_default(), h))
         .collect();
     all.extend(own);
     all.sort_by(|a, b| b.0.cmp(&a.0));
@@ -666,15 +569,7 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
             // the one answer to a proposal: «Так» with the label name as the user left it, or «Ні»
             let yes = a.get("yes").and_then(Value::as_bool).unwrap_or(false);
             let lid = write(core, move |con| {
-                actions::answer_finding(
-                    con,
-                    Some(session),
-                    s(&a, "key"),
-                    yes,
-                    s(&a, "name"),
-                    &strings(&a, "names"),
-                    &strings(&a, "files"),
-                )
+                actions::answer_finding(con, Some(session), s(&a, "key"), yes, s(&a, "name"), &strings(&a, "names"), &strings(&a, "files"))
             })?;
             Ok(json!({"label": lid}))
         }
@@ -747,9 +642,7 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
         }
         "label_flag" => {
             let on = a.get("on").and_then(Value::as_bool).unwrap_or(false);
-            let on = write(core, move |con| {
-                actions::set_flag(con, s(&a, "id"), s(&a, "flag"), on)
-            })?;
+            let on = write(core, move |con| actions::set_flag(con, s(&a, "id"), s(&a, "flag"), on))?;
             Ok(json!({"on": on}))
         }
         "hide_adult" => {
@@ -789,14 +682,7 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
         }
         "label_pair" => {
             write(core, move |con| {
-                labelops::answer_pair(
-                    con,
-                    Some(session),
-                    s(&a, "a"),
-                    s(&a, "b"),
-                    s(&a, "act"),
-                    s(&a, "name"),
-                )
+                labelops::answer_pair(con, Some(session), s(&a, "a"), s(&a, "b"), s(&a, "act"), s(&a, "name"))
             })?;
             Ok(json!({}))
         }
@@ -809,7 +695,9 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
         }
         "not_dups" => {
             // «Це не дублікати»: the detector was wrong; the files stay as they are
-            let members = write(core, move |con| Ok(dups::not_dups(con, s(&a, "group"))?))?;
+            let members = write(core, move |con| {
+                Ok(dups::not_dups(con, s(&a, "group"))?)
+            })?;
             learn_dups(core, &all_pairs(&members), 0.0);
             Ok(json!({"files": members.len()}))
         }
@@ -1002,30 +890,14 @@ pub(crate) mod tests {
         let stop = std::sync::atomic::AtomicBool::new(false);
         skrynia_review::background::run(core.writer(), &stop).unwrap();
         let list = page(&core, "findings", &json!({"sort": "large"})).unwrap();
-        let g = list["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|g| g["kind"] == "proposal")
-            .cloned()
-            .unwrap();
+        let g = list["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "proposal").cloned().unwrap();
         // the offered name is short and has no number at its end
         let suggest = g["suggest"].as_str().unwrap();
-        assert!(
-            !suggest.is_empty() && !suggest.ends_with(char::is_numeric),
-            "{suggest}"
-        );
+        assert!(!suggest.is_empty() && !suggest.ends_with(char::is_numeric), "{suggest}");
         let key = g["key"].as_str().unwrap();
         // «Так» with another name: that label goes on all five files, and the finding is gone
-        let lid = act(
-            &core,
-            "answer_finding",
-            &json!({"key": key, "yes": true, "name": "Похід", "files": []}),
-        )
-        .unwrap()["label"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let lid = act(&core, "answer_finding", &json!({"key": key, "yes": true, "name": "Похід", "files": []})).unwrap()["label"]
+            .as_str().unwrap().to_owned();
         let con = core.reader().unwrap();
         let n: i64 = con
             .query_row("SELECT count(DISTINCT file_id) FROM applied_statements WHERE label_id=? AND sign=1", [&lid], |r| r.get(0))
@@ -1033,26 +905,15 @@ pub(crate) mod tests {
         assert_eq!(n as usize, ids.len());
         assert!(page(&core, "finding", &json!({"key": key})).is_err());
         let left = page(&core, "findings", &json!({})).unwrap();
-        assert!(left["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|x| x["key"] != key));
+        assert!(left["groups"].as_array().unwrap().iter().all(|x| x["key"] != key));
     }
 
     #[test]
     fn merge_and_split_cards_show_before_and_after() {
         let (_d, core, ids) = archive(6);
         let lab = |files: &[String], name: &str| -> String {
-            act(
-                &core,
-                "mark",
-                &json!({"files": files, "name": name, "sign": 1}),
-            )
-            .unwrap()["label"]
-                .as_str()
-                .unwrap()
-                .to_owned()
+            act(&core, "mark", &json!({"files": files, "name": name, "sign": 1})).unwrap()["label"]
+                .as_str().unwrap().to_owned()
         };
         let (left, right) = (ids[..3].to_vec(), ids[3..].to_vec());
         let a = lab(&left, "Шрайк");
@@ -1064,31 +925,16 @@ pub(crate) mod tests {
         ]});
         core.writer()
             .submit(Priority::User, move |con| {
-                con.execute(
-                    "INSERT OR REPLACE INTO meta(key,value) VALUES('label_checks',?)",
-                    [checks.to_string()],
-                )?;
+                con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('label_checks',?)", [checks.to_string()])?;
                 Ok(())
             })
             .wait()
             .unwrap();
         // the old window does not get them; the new one asks with checks: true
         let old = page(&core, "findings", &json!({})).unwrap();
-        assert!(old["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|g| g["ask"] != "merge" && g["ask"] != "split"));
+        assert!(old["groups"].as_array().unwrap().iter().all(|g| g["ask"] != "merge" && g["ask"] != "split"));
         let list = page(&core, "findings", &json!({"checks": true})).unwrap();
-        let card = |ask: &str| {
-            list["groups"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|g| g["ask"] == ask)
-                .cloned()
-                .unwrap()
-        };
+        let card = |ask: &str| list["groups"].as_array().unwrap().iter().find(|g| g["ask"] == ask).cloned().unwrap();
         let merge = card("merge");
         assert_eq!(merge["about"]["name"], "Шрайк");
         assert_eq!(merge["other"]["name"], "Shrike");
@@ -1104,18 +950,8 @@ pub(crate) mod tests {
         assert_eq!(one["after"][1]["count"], 3);
         assert_eq!(one["names"], json!(["Нове", ""]));
         // «Так» with two names: each part gets its own, the old label comes off both
-        assert!(act(
-            &core,
-            "answer_finding",
-            &json!({"key": split["key"], "yes": true, "names": ["Нове", ""]})
-        )
-        .is_err());
-        act(
-            &core,
-            "answer_finding",
-            &json!({"key": split["key"], "yes": true, "names": ["Чорні", "Руді"]}),
-        )
-        .unwrap();
+        assert!(act(&core, "answer_finding", &json!({"key": split["key"], "yes": true, "names": ["Нове", ""]})).is_err());
+        act(&core, "answer_finding", &json!({"key": split["key"], "yes": true, "names": ["Чорні", "Руді"]})).unwrap();
         let con = core.reader().unwrap();
         let count = |name: &str| -> i64 {
             con.query_row(
@@ -1244,28 +1080,11 @@ pub(crate) mod tests {
                         params![sizes[k], format!("2026-12-0{}", k + 1), f],
                     )?;
                 }
-                let lid = label_id(
-                    con,
-                    "similar",
-                    "Схожі · 2024-05-01 10:01",
-                    None,
-                    None,
-                    None,
-                    Scope::Own,
-                )?;
+                let lid = label_id(con, "similar", "Схожі · 2024-05-01 10:01", None, None, None, Scope::Own)?;
                 for f in &ids2[..3] {
-                    assign(
-                        con,
-                        f,
-                        &lid,
-                        "model",
-                        &Assign {
-                            model: "dups",
-                            confidence: 1.0,
-                            value: Some(json!({"як": "копія"})),
-                            ..Default::default()
-                        },
-                    )?;
+                    assign(con, f, &lid, "model", &Assign {
+                        model: "dups", confidence: 1.0, value: Some(json!({"як": "копія"})), ..Default::default()
+                    })?;
                 }
                 Ok(lid)
             })
@@ -1273,30 +1092,15 @@ pub(crate) mod tests {
             .unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
         assert_eq!(d["totals"]["proposed"], 1, "{d}");
-        let files: Vec<&str> = d["proposed"][0]["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            files,
-            vec![ids[2].as_str(), ids[1].as_str(), ids[0].as_str()],
-            "newest first"
-        );
+        let files: Vec<&str> = d["proposed"][0]["files"].as_array().unwrap().iter()
+            .map(|f| f["id"].as_str().unwrap()).collect();
+        assert_eq!(files, vec![ids[2].as_str(), ids[1].as_str(), ids[0].as_str()], "newest first");
         assert_eq!(d["bytes"], 300 + 200, "all but the largest");
         assert_eq!(d["agreed_bytes"], 0);
 
         act(&core, "keep_all", &json!({"group": group})).unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
-        assert_eq!(
-            (
-                d["totals"]["proposed"].as_i64(),
-                d["totals"]["agreed"].as_i64()
-            ),
-            (Some(0), Some(1)),
-            "{d}"
-        );
+        assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(0), Some(1)), "{d}");
         assert_eq!(d["agreed_bytes"], d["bytes"]);
 
         // a file put in the bin from an agreed group: the group stays agreed and shows under «Видалені»
@@ -1304,12 +1108,8 @@ pub(crate) mod tests {
         let d = page(&core, "dups", &json!({})).unwrap();
         assert_eq!(d["totals"]["agreed"], 1, "{d}");
         assert_eq!(d["totals"]["deleted"], 1);
-        let gone: Vec<bool> = d["deleted"][0]["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f["trashed"].as_bool().unwrap())
-            .collect();
+        let gone: Vec<bool> = d["deleted"][0]["files"].as_array().unwrap().iter()
+            .map(|f| f["trashed"].as_bool().unwrap()).collect();
         assert_eq!(gone, vec![true, false, false], "{d}");
         assert_eq!(d["bin_bytes"], 200);
 
@@ -1317,36 +1117,16 @@ pub(crate) mod tests {
         let (g, f) = (group.clone(), ids[3].clone());
         core.writer()
             .submit(Priority::User, move |con| {
-                assign(
-                    con,
-                    &f,
-                    &g,
-                    "model",
-                    &Assign {
-                        model: "dups",
-                        confidence: 1.0,
-                        value: Some(json!({"як": "копія"})),
-                        ..Default::default()
-                    },
-                )?;
+                assign(con, &f, &g, "model", &Assign {
+                    model: "dups", confidence: 1.0, value: Some(json!({"як": "копія"})), ..Default::default()
+                })?;
                 Ok(())
             })
             .wait()
             .unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
-        assert_eq!(
-            (
-                d["totals"]["proposed"].as_i64(),
-                d["totals"]["agreed"].as_i64()
-            ),
-            (Some(1), Some(0)),
-            "{d}"
-        );
-        assert_eq!(
-            d["proposed"][0]["files"][0]["id"],
-            ids[3].as_str(),
-            "the new file on top"
-        );
+        assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(1), Some(0)), "{d}");
+        assert_eq!(d["proposed"][0]["files"][0]["id"], ids[3].as_str(), "the new file on top");
 
         act(&core, "restore", &json!({"files": [ids[2]]})).unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
@@ -1384,24 +1164,14 @@ pub(crate) mod tests {
 
         act(&core, "not_dups", &json!({"group": g})).unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
-        assert_eq!(
-            (
-                d["totals"]["proposed"].as_i64(),
-                d["totals"]["agreed"].as_i64()
-            ),
-            (Some(0), Some(0)),
-            "{d}"
-        );
+        assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(0), Some(0)), "{d}");
         assert_eq!(d["bytes"], 0, "not counted as room taken");
         let m = Model::load(dir.path());
         assert_eq!((m.examples.len(), m.examples[0].y), (1, 0.0));
         assert_eq!(crate::browse::file(&core, &ids[1]).unwrap()["apart"], true);
         assert_eq!(crate::browse::file(&core, &ids[2]).unwrap()["apart"], false);
         skrynia_import::dups::refresh(core.writer()).unwrap();
-        assert_eq!(
-            page(&core, "dups", &json!({})).unwrap()["totals"]["proposed"],
-            0
-        );
+        assert_eq!(page(&core, "dups", &json!({})).unwrap()["totals"]["proposed"], 0);
 
         // a real copy of a: a group of a and the copy only, which the search cannot have got wrong
         let c = ids[2].clone();
@@ -1418,12 +1188,8 @@ pub(crate) mod tests {
         skrynia_import::dups::refresh(core.writer()).unwrap();
         let d = page(&core, "dups", &json!({})).unwrap();
         assert_eq!(d["totals"]["proposed"], 1, "{d}");
-        let mut got: Vec<&str> = d["proposed"][0]["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f["id"].as_str().unwrap())
-            .collect();
+        let mut got: Vec<&str> = d["proposed"][0]["files"].as_array().unwrap().iter()
+            .map(|f| f["id"].as_str().unwrap()).collect();
         got.sort();
         assert_eq!(got, vec![ids[0].as_str(), ids[2].as_str()]);
         // the same pixels, two files: «Схожі» with what differs, never «Дублікати» (the same bytes)
@@ -1435,11 +1201,7 @@ pub(crate) mod tests {
         let back = act(&core, "dups_again", &json!({"file": ids[1]})).unwrap();
         assert_eq!(back["changed"], true);
         let d = page(&core, "dups", &json!({})).unwrap();
-        assert_eq!(
-            d["proposed"][0]["files"].as_array().unwrap().len(),
-            3,
-            "{d}"
-        );
+        assert_eq!(d["proposed"][0]["files"].as_array().unwrap().len(), 3, "{d}");
         assert!(Model::load(dir.path()).examples.is_empty());
 
         // «Зберегти дублікати» and a file put in the bin from a group both say "copies"
@@ -1677,34 +1439,15 @@ pub(crate) mod tests {
     #[test]
     fn label_switches_and_notes_list() {
         let (_d, core, ids) = archive(3);
-        act(
-            &core,
-            "mark",
-            &json!({"files": [ids[0]], "name": "Море", "sign": 1}),
-        )
-        .unwrap();
+        act(&core, "mark", &json!({"files": [ids[0]], "name": "Море", "sign": 1})).unwrap();
         let lid: String = core
             .reader()
             .unwrap()
-            .query_row(
-                "SELECT CAST(id AS TEXT) FROM labels WHERE name='Море'",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT CAST(id AS TEXT) FROM labels WHERE name='Море'", [], |r| r.get(0))
             .unwrap();
-        let all = || {
-            crate::slices::run(&core, &json!({"filter": {"all": []}}), 50, 0).unwrap()["total"]
-                .as_i64()
-                .unwrap()
-        };
+        let all = || crate::slices::run(&core, &json!({"filter": {"all": []}}), 50, 0).unwrap()["total"].as_i64().unwrap();
         let sea = || {
-            crate::slices::run(
-                &core,
-                &json!({"filter": {"all": [{"label": "Море", "id": lid}]}}),
-                50,
-                0,
-            )
-            .unwrap()["total"]
+            crate::slices::run(&core, &json!({"filter": {"all": [{"label": "Море", "id": lid}]}}), 50, 0).unwrap()["total"]
                 .as_i64()
                 .unwrap()
         };
@@ -1714,51 +1457,24 @@ pub(crate) mod tests {
         assert_eq!((all(), sea()), (2, 1));
         act(&core, "hide_label", &json!({"id": lid})).unwrap();
         // «18+»: hidden while «Ховати 18+» is on (on by default)
-        act(
-            &core,
-            "label_flag",
-            &json!({"id": lid, "flag": "nsfw", "on": true}),
-        )
-        .unwrap();
+        act(&core, "label_flag", &json!({"id": lid, "flag": "nsfw", "on": true})).unwrap();
         let l = page(&core, "label", &json!({"id": lid})).unwrap();
-        assert_eq!(
-            (l["nsfw"].as_bool(), l["hide_adult"].as_bool()),
-            (Some(true), Some(true)),
-            "{l}"
-        );
+        assert_eq!((l["nsfw"].as_bool(), l["hide_adult"].as_bool()), (Some(true), Some(true)), "{l}");
         assert_eq!((all(), sea()), (2, 1));
         act(&core, "hide_adult", &json!({"on": false})).unwrap();
         assert_eq!(all(), 3);
         assert_eq!(page(&core, "hide_adult", &json!({})).unwrap()["on"], false);
         // «Чутливе»: its files read as sensitive
-        act(
-            &core,
-            "label_flag",
-            &json!({"id": lid, "flag": "sensitive", "on": true}),
-        )
-        .unwrap();
+        act(&core, "label_flag", &json!({"id": lid, "flag": "sensitive", "on": true})).unwrap();
         let f = crate::browse::file(&core, &ids[0]).unwrap();
         assert_eq!(f["sensitive"], true, "{f}");
-        assert!(act(
-            &core,
-            "label_flag",
-            &json!({"id": lid, "flag": "secret", "on": true})
-        )
-        .is_err());
+        assert!(act(&core, "label_flag", &json!({"id": lid, "flag": "secret", "on": true})).is_err());
         // «Нотатки»: a note typed in Скриня is listed with its text, beside the archive's text files
         let dir = core.data.join(crate::dictate::NOTES);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("Нотатка 2026-12-13 10-00.txt"),
-            "Купити плівку\nі батарейки",
-        )
-        .unwrap();
+        std::fs::write(dir.join("Нотатка 2026-12-13 10-00.txt"), "Купити плівку\nі батарейки").unwrap();
         let n = page(&core, "notes", &json!({})).unwrap();
         let own = &n["files"][0];
-        assert_eq!(
-            (own["own"].as_bool(), own["text"].as_str()),
-            (Some(true), Some("Купити плівку\nі батарейки")),
-            "{n}"
-        );
+        assert_eq!((own["own"].as_bool(), own["text"].as_str()), (Some(true), Some("Купити плівку\nі батарейки")), "{n}");
     }
 }

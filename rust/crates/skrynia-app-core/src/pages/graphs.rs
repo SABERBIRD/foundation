@@ -26,11 +26,7 @@ pub fn bytes_text(n: i64) -> String {
     for (unit, k) in [("ГБ", 1u64 << 30), ("МБ", 1 << 20), ("КБ", 1 << 10)] {
         if n as u64 >= k {
             let v = n as f64 / k as f64;
-            let t = if v >= 10.0 {
-                format!("{v:.0}")
-            } else {
-                format!("{v:.1}")
-            };
+            let t = if v >= 10.0 { format!("{v:.0}") } else { format!("{v:.1}") };
             return format!("{} {unit}", t.replace('.', ","));
         }
     }
@@ -370,8 +366,7 @@ fn day(s: &str) -> Option<NaiveDateTime> {
 /// a day) are apart.
 pub fn votes_part(core: &Core, args: &Value) -> Res<Value> {
     let con = core.reader()?;
-    let res = stored(&con)?
-        .ok_or("Групи файлів ще не рахувались: зачекай, поки Скриня дійде до них у фоні.")?;
+    let res = stored(&con)?.ok_or("Групи файлів ще не рахувались: зачекай, поки Скриня дійде до них у фоні.")?;
     let k = args
         .get("index")
         .and_then(Value::as_u64)

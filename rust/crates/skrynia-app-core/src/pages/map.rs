@@ -481,8 +481,7 @@ impl Atlas {
                     let mut repeated: Vec<f64> = Vec::new();
                     for (c, g) in q.model.graphs.iter().enumerate() {
                         let l = lv.get(r, c);
-                        let Some(w) = (l >= 0).then(|| q.weights[c].get(l as usize)).flatten()
-                        else {
+                        let Some(w) = (l >= 0).then(|| q.weights[c].get(l as usize)).flatten() else {
                             continue;
                         };
                         known = true;

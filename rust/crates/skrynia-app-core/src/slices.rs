@@ -80,11 +80,8 @@ pub fn suggest(core: &Core, text: &str, branch: Option<&str>, limit: usize) -> R
             if files == 0 {
                 continue;
             }
-            folders.push((
-                rank,
-                json!({"id": id, "name": name, "hint": "папка", "folder": true,
-                "files": files, "proposed": 0, "twins": 0}),
-            ));
+            folders.push((rank, json!({"id": id, "name": name, "hint": "папка", "folder": true,
+                "files": files, "proposed": 0, "twins": 0})));
         }
         folders.sort_by_key(|(r, _)| *r);
         // a folder whose name is typed whole comes before labels that only start with it
@@ -183,10 +180,7 @@ pub fn merge(core: &Core, ids: &[String], name: Option<&str>) -> Res<Value> {
     if ids.len() < 2 {
         return Err("для об'єднання потрібні дві мітки".into());
     }
-    let name = name
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .map(str::to_owned);
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
     if let Some(n) = &name {
         // a name of another label would make two labels of one name: he picks another
         let con = core.reader()?;
@@ -195,9 +189,7 @@ pub fn merge(core: &Core, ids: &[String], name: Option<&str>) -> Res<Value> {
             .and_then(|mut st| st.query_map([n], |r| r.get(0))?.collect())
             .map_err(err)?;
         if taken.iter().any(|t| !ids.contains(t)) {
-            return Err(format!(
-                "Мітка «{n}» вже є. Дай іншу назву або вибери одну з міток, що зливаються."
-            ));
+            return Err(format!("Мітка «{n}» вже є. Дай іншу назву або вибери одну з міток, що зливаються."));
         }
     }
     let before = {
@@ -223,9 +215,7 @@ pub fn merge(core: &Core, ids: &[String], name: Option<&str>) -> Res<Value> {
     let list = ids.to_vec();
     let keep = core
         .writer()
-        .submit(Priority::User, move |con| {
-            merge::merge(con, &list, name.as_deref())
-        })
+        .submit(Priority::User, move |con| merge::merge(con, &list, name.as_deref()))
         .wait()
         .map_err(err)?;
     // the words in the merged labels' notes go to the label that stayed; their notes move aside, kept
@@ -324,33 +314,23 @@ fn resolved(core: &Core, con: &Connection, v: &Value) -> Res<Filter> {
 pub const HIDE_ADULT_KEY: &str = "hide_adult";
 
 pub fn hide_adult(con: &Connection) -> bool {
-    con.query_row(
-        "SELECT value FROM meta WHERE key=?",
-        [HIDE_ADULT_KEY],
-        |r| r.get::<_, Option<String>>(0),
-    )
-    .ok()
-    .flatten()
-    .is_none_or(|v| v != "0")
+    con.query_row("SELECT value FROM meta WHERE key=?", [HIDE_ADULT_KEY], |r| r.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .is_none_or(|v| v != "0")
 }
 
 /// The labels whose files a filter leaves out: those set not to show everywhere and, while «Ховати 18+» is
 /// on, those set «18+», with the labels under them. A label the filter names itself is not left out.
 fn hidden_labels(con: &Connection, named: &[String]) -> Vec<String> {
-    let adult = if hide_adult(con) {
-        "OR json_extract(extra, '$.nsfw') = 1"
-    } else {
-        ""
-    };
+    let adult = if hide_adult(con) { "OR json_extract(extra, '$.nsfw') = 1" } else { "" };
     let sql = format!(
         "WITH RECURSIVE h(id) AS (
            SELECT id FROM label_details WHERE json_extract(extra, '$.hidden') = 1 {adult}
            UNION SELECT l.id FROM label_details l JOIN h ON l.parent_id = h.id)
          SELECT DISTINCT CAST(id AS TEXT) FROM h"
     );
-    let Ok(mut st) = con.prepare(&sql) else {
-        return Vec::new();
-    };
+    let Ok(mut st) = con.prepare(&sql) else { return Vec::new() };
     st.query_map([], |r| r.get::<_, String>(0))
         .map(|rows| rows.flatten().filter(|id| !named.contains(id)).collect())
         .unwrap_or_default()
@@ -387,9 +367,7 @@ pub fn run(core: &Core, v: &Value, limit: usize, offset: usize) -> Res<Value> {
             parts.push(shown(l, None, files, proposed));
         }
     }
-    Ok(
-        json!({"total": page.total, "files": files, "query": f.to_json(false), "parts": parts, "months": months}),
-    )
+    Ok(json!({"total": page.total, "files": files, "query": f.to_json(false), "parts": parts, "months": months}))
 }
 
 /// The saved slices, by name; a file that cannot be read is listed with its error.
