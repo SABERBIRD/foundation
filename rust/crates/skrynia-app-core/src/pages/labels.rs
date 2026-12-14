@@ -78,14 +78,17 @@ pub fn albums(core: &Core) -> Res<Value> {
             .map_err(err)?
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
-        let thumb = ids.iter().find_map(|fid| crate::browse::thumb(&con, fid)).or_else(|| {
-            ids.first().and_then(|fid| {
-                skrynia_import::import::file_path(&con, fid)
-                    .ok()
-                    .flatten()
-                    .map(|p| p.display().to_string())
-            })
-        });
+        let thumb = ids
+            .iter()
+            .find_map(|fid| crate::browse::thumb(&con, fid))
+            .or_else(|| {
+                ids.first().and_then(|fid| {
+                    skrynia_import::import::file_path(&con, fid)
+                        .ok()
+                        .flatten()
+                        .map(|p| p.display().to_string())
+                })
+            });
         out.push(json!({"id": id, "name": name, "files": files, "thumb": thumb}));
     }
     out.sort_by(|a, b| {
@@ -119,7 +122,9 @@ pub fn selection_labels(core: &Core, files: &[String]) -> Res<Value> {
         )
         .map_err(err)?;
     let mut rows: Vec<(String, String, i64, String)> = st
-        .query_map([&list], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .query_map([&list], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
         .map_err(err)?
         .collect::<rusqlite::Result<_>>()
         .map_err(err)?;
@@ -420,7 +425,9 @@ pub fn unsure_page(core: &Core) -> Res<Value> {
             f["lies"] = json!(now);
             super::records::dup_facts(&con, f, id)?;
         }
-        dups.push(json!({"group": g, "files": files, "exact": false, "same_picture": same_picture}));
+        dups.push(
+            json!({"group": g, "files": files, "exact": false, "same_picture": same_picture}),
+        );
     }
     let mut labels = Vec::new();
     for l in &u.labels {

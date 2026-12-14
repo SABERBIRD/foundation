@@ -85,8 +85,17 @@ fn speech_choice(data: &Path) -> (Option<String>, Option<String>) {
     let state = device::confirmed(data);
     let pick = state
         .as_ref()
-        .and_then(|s| s.confirmed.get(Job::Speech).or_else(|| s.suggested.get(Job::Speech)).cloned())
-        .or_else(|| profile::choose(&Probe::recent(data), None).get(Job::Speech).cloned());
+        .and_then(|s| {
+            s.confirmed
+                .get(Job::Speech)
+                .or_else(|| s.suggested.get(Job::Speech))
+                .cloned()
+        })
+        .or_else(|| {
+            profile::choose(&Probe::recent(data), None)
+                .get(Job::Speech)
+                .cloned()
+        });
     match pick {
         Some(p) => (Some(p.model), Some(p.variant)),
         None => (None, None),
@@ -94,7 +103,11 @@ fn speech_choice(data: &Path) -> (Option<String>, Option<String>) {
 }
 
 fn plan_of(data: &Path, part: &str) -> Option<fetch::Plan> {
-    let (model, variant) = if part == "speech" { speech_choice(data) } else { (None, None) };
+    let (model, variant) = if part == "speech" {
+        speech_choice(data)
+    } else {
+        (None, None)
+    };
     fetch::plan(data, part, model.as_deref(), variant.as_deref())
 }
 
@@ -106,8 +119,14 @@ pub fn list(data: &Path) -> Value {
         FEATURES
             .iter()
             .map(|f| {
-                let missing: Vec<&str> = f.parts.iter().copied().filter(|p| !have.contains(p)).collect();
-                let plans: Vec<Option<fetch::Plan>> = missing.iter().map(|p| plan_of(data, p)).collect();
+                let missing: Vec<&str> = f
+                    .parts
+                    .iter()
+                    .copied()
+                    .filter(|p| !have.contains(p))
+                    .collect();
+                let plans: Vec<Option<fetch::Plan>> =
+                    missing.iter().map(|p| plan_of(data, p)).collect();
                 let state = if missing.is_empty() {
                     "installed"
                 } else if plans.iter().any(Option::is_none) {
@@ -144,7 +163,11 @@ pub fn install(
         .iter()
         .copied()
         .filter(|p| !have.contains(p))
-        .map(|p| plan_of(data, p).map(|pl| (p, pl)).ok_or_else(|| "недоступно на цьому комп'ютері".to_string()))
+        .map(|p| {
+            plan_of(data, p)
+                .map(|pl| (p, pl))
+                .ok_or_else(|| "недоступно на цьому комп'ютері".to_string())
+        })
         .collect::<Res<_>>()?;
     let mut sizes: Vec<u64> = plans.iter().map(|(_, p)| p.mb() * 1024 * 1024).collect();
     let mut before = 0u64;
@@ -177,8 +200,10 @@ pub fn set_runtime_aside(data: &Path) -> Res<()> {
     }
     let aside = lib.with_extension("broken");
     let _ = std::fs::remove_file(&aside);
-    std::fs::rename(&lib, &aside)
-        .map_err(|_| "Скриня ще тримає цю частину. Закрий і знову відкрий Скриню, потім натисни ще раз.".to_string())
+    std::fs::rename(&lib, &aside).map_err(|_| {
+        "Скриня ще тримає цю частину. Закрий і знову відкрий Скриню, потім натисни ще раз."
+            .to_string()
+    })
 }
 
 #[cfg(test)]

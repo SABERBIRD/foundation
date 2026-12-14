@@ -423,7 +423,12 @@ fn new_files_go_where_chosen_by_their_names() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| (f["name"].as_str().unwrap().to_string(), f["files"].as_u64().unwrap()))
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap().to_string(),
+                f["files"].as_u64().unwrap(),
+            )
+        })
         .collect();
     assert_eq!(
         folders,
@@ -565,7 +570,10 @@ fn bin_is_a_hidden_folder_in_the_space() {
         .iter()
         .map(|f| f["was"].as_str().unwrap())
         .collect();
-    assert!(lies.contains(&"а/лист.txt") && lies.contains(&"б/лист.txt"), "{t}");
+    assert!(
+        lies.contains(&"а/лист.txt") && lies.contains(&"б/лист.txt"),
+        "{t}"
+    );
     // and who put each file there: here the user, with no way written down
     for f in t["files"].as_array().unwrap() {
         assert_eq!(f["origin"]["kind"], "user", "{t}");
@@ -592,10 +600,23 @@ fn bin_is_a_hidden_folder_in_the_space() {
         "лист (2).txt"
     );
     // put back in with the Delete key: the bin says so, and that it was taken out before
-    skrynia_app_core::pages::act(&core, "trash", &serde_json::json!({"files": [b], "how": "key"})).unwrap();
+    skrynia_app_core::pages::act(
+        &core,
+        "trash",
+        &serde_json::json!({"files": [b], "how": "key"}),
+    )
+    .unwrap();
     let t = skrynia_app_core::pages::page(&core, "trash", &serde_json::json!({})).unwrap();
     let o = &t["files"][0]["origin"];
-    assert_eq!((o["kind"].as_str(), o["how"].as_str(), o["restored"].as_i64()), (Some("user"), Some("key"), Some(1)), "{t}");
+    assert_eq!(
+        (
+            o["kind"].as_str(),
+            o["how"].as_str(),
+            o["restored"].as_i64()
+        ),
+        (Some("user"), Some("key"), Some(1)),
+        "{t}"
+    );
 }
 
 #[test]
@@ -603,12 +624,17 @@ fn selected_files_say_which_labels_they_carry() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("файли");
     std::fs::create_dir_all(&src).unwrap();
-    for (n, t) in [("а.txt", "перший\n"), ("б.txt", "другий\n"), ("в.txt", "третій\n")] {
+    for (n, t) in [
+        ("а.txt", "перший\n"),
+        ("б.txt", "другий\n"),
+        ("в.txt", "третій\n"),
+    ] {
         std::fs::write(src.join(n), t).unwrap();
     }
     let data = dir.path().join("дані");
     let core = Arc::new(Core::open_or_create(&data).unwrap());
-    core.import_paths(&[src.clone()], Some(""), |_, _| {}).unwrap();
+    core.import_paths(&[src.clone()], Some(""), |_, _| {})
+        .unwrap();
     let files = browse::folder(&core, "файли").unwrap()["files"].clone();
     let ids: Vec<String> = files
         .as_array()
@@ -618,13 +644,24 @@ fn selected_files_say_which_labels_they_carry() {
         .collect();
     assert_eq!(ids.len(), 3, "{files}");
     let act = |name: &str, args: Value| skrynia_app_core::pages::act(&core, name, &args).unwrap();
-    let neon = act("mark", serde_json::json!({"files": [&ids[0], &ids[1]], "name": "Neon", "sign": 1}))["label"]
+    let neon = act(
+        "mark",
+        serde_json::json!({"files": [&ids[0], &ids[1]], "name": "Neon", "sign": 1}),
+    )["label"]
         .as_str()
         .unwrap()
         .to_string();
-    act("mark", serde_json::json!({"files": [&ids[2]], "name": "Шрайк", "sign": 1}));
+    act(
+        "mark",
+        serde_json::json!({"files": [&ids[2]], "name": "Шрайк", "sign": 1}),
+    );
     let sel = |files: &[String]| {
-        skrynia_app_core::pages::page(&core, "selection_labels", &serde_json::json!({ "files": files })).unwrap()
+        skrynia_app_core::pages::page(
+            &core,
+            "selection_labels",
+            &serde_json::json!({ "files": files }),
+        )
+        .unwrap()
     };
     // all three: Neon on two of them first, then the one only the third has
     let all = sel(&ids);
@@ -635,7 +672,10 @@ fn selected_files_say_which_labels_they_carry() {
     assert_eq!(all["labels"][1]["count"], 1, "{all}");
     assert_eq!(all["labels"][1]["files"][0], ids[2].as_str(), "{all}");
     // taking Neon off the selected files: it is no longer theirs
-    act("mark", serde_json::json!({"files": [&ids[0], &ids[1]], "label": neon, "sign": -1}));
+    act(
+        "mark",
+        serde_json::json!({"files": [&ids[0], &ids[1]], "label": neon, "sign": -1}),
+    );
     let two = sel(&ids[..2]);
     assert!(two["labels"].as_array().unwrap().is_empty(), "{two}");
     assert!(sel(&[]).to_string().contains("\"labels\":[]"));

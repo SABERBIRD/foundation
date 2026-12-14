@@ -1353,3 +1353,8 @@ dialog.sheet.clash-sheet { width: min(620px, 94vw); }
 .merge-row-ask { display: flex; flex-direction: column; gap: 8px; }
 .twin .merge-row-ask { flex-direction: row; align-items: center; flex: 2; }
 .twin .merge-row-ask .finding-actions { flex: none; }
+
+/* a picture drawn larger than it is (sharp.js): the canvas lies exactly over the stage, the picture under it stays
+   for its place and size; a tile waits hidden for its sharp copy so it is drawn once */
+.ql-sharp { position: absolute; z-index: 1; pointer-events: none; }
+img.sharpening { visibility: hidden; }

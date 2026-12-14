@@ -445,6 +445,9 @@ $("hide-adult").addEventListener("change", async (e) => {
   }
   showPower();
 });
+// «Розтягувати малі картинки на весь екран»: this window's own choice (sharp.js); the viewer follows at once
+$("fill-small").checked = fillSmall;
+$("fill-small").addEventListener("change", (e) => setFillSmall(e.target.checked));
 $("on-battery").addEventListener("change", async (e) => {
   try {
     await invoke("power_set", { onBattery: e.target.checked });
@@ -1405,7 +1408,7 @@ function standIn(h) {
     // the picture's own size (turned as the preview is), never larger than the stage
     let w = h.width || tw, ht = h.height || th;
     if ((w > ht) !== (tw > th)) [w, ht] = [ht, w];
-    const k = Math.min(1, stage.clientWidth / w, stage.clientHeight / ht);
+    const k = fitScale(w, ht, stage.clientWidth, stage.clientHeight);
     img.style.width = `${Math.round(w * k)}px`;
     img.style.height = `${Math.round(ht * k)}px`;
   };
@@ -4210,10 +4213,51 @@ for (const b of document.querySelectorAll("nav.pages button")) {
   const stage = $("ql-stage");
   const z = { k: 1, x: 0, y: 0, img: null, drag: null };
   const pic = () => stage.querySelector("img.ql-img");
+  // The picture opens at fitScale (sharp.js): a larger one fitted, a smaller one at its own size or, with
+  // «Розтягувати малі картинки на весь екран», filling the stage. Its size is set here once it is known.
+  const size = (img) => {
+    if (!img || !img.naturalWidth) return;
+    const b = fitScale(img.naturalWidth, img.naturalHeight, stage.clientWidth, stage.clientHeight);
+    img.style.width = `${Math.max(1, Math.floor(img.naturalWidth * b))}px`;
+    img.style.height = `${Math.max(1, Math.floor(img.naturalHeight * b))}px`;
+  };
+  // Whenever the picture is on screen larger than it is (a small one filling the stage, a zoom, a screen with
+  // scaling), it is drawn on the canvas over the stage the sharp way (drawSharp: whole-number enlarging with no
+  // smoothing, then smoothed down), only the part that is on screen; the picture under it stays for its place.
+  const canvas = $("ql-sharp");
+  let frame = 0;
+  const sharp = () => {
+    frame = 0;
+    const img = pic();
+    const off = () => {
+      if (!canvas.hidden) canvas.hidden = true;
+      if (img && img.style.opacity) img.style.opacity = "";
+    };
+    if ($("ql").hidden || !img || !img.naturalWidth || !img.offsetWidth || !stage.clientWidth) return off();
+    const dpr = window.devicePixelRatio || 1;
+    const k = img === z.img ? z.k : 1;
+    const d = (img.offsetWidth / img.naturalWidth) * k * dpr; // device pixels per pixel of the picture
+    if (d <= 1.0001) return off();
+    const cw = Math.round(stage.clientWidth * dpr), ch = Math.round(stage.clientHeight * dpr);
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+    Object.assign(canvas.style, { left: `${stage.offsetLeft}px`, top: `${stage.offsetTop}px`,
+      width: `${stage.clientWidth}px`, height: `${stage.clientHeight}px` });
+    // where the picture's middle is on the stage: its own place there, moved by the zoom
+    const mx = (img.offsetLeft + img.offsetWidth / 2 + (img === z.img ? z.x : 0)) * dpr;
+    const my = (img.offsetTop + img.offsetHeight / 2 + (img === z.img ? z.y : 0)) * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, cw, ch);
+    drawSharp(ctx, img, mx - (img.naturalWidth * d) / 2, my - (img.naturalHeight * d) / 2, d);
+    canvas.hidden = false;
+    img.style.opacity = "0";
+  };
+  const sharpSoon = () => { if (!frame) frame = requestAnimationFrame(sharp); };
   const apply = () => {
     if (!z.img) return;
     z.img.style.transform = z.k === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.k})`;
     stage.classList.toggle("zoomed", z.k > 1);
+    sharpSoon();
   };
   const reset = () => { z.k = 1; z.x = 0; z.y = 0; apply(); };
   // zoom to `k`, keeping the point under (cx, cy) where it is
@@ -4231,7 +4275,22 @@ for (const b of document.querySelectorAll("nav.pages button")) {
     if (k === 1) { z.x = 0; z.y = 0; }
     apply();
   };
-  new MutationObserver(() => { z.img = pic(); z.k = 1; z.x = 0; z.y = 0; stage.classList.remove("zoomed"); }).observe(stage, { childList: true });
+  // a new file on the stage: fitted, sized and drawn in the same frame it is put in (one draw per file)
+  const placed = () => {
+    const img = pic();
+    if (img && !img.naturalWidth) img.addEventListener("load", () => { if (pic() === img) { size(img); sharp(); } }, { once: true });
+    size(img);
+    sharp();
+  };
+  new MutationObserver(() => {
+    z.img = pic(); z.k = 1; z.x = 0; z.y = 0; stage.classList.remove("zoomed");
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    placed();
+  }).observe(stage, { childList: true });
+  // the window resized, «Відомості» opened, or the setting changed: the picture fitted again
+  new ResizeObserver(() => { size(pic()); sharp(); }).observe(stage);
+  document.addEventListener("fill-small", () => { size(pic()); sharp(); });
+  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener?.("change", () => sharpSoon());
   // The wheel, as agreed in docs/decisions.md: over the picture itself it zooms around the pointer; over
   // the black around it, or over the strip of small pictures, it goes to the previous or next file. Once
   // it has gone to another file it keeps going between files until the pointer really moves or the wheel

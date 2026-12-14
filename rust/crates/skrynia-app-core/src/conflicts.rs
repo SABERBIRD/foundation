@@ -350,7 +350,11 @@ pub fn links_of(core: &Core, files: &[String]) -> Res<Value> {
             continue;
         }
         let trashed: bool = con
-            .query_row("SELECT trashed_at IS NOT NULL FROM files WHERE id=?", [fid], |r| r.get(0))
+            .query_row(
+                "SELECT trashed_at IS NOT NULL FROM files WHERE id=?",
+                [fid],
+                |r| r.get(0),
+            )
             .optional()
             .map_err(err)?
             .unwrap_or(true);

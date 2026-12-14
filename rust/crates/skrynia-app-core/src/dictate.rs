@@ -210,9 +210,9 @@ impl Session {
                             report(json!({"event": "final", "phrase": segment_json(&seg)}));
                             s.lock().unwrap().finals.push(seg);
                         }
-                        Event::Language { code, chosen } => report(
-                            json!({"event": "language", "language": code, "chosen": chosen}),
-                        ),
+                        Event::Language { code, chosen } => {
+                            report(json!({"event": "language", "language": code, "chosen": chosen}))
+                        }
                         Event::Error(e) => report(json!({"event": "error", "error": e})),
                         Event::Finished => break,
                     }
@@ -241,7 +241,8 @@ impl Session {
         let mut opt = Options::default();
         opt.decode.language = language.filter(|l| !l.is_empty());
         // how often drafts come, as confirmed after the device check
-        if let Some(d) = crate::device::setting(data, skrynia_device::Job::Dictation, "draft_every") {
+        if let Some(d) = crate::device::setting(data, skrynia_device::Job::Dictation, "draft_every")
+        {
             opt.draft_every = d;
         }
         let report = Arc::new(report);
@@ -258,7 +259,9 @@ impl Session {
     /// The user picked the language while speaking (`None`: let dictation find it). The phrase being
     /// said is read again in it; finished phrases stay as they are.
     pub fn set_language(&self, language: Option<String>) {
-        let _ = self.tx.send(Msg::Language(language.filter(|l| !l.is_empty())));
+        let _ = self
+            .tx
+            .send(Msg::Language(language.filter(|l| !l.is_empty())));
     }
 
     /// Something that feeds this session 16 kHz sound from any thread.

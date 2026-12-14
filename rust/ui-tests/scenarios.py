@@ -886,7 +886,89 @@ def s43(w):
     w.key(KEY["esc"])
 
 
-SCENARIOS = {"S43": s43, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
+def open_named(w, name):
+    """Opens the file of that name from «Усі файли» in the viewer, by a double click on its tile."""
+    home(w)
+    hit = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name===arguments[0])||null", name)
+    check(hit, f"у тестовому архіві немає {name}")
+    w.click(hit, count=2)
+    w.wait("const i=document.querySelector('#ql-stage img.ql-img');return i&&i.complete&&i.naturalWidth>0&&i.offsetWidth>0", f"{name} не з'явився в перегляді", 8)
+    time.sleep(0.4)
+
+
+SHARP_STATE = """const i=document.querySelector('#ql-stage img.ql-img'),c=document.getElementById('ql-sharp'),s=document.getElementById('ql-stage');
+    return {w:i.offsetWidth,h:i.offsetHeight,nw:i.naturalWidth,nh:i.naturalHeight,sw:s.clientWidth,sh:s.clientHeight,
+            canvas:!c.hidden,hidden:i.style.opacity==='0',dpr:devicePixelRatio}"""
+
+
+def s44(w):
+    """Sharp enlarging (docs/decisions.md, «Pictures on the screen: small ones stay sharp»): by default a small
+    picture opens at its own size; zoomed in, it is drawn on the canvas, enlarged by a whole number with no
+    smoothing and then smoothed down, so its pixels stay hard squares at any scale."""
+    w.js("setFillSmall(false)")
+    open_named(w, "кадр.png")
+    st = w.js(SHARP_STATE)
+    check(st["w"] == st["nw"] and st["h"] == st["nh"], f"мала картинка відкрилась не у своєму розмірі: {st}")
+    check(st["canvas"] == (st["dpr"] > 1), f"полотно для чіткого збільшення не там, де треба: {st}")
+    for _ in range(4):
+        w.key("+")
+    time.sleep(0.4)
+    st = w.js(SHARP_STATE)
+    check(st["canvas"] and st["hidden"], f"збільшена картинка не малюється чітко: {st}")
+    # the drawing itself: two pixels, black and white, at 10.5 screen pixels each. Enlarged 11 times with no
+    # smoothing and smoothed down, the edge between them is at most two screen pixels wide, not a smear
+    got = w.call("POST", "/execute/async", {"script": """const done=arguments[arguments.length-1];
+        const a=document.createElement('canvas');a.width=2;a.height=1;const x=a.getContext('2d');
+        x.fillStyle='#000';x.fillRect(0,0,1,1);x.fillStyle='#fff';x.fillRect(1,0,1,1);
+        try{const c=document.createElement('canvas');c.width=21;c.height=4;
+          const n=drawSharp(c.getContext('2d'),a,0,0,10.5,document.createElement('canvas'));const d=c.getContext('2d').getImageData(0,1,21,1).data;
+          const row=[];for(let i=0;i<21;i++)row.push(d[i*4]);done({n,row});}catch(e){done({error:String(e)})}""", "args": []})
+    check("error" not in got, f"чітке малювання не вдалося: {got}")
+    row = got["row"]
+    check(got["n"] == 11, f"крок без згладжування не кратний: {got}")
+    soft = [v for v in row if 8 < v < 247]
+    check(len(soft) <= 2 and row[0] < 8 and row[-1] > 247, f"межа пікселів розмита: {row}")
+    w.key("0")
+    w.key(KEY["esc"])
+
+
+def s45(w):
+    """«Розтягувати малі картинки на весь екран» on: a small picture fills the stage and is drawn sharp; off again,
+    it opens at its own size."""
+    w.js("setFillSmall(true)")
+    try:
+        open_named(w, "кадр.png")
+        st = w.js(SHARP_STATE)
+        fits = abs(st["w"] - min(st["sw"], st["sh"])) <= 1 or abs(st["h"] - min(st["sw"], st["sh"])) <= 1
+        check(fits and st["w"] > st["nw"], f"мала картинка не розтягнулась на весь екран: {st}")
+        check(st["canvas"] and st["hidden"], f"розтягнута картинка не малюється чітко: {st}")
+        # a large photo is still only fitted
+        w.key(KEY["esc"])
+        open_named(w, "вершина.jpg")
+        st = w.js(SHARP_STATE)
+        check(st["w"] <= st["sw"] and st["h"] <= st["sh"], f"велика картинка не вмістилась: {st}")
+        w.key(KEY["esc"])
+    finally:
+        w.js("setFillSmall(false)")
+    w.tab("setup")
+    check(w.js("return document.getElementById('fill-small').checked===false"), "перемикач у «Параметрах» не показує вибір")
+    w.tab("search")
+
+
+def s46(w):
+    """A small picture in the grid shows as the file itself (not its JPEG preview) and, drawn larger than it is,
+    as a copy enlarged by a whole number with no smoothing, which the window then smooths down to the tile."""
+    home(w)
+    hit = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name==='кадр.png')||null")
+    check(hit, "у тестовому архіві немає кадр.png")
+    thumb = w.js("return arguments[0]._hit.thumb", hit)
+    check(thumb and not thumb.endswith(".jpg"), f"мала картинка в сітці показана JPEG-прев'ю: {thumb}")
+    w.js("arguments[0].scrollIntoView({block:'center'})", hit)
+    w.wait("const i=arguments[0].querySelector('img');return i&&i.src.startsWith('blob:')&&i.complete&&!i.classList.contains('sharpening')",
+           "плитка малої картинки не стала чіткою", 8, hit)
+
+
+SCENARIOS = {"S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40}

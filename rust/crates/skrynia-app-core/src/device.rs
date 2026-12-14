@@ -41,13 +41,16 @@ fn with_power(mut v: Value) -> Value {
 /// For the window: the device now, the last check, the proposal and what is confirmed, job by job.
 pub fn status(core: &Core) -> Res<Value> {
     let now = Probe::detect(&core.data);
-    Ok(with_power(Status::of(&core.data, now.clone()).to_json(&now)))
+    Ok(with_power(
+        Status::of(&core.data, now.clone()).to_json(&now),
+    ))
 }
 
 /// Run the check (a few seconds; `step` gets each step's name). Only the proposal changes.
 pub fn test(core: &Core, stop: &AtomicBool, step: impl FnMut(&str)) -> Res<Value> {
     let probe = Probe::detect(&core.data);
-    let mut s = State::load(&core.data, &probe.machine).unwrap_or_else(|| State::new(probe.clone()));
+    let mut s =
+        State::load(&core.data, &probe.machine).unwrap_or_else(|| State::new(probe.clone()));
     let b = bench::run(&core.data, &device_dir(&core.data), stop, step);
     s.tested(probe, b);
     s.save(&core.data)?;
@@ -96,25 +99,45 @@ mod tests {
         assert!(!device_dir(dir.path()).exists());
 
         let mut steps = Vec::new();
-        let v = test(&core, &AtomicBool::new(false), |s| steps.push(s.to_string())).unwrap();
+        let v = test(&core, &AtomicBool::new(false), |s| {
+            steps.push(s.to_string())
+        })
+        .unwrap();
         assert_eq!(steps.len(), bench::STEPS.len());
         assert_eq!(v["needs_test"], false);
         assert_eq!(v["any_confirmed"], false);
         // no runtime in a fresh data folder: the model test says why
-        assert!(v["bench"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("ONNX Runtime")));
+        assert!(v["bench"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_str().unwrap().contains("ONNX Runtime")));
         assert!(apply(dir.path()).is_some());
         assert_eq!(place::get(place::SPEECH).place, Place::Auto);
 
         let v = accept(&core, &["speech".into()]).unwrap();
         assert_eq!(v["any_confirmed"], true);
-        let speech = v["picks"].as_array().unwrap().iter().find(|p| p["job"] == "speech").unwrap();
+        let speech = v["picks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["job"] == "speech")
+            .unwrap();
         assert_eq!(speech["differs"], false);
         assert!(accept(&core, &["teleport".into()]).is_err());
 
         let opts = speech["options"].as_array().unwrap();
-        let cpu = opts.iter().find(|o| o["id"].as_str().unwrap().contains("|cpu|")).unwrap();
+        let cpu = opts
+            .iter()
+            .find(|o| o["id"].as_str().unwrap().contains("|cpu|"))
+            .unwrap();
         let v = choose(&core, "speech", cpu["id"].as_str().unwrap()).unwrap();
-        let speech = v["picks"].as_array().unwrap().iter().find(|p| p["job"] == "speech").unwrap();
+        let speech = v["picks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["job"] == "speech")
+            .unwrap();
         assert_eq!(speech["confirmed"]["by_user"], true);
         assert_eq!(place::get(place::SPEECH).place, Place::Cpu);
         place::clear();
