@@ -376,7 +376,7 @@ function toRootDone(r, error) {
   if (!r.left && !(r.folders_kept || []).length) setTimeout(close, 6000);
   invoke("overview").then((o) => (archive = o)).catch(() => {});
   loadTree();
-  if (currentTab() === "search") runFilter();
+  if (currentTab() === "search") runFilter({ keep: true });
   else if (currentTab() === "folders" && typeof loadFolders === "function") loadFolders();
 }
 
@@ -514,7 +514,7 @@ listen("import", ({ payload: p }) => {
     else toast(text, tell);
     invoke("overview").then((o) => (archive = o)).catch(() => {});
     loadTree();
-    if (currentTab() === "search") runFilter();
+    if (currentTab() === "search") runFilter({ keep: true });
     if (asked) askClashes(r.questions);
   } else {
     toast(`Додаю: ${p.done} з ${p.total}`);
@@ -703,6 +703,47 @@ function clearSelection(scope) {
 
 const selectedIn = (scope) => [...new Set([...scope.querySelectorAll(".hit.on")].map((c) => c._hit?.id).filter(Boolean))];
 
+// The box that scrolls around `node` (a page, or the grid of «Усі файли»).
+function scrollerOf(node) {
+  for (let n = node; n && n !== document.body; n = n.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return document.scrollingElement;
+}
+
+// After a change the page is drawn again in place, never from the top (the user, 2026-12-14: «я десь
+// всередині архіву… я щось роблю і воно мене кидає на самий верх»): what was at the top of the window stays
+// there (the first file still on the page, or the first card), and the selected files stay selected.
+// `redraw` may wait for the core; the old page stays on screen until the new one replaces it at once.
+async function keepPlace(node, redraw) {
+  if (!node) return redraw();
+  const sc = scrollerOf(node);
+  const top = () => (sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top);
+  const keyOf = (c) => c._hit?.id ? "f:" + c._hit.id : c.dataset?.key ? "k:" + c.dataset.key : null;
+  const marks = () => [...node.querySelectorAll(".hit, [data-key]")].filter((c) => keyOf(c) && c.getClientRects().length);
+  const t0 = top();
+  // the cards from the top of the window down: the first one that is still there after the change anchors it
+  const seen = marks().filter((c) => c.getBoundingClientRect().bottom > t0 + 1).slice(0, 40)
+    .map((c) => ({ key: keyOf(c), dy: c.getBoundingClientRect().top - t0 }));
+  const was = sc.scrollTop;
+  const picked = new Set(selectedIn(node));
+  const out = await redraw();
+  // a grid laid out by its width gets its sizes now, before the place is found
+  node.querySelectorAll(".jgrid").forEach((g) => justify(g));
+  sc.scrollTop = was;
+  const now = new Map(marks().map((c) => [keyOf(c), c]));
+  const anchor = seen.find((a) => now.has(a.key));
+  if (anchor) sc.scrollTop += now.get(anchor.key).getBoundingClientRect().top - top() - anchor.dy;
+  if (picked.size) {
+    const scopes = new Set();
+    for (const c of node.querySelectorAll(".hit")) {
+      if (c._hit && picked.has(c._hit.id)) { c.classList.add("on"); scopes.add(c.closest("[data-selscope]") || c.parentElement); }
+    }
+    scopes.forEach((s) => s?.dispatchEvent(new CustomEvent("selchange", { bubbles: true })));
+  }
+  return out;
+}
+
 // The bar for the selected files of `scope`: hidden while nothing is selected, then «Вибрано 3» and the
 // page's own actions (`build(ids)` returns the buttons). Esc or a click on an empty place clears it.
 // Unless `opts.labels` is false, the bar also lists the labels the selected files carry, as in the keyword
@@ -720,6 +761,7 @@ function selectionBar(scope, build, opts = {}) {
   const trash = opts.trash || (() => trashSelected(scope, "button"));
   function draw() {
     const ids = selectedIn(scope);
+    if (bar.hidden && ids.length) bar._shown = Date.now();
     bar.hidden = !ids.length;
     if (!ids.length) {
       seq++;
@@ -782,6 +824,16 @@ function selectionBar(scope, build, opts = {}) {
     }));
   };
   scope.addEventListener("selchange", draw);
+  // the bar comes up under the pointer of a double click on a file near the bottom of the window: the second
+  // click, on the same file under the bar, still opens the file (single click selects, double click opens)
+  bar.addEventListener("click", (e) => {
+    if (Date.now() - (bar._shown || 0) > 500 || e.detail < 2) return;
+    const card = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.(".hit")).find(Boolean);
+    if (!card || !card.classList.contains("on") || !scope.contains(card)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    openCard(card);
+  }, true);
   scope.addEventListener("click", (e) => { if (!e.target.closest(".hit, .selbar, button, input, a, select")) clearSelection(scope); });
   scope._bar = bar;
   return bar;
@@ -959,6 +1011,62 @@ function labelPicker(ids, done, opts = {}) {
   }
   box.open = open;
   return box;
+}
+
+// The name of a merged label, wherever Скриня proposes to merge labels (the user, 2026-12-14): the field
+// starts empty and «Злити» waits until it has a name; a click on the field at once opens the list of the
+// labels being merged, typing narrows it, and a typed name that is none of them shows first as a new name
+// (as the search field's first line). The list keeps the keys of every list: ↑↓, Enter or Tab take a
+// line, Esc closes it; with the list closed Enter belongs to the form around it.
+function mergeName(names, onChange) {
+  const input = el("input", { class: "ask-name merge-name", maxlength: "60", value: "", placeholder: "Назва спільної мітки",
+    spellcheck: "false", autocomplete: "off", role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list",
+    "aria-label": "Назва спільної мітки" });
+  const list = el("div", { class: "pick-list down merge-drop", role: "listbox", hidden: true });
+  const box = el("span", { class: "pick-field merge-field" }, input, list);
+  const uniq = [...new Set(names.filter(Boolean))];
+  let items = [], hl = 0;
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); };
+  const draw = () => {
+    const t = input.value.trim().replace(/^#/, "");
+    const low = t.toLocaleLowerCase("uk");
+    items = uniq.filter((n) => !low || n.toLocaleLowerCase("uk").includes(low)).map((n) => ({ name: n }));
+    if (t && !uniq.some((n) => n.toLocaleLowerCase("uk") === low)) items.unshift({ name: t, fresh: true });
+    hl = Math.min(hl, Math.max(0, items.length - 1));
+    list.replaceChildren(...items.map((o, i) => el("div", { class: "pick-row" + (i === hl ? " hl" : ""), role: "option",
+      "aria-selected": String(i === hl), onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); take(i); } },
+      el("span", { class: "pick-name", text: "#" + o.name }),
+      el("span", { class: "muted small", text: o.fresh ? "нова назва" : "мітка, що зливається" }))));
+    list.hidden = !items.length;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+  };
+  const take = (i) => {
+    const o = items[i];
+    if (!o) return;
+    input.value = o.name;
+    close();
+    onChange();
+  };
+  for (const ev of ["click", "dblclick", "pointerdown"]) input.addEventListener(ev, (e) => e.stopPropagation());
+  input.addEventListener("focus", () => { hl = 0; draw(); });
+  input.addEventListener("click", () => { if (list.hidden) { hl = 0; draw(); } });
+  input.addEventListener("input", () => { hl = 0; draw(); onChange(); });
+  input.addEventListener("blur", () => close());
+  input.addEventListener("keydown", (e) => {
+    if (list.hidden) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); e.stopImmediatePropagation();
+      hl = (hl + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      draw();
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault(); e.stopImmediatePropagation();
+      take(hl);
+    } else if (e.key === "Escape") {
+      e.preventDefault(); e.stopImmediatePropagation();
+      close();
+    }
+  });
+  return { box, input };
 }
 
 // A «…» menu like the one on an album in Photos: `items` are [text, action, {danger}]; null skips.
@@ -2027,33 +2135,43 @@ async function runFilter({ keep = false } = {}) {
   const query = buildQuery();
   // nav.js: a new search is a step back and forth can go to
   if (typeof navSearch === "function") navSearch(query);
-  const was = keep && JSON.stringify($("hits")._query) === JSON.stringify(query) ? $("hits").scrollTop : 0;
+  const box = $("hits");
+  // the same files again after a change (or on coming back): as many as were shown, in one answer, so the
+  // grid is drawn again in place and keeps its place (the user, 2026-12-14)
+  const same = keep && JSON.stringify(box._query) === JSON.stringify(query);
+  const limit = same ? Math.min(3000, Math.max(HITS_PAGE, shownHits.length)) : HITS_PAGE;
   try {
-    const r = await invoke("filter_run", { query, limit: HITS_PAGE, offset: 0 });
+    const r = await invoke("filter_run", { query, limit, offset: 0 });
     if (seq !== runSeq) return;
-    sliceError(null);
-    const everything = !toks.length && !complex && query.filter.all && !query.filter.all.length;
-    emptyArchive(everything && !r.total);
-    // the count shows once something is chosen; «Усі файли» count by month in the headings
-    $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? "" : `Знайдено ${r.total}`;
-    // one label chosen: its page (other names, switches) is one visible step away
-    const only = !complex && toks.length === 1 && toks[0].t === "label" && toks[0].id ? toks[0] : null;
-    if (only) $("slice-count").append(el("a", { class: "label-page-link", text: `Сторінка мітки #${only.name}`,
-      onclick: () => window.openLabel?.(only.id, { tab: "search" }) }));
-    const box = $("hits");
-    box.replaceChildren();
-    box._lastMonth = null;
-    box._months = r.months || [];
-    box._query = query;
-    box._total = r.total;
-    shownHits = [];
-    showPage(r, 0, query, seq);
-    box.prepend(aura(r.files));
-    drawScrub();
-    box.scrollTop = 0;
-    box._gen = knownGen;
-    box._changes = userChanges;
-    if (was) await scrollHitsTo(was, seq);
+    const draw = () => {
+      sliceError(null);
+      const everything = !toks.length && !complex && query.filter.all && !query.filter.all.length;
+      emptyArchive(everything && !r.total);
+      // the count shows once something is chosen; «Усі файли» count by month in the headings
+      $("slice-count").textContent = !r.total ? "Нічого не знайдено" : everything ? "" : `Знайдено ${r.total}`;
+      // one label chosen: its page (other names, switches) is one visible step away
+      const only = !complex && toks.length === 1 && toks[0].t === "label" && toks[0].id ? toks[0] : null;
+      if (only) $("slice-count").append(el("a", { class: "label-page-link", text: `Сторінка мітки #${only.name}`,
+        onclick: () => window.openLabel?.(only.id, { tab: "search" }) }));
+      box.replaceChildren();
+      box._lastMonth = null;
+      box._months = r.months || [];
+      box._query = query;
+      box._total = r.total;
+      shownHits = [];
+      showPage(r, 0, query, seq);
+      box.prepend(aura(r.files));
+      drawScrub();
+      box._gen = knownGen;
+      box._changes = userChanges;
+    };
+    if (same) {
+      await keepPlace(box, draw);
+      markScrub();
+    } else {
+      draw();
+      box.scrollTop = 0;
+    }
   } catch (e) {
     if (seq !== runSeq) return;
     sliceError(e);
@@ -2352,7 +2470,7 @@ new ResizeObserver(() => {
   const hits = $("hits");
   hits.dataset.selscope = "";
   // a new label shows in the chip row at once; the grid itself is read again once the selection is let go
-  const bar = selectionBar(hits, () => [], { changed: () => { loadSlices(); runTimer = later(runFilter, 200, runTimer); },
+  const bar = selectionBar(hits, () => [], { changed: () => { loadSlices(false); runTimer = later(() => runFilter({ keep: true }), 200, runTimer); },
     marked: () => loadSlices(false) });
   hits.before(bar);
 }
@@ -2400,8 +2518,8 @@ async function trashSelected(scope, how) {
 function afterTrash() {
   loadTree();
   loadSideCounts();
-  if (currentTab() === "search") runTimer = later(runFilter, 100, runTimer);
-  if (currentTab() === "view" && folderNow != null && document.querySelector(".tab.on .folder-files")) openFolder(folderNow);
+  if (currentTab() === "search") runTimer = later(() => runFilter({ keep: true }), 100, runTimer);
+  if (currentTab() === "view" && folderNow != null && document.querySelector(".tab.on .folder-files")) refreshFolder();
 }
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Delete" && !(e.key === "Backspace" && e.metaKey && /Mac/.test(navigator.platform))) return;
@@ -2427,11 +2545,11 @@ async function showTwins(box, done) {
     return box.replaceChildren();
   }
   if (!groups.length) return box.replaceChildren(...note);
-  const act = async (cmd, ids, done) => {
+  const act = async (cmd, ids, done, name) => {
     try {
-      await invoke(cmd, { ids });
-      await showTwins(box, done);
-      runTimer = later(runFilter, 200, runTimer);
+      await invoke(cmd, name ? { ids, name } : { ids });
+      await keepPlace(box, () => showTwins(box, done));
+      runTimer = later(() => runFilter({ keep: true }), 200, runTimer);
     } catch (e) {
       box.append(el("p", { class: "error", text: plain(e) }));
     }
@@ -2450,11 +2568,19 @@ async function showTwins(box, done) {
           el("h3", { text: g.name }),
           g.labels.map((l) => el("p", { class: "muted", text: short(l) })),
           el("p", { class: "finding-q", text: "Це одна мітка?" }),
-          el("div", { class: "finding-actions" },
-            el("button", { class: "yes", text: "Об'єднати",
-              onclick: () => act("label_merge", g.labels.map((l) => l.id), `«${g.name}»: об'єднано в одну мітку.`) }),
+          mergeRow(g.labels.map((l) => l.name), (name) => act("label_merge", g.labels.map((l) => l.id), `Злито в одну мітку «${name}».`, name),
             el("button", { class: "no", text: "Це різні", onclick: () => act("label_distinct", g.labels.map((l) => l.id), `«${g.name}»: лишаються різними, більше не пропоную.`) }))));
     })));
+}
+
+// The name field and «Злити» of a merge proposal, with the other answers beside them.
+function mergeRow(names, merge, ...others) {
+  const go = el("button", { class: "yes", text: "Злити", disabled: true });
+  const field = mergeName(names, () => (go.disabled = !field.input.value.trim()));
+  const run = () => { const n = field.input.value.trim(); if (n) { go.disabled = true; merge(n); } };
+  go.onclick = (e) => { e.stopPropagation(); run(); };
+  field.input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+  return el("div", { class: "merge-row-ask" }, field.box, el("div", { class: "finding-actions" }, go, ...others));
 }
 
 // How often each slice is opened and each label picked, so the row above the field shows the most used.
@@ -2488,7 +2614,8 @@ async function loadSlices(run = true) {
   } catch (e) {
     sliceError(e);
   }
-  if (run) await runFilter();
+  // the same files after a change keep their place; another query starts from the top (runFilter decides)
+  if (run) await runFilter({ keep: true });
 }
 
 // The row above the field: «Усі файли», then the most used slices and labels, as many as fit in two lines,
@@ -2944,7 +3071,7 @@ function groupCard(grp) {
     if (!input.value.trim()) return;
     try {
       await invoke("name_group", { number: grp.number, name: input.value });
-      loadPeople();
+      keepPlace($("people"), loadPeople);
     } catch (e) {
       $("people-line").textContent = plain(e);
     }
@@ -2964,7 +3091,7 @@ function groupCard(grp) {
                 onclick: async () => {
                   try {
                     await invoke("not_person", { number: grp.number, position: i });
-                    loadPeople();
+                    keepPlace($("people"), loadPeople);
                   } catch (e) {
                     $("people-line").textContent = plain(e);
                   }
@@ -3777,7 +3904,16 @@ function openFolder(path) {
   document.querySelector(`.tree-item[data-path="${CSS.escape(path)}"]`)?.classList.add("on");
   folderNow = path;
   markRail("folders-root");
-  openView(async (v) => {
+  openView((v) => drawFolder(v, path), null, `folder:${path}`);
+}
+
+// The folder that is open, drawn again in place after a change (files to the bin, back, labels).
+function refreshFolder() {
+  const v = $("view");
+  if (folderNow != null && v) keepPlace(v, () => drawFolder(v, folderNow));
+}
+
+async function drawFolder(v, path) {
     folderNow = path;
     markRail("folders-root");
     let r;
@@ -3804,7 +3940,6 @@ function openFolder(path) {
     fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
       albums, bar, grid,
       albums || grid ? null : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
-  }, null, `folder:${path}`);
 }
 
 // «Нові файли класти в»: a list of the archive's folders; kept as soon as one is picked

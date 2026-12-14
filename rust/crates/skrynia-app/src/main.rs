@@ -879,9 +879,9 @@ async fn label_twins(state: State<'_, App>) -> Res<Vec<Value>> {
 }
 
 #[tauri::command]
-async fn label_merge(state: State<'_, App>, ids: Vec<String>) -> Res<Value> {
+async fn label_merge(state: State<'_, App>, ids: Vec<String>, name: Option<String>) -> Res<Value> {
     let core = state.core()?;
-    off(move || touched(&core, slices::merge(&core, &ids))).await
+    off(move || touched(&core, slices::merge(&core, &ids, name.as_deref()))).await
 }
 
 #[tauri::command]

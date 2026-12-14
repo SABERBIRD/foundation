@@ -282,8 +282,9 @@ fn free_name(con: &Connection, kind: Option<&str>, name: &str, id: &str) -> Resu
 }
 
 /// Merge the labels into one and return the id of the label that stayed. The label with the most files
-/// stays (then the user's own, then the older); the name stays as the user sees it.
-pub fn merge(con: &Connection, ids: &[String]) -> Result<String> {
+/// stays (then the user's own, then the older). Its name is the one he wrote or picked (`wanted`; the
+/// user, 2026-12-14: a merge proposal asks for the name), else the name as he sees it.
+pub fn merge(con: &Connection, ids: &[String], wanted: Option<&str>) -> Result<String> {
     let mut rows = Vec::new();
     for id in ids {
         if rows.iter().any(|r: &(Row, usize)| r.0.id == *id) {
@@ -352,6 +353,9 @@ pub fn merge(con: &Connection, ids: &[String]) -> Result<String> {
     }
     extra.insert("renamed".into(), json!(true));
     extra.remove("aliases");
+    if let Some(w) = wanted.map(str::trim).filter(|w| !w.is_empty()) {
+        name = w.to_owned();
+    }
     let name = free_name(con, keep.kind.as_deref(), &name, &keep.id)?;
     con.execute(
         "UPDATE label_details SET name=?, extra=? WHERE id=?",

@@ -130,17 +130,21 @@ function labelAsk(g, { files = g.count, onYes, onNo, focus = false, fields = tru
     answer = () => ({ name: x });
     say = () => (what.textContent = `Так — з ${filesText(files)} зникне мітка «${x}», самі файли лишаться. ${never}`);
   } else if (kind === "merge") {
-    // which name stays: the one in the field, «A» to start with (2026-12-09: he picks the name)
-    const name = nameField(g.after?.[0]?.name || g.suggest || x, "Назва спільної мітки");
+    // the name is his to give (the user, 2026-12-14): the field starts empty, «Злити» waits for it, and a
+    // click on it lists the two labels to pick one of them
+    const field = mergeName([x, y], () => say());
+    const name = field.input;
     inputs = [name];
+    yes.textContent = "Злити";
     q = `Злити «${x}» і «${y}» в одну?`;
-    rows = [el("label", { class: "ask-row" }, el("span", { class: "muted small", text: "Одна мітка" }), name)];
+    rows = [el("div", { class: "ask-row" }, el("span", { class: "muted small", text: "Одна мітка" }), field.box)];
     answer = () => ({ name: name.value.trim() });
     say = () => {
       const n = name.value.trim();
+      const gone = [x, y].filter((k) => k !== n).map((k) => `«${k}»`).join(" і ");
       what.textContent = n
-        ? `Так — файли обох міток матимуть одну мітку «${n}», ${[x, y].filter((k) => k !== n).map((k) => `«${k}»`).join(" і ")} зникне. Ні — обидві мітки лишаться, і цього більше не пропоную.`
-        : "Введи назву спільної мітки. Ні — обидві мітки лишаться, і цього більше не пропоную.";
+        ? `Злити — файли обох міток матимуть одну мітку «${n}», ${gone} ${[x, y].includes(n) ? "зникне" : "зникнуть"}. Ні — обидві мітки лишаться, і цього більше не пропоную.`
+        : "Напиши назву спільної мітки або вибери одну з двох. Ні — обидві мітки лишаться, і цього більше не пропоную.";
       yes.disabled = !n;
     };
   } else if (kind === "split") {
@@ -264,7 +268,7 @@ function setsView(g, body, ask, before = g.before || [], after = g.after || []) 
   const capOf = (i) => {
     const t = el("span", { class: "tok label" });
     const f = ask.inputs[kind === "merge" ? 0 : i];
-    const set = () => (t.textContent = "#" + ((f && f.value.trim()) || after[i]?.name || "…"));
+    const set = () => (t.textContent = "#" + ((f && f.value.trim()) || (kind === "merge" ? "" : after[i]?.name) || "…"));
     f?.addEventListener("input", set);
     set();
     return t;
@@ -398,7 +402,7 @@ async function loadLabels() {
     row.append(...buttons(row));
     return row;
   };
-  const answer = (p, act_, row) => change("label_pair", { a: p.a.id, b: p.b.id, act: act_ }, line, row).then(loadLabels).catch(() => {});
+  const answer = (p, act_, row, name) => change("label_pair", { a: p.a.id, b: p.b.id, act: act_, name: name || "" }, line, row).then(() => keepPlace($("labels"), loadLabels)).catch(() => {});
   const twins = el("div", { class: "twins" });
   fill(box,
     el("h2", { text: "Мітки" }),
@@ -407,8 +411,8 @@ async function loadLabels() {
     twins,
     r.same.length ? [el("h3", { text: "Можливо, одне й те саме" }),
       r.same.map((p) => pairRow(p, (row) => [
-        el("button", { text: "Об'єднати", onclick: () => answer(p, "merge", row) }),
-        el("button", { class: "quiet", text: "Це різні", onclick: () => answer(p, "distinct", row) })]))] : null,
+        mergeRow([p.a.name, p.b.name], (name) => answer(p, "merge", row, name),
+          el("button", { class: "quiet", text: "Це різні", onclick: () => answer(p, "distinct", row) }))]))] : null,
     r.parts.length ? [el("h3", { text: "Можливо, частина іншої" }),
       r.parts.map((p) => pairRow(p, (row) => [
         el("button", { text: "Так, частина", onclick: () => answer(p, "part", row) }),
@@ -429,7 +433,8 @@ async function showLabelPage(v, id) {
     return v.replaceChildren(backLink("← Назад"), el("p", { class: "error", text: plain(e) }));
   }
   const line = el("p", { class: "muted" });
-  const again = () => showLabelPage(v, id);
+  // after a change the page is drawn again where it was (keepPlace), never from the top
+  const again = () => keepPlace(v, () => showLabelPage(v, id));
   const run = (name, args, gone) => change(name, args, line, gone).then(again).catch(() => {});
 
   // the name: a double click renames it in place, as an album in Photos
@@ -549,18 +554,9 @@ async function showLabelPage(v, id) {
     input.focus();
     load();
   };
-  const period = () => {
-    const from = el("input", { type: "date", value: l.period?.from || "" });
-    const to = el("input", { type: "date", value: l.period?.to || "" });
-    let d;
-    d = sheet(`Коли діє мітка «${l.name}»`, [el("p", { class: "muted small", text: "Поза цими датами Скриня не пропонує цю мітку для файлів. Порожні поля: мітка діє завжди." }),
-      el("div", { class: "row" }, el("span", { text: "з" }), from, el("span", { text: "по" }), to)],
-      [el("button", { text: "Зберегти", onclick: () => { d.close(); run("period", { id, from: from.value, to: to.value }); } })]);
-  };
   const menu = moreMenu([
     l.can_rename ? ["Перейменувати", rename] : null,
     l.can_merge ? ["Об'єднати з іншою міткою…", mergeWith] : null,
-    l.period ? ["Коли діє мітка…", period] : null,
     l.folder ? [`Поставити на всі файли папки`, () => run("adopt", { id })] : null,
     l.project && !l.project.sure ? ["Це один проєкт", () => run("project", { id, yes: true })] : null,
     l.project ? ["Це просто папка", () => run("project", { id, yes: false })] : null,
@@ -715,7 +711,7 @@ async function loadUnread() {
   const body = el("div", { "data-selscope": "" });
   const line = el("p", { class: "muted" });
   const bar = selectionBar(body, () => [], { changed: loadUnread, mark: (ids, name) => change("mark", { files: ids, name, sign: 1 }, line),
-    trash: (ids) => change("trash", { files: ids, how: "button" }, line).then(() => { clearSelection(body); loadUnread(); loadSideCounts(); }).catch(() => {}) });
+    trash: (ids) => change("trash", { files: ids, how: "button" }, line).then(() => { clearSelection(body); keepPlace($("unread"), loadUnread); loadSideCounts(); }).catch(() => {}) });
   fill(body, r.files.length ? gallery(r.files, false) : null);
   fill(box,
     el("h2", { text: "Не вдалося прочитати" }),
@@ -744,7 +740,7 @@ async function loadJournal() {
     else if (x.can_undo) cell.append(el("button", { class: "quiet", onclick: (e) => {
       const b = e.currentTarget;
       b.disabled = true;
-      change("undo", { id: x.id }, line).then(loadJournal).catch(() => (b.disabled = false));
+      change("undo", { id: x.id }, line).then(() => keepPlace($("journal"), loadJournal)).catch(() => (b.disabled = false));
     } }, icon("undo-2"), "Повернути"));
     return el("tr", {},
       el("td", { class: "muted small nowrap", text: x.at }),
@@ -785,7 +781,7 @@ async function loadFolders(path = folderPath) {
     const btn = el("button", { class: "quiet danger", text: `Забути «${r.name}»`, onclick: () => {
       if (!sure.checked) { line.className = "error"; line.textContent = "Постав галочку, що це тестова чи зайва папка."; return; }
       btn.disabled = true;
-      change("forget_folder", { path: r.path }, line).then(() => loadFolders(r.path)).catch(() => (btn.disabled = false));
+      change("forget_folder", { path: r.path }, line).then(() => keepPlace($("folders"), () => loadFolders(r.path))).catch(() => (btn.disabled = false));
     } });
     forget = el("details", { class: "lcat", open: "" }, el("summary", { text: "Забути цю папку" }),
       el("p", { class: "small", text: `Архів прибере лише те, що ці файли лежали в цій папці (і в її підпапках): папка перестане впливати на дати й пропозиції міток. Самі файли й інші їхні місця лишаються. ${r.summary.only_here} файлів, які лежали лише тут, підуть у кошик, як завжди. Скасувати можна в журналі («Повернути»).` }),
@@ -952,7 +948,7 @@ async function showDups(v, tab = dupsTab) {
     return fill(v, page_ ? null : backLink("← Назад"), el("p", { class: "error", text: plain(e) }));
   }
   const line = el("p", { class: "muted" });
-  const again = () => { showDups(v, dupsTab); loadSideCounts(); };
+  const again = () => { keepPlace(v, () => showDups(v, dupsTab)); loadSideCounts(); };
   const fileButton = (canAct) => (h) => !canAct ? null
     : h.trashed ? el("button", { class: "quiet", onclick: () => change("restore", { files: [h.id] }, line).then(again).catch(() => {}) }, icon("undo-2"), "Відновити")
     : el("button", { class: "quiet", text: "У кошик", onclick: () => change("trash", { files: [h.id], dup_group: h._group, how: "dups" }, line).then(again).catch(() => {}) });

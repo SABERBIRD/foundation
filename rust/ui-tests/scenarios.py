@@ -329,8 +329,34 @@ def s29(w):
     check(q == "Злити «Море» і «Узбережжя» в одну?", f"питання: «{q}»")
     marks = w.js("return [...document.querySelectorAll('#view .set-mark')].map(x=>x.textContent)")
     check(sorted(marks) == ["лише в «Море»", "лише в «Узбережжя»"], f"файли лише в одній мітці: {marks}")
+    # S36: the name of the merged label is his: an empty field, «Злити» waits for it, a click lists the two labels
+    name = w.find("#view .label-ask .merge-name")
+    check(w.js("return arguments[0].value", name) == "", "поле назви при злитті не порожнє")
+    yes = w.find("#view .label-ask .yes")
+    check(w.js("return arguments[0].textContent", yes) == "Злити", "кнопка злиття не «Злити»")
+    check(w.js("return arguments[0].disabled", yes), "«Злити» можна натиснути з порожньою назвою")
+    w.click(name)
+    w.wait("return !document.querySelector('#view .merge-drop').hidden", "клік на порожнє поле не відкрив список міток, що зливаються")
+    opts = w.js("return [...document.querySelectorAll('#view .merge-drop .pick-name')].map(x=>x.textContent)")
+    check(opts == ["#Море", "#Узбережжя"], f"у списку не ті мітки: {opts}")
+    row = w.js("return document.querySelectorAll('#view .merge-drop .pick-row')[0]")
+    if os.environ.get("UI_DEBUG"):
+        print("S29 row", w.js("""const r=arguments[0].getBoundingClientRect();const t=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+            return [r.top,r.height,innerHeight,t&&t.className,document.activeElement&&document.activeElement.className]""", row))
+    if os.environ.get("UI_DEBUG"):
+        w.js("""window._log=[];for(const t of ['pointerdown','mousedown','pointerup','click','focus','blur'])document.addEventListener(t,(e)=>window._log.push(t+':'+(e.target.className||e.target.tagName)),true)""")
+    w.click(row)
+    if os.environ.get("UI_DEBUG"):
+        print("S29 log", w.js("return [window._log, arguments[0].value, document.querySelector('#view .merge-drop').hidden, document.activeElement&&document.activeElement.className]", name))
+    check(w.js("return arguments[0].value", name) == "Море", "вибрана мітка не стала назвою")
+    check(not w.js("return arguments[0].disabled", yes), "«Злити» не ввімкнулось після вибору назви")
     what = w.js("return document.querySelector('#view .ask-what').textContent")
     check("«Узбережжя» зникне" in what, f"рядок під питанням: «{what}»")
+    w.js("arguments[0].select()", name)
+    w.keys("bereg")
+    opts = w.js("return [...document.querySelectorAll('#view .merge-drop .pick-row')].map(x=>x.textContent)")
+    check(opts and opts[0].startswith("#bereg") and "нова назва" in opts[0], f"нова назва не перша в списку: {opts}")
+    w.key(KEY["esc"])
     w.key(KEY["esc"])
 
 
@@ -364,7 +390,13 @@ def s21(w):
     """From the viewer to a label page and Back: the viewer opens again on the same file."""
     home(w)
     t = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name.startsWith('море-'))")
-    w.click(t, count=2)
+    # the file at the bottom of the window, where the selection bar comes up after the first click
+    w.js("""const t=arguments[0], b=document.getElementById('hits'), r=t.getBoundingClientRect();
+        b.scrollTop += r.top + r.height/2 - (innerHeight - 50)""", t)
+    time.sleep(0.3)
+    x, y = w.js("""const r=arguments[0].getBoundingClientRect();
+        return [Math.round(r.left+r.width/2), Math.round(Math.max(r.top+10, Math.min(r.bottom-10, innerHeight-50)))]""", t)
+    w.click([x, y], count=2)
     w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
     name = w.js("return document.getElementById('ql-name').textContent")
     if w.js("return document.getElementById('ql-side').hidden"):
@@ -378,6 +410,49 @@ def s21(w):
     w.key(KEY["esc"])
     w.wait("return document.getElementById('ql').hidden", "Esc не закрив перегляд")
     check(w.js("return document.getElementById('search').classList.contains('on')"), "після перегляду не та сторінка")
+
+
+def s37(w):
+    """The label page's «…» menu has no «Коли діє мітка…» (the user, 2026-12-14)."""
+    home(w)
+    chip = w.js("return [...document.querySelectorAll('#search-top .tok.label.pick')].find(x=>x.textContent.includes('Море'))")
+    check(chip, "немає чипа #Море над полем")
+    if not w.js("return !!document.querySelector('.label-page-link')"):
+        w.click(chip)
+    w.click(w.find(".label-page-link", 8))
+    w.wait("return !!document.querySelector('#view .label-settings')", "сторінка мітки не відкрилась")
+    w.click(w.find("#view .omenu-btn"))
+    items = w.js("return [...document.querySelectorAll('#view .omenu-list button')].map(x=>x.textContent)")
+    check(items, "меню «…» мітки порожнє")
+    check(not any("Коли діє" in i or "Період" in i for i in items), f"у меню мітки лишився період: {items}")
+    w.key(KEY["esc"])
+    w.key(KEY["backspace"])
+
+
+def s38(w):
+    """After a change the grid is drawn again in place: scrolled down, a label put on a file and the selection let go,
+    the files at the top of the window stay there (the user, 2026-12-14)."""
+    home(w)
+    box = w.find("#hits")
+    w.js("arguments[0].scrollTop=arguments[0].scrollHeight/2", box)
+    time.sleep(0.5)
+    top_id = lambda: w.js("""const b=arguments[0], t=b.getBoundingClientRect().top;
+        const h=[...b.querySelectorAll('.hit')].find(x=>x.getBoundingClientRect().bottom>t+40);return h&&h._hit.id""", box)
+    first, was = top_id(), w.js("return arguments[0].scrollTop", box)
+    check(was > 0, "сітку не вдалося прокрутити (замало файлів у тестовому архіві)")
+    t = w.js("""const b=arguments[0], r=b.getBoundingClientRect();
+        return [...b.querySelectorAll('.hit')].find(x=>{const q=x.getBoundingClientRect();return q.top>r.top+60&&q.bottom<r.bottom-120})""", box)
+    w.click(t)
+    time.sleep(0.6)
+    bar = "document.getElementById('hits').previousElementSibling"
+    w.click(w.js(f"return {bar}.querySelector('.selbar-pick button')"))
+    w.keys("check")
+    w.key(KEY["enter"])
+    w.wait(f"return /check/.test({bar}.textContent)", "мітка не стала на вибраний файл")
+    w.click(w.js(f"return {bar}.querySelector('.selbar-x')"))
+    time.sleep(1.5)
+    check(w.js("return arguments[0].scrollTop", box) > 0, "після зміни сітка прокрутилась на самий верх")
+    check(top_id() == first, "після зміни вгорі вікна інші файли")
 
 
 def s11(w):
@@ -700,9 +775,10 @@ def s35(w):
 SCENARIOS = {"S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
-             "S31": s31, "S32": s32, "S33": s33, "S35": s35}
+             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S37": s37, "S38": s38}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
-          "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)"]
+          "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
+          "S39 (сторінка мітки лишається на місці)"]
 
 
 def main():

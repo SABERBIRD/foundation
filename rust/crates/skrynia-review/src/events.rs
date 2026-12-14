@@ -751,6 +751,9 @@ pub fn regroup(con: &Connection, res: &fusion::Events) -> Result<Value> {
         .collect();
     let trust = suggest::learn_trust(&observations);
     let best = &res.member_support;
+    // nothing is proposed until his answers have taught the graphs, and then only groups all the graphs
+    // together are sure of (the user, 2026-12-14); unnamed proposals made before go with the next grouping
+    let taught = skrynia_graphs::weigh::taught(&skrynia_graphs::weigh::answers(con));
     let mut stats = Stats {
         new: 0,
         named_kept: 0,
@@ -774,7 +777,10 @@ pub fn regroup(con: &Connection, res: &fusion::Events) -> Result<Value> {
             .iter()
             .map(|m| vg.get(m).map_or(m, |v| &v.0))
             .collect();
-        if pictures.len() < 2 || dismissal_outweighs(&members, &dismissed, best, trust) {
+        if pictures.len() < 2
+            || !crate::findings::sure_of(taught, best, &members)
+            || dismissal_outweighs(&members, &dismissed, best, trust)
+        {
             continue;
         }
         let (n, lo, hi) = name(&members, &items);

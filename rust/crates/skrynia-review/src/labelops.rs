@@ -223,6 +223,22 @@ pub fn merge(
     if src.id == tgt.id {
         return refuse("Це та сама мітка.");
     }
+    if let Some(n) = name {
+        // the name of a third label would make two labels of one name: he picks another
+        let other: Option<String> = con
+            .query_row(
+                "SELECT id FROM label_details WHERE coalesce(parent_id,0)=0 AND name=? AND id NOT IN (?,?)
+                 AND (level='shared' OR author IS NULL OR author=1) LIMIT 1",
+                params![n, src.id, tgt.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if other.is_some() {
+            return refuse(&format!(
+                "Мітка «{n}» вже є. Дай іншу назву або вибери одну з міток, що зливаються."
+            ));
+        }
+    }
     if src.kind == "facet" {
         let fids = move_files(con, &src.id, &tgt.id)?;
         log(
@@ -547,12 +563,7 @@ pub fn set_kind(con: &Connection, lid: &str, kind: &str) -> Result<String> {
     let mut ex = label_extra(con, &lid)?;
     ex.insert("kind".into(), json!(kind));
     if kind == "подія" {
-        let own = ex
-            .get("period")
-            .and_then(Value::as_object)
-            .is_some_and(|p| !p.get("auto").is_some_and(crate::actions::truthy));
-        if let (Some((lo, hi)), false) = (period_from_files(con, &lid)?, own) {
-            ex.insert("period".into(), json!({"from": lo, "to": hi, "auto": true}));
+        if let Some((lo, hi)) = period_from_files(con, &lid)? {
             ex.entry("start").or_insert(json!(format!("{lo}T00:00:00")));
             ex.entry("end").or_insert(json!(format!("{hi}T23:59:59")));
         }
@@ -603,7 +614,9 @@ pub fn answer_pair(
     a: &str,
     b: &str,
     act: &str,
+    name: &str,
 ) -> Result<()> {
+    let name = name.trim();
     let action = match act {
         "merge" => "merge",
         "part" => "direction",
@@ -618,7 +631,7 @@ pub fn answer_pair(
         Some(act),
     )?;
     match act {
-        "merge" => merge(con, a, b, None).map(|_| ()),
+        "merge" => merge(con, a, b, (!name.is_empty()).then_some(name)).map(|_| ()),
         "part" => set_part(con, a, b),
         _ => mark_distinct(con, a, b),
     }

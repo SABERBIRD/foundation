@@ -339,7 +339,6 @@ pub fn label(core: &Core, args: &Value) -> Res<Value> {
             }
         }
     }
-    let period = ex.get("period").cloned().unwrap_or(Value::Null);
     let removable = ["tag", "entity", "collection", "smart", "event"].contains(&kind.as_str());
     let mergeable = !["service", "space", "copies", "similar"].contains(&kind.as_str());
     let named = ["event", "tag", "collection", "entity"].contains(&kind.as_str());
@@ -364,11 +363,6 @@ pub fn label(core: &Core, args: &Value) -> Res<Value> {
         "project": if truthy(ex.get("personal")) {
             json!({"root": ex.get("project_root").and_then(Value::as_str).unwrap_or(""), "sure": truthy(ex.get("sure"))})
         } else { Value::Null },
-        "period": if mine && !event && !truthy(ex.get("personal")) { json!({
-            "from": period.get("from").and_then(Value::as_str).unwrap_or(""),
-            "to": period.get("to").and_then(Value::as_str).unwrap_or(""),
-        }) } else { Value::Null },
-        "auto_period": if event && parent.is_none() && truthy(period.get("auto")) { period.clone() } else { Value::Null },
         "can_merge": mergeable,
         "delete": if removable {
             json!(if event && !mine { "Прибрати цю мітку" } else { "Видалити мітку" })

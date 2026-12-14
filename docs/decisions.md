@@ -72,7 +72,7 @@
   - **Одна мітка дати** («Дата › 2014-12») замість Рік/Місяць/Джерело дати; точна дата й звідки вона — у даних файлу.
   - «Звідки» — службові мітки на картці (історія файлу, не знімаються).
   - Оригінал відкривається в тій самій вкладці. Кожен розбір пише в журнал, скільки файлів і скільки секунд.
-- **Подія ≠ проєкт** (2026-12-08): подія — автоматична (одна зйомка/день). Великі речі на кшталт «WAR» (купа зйомок + відібрані й оброблені файли для магазину) — **твоя мітка**: кнопка «Зробити своєю міткою» на папці чи події. Твоя мітка поширюється сама як пропозиція «можливо, теж»: (а) за подією — якщо більшість файлів зйомки вже з міткою, решта зйомки (напр. з архіву чату з фотографом, доданого пізніше) пропонується; (б) за виглядом (CLIP) — та сама сумка, сфотографована завтра. **Період** мітки (з … по …) зупиняє поширення поза ним: «WAR скінчився».
+- **Подія ≠ проєкт** (2026-12-08): подія — автоматична (одна зйомка/день). Великі речі на кшталт «WAR» (купа зйомок + відібрані й оброблені файли для магазину) — **твоя мітка**: кнопка «Зробити своєю міткою» на папці чи події. Твоя мітка поширюється сама як пропозиція «можливо, теж»: (а) за подією — якщо більшість файлів зйомки вже з міткою, решта зйомки (напр. з архіву чату з фотографом, доданого пізніше) пропонується; (б) за виглядом (CLIP) — та сама сумка, сфотографована завтра. **Період** мітки (з … по …) зупиняє поширення поза ним: «WAR скінчився». *(Superseded 2026-12-14: «Період» is gone, see "His answers of 2026-12-14".)*
 - Виділення файлів: ліва верхня частина плитки; протягування виділяє/знімає підряд (мишею й пальцем); Shift — діапазон. Статус «⏳» у шапці оновлюється сам.
 - **Довіра до пропозицій росте** (2026-12-08): кожне «належить/ні» на пропозиції рахується; мітка з ≥ 8 твоїми позначками, ≥ 5 розглянутими пропозиціями й ≤ 10% відхилених ставиться сама, без «?». Кілька відхилень — довіра падає, знову з «?». Файли, дуже схожі на відхилені (CLIP ≥ 0,92), не пропонуються. *(Superseded 2026-12-09 evening: no hand-set 8 / 5 / 10 % trust rule; confidence spreads to neighbours (items 6–8) — see "Answers to the documentation review (2026-12-09 evening)".)*
 - **Об'єднання міток**: «HML» = «Андрій» — файли переходять до цільової, ~~стара назва стає псевдонімом (вписав «HML» — потрапило в «Андрій»)~~ *(псевдоніми скасовано — див. «Перегляд міток» нижче)*. Автоматичну мітку (папку) об'єднання не видаляє.
@@ -994,6 +994,7 @@ description with pictures is in `notes/design-loop/final/SPEC.md` (project files
 - **«Період»** (2026-12-08: a label's «з … по …» stops proposals outside it) must say what it is, or go. He read it
   as: «Що за період? Це що, місячні зберігати?» Open question for him: keep it as «Коли діє мітка: з … по …» with
   one line saying that outside these dates the archive does not offer the label, or drop it.
+  *(Answered 2026-12-14: dropped, see "His answers of 2026-12-14".)*
 
 ### Duplicates and similar files
 
@@ -1326,3 +1327,96 @@ earlier proposal was that a link takes its place); links between spaces and devi
 
 **For the «Дублікати» page (built by the page's own builder):** a copy or link he made on purpose is not a duplicate
 to clean: it belongs in «Погоджені» with «навмисна копія» / «посилання», never in «Пропозиції».
+
+## His answers of 2026-12-14
+
+His message of 2026-12-14 (morning) answers four open questions and adds two rules. The duplicates questions in
+the same message (a GIF and one of its frames as PNG called duplicates; what a link does when its file goes to the
+bin) belong to the duplicates work and are recorded there.
+
+### The core works with no AI at all
+
+His words: «наша скриня повинна працювати добре взагалі без будь-яких моделей штучного інтелекту. Тобто, як
+звичайне сховище, де мітки ставить користувач самостійно, розкладає по папках самостійно… якщо наша скриня – це
+обгортка навколо звичайної теки на пристрої, то агенти, штучні інтелекти… LLM, оце все, це вже обгортка над
+скринею, котра тільки допомагає з базовими функціями скрині… щоб ядро скрині працювало без проблем, без штучного
+інтелекту взагалі.»
+
+- **Two layers.** Скриня is a shell over an ordinary folder. Its core is the store: files in folders, his labels,
+  search and the filter by name, type, date and label, the viewer, the bin, duplicates by bytes, the journal.
+  Everything that uses a model (faces, text on pictures, speech, descriptions, the look of a picture, any LLM or
+  agent) is a second layer over the core that only helps with what the core already does (proposes labels, fills
+  text to search). No step of the core waits for, needs or asks for a model.
+- **With no model on the device** the window opens, adds files, shows, searches and filters them, takes and gives
+  labels, moves files to the bin and back, and finds identical files; a part that needs a model says only that it
+  is not set up, with its one button (the 2026-12-13 rule: never a path or a command).
+- **Checked 2026-12-14:** the window scenarios (rust/ui-tests) run on a test archive with no model installed at
+  all, and the core tests run with no model either.
+
+### «Період» on the label page is gone
+
+His words: «період на сторінці мітки взагалі прибрати цю функцію, вона мені щось зовсім не подобається.» The
+item «Коли діє мітка…» left the label page's «…» menu, the core no longer accepts it, and a period saved before is
+ignored: every file may be proposed any of his labels again. (A label made a «подія» still keeps its first and
+last date for its own page; that is not a limit on proposals.)
+
+### Merging labels: he names the label
+
+His words: «Стосовно того, щоб пропонувати перейменувати мітку, не треба. Просто якщо програма пропонує злити
+мітки… окрім кнопки «Злити» повинно бути ще текстове поле… порожнє. Куди користувач впише нову назву. Воно
+обов'язкове… не можна злити мітки, поки не вписав… в цій назві повинні зразу пропонуватися у випадаючому списку ті
+мітки, що зливаються, навіть коли нічого не написано… при кліку на поле зразу випадає список з цими мітками. І
+користувач або напише нову назву, або обере існуючу мітку.»
+
+- **No rename proposals.** Скриня never proposes to rename one of his labels.
+- **Every proposal to merge labels** (in «Знахідки»: «Злити «A» і «B» в одну?»; on «Мітки»: «Можливо, одне й те
+  саме» and «Мітки з однаковою назвою») has the same two things: an empty name field and the button «Злити».
+  «Злити» stays disabled until the field has a name. The other answer stays beside it («Ні» or «Це різні»).
+- **The list under the field:** a click on the field (or moving into it with Tab) at once opens a list of the
+  labels being merged, even while the field is empty. Typing narrows the list; a typed name that is none of them
+  shows first as «нова назва». The keys are those of every list in Скриня: ↑↓ move, Enter or Tab take the line,
+  Esc closes the list; with the list closed, Enter is «Злити».
+- **The name he gives** is the merged label's name. A name that another label (not one of those being merged)
+  already has is refused with one line («Мітка «X» вже є. Дай іншу назву або вибери одну з міток, що
+  зливаються.»), so two labels of one name never come from a merge.
+- «Об'єднати з іншою міткою…» on a label's own page is his own action, not a proposal, and is unchanged.
+
+### Groups of files: nothing until the archive is sure, and always from all graphs
+
+His words: «поки модель в чомусь не впевнена, нічого мені не пропонувати. Як буде впевнена, тоді нехай пропонує…
+мені нема сенсу ділити мої дані не за днями, не за місяцями, не за чим. Мені потрібно ділити зразу за всіма
+можливими графами… і день, і місяць, і камера, і формат, і купа всього іншого. Мене не цікавить розділення на
+тільки по одному з графів… По одному з якихось графів я і сам зможу пошукати документи і об'єднати їх в одну
+групу.»
+
+- **This replaces the default of 2026-12-13** ("with every graph and no answers the archive groups by day"): there
+  is no default grouping, by days or by imports.
+- **Before his answers have taught the graphs** (step 4 of "All graphs vote": at least ten answered pairs, with both
+  a «так» and a «ні» among them) Скриня proposes no group of files at all: no «Поставити мітку на N файлів?» for a
+  group, no related files across shoots, no series. Proposals made earlier that he has not answered go away with
+  the next grouping (and are not shown meanwhile); groups he named stay his labels.
+- **Once taught,** a group is proposed only when all the graphs together are sure of it: the mean of its files'
+  probability of belonging with the others of the group is at least 90 % (`weigh::SURE`). The groups come only
+  from the fused vote of every graph (each field, each time scale, each of his labels), never from one graph.
+- **What still asks before that:** the four checks of his own labels (a label missing on files like its others, a
+  label that seems extra, two labels on nearly the same files, a label that covers two things) do not group files
+  by themselves and keep asking; their answers are what teaches the graphs.
+
+### After a change the page stays where it was
+
+His words: «Після видалення перезавантажується сторінка, це незручно. Треба зробити так, аби сторінка безшовно
+оновлювалася… після цього сторінка прокручується на самий верх… це стосується не тільки видалення, а багатьох
+дій… коли мітки додаю, теж оновлюється сторінка і прокручується вгору.»
+
+- **The rule:** after any change on a page (files to the bin or back, labels on and off, a label renamed, merged
+  or hidden, a proposal answered, a folder forgotten, a person named) the page is drawn again in place: nothing
+  goes blank, nothing scrolls to the top. What was at the top of the window stays there (the first file that is
+  still on the page, or the first card); the selected files stay selected.
+- **«Усі файли» and a search** ask the core once for as many files as were shown and replace the grid at once;
+  before, the grid was read again from its first page and scrolled to the top.
+- **A folder** is drawn again in place after files go to the bin; before, it was opened anew with an empty shape.
+- **A double click on a file near the bottom of the window** opens it even though the selection bar comes up
+  under the pointer after the first click (his rule of 2026-12-13: one click selects, a double click opens);
+  before, the second click fell on the bar and opened «Додати мітку…».
+- This is a change of basic behaviour he was told about with the change.
+

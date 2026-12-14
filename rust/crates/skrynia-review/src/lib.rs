@@ -8,7 +8,7 @@
 //! becomes a label until the user confirms it.
 //!
 //! - [`decisions`]: what the user decided and what the archive had shown him, kept for learning;
-//! - [`actions`]: marks, the «Точно ні», the bin, dates, renaming, periods, hiding, undo;
+//! - [`actions`]: marks, the «Точно ні», the bin, dates, renaming, hiding, undo;
 //! - [`labelops`]: merging labels, «це різні», «частина», the kind of a label, event ↔ label;
 //! - [`folders`]: folders as places files came from, and «забути папку»;
 //! - [`derive`]: memberships that follow the user's directed label links;
@@ -245,6 +245,18 @@ pub(crate) mod testing {
     use skrynia_store::Archive;
 
     /// A new archive with `n` pictures a minute apart (ids `1…`, `2…`).
+    /// His answers so far as the graphs keep them: enough of both kinds for the archive to be taught.
+    pub fn teach(con: &Connection) {
+        let rows: Vec<(String, String, bool)> = (0..skrynia_graphs::weigh::MIN_ANSWERS + 2)
+            .map(|i| (format!("a{i}"), format!("b{i}"), i % 2 == 0))
+            .collect();
+        con.execute(
+            "INSERT OR REPLACE INTO meta VALUES('pair_answers', ?)",
+            [serde_json::to_string(&rows).unwrap()],
+        )
+        .unwrap();
+    }
+
     pub fn archive(n: usize) -> (tempfile::TempDir, Archive, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let mut a = Archive::create(dir.path().join("skrynia.sqlite")).unwrap();

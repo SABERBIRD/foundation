@@ -10,7 +10,7 @@ use skrynia_store::labels::{assign, label_id, Assign, Scope};
 
 use crate::decisions::Capture;
 use crate::{
-    file_extra, file_ids, label_extra, log, recheck_later, refuse, regroup_later, reindex,
+    file_extra, file_ids, log, recheck_later, refuse, regroup_later, reindex,
     set_label_extra, uncertain, visible_label, weight, Error, Result, SENSITIVE,
 };
 
@@ -673,25 +673,6 @@ pub(crate) fn truthy(v: &Value) -> bool {
     }
 }
 
-/// When the label can be on files (`web.period`): suggestions keep to it. Empty both = no limit.
-pub fn period(con: &Connection, lid: &str, from: &str, to: &str) -> Result<()> {
-    let from: String = from.trim().chars().take(10).collect();
-    let to: String = to.trim().chars().take(10).collect();
-    if visible_label(con, lid)?.is_none() {
-        return refuse("Такої мітки вже немає.");
-    }
-    let mut ex = label_extra(con, lid)?;
-    if from.is_empty() && to.is_empty() {
-        ex.shift_remove("period");
-    } else {
-        ex.insert("period".into(), json!({"from": from, "to": to}));
-    }
-    set_label_extra(con, lid, &ex)?;
-    log(con, "period", "label", lid, json!({"from": from, "to": to}))?;
-    recheck_later(con, Some(lid))?;
-    Ok(())
-}
-
 /// Make an automatic label the user's own: all its files get his tag with the same name (`web.adopt`).
 pub fn adopt(con: &Connection, session: Option<&str>, lid: &str) -> Result<String> {
     let Some(lab) = visible_label(con, lid)? else {
@@ -1109,6 +1090,9 @@ pub fn answer_finding(
                     (label, other)
                 };
                 let name = name.trim();
+                if name.is_empty() {
+                    return refuse("Введи назву спільної мітки або вибери одну з двох.");
+                }
                 let (kept, _) =
                     crate::labelops::merge(con, &src, &tgt, (!name.is_empty()).then_some(name))?;
                 Ok(kept)
@@ -1348,12 +1332,11 @@ mod tests {
     }
 
     #[test]
-    fn rename_period_hide_and_dates() {
+    fn rename_hide_and_dates() {
         let (_d, mut a, ids) = archive(1);
         a.write(|con| {
             let lid = mark(con, None, &ids, Target::Name("Кіт"), "tag", 1, false).unwrap();
             rename(con, None, &lid, "Мурчик").unwrap();
-            period(con, &lid, "2024-01-01", "").unwrap();
             assert!(toggle_hidden(con, &lid).unwrap());
             assert!(!toggle_hidden(con, &lid).unwrap());
             set_date(con, &ids[0], "custom", "2020-02-03 04:05").unwrap();
@@ -1361,7 +1344,7 @@ mod tests {
         })
         .unwrap();
         let con = a.connection();
-        assert_eq!(count(con, "SELECT COUNT(*) FROM labels WHERE name='Мурчик' AND json_extract(properties,'$.period.from')='2024-01-01'"), 1);
+        assert_eq!(count(con, "SELECT COUNT(*) FROM labels WHERE name='Мурчик'"), 1);
         assert_eq!(count(con, "SELECT COUNT(*) FROM files WHERE taken_at='2020-02-03T04:05:00' AND date_source='user'"), 1);
     }
 }

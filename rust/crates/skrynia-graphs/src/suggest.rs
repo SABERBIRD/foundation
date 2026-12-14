@@ -463,24 +463,16 @@ pub struct Plan {
 pub fn plan(con: &Connection, cache: &mut Option<SameThing>) -> skrynia_store::Result<Plan> {
     let generation = revision(con)?;
     let mut active: IndexMap<String, IndexMap<String, f64>> = IndexMap::new();
-    let mut periods: HashMap<String, Value> = HashMap::new();
     {
         let mut st = con.prepare(
-            "SELECT s.file_id,s.label_id,s.value,l.extra FROM trusted_label_statements s \
+            "SELECT s.file_id,s.label_id,s.value FROM trusted_label_statements s \
              JOIN label_details l ON l.id=s.label_id JOIN files f ON f.id=s.file_id \
              WHERE s.user_id=1 AND f.trashed_at IS NULL AND f.sensitive=0 AND l.type<>'event'",
         )?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
-            let (fid, lid, value, extra): (String, String, f64, Option<String>) =
-                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-            active.entry(lid.clone()).or_default().insert(fid, value);
-            periods.entry(lid).or_insert_with(|| {
-                extra
-                    .and_then(|e| serde_json::from_str::<Value>(&e).ok())
-                    .and_then(|e| e.get("period").cloned())
-                    .unwrap_or(Value::Null)
-            });
+            let (fid, lid, value): (String, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            active.entry(lid).or_default().insert(fid, value);
         }
     }
     if active.is_empty() {
@@ -512,34 +504,8 @@ pub fn plan(con: &Connection, cache: &mut Option<SameThing>) -> skrynia_store::R
             current.insert((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
         }
     }
-    let mut dates: HashMap<String, Option<String>> = HashMap::new();
-    {
-        let mut st = con.prepare("SELECT id,substr(taken_at,1,10) FROM files")?;
-        let mut rows = st.query([])?;
-        while let Some(r) = rows.next()? {
-            dates.insert(r.get(0)?, r.get(1)?);
-        }
-    }
-    let eligible = |lid: &str, fid: &str| -> bool {
-        let period = periods.get(lid).filter(|p| truthy(p));
-        let date = dates.get(fid).cloned().flatten().filter(|d| !d.is_empty());
-        match (period, date) {
-            (Some(p), Some(d)) => {
-                let from = p
-                    .get("from")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("");
-                let to = p
-                    .get("to")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("9999");
-                from <= d.as_str() && d.as_str() <= to
-            }
-            _ => true,
-        }
-    };
+    // a label has no «з … по …» any more (the user, 2026-12-14): every file may get any of his labels
+    let eligible = |_: &str, _: &str| true;
     let histories = linked_history(con, &feedback(con)?)?;
     let suggestions = propose(&active, &current, &links, &histories, &eligible);
     let reasons = suggestions

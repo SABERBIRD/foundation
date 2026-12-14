@@ -656,12 +656,6 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
             })?;
             Ok(json!({"on": on}))
         }
-        "period" => {
-            write(core, move |con| {
-                actions::period(con, s(&a, "id"), s(&a, "from"), s(&a, "to"))
-            })?;
-            Ok(json!({}))
-        }
         "kind" => {
             let lid = write(core, move |con| {
                 labelops::set_kind(con, s(&a, "id"), s(&a, "kind"))
@@ -687,7 +681,7 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
         }
         "label_pair" => {
             write(core, move |con| {
-                labelops::answer_pair(con, Some(session), s(&a, "a"), s(&a, "b"), s(&a, "act"))
+                labelops::answer_pair(con, Some(session), s(&a, "a"), s(&a, "b"), s(&a, "act"), s(&a, "name"))
             })?;
             Ok(json!({}))
         }

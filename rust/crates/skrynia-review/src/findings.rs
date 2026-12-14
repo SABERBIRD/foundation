@@ -121,7 +121,56 @@ fn py_dumps(visits: &[Vec<String>]) -> String {
     format!("[{}]", inner.join(", "))
 }
 
+/// Whether the archive may propose a group of files yet (the user, 2026-12-14): nothing until his answers
+/// have taught the graphs, and then a group only when all the graphs together are sure of it. The groups
+/// are never made by one graph (day, month, camera …) alone: every graph votes in the fused model.
+pub struct Sure {
+    pub taught: bool,
+    support: HashMap<String, f64>,
+}
+
+impl Sure {
+    pub fn read(con: &Connection) -> Result<Sure> {
+        let taught = skrynia_graphs::weigh::taught(&skrynia_graphs::weigh::answers(con));
+        let support = meta(con, "fusion_events")?
+            .and_then(|v| v.get("member_support").cloned())
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        Ok(Sure { taught, support })
+    }
+
+    /// The mean of the members' support from the fused graphs is at least `weigh::SURE`.
+    pub fn holds(&self, members: &[String]) -> bool {
+        sure_of(self.taught, &self.support, members)
+    }
+}
+
+/// `Sure::holds` on its parts (the grouping uses it while it writes).
+pub fn sure_of(taught: bool, support: &impl SupportOf, members: &[String]) -> bool {
+    if !taught || members.is_empty() {
+        return false;
+    }
+    let total: f64 = members.iter().map(|m| support.support(m)).sum();
+    total / members.len() as f64 >= skrynia_graphs::weigh::SURE
+}
+
+/// A member's support from the fused graphs (0 when unknown).
+pub trait SupportOf {
+    fn support(&self, id: &str) -> f64;
+}
+impl SupportOf for HashMap<String, f64> {
+    fn support(&self, id: &str) -> f64 {
+        self.get(id).copied().unwrap_or(0.0)
+    }
+}
+impl SupportOf for std::collections::BTreeMap<String, f64> {
+    fn support(&self, id: &str) -> f64 {
+        self.get(id).copied().unwrap_or(0.0)
+    }
+}
+
 pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
+    let sure = Sure::read(con)?;
     let mut files: HashMap<String, FileRow> = HashMap::new();
     {
         let mut st = con.prepare(
@@ -250,7 +299,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         }
         if g.kind == Kind::Event {
             // one or two files are not an event worth asking about
-            if g.members.len() < MIN_EVENT {
+            if g.members.len() < MIN_EVENT || !sure.holds(&g.members) {
                 continue;
             }
             g.name = short_name(&g.name);
@@ -283,7 +332,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         .prepare("SELECT substr(key, 19) FROM meta WHERE key GLOB 'dismissed_finding:*'")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    if let Some(result) = meta(con, "fusion_same_thing")? {
+    if let Some(result) = meta(con, "fusion_same_thing")?.filter(|_| sure.taught) {
         let computed = result["computed"].as_str().unwrap_or("").to_owned();
         for ids in result["groups"].as_array().into_iter().flatten() {
             let ids: Vec<String> = ids
@@ -328,7 +377,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
             );
         }
     }
-    if let Some(result) = meta(con, "fusion_series")? {
+    if let Some(result) = meta(con, "fusion_series")?.filter(|_| sure.taught) {
         let named: HashSet<String> = con
             .prepare("SELECT key FROM meta WHERE key GLOB 'named_series:*'")?
             .query_map([], |r| r.get(0))?
@@ -853,6 +902,7 @@ mod tests {
                     "INSERT OR REPLACE INTO meta(key,value) VALUES('fusion_series',?)",
                     [visits.to_string()],
                 )?;
+                crate::testing::teach(con);
                 Ok(())
             })
             .unwrap();
@@ -894,6 +944,7 @@ mod tests {
         let groups =
             serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string();
         a.write(|con| {
+            crate::testing::teach(con);
             con.execute(
                 "INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)",
                 [&groups],
@@ -933,6 +984,7 @@ mod tests {
         // «ні» on the file left is remembered too: the group is not offered again
         let (_d, mut a, ids) = archive(10);
         a.write(|con| {
+            crate::testing::teach(con);
             con.execute(
                 "INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)",
                 [
@@ -976,6 +1028,7 @@ mod tests {
         let groups =
             serde_json::json!({"computed": "2026-01-01", "groups": [[ids[0], ids[1]]]}).to_string();
         a.write(|con| {
+            crate::testing::teach(con);
             con.execute(
                 "INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)",
                 [&groups],
@@ -1046,5 +1099,47 @@ mod tests {
             .find(|g| g.kind == Kind::Proposal)
             .unwrap();
         assert_eq!(p.members, vec![ids[2].clone()]);
+    }
+
+    #[test]
+    fn nothing_is_proposed_before_he_has_taught_the_graphs() {
+        let (_d, mut a, ids) = archive(4);
+        let groups =
+            serde_json::json!({"computed": "2026-01-01", "groups": [ids.clone()]}).to_string();
+        let series = serde_json::json!({"groups": [{"visits": [[ids[0], ids[1]], [ids[2], ids[3]]], "found": "2026-01-01"}]});
+        a.write(|con| {
+            con.execute("INSERT INTO meta(key,value) VALUES('fusion_same_thing',?)", [&groups])?;
+            con.execute("INSERT INTO meta(key,value) VALUES('fusion_series',?)", [series.to_string()])?;
+            Ok(())
+        })
+        .unwrap();
+        let grouped = |a: &skrynia_store::Archive| {
+            collect(a.connection(), &HashSet::new())
+                .unwrap()
+                .groups
+                .values()
+                .filter(|g| matches!(g.kind, Kind::Same | Kind::Series | Kind::Event))
+                .count()
+        };
+        assert_eq!(grouped(&a), 0, "no answers yet: no groups");
+        a.write(|con| {
+            crate::testing::teach(con);
+            Ok(())
+        })
+        .unwrap();
+        assert!(grouped(&a) > 0, "taught: the groups may be asked about");
+        // a group is asked about only when the fused graphs hold its files together
+        let sure = Sure {
+            taught: true,
+            support: ids.iter().map(|i| (i.clone(), 0.95)).collect(),
+        };
+        assert!(sure.holds(&ids));
+        let unsure = Sure {
+            taught: true,
+            support: ids.iter().map(|i| (i.clone(), 0.6)).collect(),
+        };
+        assert!(!unsure.holds(&ids));
+        let untaught = Sure { taught: false, ..sure };
+        assert!(!untaught.holds(&ids));
     }
 }

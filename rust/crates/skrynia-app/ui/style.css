@@ -1343,3 +1343,11 @@ dialog.sheet.clash-sheet { width: min(620px, 94vw); }
   background: rgba(255,255,255,.92); color: #222; box-shadow: 0 1px 3px rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
 .hit .link-mark svg { width: 13px; height: 13px; }
 .clash-files .dup-file, .clash-files .dup-file .thumb { width: auto; }
+
+/* the name of a merged label (2026-12-14): an empty field with the merged labels in a list under it */
+.merge-field { display: inline-flex; flex: 1; min-width: 0; max-width: 320px; }
+.merge-field .merge-name { flex: 1; min-width: 0; max-width: none; }
+.merge-drop { min-width: 100%; }
+.merge-row-ask { display: flex; flex-direction: column; gap: 8px; }
+.twin .merge-row-ask { flex-direction: row; align-items: center; flex: 2; }
+.twin .merge-row-ask .finding-actions { flex: none; }

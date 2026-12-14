@@ -291,6 +291,15 @@ pub fn default_combine() -> Combine {
 
 /// Answers that start to move the shares (fewer are kept and wait for more).
 pub const MIN_ANSWERS: usize = 10;
+/// Whether his answers are enough for the votes to learn from them (step 4): enough pairs, and both a
+/// «так» and a «ні» among them. Until then the archive proposes no group of files at all (the user,
+/// 2026-12-14: «поки модель в чомусь не впевнена, нічого мені не пропонувати»).
+pub fn taught(answers: &[Answer]) -> bool {
+    answers.len() >= MIN_ANSWERS && answers.iter().any(|a| a.yes) && answers.iter().any(|a| !a.yes)
+}
+/// How sure the fused graphs must be that a group's files belong together before it is proposed: the
+/// mean of every member's probability among the other files of the group.
+pub const SURE: f64 = 0.9;
 /// How strongly the shares hold to their start against his answers (in answers).
 pub const PULL: f64 = 5.0;
 /// Neighbours kept per file for the neighbour step.

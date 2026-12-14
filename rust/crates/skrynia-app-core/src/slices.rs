@@ -176,9 +176,21 @@ pub fn twins(core: &Core) -> Res<Vec<Value>> {
 
 /// The user merges labels of one name into one: the label with the most files stays, the others' files,
 /// words and notes go to it (see [`merge::merge`]). Returns the label that stayed.
-pub fn merge(core: &Core, ids: &[String]) -> Res<Value> {
+pub fn merge(core: &Core, ids: &[String], name: Option<&str>) -> Res<Value> {
     if ids.len() < 2 {
         return Err("для об'єднання потрібні дві мітки".into());
+    }
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+    if let Some(n) = &name {
+        // a name of another label would make two labels of one name: he picks another
+        let con = core.reader()?;
+        let taken: Vec<String> = con
+            .prepare("SELECT id FROM label_details WHERE coalesce(parent_id,0)=0 AND name=?")
+            .and_then(|mut st| st.query_map([n], |r| r.get(0))?.collect())
+            .map_err(err)?;
+        if taken.iter().any(|t| !ids.contains(t)) {
+            return Err(format!("Мітка «{n}» вже є. Дай іншу назву або вибери одну з міток, що зливаються."));
+        }
     }
     let before = {
         let con = core.reader()?;
@@ -203,7 +215,7 @@ pub fn merge(core: &Core, ids: &[String]) -> Res<Value> {
     let list = ids.to_vec();
     let keep = core
         .writer()
-        .submit(Priority::User, move |con| merge::merge(con, &list))
+        .submit(Priority::User, move |con| merge::merge(con, &list, name.as_deref()))
         .wait()
         .map_err(err)?;
     // the words in the merged labels' notes go to the label that stayed; their notes move aside, kept
@@ -592,7 +604,7 @@ mod tests {
         assert!(twins(&core).unwrap().is_empty());
 
         // a merge the user asks for: the label with more files stays, words go along, nothing else merges
-        let kept = merge(&core, &[ev.clone(), me.clone()]).unwrap();
+        let kept = merge(&core, &[ev.clone(), me.clone()], None).unwrap();
         assert_eq!(kept["id"], json!(me));
         assert_eq!(kept["name"], "Я");
         assert_eq!(kept["files"], 3);
