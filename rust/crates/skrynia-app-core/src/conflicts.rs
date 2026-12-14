@@ -338,3 +338,40 @@ pub fn remove_place(core: &Core, place: &str) -> Res<()> {
     core.touch();
     Ok(())
 }
+
+/// The files among `files` that have links, so the window can ask before they go to the bin together:
+/// each one's id, name and the folders of its links, in words.
+pub fn links_of(core: &Core, files: &[String]) -> Res<Value> {
+    let con = core.reader()?;
+    let mut out = Vec::new();
+    for fid in files {
+        let links = places::links_of(&con, fid).map_err(err)?;
+        if links.is_empty() {
+            continue;
+        }
+        let trashed: bool = con
+            .query_row("SELECT trashed_at IS NOT NULL FROM files WHERE id=?", [fid], |r| r.get(0))
+            .optional()
+            .map_err(err)?
+            .unwrap_or(true);
+        if trashed {
+            continue;
+        }
+        let name: Option<String> = con
+            .query_row(
+                "SELECT replace(rel_path,'\\','/') FROM locations WHERE file_id=? LIMIT 1",
+                [fid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        let name = name.unwrap_or_default();
+        out.push(json!({
+            "id": fid,
+            "name": name.rsplit('/').next().unwrap_or(&name),
+            "where": folder_words(&name),
+            "links": links.iter().map(|p| folder_words(p.shown())).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(json!({ "files": out }))
+}

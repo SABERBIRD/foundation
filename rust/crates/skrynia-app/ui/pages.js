@@ -3,7 +3,14 @@
 // Every change is the user's: the window shows it at once and the core writes it behind.
 
 const page = (name, args = {}) => invoke("page", { name, args });
-const act = (name, args = {}) => invoke("act", { name, args });
+// Putting files in the bin asks first about the ones that have links (askLinks); what went is in `trashed`.
+const act = async (name, args = {}) => {
+  if (name !== "trash") return invoke("act", { name, args });
+  const files = await askLinks(args.files || []);
+  if (!files.length) throw new Error("Файл лишився на місці");
+  const r = await invoke("act", { name, args: { ...args, files } });
+  return { ...r, trashed: files };
+};
 
 function when(t) {
   return humanDate(t);
@@ -894,6 +901,16 @@ function dupFacts(h) {
 function dupProof(g) {
   if (g.place) return "Вміст збігається байт у байт. Скриня зберігає такий файл один раз, тому зайвого місця він не займає.";
   if (g.exact) return "Ті самі пікселі: картинка однакова до крапки, різняться лише дані файлу (назва, дата, папка).";
+  // the same pixels in two files is «Схожі», not «Дублікати»: say what still differs
+  if (g.same_picture) {
+    const kinds = [...new Set(g.files.map((h) => formatOf(h.name)).filter(Boolean))];
+    const sizes = new Set(g.files.map((h) => h.size));
+    const out = ["Картинка та сама до крапки, але це різні файли"];
+    if (kinds.length > 1) out.push(`інший формат: ${kinds.join(" і ")}`);
+    if (sizes.size > 1) out.push("різний розмір файлу");
+    if (kinds.includes("GIF")) out.push("GIF може бути анімацією, а порівнюється лише перший кадр");
+    return out.join(", ") + ".";
+  }
   const out = [];
   const px = g.files.filter((h) => h.width && h.height).map((h) => [h.width * h.height, `${h.width} × ${h.height}`]).sort((a, b) => a[0] - b[0]);
   if (px.length > 1 && px[0][0] !== px[px.length - 1][0]) out.push(`Зменшена копія: ${px[0][1]} проти ${px[px.length - 1][1]}`);
@@ -903,8 +920,11 @@ function dupProof(g) {
     if (gap === 0) out.push("Знято в ту саму секунду");
     else if (gap < 120) out.push(`${gap} с між кадрами`);
   }
+  const kinds = [...new Set(g.files.map((h) => formatOf(h.name)).filter(Boolean))];
+  if (kinds.length > 1) out.push(`Інший формат: ${kinds.join(" і ")}`);
+  if (kinds.length > 1 && kinds.includes("GIF")) out.push("GIF може бути анімацією, а порівнюється лише перший кадр");
   const how = new Set(g.files.map((h) => h.how).filter(Boolean));
-  if (!out.length) out.push(how.has("кадр поруч у часі") ? "Кадри, зняті один за одним, майже однакові на вигляд" : "Схоже, це інша версія того самого знімка");
+  if (!out.length || out.every((t) => /формат|GIF/.test(t))) out.unshift(how.has("кадр поруч у часі") ? "Кадри, зняті один за одним, майже однакові на вигляд" : "Схоже, це інша версія того самого знімка");
   if (g.sure != null && g.sure < 1) out.push(`Скриня впевнена на ${Math.round(g.sure * 100)} %`);
   return out.join(". ") + ".";
 }
@@ -1013,9 +1033,9 @@ async function showDups(v, tab = dupsTab) {
     el("p", { class: "muted", text: room + bin }),
     el("nav", { class: "sub" }, tabBtn("proposed", "Пропозиції", t.proposed + r.places.length), tabBtn("agreed", "Погоджені", t.agreed), tabBtn("deleted", "Видалені", t.deleted)),
     line,
-    section("Дублікати", "Однакові файли: той самий вміст байт у байт або ті самі пікселі.",
+    section("Дублікати", "Однакові файли: той самий вміст байт у байт.",
       [...places.map(placeCard), ...same.map((g) => card(g, tab === "proposed"))], word),
-    section("Схожі", "Не однакові, але дуже схожі: зменшені копії, інші версії, кадри, зняті один за одним.",
+    section("Схожі", "Не однакові, але дуже схожі: та сама картинка в іншому файлі чи форматі, зменшені копії, інші версії, кадри, зняті один за одним.",
       similar.map((g) => card(g, tab === "proposed")), word));
 }
 

@@ -403,8 +403,9 @@ pub fn unsure_page(core: &Core) -> Res<Value> {
     }
     let mut dups = Vec::new();
     for (g, fs) in &u.dups {
-        // the same pixels in every file (nothing the search could have got wrong)
-        let exact: bool = con
+        // the same pixels in every file (nothing the search could have got wrong); never «Дублікати»,
+        // which are the same bytes (one record), so `exact` stays false
+        let same_picture: bool = con
             .query_row(
                 "SELECT COUNT(*)>0 AND SUM(json_extract(value,'$.як')='копія')=COUNT(*)
                  FROM label_statements WHERE label_id=? AND source='model' AND model=?",
@@ -419,7 +420,7 @@ pub fn unsure_page(core: &Core) -> Res<Value> {
             f["lies"] = json!(now);
             super::records::dup_facts(&con, f, id)?;
         }
-        dups.push(json!({"group": g, "files": files, "exact": exact}));
+        dups.push(json!({"group": g, "files": files, "exact": false, "same_picture": same_picture}));
     }
     let mut labels = Vec::new();
     for l in &u.labels {

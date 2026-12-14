@@ -57,10 +57,12 @@ S32 Adding a file that is byte-for-byte the one already in that folder: «Цей
 S33 Adding a file whose content lies in another folder: «Такий самий файл уже є в архіві: Папка: …», «Не додавати / Зберегти копію / Додати посиланням»; a link shows in the folder as the file with an arrow mark, and the real file shows the same mark.
 S34 «Замінити» puts the old file in «Кошик», from where it can be put back.
 S35 Closing the question window adds nothing more and changes nothing; «Так само для решти» answers the rest of the same kind.
+S36 Delete on two selected files, one with a link elsewhere: the one without goes to «Кошик» at once; for the other one window asks «Пропустити цей файл / У кошик разом з посиланнями». «Пропустити» leaves it and its link; «У кошик разом…» takes the link away too, and «Повернути» brings both back.
+S37 A GIF and a PNG with the same picture are under «Схожі», never «Дублікати»; the card says the formats differ.
 
 ## Merging labels and keeping the place (2026-12-14)
-S36 A proposal to merge labels («Знахідки», «Мітки») shows an empty name field and «Злити» disabled; a click on the empty field opens a list of the labels being merged; picking one fills the field and enables «Злити»; typing a new name shows it first as «нова назва». (Checked inside S29.)
-S37 The label page's «…» menu has no «Коли діє мітка…».
-S38 In «Усі файли», scrolled down: deleting a selected file, or putting a label on selected files and letting the selection go, redraws the grid in place: no empty page, the files at the top of the window stay there.
-S39 On a label page scrolled down, putting a file in the bin or taking a label off keeps the page where it was. (By eye.)
+S38 A proposal to merge labels («Знахідки», «Мітки») shows an empty name field and «Злити» disabled; a click on the empty field opens a list of the labels being merged; picking one fills the field and enables «Злити»; typing a new name shows it first as «нова назва». (Checked inside S29.)
+S39 The label page's «…» menu has no «Коли діє мітка…».
+S40 In «Усі файли», scrolled down: deleting a selected file, or putting a label on selected files and letting the selection go, redraws the grid in place: no empty page, the files at the top of the window stay there.
+S41 On a label page scrolled down, putting a file in the bin or taking a label off keeps the page where it was. (By eye.)
 

@@ -329,7 +329,7 @@ def s29(w):
     check(q == "Злити «Море» і «Узбережжя» в одну?", f"питання: «{q}»")
     marks = w.js("return [...document.querySelectorAll('#view .set-mark')].map(x=>x.textContent)")
     check(sorted(marks) == ["лише в «Море»", "лише в «Узбережжя»"], f"файли лише в одній мітці: {marks}")
-    # S36: the name of the merged label is his: an empty field, «Злити» waits for it, a click lists the two labels
+    # S38: the name of the merged label is his: an empty field, «Злити» waits for it, a click lists the two labels
     name = w.find("#view .label-ask .merge-name")
     check(w.js("return arguments[0].value", name) == "", "поле назви при злитті не порожнє")
     yes = w.find("#view .label-ask .yes")
@@ -412,7 +412,7 @@ def s21(w):
     check(w.js("return document.getElementById('search').classList.contains('on')"), "після перегляду не та сторінка")
 
 
-def s37(w):
+def s39(w):
     """The label page's «…» menu has no «Коли діє мітка…» (the user, 2026-12-14)."""
     home(w)
     chip = w.js("return [...document.querySelectorAll('#search-top .tok.label.pick')].find(x=>x.textContent.includes('Море'))")
@@ -429,7 +429,7 @@ def s37(w):
     w.key(KEY["backspace"])
 
 
-def s38(w):
+def s40(w):
     """After a change the grid is drawn again in place: scrolled down, a label put on a file and the selection let go,
     the files at the top of the window stay there (the user, 2026-12-14)."""
     home(w)
@@ -772,13 +772,61 @@ def s35(w):
     check(top_names(w) == before, "після Esc у папці щось змінилось")
 
 
+def s36(w):
+    """Delete on a file with a link asks «Пропустити цей файл / У кошик разом з посиланнями»; the other goes at once."""
+    home(w)
+    w.js("openFolder('')")
+    sel = ".tab.on .folder-files .hit"
+    has = "return [...document.querySelectorAll(arguments[1])].some(h=>h._hit&&h._hit.disk_name===arguments[0])"
+    w.wait(has, "у папці немає файлів з S31", 15, "план (2).txt", sel)
+    tile = lambda n: w.js("return [...document.querySelectorAll(arguments[1])].find(h=>h._hit&&h._hit.disk_name===arguments[0])||null", n, sel)
+    links = lambda: ("копія плану.txt", "link", True) in [tuple(x) for x in top_names(w)]
+    check(tile("план.txt") and links(), "немає файлу з посиланням з S31 і S33")
+    w.click(tile("план.txt"))
+    w.click(tile("план (2).txt"), mods=[KEY["ctrl"]])
+    w.key(KEY["delete"])
+    sh = clash_sheet(w)
+    check(sh["title"] == "У файлу «план.txt» є посилання", f"заголовок: {sh['title']}")
+    check(sh["buttons"] == ["Пропустити цей файл", "У кошик разом з посиланнями"], f"кнопки: {sh['buttons']}")
+    press(w, "Пропустити цей файл")
+    names = lambda: [x[0] for x in top_names(w)]
+    check("план (2).txt" not in names(), f"файл без посилань не пішов у кошик: {names()}")
+    check("план.txt" in names() and links(), f"після «Пропустити» щось зникло: {top_names(w)}")
+    w.js("openFolder('')")
+    w.wait(has, "папка не показала файл з посиланням", 15, "план.txt", sel)
+    w.click(tile("план.txt"))
+    w.key(KEY["delete"])
+    clash_sheet(w)
+    press(w, "У кошик разом з посиланнями")
+    check("план.txt" not in names() and "копія плану.txt" not in names(), f"файл або посилання лишились: {names()}")
+    undo = w.js("return [...document.querySelectorAll('#toast button')].find(b=>/Повернути/.test(b.textContent))||null")
+    check(undo, "немає «Повернути»")
+    w.click(undo)
+    time.sleep(1)
+    check("план.txt" in names() and links(), f"«Повернути» не повернуло файл з посиланням: {top_names(w)}")
+
+
+def s37(w):
+    """A GIF and a PNG of its first frame: the same pixels in two files, so «Схожі», never «Дублікати»."""
+    home(w)
+    w.tab("dups")
+    w.wait("return document.querySelectorAll('#dups .dup-file').length>0", "на сторінці дублікатів немає файлів", 15)
+    parts = w.js("""return [...document.querySelectorAll('#dups .dup-part')].map(p=>[p.querySelector('h3').textContent,
+        [...p.querySelectorAll('.dupcard')].map(c=>c.innerText)])""")
+    where = [(h, t) for h, cards in parts for t in cards if "анімація.gif" in t and "кадр.png" in t]
+    check(where, f"GIF і PNG з тією самою картинкою не показано разом: {[h for h, _ in parts]}")
+    head, text = where[0]
+    check(head.startswith("Схожі"), f"GIF і PNG стоять у «{head}»")
+    check("інший формат" in text.lower(), f"картка не каже, що формати різні: {text[:200]}")
+
+
 SCENARIOS = {"S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
-             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S37": s37, "S38": s38}
+             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
-          "S39 (сторінка мітки лишається на місці)"]
+          "S41 (сторінка мітки лишається на місці)"]
 
 
 def main():

@@ -1322,11 +1322,42 @@ that Скриня shows as the file itself, every place of the file marked equal
   (never emptied by itself), a link file is only a pointer. The real file stays.
 - Files added before this rule keep how they were shown («та сама, що в …»); only new additions ask.
 
-**Not decided yet (ask him before building):** what happens to links when the real file goes to the bin (the
-earlier proposal was that a link takes its place); links between spaces and devices.
+**Not decided yet (ask him before building):** links between spaces and devices. (Links when the real file goes to
+the bin: decided 2026-12-14, below.)
 
 **For the «Дублікати» page (built by the page's own builder):** a copy or link he made on purpose is not a duplicate
 to clean: it belongs in «Погоджені» with «навмисна копія» / «посилання», never in «Пропозиції».
+
+## Links when the file itself goes to the bin (the user, 2026-12-14 05:53)
+
+His words: «Якщо звичайне посилання, то тоді треба давати діалог користувачу при видаленні такого файла. Типу
+пропустити цей файл. Відповідно, ми ж можемо обрати один файл без посилання, інший файл, котрий має посилання на
+нього, видалити їх разом і відповідно програма один з файлів видалить без проблем, а про інший файл видасть діалог.
+Пропустити файл чи видалити разом з посиланнями.»
+
+- Putting files in the bin (Delete, «У кошик» in the bar, the viewer, the pages): files without links go at once,
+  as before. A file that has Скриня links gets one question each: «У файлу «…» є посилання», saying where the file
+  lies and in which folders its links are, with «Пропустити цей файл» and «У кошик разом з посиланнями». With more
+  such files, «Файл N з M» and «Так само для решти таких файлів (N)». Esc or a press outside keeps every file with
+  links where it is; the others still go.
+- «У кошик разом з посиланнями»: the file goes to the bin, its link files leave the disk, and its folders show no
+  link to it. The archive keeps the links' records, so taking the file out of the bin puts its links back where
+  they were (at the next free name if something else lies there now). Nothing is lost by the answer.
+- Removing a link itself (a link tile selected, Delete) still removes only that link, with no question.
+- Copies are real files and are not asked about here; a copy stays when the original goes to the bin.
+
+## «Дублікати» are the same bytes; the same picture in another file is «Схожі» (the user, 2026-12-14 05:53)
+
+His report: a pixel animation saved as GIF and one frame of it saved as PNG were shown as «Дублікати», though the
+formats and sizes differ. Rule: «Дублікати» means the very same content byte for byte (in Скриня that is one record
+shown in several folders). Two different files can at most be «Схожі», and the card says what differs.
+
+- The duplicate search still finds files with the same pixels, as sure as before (no model doubt), but such a group
+  stands under «Схожі». Its card says «Картинка та сама до крапки, але це різні файли», then what differs: «інший
+  формат: GIF і PNG», «різний розмір файлу», and for a GIF that only the first frame is compared. «Це різні файли»
+  is offered for it like for any similar group.
+- The «Дублікати» part of the page holds only the same bytes in several folders.
+- The adding question (same name, other content, same pixels) says «Картинка та сама, але це не той самий файл».
 
 ## His answers of 2026-12-14
 

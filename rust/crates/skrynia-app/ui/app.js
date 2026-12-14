@@ -572,7 +572,7 @@ function clashWhy(q, c) {
   if (q.kind === "same") return "Вміст збігається байт у байт. «Пропустити» нічого не змінює; «Зберегти обидва» покладе тут другу копію з (2) у назві.";
   if (q.kind === "elsewhere") return `Вміст збігається байт у байт, файл лежить ${there}. Копія займе ще ${bytesText(q.size)}; посилання місця не займає: Скриня покаже тут той самий файл зі стрілочкою.`;
   if (q.kind === "bin") return "Вміст збігається байт у байт. Його можна дістати з Кошика й покласти сюди.";
-  const look = { same_picture: "Та сама картинка до крапки, різняться лише дані файлу.", similar: "Файли схожі на вигляд, але це не той самий файл.", different: "Це різні файли з однаковою назвою." }[c.look] || "Вміст різний, назва однакова.";
+  const look = { same_picture: "Картинка та сама, але це не той самий файл: різняться дані всередині файлу.", similar: "Файли схожі на вигляд, але це не той самий файл.", different: "Це різні файли з однаковою назвою." }[c.look] || "Вміст різний, назва однакова.";
   return `${look} «Замінити» покладе старий файл у Кошик; «Зберегти обидва» залишить його як є, а новий назве з (2).`;
 }
 function clashFacts(h, isNew) {
@@ -644,6 +644,44 @@ async function askClashes(questions) {
     }
   };
   next();
+}
+
+// The kind of file by its name, for saying what differs: «GIF», «PNG».
+const formatOf = (name) => { const m = /\.([^./\\]+)$/.exec(String(name || "")); return m ? m[1].toUpperCase() : ""; };
+
+// Before files go to the bin: a file that has links is asked about, one by one (docs/decisions.md, «Links
+// when the file itself goes to the bin»); files without links go without a question. Gives the ids to put
+// in the bin. Esc or a press outside the sheet keeps every file with links where it is.
+async function askLinks(ids) {
+  let r;
+  try { r = await invoke("page", { name: "links_of", args: { files: ids } }); } catch (e) { return ids; }
+  const asked = r.files || [];
+  if (!asked.length) return ids;
+  const keep = new Set();
+  let same = null;
+  for (const [i, f] of asked.entries()) {
+    if (same) { if (same === "skip") keep.add(f.id); continue; }
+    const left = asked.length - i - 1;
+    const choice = await new Promise((done) => {
+      let chose = false;
+      const all = left ? el("label", { class: "clash-all" }, el("input", { type: "checkbox" }), ` Так само для решти таких файлів (${left})`) : null;
+      const n = f.links.length;
+      const body = el("div", { class: "clash" },
+        el("p", { class: "clash-why", text: `Файл лежить ${f.where === "Архів" ? "у головній папці архіву" : `у папці «${f.where}»`}, а ${n === 1 ? "посилання на нього є" : `${n} посилання на нього є`} ${f.links.length === 1 ? `у папці «${f.links[0]}»` : `у папках ${f.links.map((x) => `«${x}»`).join(", ")}`}. Якщо покласти його в Кошик, посилання зникнуть разом з ним; коли повернеш файл з Кошика, повернуться і вони.` }),
+        asked.length > 1 ? el("p", { class: "muted", text: `Файл ${i + 1} з ${asked.length}` }) : null,
+        all);
+      const pick = (c) => { chose = true; if (all?.querySelector("input").checked) same = c; d.close(); done(c); };
+      const d = sheet(`У файлу «${f.name}» є посилання`, body,
+        [el("button", { class: "quiet", text: "У кошик разом з посиланнями", onclick: () => pick("trash") })],
+        { cancel: "Пропустити цей файл" });
+      d.classList.add("clash-sheet");
+      d.querySelector(".sheet-actions > button.quiet").replaceWith(el("button", { class: "quiet", text: "Пропустити цей файл", onclick: () => pick("skip") }));
+      // Esc or a click outside: this file and the rest with links stay
+      d.addEventListener("close", () => { if (!chose) { same = "skip"; done("skip"); } });
+    });
+    if (choice === "skip") keep.add(f.id);
+  }
+  return ids.filter((id) => !keep.has(id));
 }
 
 function linkMark(h) {
@@ -2500,11 +2538,13 @@ async function trashSelected(scope, how) {
     if (c) toast(`Цей файл зберігається в «${c.copy_of ? c.copy_of.split("/").pop() : "Архів"}». Прибрати його можна там.`);
     return;
   }
+  let gone;
   try {
-    await act("trash", { files: ids, how });
+    gone = (await act("trash", { files: ids, how })).trashed || ids;
   } catch (e) {
     return toast(plain(e));
   }
+  ids.splice(0, ids.length, ...gone);
   clearSelection(scope);
   cards.filter((c) => ids.includes(c._hit.id)).forEach((c) => c.remove());
   const undo = el("button", { class: "quiet", onclick: async () => {

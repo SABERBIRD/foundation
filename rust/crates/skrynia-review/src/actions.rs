@@ -460,10 +460,20 @@ fn trash_moving(
             }
             con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [fid])?;
             skrynia_import::dups::keep_flag(con, fid)?;
+            // its links come back with it (docs/decisions.md, «Links when the file itself goes to the bin»)
+            if was.is_some() && !skrynia_import::places::links_of(con, fid)?.is_empty() {
+                let (vid, root) = skrynia_import::import::volume_path(con, None)?;
+                skrynia_import::places::show_links(con, vid, &root, fid)?;
+            }
         } else {
             if was.is_none() {
                 skrynia_import::trash::put_in(con, fid, moved)?;
                 in_group_by_choice(con, fid, &now)?;
+                // its links go with it; the window asks first, file by file
+                if !skrynia_import::places::links_of(con, fid)?.is_empty() {
+                    let (_, root) = skrynia_import::import::volume_path(con, None)?;
+                    skrynia_import::places::hide_links(con, &root, fid)?;
+                }
             }
             con.execute(
                 "UPDATE files SET trashed_at=coalesce(trashed_at, ?) WHERE id=?",

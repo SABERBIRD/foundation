@@ -467,6 +467,7 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "folder" => records::folder(core, args),
         "trash" => records::trash(core, args),
         "dups" => records::dups(core),
+        "links_of" => crate::conflicts::links_of(core, &strings(args, "files")),
         "notes" => notes_page(core),
         "hide_adult" => Ok(json!({"on": crate::slices::hide_adult(&core.reader()?)})),
         "file_card" => file::card(core, args),
@@ -1191,7 +1192,10 @@ pub(crate) mod tests {
             .map(|f| f["id"].as_str().unwrap()).collect();
         got.sort();
         assert_eq!(got, vec![ids[0].as_str(), ids[2].as_str()]);
-        assert_eq!(d["proposed"][0]["exact"], true);
+        // the same pixels, two files: «Схожі» with what differs, never «Дублікати» (the same bytes)
+        assert_eq!(d["proposed"][0]["exact"], false);
+        assert_eq!(d["proposed"][0]["same_picture"], true);
+        assert_eq!(d["proposed"][0]["sure"], 1.0);
 
         // taking the answer back: all three together again, and the answer forgotten
         let back = act(&core, "dups_again", &json!({"file": ids[1]})).unwrap();
