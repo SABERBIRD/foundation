@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod filter;
+pub mod find;
 pub mod front;
 pub mod labels;
 pub mod notes;

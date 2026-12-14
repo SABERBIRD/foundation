@@ -6,6 +6,7 @@
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use skrynia_slices::filter::{self, Filter};
+use skrynia_slices::find::{Hit, Query, Tier};
 use skrynia_slices::labels::{self, Index};
 use skrynia_slices::{fold, notes, slices};
 use skrynia_store::{upgrade, Priority};
@@ -39,19 +40,18 @@ pub fn suggest(core: &Core, text: &str, branch: Option<&str>, limit: usize) -> R
     let con = core.reader()?;
     let index = index(core, &con)?;
     let mut found = Vec::new();
-    for (l, alias) in index.suggest(text, branch, (limit * 4).max(40)) {
+    for (hit, l, alias) in index.suggest_hits(text, branch, (limit * 4).max(40)) {
         let (files, proposed) = counts(&con, &l.id)?;
-        found.push((
-            files == 0 && proposed == 0,
-            shown(l, alias, files, proposed),
-        ));
+        let mut v = shown(l, alias, files, proposed);
+        // typed whole or from its start (by name, alias or the other alphabet): Enter may take it
+        v["start"] = json!(hit.from_start());
+        found.push((files == 0 && proposed == 0, v));
     }
     // labels with files of their own first; a label that is only proposed never leads the list
     found.sort_by_key(|(empty, v)| (*empty, v["files"].as_i64().unwrap_or(0) == 0));
     let mut out: Vec<Value> = found.into_iter().map(|(_, v)| v).collect();
-    // the archive's folders, by name: «Шрайк» finds the files of the folder Шрайк
-    let f = fold(text.trim());
-    if !f.is_empty() {
+    // the archive's folders, by name: «Шрайк» finds the files of the folder Шрайк (matched as labels are)
+    if let Some(q) = Query::new(text.trim()) {
         let mut st = con
             .prepare(
                 "SELECT l.id, l.name FROM labels l JOIN label_details d ON d.id=l.id
@@ -64,32 +64,27 @@ pub fn suggest(core: &Core, text: &str, branch: Option<&str>, limit: usize) -> R
             .map_err(err)?
             .collect::<Result<_, _>>()
             .map_err(err)?;
-        let mut folders: Vec<(u8, Value)> = Vec::new();
+        let mut folders: Vec<(Hit, Value)> = Vec::new();
         for (id, name) in rows {
-            let n = fold(&name);
-            let rank = if n == f {
-                0
-            } else if n.starts_with(&f) {
-                1
-            } else if f.chars().count() >= 3 && n.contains(&f) {
-                2
-            } else {
+            let Some(hit) = q.hit(&name, false) else {
                 continue;
             };
             let files = filter::count(&con, &id, false)?;
             if files == 0 {
                 continue;
             }
-            folders.push((rank, json!({"id": id, "name": name, "hint": "папка", "folder": true,
-                "files": files, "proposed": 0, "twins": 0})));
+            folders.push((hit, json!({"id": id, "name": name, "hint": "папка", "folder": true,
+                "files": files, "proposed": 0, "twins": 0, "start": hit.from_start()})));
         }
-        folders.sort_by_key(|(r, _)| *r);
-        // a folder whose name is typed whole comes before labels that only start with it
+        folders.sort_by_key(|(h, _)| h.key());
+        // a folder whose name is typed whole comes before labels that are not the whole name
+        let f = fold(text.trim());
         let whole = out
             .iter()
             .position(|v| fold(v["name"].as_str().unwrap_or("")) != f)
             .unwrap_or(out.len());
-        let (exact, rest): (Vec<_>, Vec<_>) = folders.into_iter().partition(|(r, _)| *r == 0);
+        let (exact, rest): (Vec<_>, Vec<_>) =
+            folders.into_iter().partition(|(h, _)| h.tier == Tier::Whole as u8);
         for (i, (_, v)) in exact.into_iter().enumerate() {
             out.insert(whole + i, v);
         }

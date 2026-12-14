@@ -13,6 +13,7 @@ serde_json.workspace = true
 caseless.workspace = true
 unicode-normalization.workspace = true
 yaml-rust2 = "0.13"
+nucleo-matcher = "0.3"
 
 [dev-dependencies]
 skrynia-store.workspace = true

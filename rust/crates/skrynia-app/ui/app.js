@@ -982,6 +982,56 @@ document.addEventListener("keydown", (e) => {
 addEventListener("blur", closeCtx);
 addEventListener("scroll", closeCtx, true);
 
+// How a typed text finds a name in the lists the window filters itself (the merge field, «Ще…»), by the
+// same tiers as the core's label search (docs/decisions.md, «Labels are found by any word, a part or a
+// slip»): 0 the whole name, 1 its start, 2 the start of every typed word, 3 a part, 4 the letters in order
+// (three letters and more, close together as fzf scores them), 5 a slip of a letter; -1 when it misses.
+// Case and Latin accents are folded; Cyrillic letters keep theirs (й is not и).
+const plainText = (s) => String(s || "").trim().toLocaleLowerCase("uk").normalize("NFD")
+  .replace(/([a-z])[\u0300-\u036f]+/g, "$1").normalize("NFC");
+const wordsOf = (s) => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+function slipDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+function findTier(text, name) {
+  const q = plainText(text), n = plainText(name);
+  if (!q) return 0;
+  if (n === q || wordsOf(n).join(" ") === wordsOf(q).join(" ")) return 0;
+  if (n.startsWith(q)) return 1;
+  const qw = wordsOf(q), nw = wordsOf(n);
+  const used = new Set();
+  if (qw.length && qw.length <= nw.length && [...qw].sort((a, b) => b.length - a.length)
+    .every((t) => { const i = nw.findIndex((w, k) => !used.has(k) && w.startsWith(t)); return i >= 0 && used.add(i); })) return 2;
+  const letters = [...qw.join("")];
+  if (letters.length >= 2 && n.includes(q)) return 3;
+  if (letters.length < 3) return -1;
+  // fzf's way, simplified: 16 a letter, more at a word's start and in a run, less for every gap
+  const hay = [...nw.join(" ")];
+  let at = -1, score = 0;
+  for (const c of letters) {
+    let i = hay.indexOf(c, at + 1);
+    // prefer the same letter at a word's start, if one is ahead
+    for (let k = i; k >= 0 && k < hay.length; k = hay.indexOf(c, k + 1)) if (k === 0 || hay[k - 1] === " ") { i = k; break; }
+    if (i < 0) { score = -1; break; }
+    score += 16 + (i === 0 || hay[i - 1] === " " ? 8 : 0) + (i === at + 1 ? 4 : 0) - (at >= 0 && i > at + 1 ? 3 + Math.min(i - at - 2, 5) : 0);
+    at = i;
+  }
+  if (score >= letters.length * 15) return 4;
+  const slip = qw.every((t) => {
+    const allowed = t.length >= 8 ? 2 : 1;
+    if (t.length < 3) return nw.some((w) => w.startsWith(t));
+    return nw.some((w) => [w.length, t.length - 1, t.length, t.length + 1]
+      .some((l) => l > 0 && l <= w.length && slipDistance([...t], [...w.slice(0, l)]) <= allowed));
+  });
+  return slip ? 5 : -1;
+}
+
 // «Додати мітку…» in a selection bar: the button turns into a field; Enter puts the label on the files.
 // «Додати мітку…» wherever labels are put on files (the selection bar, the viewer): a field with the labels
 // that fit under it, «Додати» and «Скасувати». ↑↓ move in the list, Enter or Tab puts the highlighted label
@@ -1023,8 +1073,9 @@ function labelPicker(ids, done, opts = {}) {
       const skip = new Set(box.skip || opts.skip || []);
       const seen = new Set();
       found = r.filter((l) => l.name && !skip.has(l.name) && !seen.has(l.name) && seen.add(l.name)).slice(0, 6);
-      // the first label that starts like the typed text is highlighted; otherwise Enter makes a new one
-      hl = found.findIndex((l) => l.name.toLowerCase().startsWith(text.toLowerCase()));
+      // the first label typed whole or from its start (its name, an alias, the other alphabet) is
+      // highlighted; a label found by another word, a part or a slip waits for ↓, and Enter makes a new one
+      hl = found.findIndex((l) => l.start === true || l.name.toLowerCase().startsWith(text.toLowerCase()));
       draw();
     };
     const go = () => {
@@ -1068,7 +1119,8 @@ function mergeName(names, onChange) {
   const draw = () => {
     const t = input.value.trim().replace(/^#/, "");
     const low = t.toLocaleLowerCase("uk");
-    items = uniq.filter((n) => !low || n.toLocaleLowerCase("uk").includes(low)).map((n) => ({ name: n }));
+    items = uniq.map((n) => ({ name: n, tier: low ? findTier(t, n) : 0 })).filter((o) => o.tier >= 0)
+      .sort((a, b) => a.tier - b.tier).map((o) => ({ name: o.name }));
     if (t && !uniq.some((n) => n.toLocaleLowerCase("uk") === low)) items.unshift({ name: t, fresh: true });
     hl = Math.min(hl, Math.max(0, items.length - 1));
     list.replaceChildren(...items.map((o, i) => el("div", { class: "pick-row" + (i === hl ? " hl" : ""), role: "option",
@@ -2874,10 +2926,14 @@ function closeMore() {
   $("more-chip")?.classList.remove("on");
 }
 function drawMore() {
-  const q = $("more-q").value.trim().replace(/^#/, "").toLowerCase();
-  const fits = (name) => !q || name.toLowerCase().includes(q);
-  const slices = allSlices.filter((s) => !s.error && fits(s.name));
-  const labels = allLabels.filter((l) => l.files > 0 && (fits(l.name) || (l.hint && fits(l.hint))));
+  const q = $("more-q").value.trim().replace(/^#/, "");
+  // any word, a part or a slip finds a label or a slice; the better hits first, then the most files
+  const tier = (name) => (q ? findTier(q, name) : 0);
+  const best = (...names) => Math.min(...names.filter(Boolean).map(tier).map((t) => (t < 0 ? 99 : t)));
+  const slices = allSlices.filter((s) => !s.error && best(s.name) < 99)
+    .sort((a, b) => best(a.name) - best(b.name));
+  const labels = allLabels.filter((l) => l.files > 0 && best(l.name, l.hint) < 99)
+    .sort((a, b) => best(a.name, a.hint) - best(b.name, b.hint) || b.files - a.files);
   $("more-slices").replaceChildren(...(slices.length ? slices.map(sliceChip) : [el("span", { class: "muted small", text: q ? "Немає таких зрізів" : "Зрізів ще немає" })]));
   $("more-labels").replaceChildren(...(labels.length ? labels.slice(0, 300).map(labelPick) : [el("span", { class: "muted small", text: "Немає таких міток" })]));
   if (labels.length > 300) $("more-labels").append(el("span", { class: "muted small", text: `і ще ${labels.length - 300}: уточни пошук` }));

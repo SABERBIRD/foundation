@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use skrynia_labels::name_key;
 
+use crate::find::{Hit, Query};
 use crate::notes::{self, Loaded};
 use crate::{err, fold, unlink, Res};
 
@@ -315,69 +316,58 @@ impl Index {
     }
 
     /// Labels for what the user is typing, best first: each with the alias it was found by, if any.
+    /// A label is found by its whole name, its start, the start of any of its words, a part of it, its
+    /// letters in order or a slip of a letter, in that order ([`crate::find`]).
     pub fn suggest(
         &self,
         text: &str,
         branch: Option<&str>,
         limit: usize,
     ) -> Vec<(&Label, Option<&str>)> {
-        let text = unlink(text);
-        let f = fold(&text);
-        if f.is_empty() {
+        self.suggest_hits(text, branch, limit)
+            .into_iter()
+            .map(|(_, l, a)| (l, a))
+            .collect()
+    }
+
+    /// [`Index::suggest`] with how each label matched.
+    pub fn suggest_hits(
+        &self,
+        text: &str,
+        branch: Option<&str>,
+        limit: usize,
+    ) -> Vec<(Hit, &Label, Option<&str>)> {
+        let Some(q) = Query::new(&unlink(text)) else {
             return Vec::new();
-        }
-        let k = name_key(&text);
-        let score = |w: &str, alias: bool| -> Option<u8> {
-            let wf = fold(w);
-            let wk = name_key(w);
-            let a = u8::from(alias);
-            if wf == f {
-                Some(a)
-            } else if !k.is_empty() && wk == k {
-                Some(2)
-            } else if wf.starts_with(&f) {
-                Some(3 + a)
-            } else if !k.is_empty() && wk.starts_with(&k) {
-                Some(5)
-            } else if wf
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|w| w.starts_with(&f))
-            {
-                Some(6 + a)
-            } else if f.chars().count() >= 3 && wf.contains(&f) {
-                Some(8 + a)
-            } else {
-                None
-            }
         };
-        let mut found: Vec<(u8, &Label, Option<&str>)> = Vec::new();
+        let mut found: Vec<(Hit, &Label, Option<&str>)> = Vec::new();
         for l in &self.labels {
             if branch.is_some() && l.branch.as_deref() != branch {
                 continue;
             }
-            let by_name = l.names().filter_map(|n| score(n, false)).min();
+            let by_name = l.names().filter_map(|n| q.hit(n, false)).min_by_key(Hit::key);
             let by_alias = l
                 .aliases
                 .iter()
-                .filter_map(|a| score(&a.text, true).map(|s| (s, a.text.as_str())))
-                .min_by_key(|(s, _)| *s);
+                .filter_map(|a| q.hit(&a.text, true).map(|h| (h, a.text.as_str())))
+                .min_by_key(|(h, _)| h.key());
             let best = match (by_name, by_alias) {
-                (Some(n), Some((a, _))) if n <= a => Some((n, None)),
+                (Some(n), Some((a, _))) if n.key() <= a.key() => Some((n, None)),
                 (Some(n), None) => Some((n, None)),
                 (_, Some((a, t))) => Some((a, Some(t))),
                 (None, None) => None,
             };
-            if let Some((s, alias)) = best {
-                found.push((s, l, alias));
+            if let Some((h, alias)) = best {
+                found.push((h, l, alias));
             }
         }
         found.sort_by(|a, b| {
-            a.0.cmp(&b.0)
+            a.0.key().cmp(&b.0.key())
                 .then_with(|| fold(&a.1.name).cmp(&fold(&b.1.name)))
                 .then_with(|| a.1.id.cmp(&b.1.id))
         });
         found.truncate(limit);
-        found.into_iter().map(|(_, l, a)| (l, a)).collect()
+        found
     }
 }
 

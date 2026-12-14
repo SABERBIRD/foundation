@@ -71,3 +71,6 @@ S41 On a label page scrolled down, putting a file in the bin or taking a label o
 ## His labels first (2026-12-14 13:15)
 S42 Two labels named «Озеро», the archive asking about one of them on three files (shown as a question in the viewer). Selecting those three files and «Додати мітку…» → «Озеро» → Enter makes it his on each: the viewer shows «Озеро» once, as his, with no question.
 
+
+## Labels found by any word, a part or a slip (2026-12-14 18:08)
+S44 A label «Crystal Plus Hester» on two files. In the search field «Plus», «hes crys», «crstl» and «Hetser» each list it under «Мітки», with the first line «Шукати…» still highlighted. In «Додати мітку…» «plus» lists it without highlighting it (Enter would make the label «plus»); ↓ highlights it. In «Ще…» «plsu» shows it.

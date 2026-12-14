@@ -1565,3 +1565,37 @@ the same way of drawing holds for every picture.
 - No detection of pixel art and no labels for this (he rejected both).
 - **Nothing basic changes:** clicks, keys, the wheel and the layout work as before; what he sees is sharper small
   pictures.
+
+## Labels are found by any word, a part or a slip (the user, 2026-12-14 18:08)
+
+His words (voice call): «мітки, коли шукаєш мітки. Там немає фузі пошуку. Бо в мене є, наприклад, мітка
+Crystal Plus Hester, і коли я починаю писати Plus, мені програма нічого не знаходить… Воно шукає ті чіткі збіги з
+першої до енної літери.» Not a switch («Та який перемикач?»): the search itself finds more.
+
+- **Everywhere a label is looked for by typing** the same rule holds: the search field, «Додати мітку…» (the
+  selection bar and the viewer), «Об'єднати з…» on the label page, the name field of a merge proposal, the «Ще…»
+  panel, and the archive's folders offered beside labels. Aliases from a label's note are matched too and only
+  their plain text is shown, never brackets.
+- **How it finds, best first** (as fzf, Sublime Text, VS Code's quick open and Helix through the `nucleo` matcher
+  do it — tiers, so the obvious hit always leads):
+  1. the whole name; 2. the name's start; 3. every typed word starts some word of the name, in any order
+  («plus», «hes crys» → «Crystal Plus Hester»); 4. the text inside the name («lus»); 5. the letters in order with
+  gaps, from three letters («crstl», «cph»), scored like fzf (bonus at word starts and for runs, a cost per gap;
+  letters picked from the middle of far words, «ytr», are not a hit); 6. a slip, from three letters: one letter
+  off a word, two for words of eight letters and more, a swapped pair counting as one («Hetser», «plsu»).
+  Inside a tier the name as written comes before an alias, and both before the same word in the other alphabet
+  («плюс» still finds «Plus», «Shrike» finds «Шрайк»).
+- **Case and accents do not matter**: «CRYSTAL», «crystal», «Café»/«cafe» are one. Cyrillic letters keep their
+  marks («й» is not «и», «ї» is not «і»). Signs between words do not matter («Crystal+Hester» = «crystal hester»).
+- **The keys stay as agreed** (2026-12-12): ↑↓ move, Enter or Tab take a line, Space never takes one, Esc
+  closes, Backspace in an empty field removes the chip before it; the search field's first line is
+  «Шукати "<text>"» and Enter there still searches the text. In «Додати мітку…» a label is highlighted (and so
+  taken by Enter) only when it was typed whole or from its start — by its name, an alias or the other alphabet; a
+  label found by another word, a part or a slip shows in the list and waits for ↓, so Enter still makes the
+  typed label. The only change he meets: an alias or the other alphabet typed from the start now highlights its
+  label in «Додати мітку…» (before, only the name's own start did).
+- **The UI never waits**: the lists filtered in the window (merge name, «Ще…») match at once in the window with
+  the same tiers; the label lists from the core come as before, off the window's thread.
+- Built: `skrynia-slices::find` (tiers, `nucleo-matcher` for the letters-in-order step), used by
+  `Index::suggest` and the folder lookup; `findTier` in `app.js` for the window's own lists. Tests: core
+  `labels_are_found_by_any_word_a_part_or_a_slip`, window scenario S44.

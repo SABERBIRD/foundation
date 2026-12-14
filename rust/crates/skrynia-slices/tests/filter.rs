@@ -575,3 +575,43 @@ fn a_deleted_slice_comes_back_and_a_save_can_be_taken_back() {
     assert!(slices::restore(w.space(), &kept).unwrap_err().contains("уже є"));
     assert!(slices::restore(w.space(), "../x").is_err());
 }
+
+
+#[test]
+fn labels_are_found_by_any_word_a_part_or_a_slip() {
+    // the user, 2026-12-14: «мітка Crystal Plus Hester… починаю писати Plus — нічого не знаходить»
+    let w = world();
+    let mut a = Archive::open(w.space().join("skrynia.sqlite")).unwrap();
+    let crystal = a
+        .write(|con| Ok(label(con, "Crystal Plus Hester", "tag")))
+        .unwrap();
+    let con = w.con();
+    labels::add_alias(&con, w.space(), &w.olya, "Ольга Петрівна").unwrap();
+    let index = Index::load(&con, w.space()).unwrap();
+    let first = |q: &str| {
+        index
+            .suggest(q, None, 5)
+            .first()
+            .map(|(l, a)| (l.id.clone(), a.map(str::to_string)))
+    };
+    for q in ["Plus", "plus", "hes crys", "lus", "crstl", "cph", "Hetser", "plsu", "CRYSTAL+HESTER"] {
+        assert_eq!(first(q), Some((crystal.clone(), None)), "{q}");
+    }
+    // the start of a name still comes before a word inside another name
+    let s: Vec<String> = index
+        .suggest("шр", None, 5)
+        .into_iter()
+        .map(|(l, _)| l.name.clone())
+        .collect();
+    assert_eq!(s[..2], ["Шрайк", "Шрайк червоний"]);
+    // «черв» is the start of a word of «Шрайк червоний»; «червний» a slip in it
+    assert_eq!(first("черв").unwrap().0, w.red);
+    assert_eq!(first("червний").unwrap().0, w.red);
+    // an alias is found by its second word too, and told as the alias it was found by
+    assert_eq!(
+        first("петрівна"),
+        Some((w.olya.clone(), Some("Ольга Петрівна".into())))
+    );
+    // letters picked from the middle of far words are not a hit
+    assert!(index.suggest("ytr", None, 5).is_empty());
+}

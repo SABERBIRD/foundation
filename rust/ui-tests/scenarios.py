@@ -125,7 +125,7 @@ class Window:
 
 
 KEY = {"esc": "\ue00c", "enter": "\ue007", "backspace": "\ue003", "left": "\ue012", "right": "\ue014",
-       "ctrl": "\ue009", "shift": "\ue008", "delete": "\ue017"}
+       "ctrl": "\ue009", "shift": "\ue008", "delete": "\ue017", "down": "\ue015", "up": "\ue013"}
 
 # -------------------------------------------------------------------------------------- the scenarios
 
@@ -886,10 +886,50 @@ def s43(w):
     w.key(KEY["esc"])
 
 
+def s44(w):
+    """A label is found by any of its words, a part or a slip (the user, 2026-12-14: «Crystal Plus Hester» by «Plus»):
+    in the search field (the first row still searches the text and stays highlighted), in «Додати мітку…» (a
+    label found inside its name is shown but not highlighted: Enter still makes the typed label), in «Ще…»."""
+    home(w)
+    ids = w.js("return [...document.querySelectorAll('#hits .hit')].slice(0,2).map(h=>h._hit.id)")
+    w.call("POST", "/execute/async", {"script": "const d=arguments[arguments.length-1];act('mark',{files:arguments[0],name:'Crystal Plus Hester',sign:1}).then(()=>d(1),(e)=>d(String(e)))", "args": [ids]})
+    w.call("POST", "/refresh")
+    w.wait("return document.querySelectorAll('#hits .hit').length>0", "архів не відкрився після оновлення", 20)
+    for typed in ["Plus", "hes crys", "crstl", "Hetser"]:
+        w.click(w.find("#ff-input"))
+        w.js("const i=document.getElementById('ff-input'); i.value=''; i.dispatchEvent(new Event('input'))")
+        w.keys(typed)
+        w.wait("return [...document.querySelectorAll('#ff-list .lab-row')].some(x=>x.textContent.includes('Crystal Plus Hester'))",
+               f"пошук «{typed}» не показав мітку Crystal Plus Hester", 8)
+        check(w.js("return !!document.querySelector('#ff-list .it.search.hl')"), f"після «{typed}» перший рядок «Шукати…» не підсвічений")
+    w.key(KEY["esc"])
+    w.js("const i=document.getElementById('ff-input'); i.value=''; i.dispatchEvent(new Event('input')); i.blur()")
+    # «Додати мітку…» in the selection bar
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[3]"))
+    w.click(w.find("#search .selbar .selbar-pick > button", 5))
+    w.wait("return document.activeElement && document.activeElement.matches('#search .selbar input')", "поле мітки не отримало курсор")
+    w.keys("plus")
+    w.wait("return [...document.querySelectorAll('#search .selbar .pick-row')].some(x=>x.textContent.includes('Crystal Plus Hester'))",
+           "«Додати мітку…» за словом «plus» не показало мітку", 8)
+    check(not w.js("return !!document.querySelector('#search .selbar .pick-row.hl')"),
+          "мітку, знайдену всередині назви, підсвічено: Enter узяв би її замість набраного")
+    w.key(KEY["down"])
+    w.wait("return !!document.querySelector('#search .selbar .pick-row.hl')", "↓ не підсвітив знайдену мітку")
+    w.key(KEY["esc"])
+    # «Ще…»
+    w.click(w.find("#more-chip", 5))
+    w.wait("return !document.getElementById('more').hidden", "«Ще…» не відкрилось")
+    w.js("const i=document.getElementById('more-q'); i.value='plsu'; i.dispatchEvent(new Event('input'))")
+    w.wait("return [...document.querySelectorAll('#more-labels *')].some(x=>x.textContent.includes('Crystal Plus Hester'))",
+           "«Ще…» за «plsu» не показало мітку", 8)
+    w.js("const i=document.getElementById('more-q'); i.value=''; i.dispatchEvent(new Event('input')); closeMore()")
+    home(w)
+
+
 SCENARIOS = {"S43": s43, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
-             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40}
+             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S44": s44}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]
