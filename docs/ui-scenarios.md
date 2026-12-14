@@ -72,5 +72,10 @@ S41 On a label page scrolled down, putting a file in the bin or taking a label o
 S42 Two labels named «Озеро», the archive asking about one of them on three files (shown as a question in the viewer). Selecting those three files and «Додати мітку…» → «Озеро» → Enter makes it his on each: the viewer shows «Озеро» once, as his, with no question.
 
 
+## Small pictures stay sharp (2026-12-14 16:07)
+S44 «Розтягувати малі картинки на весь екран» off: a 64×64 picture opens at its own size. Zoomed in with +, it is drawn on the canvas over the stage, first enlarged by a whole number with no smoothing, then smoothed down: two pixels at 10.5 screen pixels each meet in an edge at most two screen pixels wide.
+S45 The setting on: the same picture fills the stage and is drawn the sharp way; a large photo is still only fitted. The switch in «Параметри» shows the choice.
+S46 In «Усі файли» the 64×64 picture's tile is the file itself, not its JPEG preview, and once shown it is an n× copy made with no smoothing that the window smooths down to the tile.
+
 ## Labels found by any word, a part or a slip (2026-12-14 18:08)
-S44 A label «Crystal Plus Hester» on two files. In the search field «Plus», «hes crys», «crstl» and «Hetser» each list it under «Мітки», with the first line «Шукати…» still highlighted. In «Додати мітку…» «plus» lists it without highlighting it (Enter would make the label «plus»); ↓ highlights it. In «Ще…» «plsu» shows it.
+S47 A label «Crystal Plus Hester» on two files. In the search field «Plus», «hes crys», «crstl» and «Hetser» each list it under «Мітки», with the first line «Шукати…» still highlighted. In «Додати мітку…» «plus» lists it without highlighting it (Enter would make the label «plus»); ↓ highlights it. In «Ще…» «plsu» shows it.

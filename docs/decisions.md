@@ -1563,6 +1563,13 @@ the same way of drawing holds for every picture.
 - **Small previews.** A picture that is small in pixels shows in the grid as the file itself, not as its JPEG
   preview (JPEG blurs pixel art before any scaling).
 - No detection of pixel art and no labels for this (he rejected both).
+- **How it is built** (rust/crates/skrynia-app/ui/sharp.js). The viewer draws only the part of the picture that is
+  on the screen into a canvas over the stage, at every scale where a picture's pixel is wider than a screen pixel
+  (a small one filling the screen, a zoom, a screen with Windows scaling), in the same frame the picture is put in;
+  below that the picture is drawn as before. Every other picture in the window (tiles, the strip, cards) gets, once
+  loaded, a copy enlarged by a whole number with no smoothing, which the window then smooths down to the tile.
+  The setting is kept by the window on this computer, like the wide or narrow side menu.
+- **PDF:** the viewer does not draw PDF pages yet (a PDF shows its text). When it does, the pages go the same way.
 - **Nothing basic changes:** clicks, keys, the wheel and the layout work as before; what he sees is sharper small
   pictures.
 
@@ -1598,4 +1605,4 @@ Crystal Plus Hester, і коли я починаю писати Plus, мені �
   the same tiers; the label lists from the core come as before, off the window's thread.
 - Built: `skrynia-slices::find` (tiers, `nucleo-matcher` for the letters-in-order step), used by
   `Index::suggest` and the folder lookup; `findTier` in `app.js` for the window's own lists. Tests: core
-  `labels_are_found_by_any_word_a_part_or_a_slip`, window scenario S44.
+  `labels_are_found_by_any_word_a_part_or_a_slip`, window scenario S47.

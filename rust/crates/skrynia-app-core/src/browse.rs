@@ -105,6 +105,29 @@ pub(crate) fn batch_sample(con: &Connection, batch: i64, n: usize) -> Vec<Value>
 /// of results never makes the window decode hundreds of full photos.
 const SMALL_PICTURE: i64 = 1_500_000;
 
+/// A picture no larger than its preview would be (480 pixels a side) shows in a grid as the file itself, not as
+/// its JPEG preview: the preview would only be the same pixels blurred by JPEG, and the window enlarges the file
+/// itself sharply (docs/decisions.md, «Pictures on the screen: small ones stay sharp»). Only kinds the window
+/// draws itself.
+pub(crate) const PREVIEW_SIDE: i64 = 480;
+pub(crate) fn small_itself(
+    path: &Option<String>,
+    w: Option<i64>,
+    h: Option<i64>,
+) -> Option<String> {
+    let p = path.as_ref()?;
+    let (w, h) = (w?, h?);
+    if w <= 0 || h <= 0 || w > PREVIEW_SIDE || h > PREVIEW_SIDE {
+        return None;
+    }
+    let ext = Path::new(p).extension()?.to_str()?.to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "png" | "gif" | "bmp" | "webp" | "jpg" | "jpeg" | "ico"
+    )
+    .then(|| p.clone())
+}
+
 /// The small preview the Python app made when it read the file (`<data>/кеш/прев'ю/ab/abcd….jpg`).
 pub fn thumb(con: &Connection, fid: &str) -> Option<String> {
     let data = Path::new(con.path()?).parent()?;
@@ -149,7 +172,9 @@ pub(crate) fn hit(con: &Connection, row: &rusqlite::Row) -> rusqlite::Result<Val
         "sensitive": row.get::<_, i64>(6)? != 0,
         "size": row.get::<_, Option<i64>>(7).ok().flatten(),
         "thumb": if kind == "image" {
-            thumb(con, &id).or_else(|| {
+            small_itself(&path, row.get(4).ok().flatten(), row.get(5).ok().flatten())
+                .or_else(|| thumb(con, &id))
+                .or_else(|| {
                 let size: Option<i64> = row.get(7).ok().flatten();
                 path.clone().filter(|_| size.is_some_and(|s| s <= SMALL_PICTURE))
             })
@@ -336,7 +361,9 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
     // nothing they added is missing from the folder they put it in
     let mut copies: std::collections::HashMap<String, (String, String)> = Default::default();
     for c in import::copy_places(&con, vid).map_err(err)? {
-        let Some(rest) = c.place.strip_prefix(prefix.as_str()) else { continue };
+        let Some(rest) = c.place.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
         match rest.split_once('/') {
             Some((sub, _)) => *folders.entry(sub.to_string()).or_default() += 1,
             None => {
@@ -357,7 +384,11 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
     for p in skrynia_import::places::of_volume(&con, vid).map_err(err)? {
         if p.kind == "link" {
             let trashed: bool = con
-                .query_row("SELECT trashed_at IS NOT NULL FROM files WHERE id=?", [&p.file_id], |r| r.get(0))
+                .query_row(
+                    "SELECT trashed_at IS NOT NULL FROM files WHERE id=?",
+                    [&p.file_id],
+                    |r| r.get(0),
+                )
                 .unwrap_or(true);
             if trashed {
                 continue;
@@ -365,7 +396,9 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
             linked.insert(p.file_id.clone());
         }
         let shown = p.shown().to_string();
-        let Some(rest) = shown.strip_prefix(prefix.as_str()) else { continue };
+        let Some(rest) = shown.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
         match rest.split_once('/') {
             Some((sub, _)) => *folders.entry(sub.to_string()).or_default() += 1,
             None => {
@@ -388,7 +421,11 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
             h["place_kind"] = json!(kind);
             h["place"] = json!(format!("{prefix}{name}"));
             let kept: Option<String> = con
-                .query_row("SELECT replace(rel_path,'\\','/') FROM locations WHERE file_id=? LIMIT 1", [&id], |r| r.get(0))
+                .query_row(
+                    "SELECT replace(rel_path,'\\','/') FROM locations WHERE file_id=? LIMIT 1",
+                    [&id],
+                    |r| r.get(0),
+                )
                 .ok();
             h["kept"] = json!(kept.map(|k| crate::conflicts::folder_words(&k)));
         }
@@ -434,7 +471,8 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
         Option<i64>,
         i64,
     );
-    let row: Option<Row> = con.query_row(
+    let row: Option<Row> = con
+        .query_row(
             "SELECT kind, ext, size, taken_at, date_source, width, height,
              sensitive OR EXISTS (SELECT 1 FROM file_labels sl JOIN labels sx ON sx.id=sl.label_id
                  WHERE sl.file_id=files.id AND sl.value>0 AND sx.sensitive=1 AND sx.service=0)
@@ -486,7 +524,11 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
     let play = match playback::serve(&con, &core.data, fid).map_err(err)? {
         Serve::Play { path, mime } => json!({"path": path.display().to_string(), "mime": mime}),
         // a copy is needed and nothing can make one until «Відео й звук» is installed: say so, never wait
-        Serve::Waiting if skrynia_media::tools::Tools::locate(&core.data).ffmpeg_command().is_none() => {
+        Serve::Waiting
+            if skrynia_media::tools::Tools::locate(&core.data)
+                .ffmpeg_command()
+                .is_none() =>
+        {
             json!({"failed": "потрібне «Відео й звук»", "needs": "video"})
         }
         Serve::Waiting => json!({"waiting": true}),
@@ -579,5 +621,26 @@ mod wav_tests {
         std::fs::write(&p, b"not a wav").unwrap();
         assert_eq!(super::wav_seconds(&p), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod small_pictures {
+    use super::small_itself;
+
+    #[test]
+    fn a_small_picture_shows_as_itself_not_its_jpeg_preview() {
+        let p = Some("/a/sprite.PNG".to_string());
+        assert_eq!(small_itself(&p, Some(32), Some(32)), p);
+        assert_eq!(small_itself(&p, Some(480), Some(200)), p);
+        // larger than a preview, or of unknown size: the preview as before
+        assert_eq!(small_itself(&p, Some(481), Some(10)), None);
+        assert_eq!(small_itself(&p, None, Some(10)), None);
+        // a kind the window does not draw itself
+        assert_eq!(
+            small_itself(&Some("/a/x.heic".into()), Some(32), Some(32)),
+            None
+        );
+        assert_eq!(small_itself(&None, Some(32), Some(32)), None);
     }
 }

@@ -86,6 +86,13 @@
         <h3 class="set-head">Що Скриня розпізнає</h3>
         <div id="features" class="set-list"></div>
         <p id="device-line" class="set-foot"></p>
+        <h3 class="set-head">Перегляд</h3>
+        <div class="set-list">
+          <div class="set-row">
+            <div class="set-name">Розтягувати малі картинки на весь екран<small>Великі завжди зменшуються під екран. Збільшені картинки лишаються чіткими.</small></div>
+            <div class="set-ctl"><label class="switch"><input type="checkbox" id="fill-small"><span></span></label></div>
+          </div>
+        </div>
         <h3 class="set-head">Фонова робота</h3>
         <p class="set-foot top">Поки ти не працюєш, Скриня читає текст на фото, шукає обличчя й розбирає мовлення в записах.</p>
         <div class="set-list">
@@ -281,6 +288,8 @@
     <div class="ql-body">
       <button id="ql-prev" class="ql-nav l" aria-label="Попередній"><i class="ic i-chevron-left"></i></button>
       <div id="ql-stage" class="ql-stage"></div>
+      <!-- a picture drawn larger than it is: drawn here, sharp (sharp.js), over the picture itself -->
+      <canvas id="ql-sharp" class="ql-sharp" hidden></canvas>
       <button id="ql-next" class="ql-nav r" aria-label="Наступний"><i class="ic i-chevron-right"></i></button>
     </div>
     <div id="ql-film" class="ql-film"></div>
@@ -302,6 +311,7 @@
   <button id="fab" class="fab" aria-label="Додати"><svg viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg></button>
   <div id="drop-veil" class="drop-veil" hidden>Відпусти, щоб додати в архів</div>
   <div id="toast" class="toast-bar" hidden></div>
+  <script src="sharp.js"></script>
   <script src="app.js"></script>
   <script src="install.js"></script>
   <script src="pages.js"></script>
