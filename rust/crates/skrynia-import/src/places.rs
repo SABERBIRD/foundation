@@ -328,3 +328,75 @@ pub fn remove(con: &Connection, vid: i64, root: &Path, rel: &str, moved: &mut Mo
         &p.rel_path,
     )
 }
+
+/// The links of a file (docs/decisions.md, «Links when the file itself goes to the bin»).
+pub fn links_of(con: &Connection, fid: &str) -> Result<Vec<Place>> {
+    Ok(of_file(con, fid)?
+        .into_iter()
+        .filter(|p| p.kind == "link")
+        .collect())
+}
+
+/// The file goes to the bin together with its links: their link files leave the disk, their records stay,
+/// so taking the file out of the bin puts them back ([`show_links`]). While the file is in the bin its
+/// folders show no link to it. Returns how many links went.
+pub fn hide_links(con: &Connection, root: &Path, fid: &str) -> Result<usize> {
+    let mut n = 0;
+    for p in links_of(con, fid)? {
+        let disk = root.join(&p.rel_path);
+        if disk.is_file() {
+            fs::remove_file(&disk)?;
+        }
+        log(con, "link-hidden", fid, &p.rel_path)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// The file came out of the bin: its links come back where they were (at a free name if something else
+/// took the place meanwhile). Returns how many came back.
+pub fn show_links(con: &Connection, vid: i64, root: &Path, fid: &str) -> Result<usize> {
+    let links = links_of(con, fid)?;
+    if links.is_empty() {
+        return Ok(0);
+    }
+    let Some((_, _, mrel)) = main_place(con, fid)? else {
+        return Ok(0);
+    };
+    let size: i64 = con.query_row("SELECT size FROM files WHERE id=?", [fid], |r| r.get(0))?;
+    let kept = mrel.rsplit_once('/').map(|(d, _)| d).unwrap_or("").to_string();
+    let mut n = 0;
+    for p in links {
+        let mut rel = p.rel_path.clone();
+        let disk = root.join(&rel);
+        let ours = fs::read_to_string(&disk)
+            .ok()
+            .and_then(|t| read_link(&t))
+            .is_some_and(|(id, _)| id == fid);
+        if disk.exists() && !ours {
+            // something else lies there now: the link takes the next free name
+            con.execute(
+                "DELETE FROM extra_places WHERE volume_id=? AND rel_path=?",
+                params![vid, p.rel_path],
+            )?;
+            let shown = free(con, vid, root, p.shown())?;
+            rel = format!("{shown}{LINK_EXT}");
+            con.execute(
+                "INSERT INTO extra_places(volume_id, rel_path, file_id, kind, made_at) VALUES(?,?,?,'link',?)",
+                params![vid, rel, fid, now()],
+            )?;
+        }
+        let dst = root.join(&rel);
+        if !ours || rel != p.rel_path {
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let shown = rel.strip_suffix(LINK_EXT).unwrap_or(&rel);
+            let name = shown.rsplit('/').next().unwrap_or(shown);
+            fs::write(&dst, link_text(fid, size as u64, name, &kept))?;
+        }
+        log(con, "link-shown", fid, &rel)?;
+        n += 1;
+    }
+    Ok(n)
+}

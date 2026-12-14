@@ -280,3 +280,54 @@ fn content_in_the_bin_comes_back_here() {
     let t = pages::page(&core, "trash", &serde_json::json!({})).unwrap();
     assert_eq!(t["total"], 0, "{t}");
 }
+
+/// A file with links goes to the bin only with them (the window asks first, file by file); out of the
+/// bin, its links come back where they were (docs/decisions.md, «Links when the file itself goes to the
+/// bin»; scenario S36).
+#[test]
+fn a_linked_file_goes_to_the_bin_with_its_links_and_comes_back_with_them() {
+    let (dir, core) = setup();
+    let originals = core.data.join("Оригінали");
+    let a = dir.path().join("а");
+    write(&a.join("IMG_1.txt"), "кадр\n");
+    write(&a.join("IMG_9.txt"), "без посилань\n");
+    core.add_paths(&[a.join("IMG_1.txt"), a.join("IMG_9.txt")], "Фото", |_, _| {})
+        .unwrap();
+    let b = dir.path().join("б");
+    write(&b.join("IMG_1.txt"), "кадр\n");
+    let q = questions(&core.add_paths(&[b.join("IMG_1.txt")], "Карпати", |_, _| {}).unwrap());
+    conflicts::answer(&core, &q[0], "link").unwrap();
+    let fid = q[0]["new_id"].as_str().unwrap().to_string();
+    let other = browse::folder(&core, "Фото").unwrap()["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["disk_name"] == "IMG_9.txt")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // the window learns which files to ask about: only the one with a link
+    let l = pages::page(&core, "links_of", &serde_json::json!({"files": [fid, other]})).unwrap();
+    let asked = l["files"].as_array().unwrap();
+    assert_eq!(asked.len(), 1, "{l}");
+    assert_eq!(asked[0]["id"], fid.as_str());
+    assert_eq!(asked[0]["where"], "Фото");
+    assert_eq!(asked[0]["links"][0], "Карпати");
+
+    // «У кошик разом з посиланнями»
+    pages::act(&core, "trash", &serde_json::json!({"files": [fid], "how": "key"})).unwrap();
+    assert!(!originals.join("Карпати/IMG_1.txt.skrynia").exists());
+    assert!(names(&core, "Карпати").is_empty());
+    let rep = skrynia_import::import::check(&core.reader().unwrap(), false, |_| {}).unwrap();
+    assert!(rep.orphans.is_empty(), "{:?}", rep.orphans);
+
+    // out of the bin: the link is back, pointing at the file in its place
+    pages::act(&core, "restore", &serde_json::json!({"files": [fid]})).unwrap();
+    let link = std::fs::read_to_string(originals.join("Карпати/IMG_1.txt.skrynia")).unwrap();
+    assert_eq!(skrynia_import::places::read_link(&link).unwrap().0, fid);
+    assert!(originals.join("Фото/IMG_1.txt").is_file());
+    assert_eq!(names(&core, "Карпати"), ["IMG_1.txt"]);
+    assert_eq!(browse::folder(&core, "Карпати").unwrap()["files"][0]["place_kind"], "link");
+}

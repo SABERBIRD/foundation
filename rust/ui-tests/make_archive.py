@@ -34,6 +34,17 @@ im.save(f"{src}/Документи/квиток.png", optimize=True)
 big = picture(f"{src}/Море/вершина.jpg", 123, (1600, 1200))
 big.resize((1200, 900)).save(f"{src}/Море/вершина-копія.jpg", quality=80)
 
+# a pixel animation as GIF and its first frame as PNG: the same pixels, two files («Схожі», never «Дублікати»)
+frames = []
+for k in range(3):
+    f = Image.new("RGB", (64, 64), (20, 20, 40))
+    d = ImageDraw.Draw(f)
+    d.rectangle([8 + k * 12, 20, 24 + k * 12, 36], fill=(240, 200, 40))
+    d.rectangle([0, 52, 63, 63], fill=(60, 160, 60))
+    frames.append(f)
+frames[0].save(f"{src}/Різне/кадр.png")
+frames[0].save(f"{src}/Різне/анімація.gif", save_all=True, append_images=frames[1:], duration=200, loop=0)
+
 # notes and text
 os.makedirs(f"{src}/Нотатки", exist_ok=True)
 for i, t in enumerate(["# Список покупок\n\nхліб, молоко, кава\n", "# Похід\n\nвзяти намет і ліхтарик\n"]):

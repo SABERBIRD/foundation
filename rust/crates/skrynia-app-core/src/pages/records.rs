@@ -528,9 +528,13 @@ pub fn dups(core: &Core) -> Res<Value> {
         let ids: std::collections::HashSet<String> =
             active.iter().map(|m| m.id.clone()).collect();
         let is_agreed = active.len() >= 2 && agreed_sets.iter().any(|set| ids.is_subset(set));
-        // the same pixels in every file: nothing for the model to doubt
-        let exact = active.iter().all(|m| m.how == "та сама картинка");
-        let score = if active.len() >= 2 && !is_agreed && !exact {
+        // the same pixels in every file: nothing for the model to doubt. Still not «Дублікати»: those are
+        // the same bytes, and the same bytes are one record here (shown as `places` below), so a group of
+        // records is at most «Схожі», with what differs said (docs/decisions.md, «Дублікати are the same
+        // bytes»): a GIF and a PNG of one of its frames have the same pixels and are two files.
+        let same_picture = active.iter().all(|m| m.how == "та сама картинка");
+        let exact = false;
+        let score = if active.len() >= 2 && !is_agreed && !same_picture {
             let list: Vec<String> = active.iter().map(|m| m.id.clone()).collect();
             let infos = skrynia_import::dupmodel::infos(&con, &list).map_err(err)?;
             skrynia_import::dupmodel::group_score(&model, &infos, &list)
@@ -581,6 +585,7 @@ pub fn dups(core: &Core) -> Res<Value> {
                 "extra_bytes": extra.max(0),
                 "one_folder": active.len() >= 2 && folders.len() == 1,
                 "exact": exact,
+                "same_picture": same_picture,
                 "sure": (score * 100.0).round() / 100.0,
             }))
         };
