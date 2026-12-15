@@ -656,7 +656,8 @@ Details: [spaces-and-devices.md](spaces-and-devices.md), 1.21–1.23; the build:
 - **Each label has its own note** with its aliases in the frontmatter and a free description. The user types a
   plain word; brackets exist only in the files.
 - **Label notes, aliases and links between labels are private**: they live in the private space's service folder
-  and never sync. Aliases are never carried over. Sharing a label writes a new clean label file into the shared
+  and never sync. *(Corrected 2026-12-15: the label folder is inside the space and travels with it to the user's
+  own devices; it never goes to other people's spaces. See "What travels with the space" below.)* Aliases are never carried over. Sharing a label writes a new clean label file into the shared
   space; only links among labels shared together go along.
 - **A slice can be dragged into another space** as a one-time copy of the files that match; a repeat copies only
   what is new, through the existing duplicate check.
@@ -1672,3 +1673,18 @@ His words on the call (read back to him; he answered «Записуй»): «Пе
 - **When no program is chosen yet for the type** (first run, the first file of a new type), pressing the main part
   does what the arrow does and shows the list; the program picked there becomes the choice for that type.
 - The buttons stand wherever «Відкрити в іншій програмі» stood (the viewer, the file's menu).
+
+## What travels with the space and what stays on the device (the user, 2026-12-15 call)
+
+His words: «мітки, да, треба тоді тримати в теці всередині нашого сховища, тільки цю теку не показувати в дереві
+в скрині. А от інші всі дані, SQLite базу або щось інше там таке, оце треба зберігати ззовні від нашої теки.» He
+agreed at 18:10: «Да, думаю, так і робимо.» Details: [spaces-and-devices.md](spaces-and-devices.md), 1.25.
+
+- **Labels live in a folder inside the space** and travel with it to the user's own devices, whatever copies the
+  folder. Скриня does not show that folder in its tree. Labels never go to other people's spaces by themselves.
+- **The database, previews and cache live outside the space folder**, one set per device, never copied by a sync.
+- **Open:** hidden dot-folder or visible folder for labels; `.md` or an own extension that opens Скриня on the
+  label's page (not important now, his words). Visible `.md` files would show in Obsidian as notes.
+- **Needed in code before two devices share a space (not done here):** write which label is on which file into
+  the space (a journal of labels; today it is only in `skrynia.sqlite`), and move `skrynia.sqlite` out of the
+  space folder.

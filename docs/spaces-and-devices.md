@@ -5,7 +5,7 @@ It answers part of the questions in [archive-spaces-review.md](archive-spaces-re
 changes how Скриня keeps a space on several devices.
 
 Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
-2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Section 1.24 comes from the chat of 2026-12-15.
+2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Sections 1.24–1.25 come from the chat and call of 2026-12-15.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -286,7 +286,8 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
 - **Each label has its own note** (an MD file) with its aliases in the frontmatter and a free description below
   (the user: «в нотаці мітки зберігати еліаси»).
 - **The user's label notes live in the service folder of his private space**, which never syncs; so do the links
-  he draws between his labels.
+  he draws between his labels. *(Corrected 2026-12-15, 1.25: the label folder lies inside the space and travels with it
+  to the user's own devices; it still never goes to other people's spaces.)*
 - **Aliases stay private** and are never carried over (the user: «аліаси чисто свої залишаться»).
 - **Sharing a label into a shared space writes a new, clean label file there.** Only links among labels that are
   shared together go along. Sharing will likely be done by dragging files into the shared space with a checklist
@@ -330,6 +331,25 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
   or menu-bar icon (the user's choice; Android has no tray either): pausing background work and quitting fully are
   in Settings only. Android requires a visible notification for long background work, so there Скриня shows one
   while it works. The battery rule of 1.12 still holds.
+
+### 1.25 What travels with the space and what stays on the device (call of 2026-12-15)
+
+The user: «мітки, да, треба тоді тримати в теці всередині нашого сховища, тільки цю теку не показувати в дереві в
+скрині. А от інші всі дані, SQLite базу або щось інше там таке, оце треба зберігати ззовні від нашої теки.» He
+agreed to this plan («Да, думаю, так і робимо»).
+
+- **Labels live in a folder inside the space** and travel with it: whatever copies the space folder (Syncthing,
+  later Скриня's own transfer) copies the labels too. Скриня does not show this folder in its tree. Labels still
+  never go to other people's spaces by themselves (1.21).
+- **Per-device data lives outside the space folder**: the SQLite database, previews, cache and the like. A sync
+  tool copying the space never copies them, and each device builds its own (this confirms 2.1 (2) and (6)).
+- **Open:** whether the label folder is a hidden dot-folder or visible, and whether label files stay `.md` or get
+  an own extension that opens Скриня on the label's page (the user: «я поки не знаю… зараз це не важливо»).
+  Visible `.md` files would show up in Obsidian as ordinary notes.
+- **Where the code stands (2026-12-15):** the archive's database `skrynia.sqlite` sits in the archive's data
+  folder, label notes are written to `.skrynia/labels/`, and which label is on which file is kept only in the
+  database. Before two devices can share one space, which label is on which file must also be written into the
+  space (a journal of labels, 2.1 (1)), and the database must move out of the space folder.
 
 ## 2. Proposals and open questions
 
