@@ -1646,6 +1646,12 @@ His words: «скриня повинна повідомляти, якщо кор
   треї», because the tray is already crowded and Android has nothing like it. Pausing background work and quitting
   Скриня fully are in Settings only. On Android the system requires a visible notification while an app does long
   work in the background (a foreground service), so there Скриня shows a notification while it works.
+- **«Тримати на пристрої» for a file, a folder, a label or a file type** (17:50, voice call). His words: «щоб було
+  це налаштування як для окремих файлів, так і для теки всередині… нашого сховища… так і для окремих міток, і…
+  для окремих типів файлів. І ми якраз тоді зможемо по дефолту вімкнути… всі типи текстових файлів. А далі вже
+  користувач розбереться.» Default: every text file type is kept on the device; the user changes the rest, for
+  example keeps one folder always on the device. Widens "keep offline" (spaces-and-devices.md 1.13), which was per
+  folder only.
 - **To do in code (not done here):** `skrynia-import` skips folders whose names start with `.` and
   `$RECYCLE.BIN`, but not Windows folders hidden only by the hidden or system attribute; those must be skipped
   too. Check that the core never reads `.obsidian` and other dot-folders anywhere else either.

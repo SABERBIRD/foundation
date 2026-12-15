@@ -171,6 +171,9 @@ the rest through Скриня. In code the traveller may be called a thin client
 ### 1.13 "Keep offline" for a folder
 
 - "Keep offline" (pinning a folder) is a setting **of the device**.
+- *(Chat of 2026-12-15.)* «Тримати на пристрої» can be set for **a single file, a folder inside the space, a
+  label, or a file type**. **Default: all text file types are kept on the device**; the user changes the rest
+  himself, for example keeps one folder always on the device.
 - On a keeper it means nothing, because a keeper already holds the whole archive.
 - On a traveller a pinned folder is downloaded in full and is **never evicted** when space runs low.
 - Changes made offline wait in a queue and are handed to the keepers later.
@@ -382,7 +385,8 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    Files API, as OneDrive does) and macOS (File Provider), visible in Explorer and Everything and fetched on
    open. On Android, DocumentsProvider: Скриня appears in the system file picker, but the gallery and plain file
    managers do not see missing files. Linux has no standard (FUSE, as `rclone mount`, or keep every file).
-2. A "keep on device" button for a folder: it holds real files there, as on a keeper; for example the last month
+2. *(Widened 2026-12-15, 1.13: per file, folder, label or file type; text files kept by default.)* A "keep on
+   device" button for a folder: it holds real files there, as on a keeper; for example the last month
    of photos, so they show in the phone's gallery. *(Agreed on the evening call, 2026-12-11, as "keep offline":
    1.13.)*
 3. Placeholders are a file-system mark, never a file to copy: each Скриня makes its own from the journal.
