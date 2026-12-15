@@ -1712,7 +1712,11 @@ Windows воно повинно підтягувати одні моделі, д
   read them yet, so this is a fallback, not the plan for Mac.
 - **Back and forward work everywhere** (his earlier rule, repeated): the mouse's side buttons, touchpad and phone
   swipes, the keys, so a wrong tap is undone by «назад» on every device.
-- **Open:** whether the whole program switches to a single click to open (and one tap on phones), instead of
-  today's single click = select, double click = open (his rule of 2026-12-13 14:00). Asked him 2026-12-15.
+- **One click opens a file on every device** (the user, 2026-12-15 20:35, his answer «Один клік скрізь»). This
+  replaces «a click selects, a double click opens» (2026-12-13 14:00, «Click stays as it was» and the double-click
+  fix of 2026-12-14 above). A click (a tap on a touch screen) opens the file; selecting is Ctrl/⌘-click or
+  Shift-click, the frame, or a long press on a touch screen. The same on Windows, Mac, Linux and phones. As the
+  rule «A basic behaviour changes only with his word» says, the window says it once the first time: «Тепер файл
+  відкривається одним кліком». `docs/ui-scenarios.md` S2 changes with the code.
 - **Paths to originals** (his ask «з шляхами розберися»): reworked together with moving `skrynia.sqlite` out of
   the space (previous entry), so each device keeps its own paths and the shared folder holds none.
