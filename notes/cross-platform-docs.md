@@ -320,3 +320,21 @@ Summary of the most important findings:
 
 The rest (B2–B10, C) are build details that keep the user's experience the same and can go into the docs once he
 agrees with the rules above.
+
+---
+
+## His answers (2026-12-15 22:38) and what changed since this report
+
+- **A1:** rejected. Скриня only wraps the folder set on each device and never collects files from elsewhere
+  (decisions.md, "Скриня only wraps the folder; tools are built in"). On iPhone there is simply no photo folder to
+  set.
+- **A3:** ffmpeg exists both as a separate program and as libraries; today Скриня starts the program. His direction:
+  one Скриня, tools built in as libraries (same for llama.cpp). Licence note for the build: use an LGPL build of
+  the ffmpeg libraries with system or hardware encoders (NVENC, Media Foundation, VideoToolbox, MediaCodec);
+  linking GPL parts such as libx264 would put the whole app under the GPL.
+- **A4:** not a rule; Скриня works while the system lets it. Closed.
+- **B1:** decided in the chat at 20:35, after this report: one click (a tap) opens a file on every device;
+  selecting is Ctrl/⌘ or Shift click, the frame, or a long press (decisions.md). Closed.
+- **A2, wording corrected:** placeholders exist on Windows (any folder on an NTFS disk) and on macOS (File
+  Provider), but on macOS only inside Apple's own `~/Library/CloudStorage`, not in the folder the user chose.
+  Android and Linux have none. "Only Windows" in the summary meant "only Windows for the folder the user chose".

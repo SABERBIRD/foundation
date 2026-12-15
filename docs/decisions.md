@@ -1720,3 +1720,22 @@ Windows воно повинно підтягувати одні моделі, д
   відкривається одним кліком». `docs/ui-scenarios.md` S2 changes with the code.
 - **Paths to originals** (his ask «з шляхами розберися»): reworked together with moving `skrynia.sqlite` out of
   the space (previous entry), so each device keeps its own paths and the shared folder holds none.
+
+## Скриня only wraps the folder; tools are built in (the user, 2026-12-15 22:38, typed)
+
+His words: «Скриня стежить за конкретною текою завжди. Яка вказана на пристрої. І вона з нею працює… ми нічого ні
+звідки самостійно не збираємо. Ми є обгорткою над звичайною текою.» And about ffmpeg: «Ми одну свою скриню
+будуємо… тоді замінити програму на бібліотеку».
+
+- **On every device, phones included, Скриня works with the folder set on that device and nothing else.** It never
+  collects files from other places by itself (no import from the iPhone Photos library or any other store). If the
+  user sets the phone's own photo folder as the space, that is his choice, with whatever limits the system has
+  there. On iPhone the camera keeps photos in the Photos library, which is not a folder, so there is no photo
+  folder to set; a space there is a folder in the Files app. This replaces the proposal in
+  `notes/cross-platform-docs.md` A1.
+- **Скриня is one program.** Tools it uses today as separate programs (ffmpeg for video, llama.cpp's server for
+  photo descriptions) are to be built into Скриня as libraries, so nothing separate is started; phones (Android 10+,
+  iPhone) do not allow starting separate programs anyway. Not built yet. Each stays a module with variants per
+  device (entry above).
+- **Work in the background is not a rule.** Скриня works while the system lets it run (iPhone decides itself,
+  Android 15 stops long work after 6 hours a day); there is nothing to decide here.
