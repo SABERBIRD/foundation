@@ -1688,3 +1688,31 @@ agreed at 18:10: «Да, думаю, так і робимо.» Details: [spaces-
 - **Needed in code before two devices share a space (not done here):** write which label is on which file into
   the space (a journal of labels; today it is only in `skrynia.sqlite`), and move `skrynia.sqlite` out of the
   space folder.
+
+## One feature for the user, a different inside on each device (the user, 2026-12-15 20:29, typed)
+
+His words: «функція може далі відображатися і працювати ідентично з точки зору користувача, але всередині… для
+Windows воно повинно підтягувати одні моделі, для Linux інші, для iPhone ще якийсь інший варіант… ми все одно
+повинні відштовхуватися від того, що цей пристрій може… Якщо на Mac цього взагалі не можна, ну от на те нам і
+модульність… такого модулю взагалі не буде». Background: `notes/cross-platform-code.md`.
+
+- **Every heavy feature is a module with variants per device.** Video, speech, OCR, faces, photo descriptions and
+  any later model: the user sees one feature with the same buttons and the same result on every system. Inside,
+  the device check picks the variant that fits this device: which runtime build, which model build, which size.
+- **The choice goes by what really works, not only by what the hardware has.** A variant that does not work on a
+  system is never offered there, even when the hardware looks right. His example: Linux with an NVIDIA card, where
+  the CUDA build is not available, gets a build that does not rely on CUDA.
+- **Size by memory.** Only models that fit the device's memory are offered; a weak device (a phone or a weak
+  computer, whatever its system) is not offered a model that needs more memory than it has.
+- **No variant fits → the module is not offered on that device.** The app says the feature is not available on
+  this device, with no instructions (his rule «я дурний користувач»).
+- **Hardware Скриня cannot read counts as weak.** Where the device check cannot see memory, card or power, heavy
+  modules are not offered there, so heavy work never runs on battery by accident; light work (indexing) runs as
+  usual. On macOS the hardware and the battery can be read (the system tells them); today's code just does not
+  read them yet, so this is a fallback, not the plan for Mac.
+- **Back and forward work everywhere** (his earlier rule, repeated): the mouse's side buttons, touchpad and phone
+  swipes, the keys, so a wrong tap is undone by «назад» on every device.
+- **Open:** whether the whole program switches to a single click to open (and one tap on phones), instead of
+  today's single click = select, double click = open (his rule of 2026-12-13 14:00). Asked him 2026-12-15.
+- **Paths to originals** (his ask «з шляхами розберися»): reworked together with moving `skrynia.sqlite` out of
+  the space (previous entry), so each device keeps its own paths and the shared folder holds none.
