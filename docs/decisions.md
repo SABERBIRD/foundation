@@ -1606,3 +1606,46 @@ Crystal Plus Hester, і коли я починаю писати Plus, мені �
 - Built: `skrynia-slices::find` (tiers, `nucleo-matcher` for the letters-in-order step), used by
   `Index::suggest` and the folder lookup; `findTier` in `app.js` for the window's own lists. Tests: core
   `labels_are_found_by_any_word_a_part_or_a_slip`, window scenario S47.
+
+## Links between files, hidden folders and work after the window closes (the user, 2026-12-15 17:24–17:40)
+
+His words: «скриня повинна повідомляти, якщо користувач хоче видалити фотку, а згадування є в інших нотатках, в
+інших документах. Це, да, повинна. Не тільки якщо в Obsidian нотатку вбудована, а і в інші.» Then: «Окей, тоді
+індексацію будемо проводити, да, який файл де згадується.» Details in
+[spaces-and-devices.md](spaces-and-devices.md), 1.24.
+
+- **Скриня keeps an index of which file mentions which file.** A file does not know who points at it, so Скриня
+  remembers it. The index is filled during the parse Скриня already does when a file is added or changed (the
+  same way Obsidian keeps its backlinks), so deleting never means reading every document again: it is one look
+  into the index. First formats: Markdown (`[[name]]`, `![[name]]` and ordinary links with a path), HTML (pictures
+  and links with a path), Word documents with a picture inserted as a link to a file. Other formats later
+  (Excel links to other books, `.lnk` shortcuts, `.m3u` playlists and the like). A picture copied into a `.docx`
+  lives inside that file and is not a link: nothing to warn about.
+- **Deleting a file that other notes or documents mention shows a warning naming them**, for any program's
+  files, not only Obsidian's. It goes with the question agreed on 2026-12-14 for Скриня's own links (see "Links
+  when the file itself goes to the bin").
+- **A link by bare name that two files now share counts as pointing to both**, and deleting either one warns.
+  (Obsidian allows the same name in different folders and then picks one by itself.)
+- **References that Скриня writes itself carry only the file name while the name is unique, and get a path once
+  a second file with that name appears**, as Obsidian does. The user: «Це прикольна реалізація, мені
+  подобається.»
+- **Each device keeps its own index** of every file (name, place, links between files) and keeps it current from
+  the system's change reports and change journals, so that the index never misses a file that is physically
+  there. The user: «щоб база знала про всі наявні файли і відсутні». Once keepers and travellers exist, devices
+  tell each other what changed and fetch new versions; until then each device indexes alone.
+- **Скриня skips every hidden folder except its own `.skrynia`**: it does not index them, show them or touch the
+  files in them. It may only notice that such a folder exists (`.obsidian`, `.stfolder`, a OneDrive mark) to warn
+  once that another program or sync works on this folder. The user: «щоб вона в ті теки не лізла, нічого там не
+  дивилася, не чіпала. Користувачу не показувала.»
+- **Two syncs on one folder, or another program changing the same file at the same moment, are the user's
+  responsibility.** Скриня expects hand changes anyway (the folder is the source of truth), warns about the signs
+  of another sync, and does not block anything.
+- **Background work goes on after the window is closed.** Closing the window does not stop recognition, indexing
+  or transfer.
+- **No tray or menu-bar icon.** The user: «таке налаштування повинно бути тільки в налаштуваннях без іконки в
+  треї», because the tray is already crowded and Android has nothing like it. Pausing background work and quitting
+  Скриня fully are in Settings only. On Android the system requires a visible notification while an app does long
+  work in the background (a foreground service), so there Скриня shows a notification while it works.
+- **To do in code (not done here):** `skrynia-import` skips folders whose names start with `.` and
+  `$RECYCLE.BIN`, but not Windows folders hidden only by the hidden or system attribute; those must be skipped
+  too. Check that the core never reads `.obsidian` and other dot-folders anywhere else either.

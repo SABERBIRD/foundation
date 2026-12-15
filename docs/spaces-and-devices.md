@@ -5,7 +5,7 @@ It answers part of the questions in [archive-spaces-review.md](archive-spaces-re
 changes how Скриня keeps a space on several devices.
 
 Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
-2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12.
+2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Section 1.24 comes from the chat of 2026-12-15.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -304,6 +304,29 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
   he sees in shared spaces (his example: as one marks «тут Вася» on a photo, but inside text).
 - **He can attach his own label to such a person.** The label is his private one, like his other private labels.
 - Mentioning a space in a note is not needed (the user's view).
+
+### 1.24 Links between files, hidden folders, work after the window closes (chat of 2026-12-15)
+
+- **An index of links between files.** Скриня records which file mentions which file while it parses files it
+  already reads for text and search, and looks there when a file is deleted. Deleting a file that other notes or
+  documents mention shows a warning naming them, for any program's files, not only Obsidian's. First formats:
+  Markdown (`[[name]]`, `![[name]]`, links with a path), HTML, Word pictures inserted as a link to a file; others
+  later. A picture copied into a `.docx` is part of that file and needs no warning.
+- **Same name, two files.** A link by bare name that two files now share counts as pointing to both, and deleting
+  either one warns. References Скриня writes itself carry only the name while it is unique and get a path once a
+  second file with that name appears (as Obsidian does; the user liked this).
+- **Each device indexes for itself** (names, places, links) and keeps the index current from the system's change
+  reports and journals, so it knows every file that is physically there and every file that is gone. This adds to
+  2.2 (2): the index must never miss a real file. Devices exchange what changed once transfer between keepers and
+  travellers exists (1.6); until then each device works alone.
+- **Hidden folders.** Скриня skips every hidden folder except its own `.skrynia`: no indexing, no showing, no
+  touching. It only notices that such folders exist (`.obsidian`, `.stfolder`, a OneDrive mark) to warn once that
+  another sync works on the folder. Two syncs on one folder, or two programs changing one file at once, are the
+  user's responsibility; Скриня warns and does not block.
+- **Background work after the window closes.** Closing the window does not stop background work. There is no tray
+  or menu-bar icon (the user's choice; Android has no tray either): pausing background work and quitting fully are
+  in Settings only. Android requires a visible notification for long background work, so there Скриня shows one
+  while it works. The battery rule of 1.12 still holds.
 
 ## 2. Proposals and open questions
 
