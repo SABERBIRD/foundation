@@ -1109,7 +1109,8 @@ The user: «зробив 2 окремих майже ідентичних вік
 
 - **One viewer for every kind of file**: photo, video, audio, note, PDF, DXF and anything else. It shows the file,
   its quick facts (date, size, W×H, folder, labels, text and speech found in it) and every action «Усе про файл» had:
-  add and remove labels, «Знайти схожі», «У кошик», «Відкрити в іншій програмі», the strip of nearby files.
+  add and remove labels, «Знайти схожі», «У кошик», «Відкрити в іншій програмі» (*since 2026-12-15 two split buttons «Переглянути в» and
+  «Редагувати в», see "Opening a file in another program"*), the strip of nearby files.
 - **«Усе про файл» as a second page goes away.** Whatever it showed that the viewer lacks moves into the viewer's
   side panel. Links that led to it («Усе про файл…», the graph map's button) open the viewer.
 - **Editing is a mode inside the same viewer, only for kinds that need it** (a note's text; later, pointing at a
@@ -1655,3 +1656,19 @@ His words: «скриня повинна повідомляти, якщо кор
 - **To do in code (not done here):** `skrynia-import` skips folders whose names start with `.` and
   `$RECYCLE.BIN`, but not Windows folders hidden only by the hidden or system attribute; those must be skipped
   too. Check that the core never reads `.obsidian` and other dot-folders anywhere else either.
+
+## Opening a file in another program: «Переглянути в» and «Редагувати в» (the user, 2026-12-15 17:55, voice call)
+
+His words on the call (read back to him; he answered «Записуй»): «Перейменувати треба буде кнопки: переглянути в
+і редагувати в… одна велика кнопка, візуально одна, але логічно дві… поряд стрілочка… обрати конкретну програму. А
+переглянути в буде зразу конкретна програма… при першому запуску або при першому виборі нового типу файлу… зразу
+запускає фактично клік на оцю стрілочку».
+
+- **The one «Відкрити в іншій програмі» button becomes two: «Переглянути в» and «Редагувати в».** Viewing and
+  editing a file often want different programs (a gallery to look, a photo editor to change).
+- **Each is a split button**: it looks like one button but has two parts. The main part opens the file at once in
+  the program already chosen for that file type in Скриня (Скриня keeps its own choice per type, apart from the
+  system's default). The small arrow beside it opens the list of programs, to pick another one.
+- **When no program is chosen yet for the type** (first run, the first file of a new type), pressing the main part
+  does what the arrow does and shows the list; the program picked there becomes the choice for that type.
+- The buttons stand wherever «Відкрити в іншій програмі» stood (the viewer, the file's menu).
