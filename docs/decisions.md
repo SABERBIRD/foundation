@@ -1889,3 +1889,32 @@ any window without reading it.
   from their own view (said in the assistant's reply, not checked again here).
 - **Still open:** how this meets roles (1.10, 2.8: admin / member / viewer, all equal at first), who becomes admin
   of a new shared space, and how «for me» interacts with «Save to mine» (1.20).
+
+## Every change in the journal carries its author, from day one (the user, 2026-12-16 17:17, typed)
+
+The assistant asked whether the journal should record the author of every change from the first day; he answered
+«Да, давай». **Decided, for the two-devices step; not built.**
+
+- **Order of the next steps** (the assistant's message he answered): (1) several spaces in one window (decided
+  today), (2) two of his own devices — the database moves out of the space, labels go into a journal inside the
+  space (`docs/spaces-and-devices.md` 1.25, 2.1), (3) other people — shared spaces with the group-chat model
+  (entry above).
+- **Each journal entry records who made the change: the user and the device.** Who added a file, who set a label,
+  who removed one, and so on. While there is one user it is always him; when his parents join, nothing is redone
+  and his old files never turn into «nobody's». This is what lets «сам приніс — сам забрав» work later.
+- **A user is a key on the device, not an account with us.** No password and no registration on our side. His
+  second device is added by QR code or words (`docs/spaces-and-devices.md` 1.7) and becomes "him" (his key);
+  another person is invited into a space and comes with their own key. The optional account of 1.7 (with the paid
+  services) does not change this.
+
+## A file nobody brought, hidden by everyone, goes to the trash (the user, 2026-12-16 17:17, typed)
+
+**A direction for shared spaces, not built.** His words: «якщо всі користувачі такий файл приховують для себе,
+тоді, можливо, є сенс автоматично удаляти такий файл… Можна перенести його в кошик».
+
+- A file with no author (put into the folder outside Скриня) that **every member** of the space has hidden for
+  himself is moved to the space's trash by Скриня itself.
+- The trash then follows the usual rules (`docs/spaces-and-devices.md` 1.4): never emptied by itself unless the
+  timer is switched on; when space runs out, the oldest go first.
+- A file that has an author keeps the rules of the entry «Deleting in a shared space: like a group chat»: others
+  only hide it, and it stays.

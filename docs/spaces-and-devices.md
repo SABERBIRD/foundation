@@ -152,6 +152,10 @@ the rest through Скриня. In code the traveller may be called a thin client
   (put in outside Скриня) are nobody's: only an admin deletes them for everyone. Without an admin, hidden files stay.
   Full entry: decisions.md, "Deleting in a shared space: like a group chat".
 
+- **Direction (2026-12-16, the user):** a file with no author that every member has hidden goes to the space's
+  trash by itself, under the usual trash rules (1.4). See decisions.md, "A file nobody brought, hidden by
+  everyone, goes to the trash".
+
 ### 1.11 Different versions of Скриня on devices
 
 - A **format version number** goes into the MD files Скриня writes and into the sync protocol.
@@ -403,6 +407,10 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    archive has several GB of them), with a way to limit that. *(Evening call, 2026-12-11: previews up front are
    left out for now, 1.12.)*
 9. Alternatives mentioned and not chosen: Automerge, cr-sqlite.
+10. *(Decided 2026-12-16, the user's «Да, давай».)* **Every journal entry records its author: the user and the
+    device**, from the first day, even while there is one user. A user is a key on the device, not an account
+    with us; a second own device added by QR becomes the same user. See decisions.md, "Every change in the journal
+    carries its author, from day one".
 
 ### 2.2 Labels and changes made by hand
 
