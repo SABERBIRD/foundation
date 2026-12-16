@@ -146,6 +146,12 @@ the rest through Скриня. In code the traveller may be called a thin client
   **viewer**.
 - People who open a document **shared by link** count as viewers.
 
+- **Direction for deleting (2026-12-16, not built):** a shared space works like a group chat. Each file belongs to
+  whoever brought it; its author deletes it for himself or for everyone, other members only hide it for themselves,
+  an admin (optional) may delete any file for everyone or give it back to someone who hid it. Files with no author
+  (put in outside Скриня) are nobody's: only an admin deletes them for everyone. Without an admin, hidden files stay.
+  Full entry: decisions.md, "Deleting in a shared space: like a group chat".
+
 ### 1.11 Different versions of Скриня on devices
 
 - A **format version number** goes into the MD files Скриня writes and into the sync protocol.

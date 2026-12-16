@@ -1856,3 +1856,36 @@ His words: «це фактично вони і не дублікати, і не 
 - **«Дублікати» gets a separate tab** listing files that are the same across spaces, only to look at, so he can
   decide himself whether he needs them there. Duplicates inside one space keep the rules of 2026-12-12 and
   2026-12-14.
+
+## Deleting in a shared space: like a group chat (the user, 2026-12-16 17:12–17:14, typed)
+
+**A direction, not built, no code.** He proposed it and answered the assistant's reply «начебто те, що я сказав, те,
+що ти сказав, начебто мені все подобається. Так що записуй». It answers the question he raised at 16:57: who decides
+whether a file leaves a shared folder, when an admin may not exist or not want the job («я не хочу бути там адміном…
+мені це просто не цікаво»), the others are not at home with technology, people do not vote, and some press «OK» on
+any window without reading it.
+
+- **Spaces read like a messenger.** A shared space is like a group chat; a private space is like «Збережене» (saved
+  messages) in Telegram or WhatsApp; the list of spaces is like the list of chats. There are no one-to-one chats:
+  a space for two people does that job. The user: «з месенджерами всі знайомі».
+- **Each file belongs to whoever brought it** («сам приніс — сам забрав»).
+  - **Its author** may delete it **for me** (hidden only in his Скриня; the file stays for everyone else) or **for
+    everyone**.
+  - **Any other member** may only hide it for himself. He cannot delete another member's file for everyone.
+  - **An admin**, if the space has one, may delete any file for everyone, and may give a file back to someone who
+    hid it («Я хочу, щоб ти його знову бачив»).
+- **The admin sees a list of files nobody needs**, at its top: files their author hid for himself long ago (he can
+  no longer delete them for everyone, since he lost sight of them), and files with a quiet mark such as «приховали
+  3 людини». **No real voting** — people do not vote; the mark only helps the admin decide.
+- **A file with no author** — put into the folder outside Скриня (Explorer, Syncthing, a phone's gallery) — is
+  nobody's: only the admin may delete it for everyone; members may hide it for themselves.
+- **A space without an admin** (his parents' space, for example) is fine: files everyone hid simply stay in the
+  folder; they only take disk space.
+- **The rules hold only inside Скриня.** Anyone can still delete a file through Explorer or another program, so the
+  space's trash (spaces-and-devices.md 1.4) and the keepers' copies of deleted files (1.7, 1.14) stay required.
+- **Proposal, not confirmed (the coordinator's, not in either message):** no pop-up when someone else deletes a
+  file; a quiet «Видалено іншими» list in the trash instead.
+- Google Drive's shared folders work close to this: only the owner deletes a file for good, others remove it only
+  from their own view (said in the assistant's reply, not checked again here).
+- **Still open:** how this meets roles (1.10, 2.8: admin / member / viewer, all equal at first), who becomes admin
+  of a new shared space, and how «for me» interacts with «Save to mine» (1.20).
