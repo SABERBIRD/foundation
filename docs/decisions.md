@@ -1739,3 +1739,32 @@ His words: «Скриня стежить за конкретною текою з
   device (entry above).
 - **Work in the background is not a rule.** Скриня works while the system lets it run (iPhone decides itself,
   Android 15 stops long work after 6 hours a day); there is nothing to decide here.
+
+## Next step for «Схожі»: matching by local features, no AI (the user, 2026-12-16 05:16, typed)
+
+He sent a short video about SIFT and answered the proposal «Запиши в документацію». **Planned, not built.**
+
+- **Today.** «Схожі» compare a fingerprint of the whole frame: dHash, at most 5 bits of 64 apart and the same
+  proportions (`skrynia-import/src/dups.rs`, `SIMILAR_MAX`, `ASPECT_TOL`); the adding question uses at most 10 bits
+  (`skrynia-app-core/src/conflicts.rs`). A cropped copy, a rotated photo, a copy with a frame or text added, or the
+  same thing shot from another angle is missed.
+- **The step.** Local-feature matching from the SIFT family: points found in each picture with a short binary
+  description each (ORB, or the close AKAZE), matched between two pictures, then checked for one geometric
+  transform with RANSAC. It finds such pairs after a crop, a turn or a change of scale. It is plain code with no
+  model, so it belongs to the core that works with no AI (rule of 2026-12-14). SIFT itself is not needed.
+- **Only on candidate pairs, never all pairs** (same principle as `docs/self-organizing.md`, "Never all pairs").
+  Candidates come from cheap signals the core already has: the same folder or import, close in time, the same
+  camera, a looser dHash. With CLIP present its near neighbours are added; without AI the feature check still runs
+  on the other candidates. It runs in the background after the cheap checks, on previews, below the user's own
+  work, like any heavy work.
+- **The result stays a proposal.** A pair found this way goes to «Схожі» (never to «Дублікати», which stay the
+  same bytes), with the card saying why in plain words, e.g. «Той самий кадр, обрізаний» or «Те саме з іншого
+  ракурсу». It is only proposed: «Це різні файли» / his Так–Ні answers teach the weights as for every similar pair.
+- **Nothing changes for him on the screen.** No new button, page or setting; clicks, keys and layout stay as they
+  are. Only more pairs appear under «Схожі», with their reason on the card.
+- **Library, to confirm when building.** Скриня is one program (rule of 2026-12-15 22:38), so a pure-Rust library
+  goes first: `imageproc` (FAST corners and BRIEF descriptors with matching) or rust-cv `akaze`, with `arrsac` for
+  RANSAC. The `opencv` crate (ORB, `findHomography`) is the fallback; it links the native OpenCV library, which is
+  heavier to carry to every device. The choice is measured on his archive (finds vs. false pairs, time per pair).
+- This also gives the existing plan of `docs/processing.md` (geometric check, «RANSAC — застосування») its first
+  use without CLIP.
