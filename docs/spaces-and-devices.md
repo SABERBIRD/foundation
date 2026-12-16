@@ -5,7 +5,7 @@ It answers part of the questions in [archive-spaces-review.md](archive-spaces-re
 changes how Скриня keeps a space on several devices.
 
 Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
-2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Sections 1.24–1.25 come from the chat and call of 2026-12-15.
+2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Sections 1.24–1.25 come from the chat and call of 2026-12-15. Section 1.26 comes from the chat of 2026-12-16.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -350,6 +350,19 @@ agreed to this plan («Да, думаю, так і робимо»).
   folder, label notes are written to `.skrynia/labels/`, and which label is on which file is kept only in the
   database. Before two devices can share one space, which label is on which file must also be written into the
   space (a journal of labels, 2.1 (1)), and the database must move out of the space folder.
+
+### 1.26 Several spaces in one window (chat of 2026-12-16)
+
+The user picked one window for all spaces («третій варіант… дерево одне буде»). The full entry is in
+[decisions.md](decisions.md), "Several spaces in one window: one tree, search follows where you are".
+
+- One tree: each space is a top-level folder in «Папки», shown first.
+- Inside a space's folder, search covers that space; at the common root, all spaces. The search field shows the
+  space's emoji with a small magnifier, or the plain magnifier for all spaces; the searched space's root is
+  highlighted in the tree.
+- Every space gets an emoji when it is made, from Скриня's own emoji set so it looks the same on every device.
+- Each space keeps its own database on the device; search asks them all and puts the answers together.
+- Open: hiding some spaces from the search over all spaces, set per device or for all his devices.
 
 ## 2. Proposals and open questions
 
