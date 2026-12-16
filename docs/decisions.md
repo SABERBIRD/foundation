@@ -1802,13 +1802,13 @@ over several archives» (2026-12-09). **Decided, not built.**
   same name in two spaces stay two labels; one word finds both (2026-12-09). Learning (graphs, weights from his
   Так/Ні) stays per space.
 
-**Open (his words, not decided):** a setting to keep some spaces out of the search over all spaces — set per device,
-or for all his devices, or a switch between the two: «правило тільки для конкретного пристрою, чи для всіх
-пристроїв. Щоб можна було зразу приховати інші сховища з пошуку».
+**Hiding spaces from the search over all spaces:** a setting of the device (settled 2026-12-16 16:57, see "Settings
+belong to the device" below). On the phone he may search all spaces and on the computer only some.
 
-**Open (from the research, not asked yet):** what «Дублікати» shows when the same file is in two spaces — a
-duplicate to clean up, or a normal copy in another space. With only one space, whether its root folder is shown
-or its folders straight away.
+**Same file in several spaces:** settled 2026-12-16 16:57, see "The same file in several spaces" below.
+
+**Open (from the research, not asked yet):** with only one space, whether its root folder is shown or its folders
+straight away.
 
 **Ideas for later, not decided** (phones are far off; this changes the basic layout, so nothing is built and the
 current sidebar with «Папки» / «Мітки» stays as decided on 2026-12-13):
@@ -1824,3 +1824,35 @@ current sidebar with «Папки» / «Мітки» stays as decided on 2026-12
   window's tabs (settings, search over all files, folders, labels) instead of the screen's edge, for more room.
 - Another way to think about for phones: a back-swipe chain as in Telegram (file → panel → another panel → main
   screen → the phone's home screen).
+
+## Settings belong to the device (the user, 2026-12-16 16:57, typed)
+
+His words: «я думаю, всі налаштування для конкретного пристрою… Якщо колись з'явиться налаштування, котре потрібне
+для всіх пристроїв одночасно, тоді просто будуть окремі блоки… що ці налаштування впливають на всі ваші пристрої».
+**Decided, not built.**
+
+- **Every setting in «Параметри» is kept per device by default**, on that device only. His examples: recognition
+  models (each device supports different ones, stronger or weaker, or none), the theme (system on one device, always
+  dark or light on another), which spaces are hidden from the search over all spaces (all spaces on the phone, only
+  some on the computer).
+- **If a setting for all his devices ever appears**, it goes into its own block (or tab, if there are many) in
+  «Параметри», which says plainly that it applies to all his devices because it belongs to his account. Today there
+  is none.
+- This is about the Settings window. What belongs to a space itself (its name, emoji, keepers, the label folder)
+  travels with the space as before (`docs/spaces-and-devices.md` 1.5, 1.25). A device's role (keeper or traveller)
+  is still that device's setting, which may be changed from another of his devices (1.18).
+
+## The same file in several spaces (the user, 2026-12-16 16:57, typed)
+
+His words: «це фактично вони і не дублікати, і не копії… може таке може бути, що в 2 просторах лежить один і той
+самий файл, але з різним контекстом… видаляти автоматично його точно ні, пропонувати, що ой, як погано, у вас тут
+зайва пам'ять займається, теж ні». **Decided, not built.**
+
+- **A file with the same bytes in two or more spaces is neither a duplicate nor a copy.** It may carry a different
+  context in each space. It is never removed automatically and never offered for deletion; nothing says it wastes
+  room.
+- **On a traveller** it is downloaded once and shown and opened from every space it is in.
+- **On a keeper** it stays as it is in each space folder (each space is an ordinary folder).
+- **«Дублікати» gets a separate tab** listing files that are the same across spaces, only to look at, so he can
+  decide himself whether he needs them there. Duplicates inside one space keep the rules of 2026-12-12 and
+  2026-12-14.

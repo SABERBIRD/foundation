@@ -362,7 +362,12 @@ The user picked one window for all spaces («третій варіант… де
   highlighted in the tree.
 - Every space gets an emoji when it is made, from Скриня's own emoji set so it looks the same on every device.
 - Each space keeps its own database on the device; search asks them all and puts the answers together.
-- Open: hiding some spaces from the search over all spaces, set per device or for all his devices.
+- Hiding some spaces from the search over all spaces is a setting of the device. All settings in «Параметри» are
+  per device; a setting for all his devices, if one ever appears, gets its own block (decisions.md, "Settings
+  belong to the device").
+- The same file in several spaces is neither a duplicate nor a copy: a traveller downloads it once and shows it in
+  each space, a keeper keeps it in each space folder, and «Дублікати» lists such files in a separate tab only to
+  look at, never offering to delete them (decisions.md, "The same file in several spaces").
 
 ## 2. Proposals and open questions
 
