@@ -1882,7 +1882,7 @@ any window without reading it.
 - **A space without an admin** (his parents' space, for example) is fine: files everyone hid simply stay in the
   folder; they only take disk space.
 - **The rules hold only inside Скриня.** Anyone can still delete a file through Explorer or another program, so the
-  space's trash (spaces-and-devices.md 1.4) and the keepers' copies of deleted files (1.7, 1.14) stay required.
+  space's trash (spaces-and-devices.md 1.4) and the keepers' copies of deleted files (spaces-and-devices.md 1.8) stay required.
 - **Proposal, not confirmed (the coordinator's, not in either message):** no pop-up when someone else deletes a
   file; a quiet «Видалено іншими» list in the trash instead.
 - Google Drive's shared folders work close to this: only the owner deletes a file for good, others remove it only
