@@ -1,0 +1,25 @@
+[package]
+name = "skrynia-speech"
+version = "0.1.0"
+description = "Speech to text for Скриня: voice messages and the sound of videos as sentences with times and paragraphs."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+onnx = ["dep:ort", "skrynia-ocr/onnx"]
+
+[dependencies]
+skrynia-store.workspace = true
+skrynia-import = { path = "../skrynia-import" }
+skrynia-parse = { path = "../skrynia-parse" }
+skrynia-media = { path = "../skrynia-media" }
+skrynia-ocr = { path = "../skrynia-ocr" }
+rusqlite.workspace = true
+serde_json.workspace = true
+rustfft = "6"
+flate2 = "1"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

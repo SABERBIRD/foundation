@@ -1,0 +1,25 @@
+[package]
+name = "skrynia-import"
+version = "0.1.0"
+description = "Import into the Скриня archive and the duplicate groups for review."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-labels.workspace = true
+skrynia-store.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+regex.workspace = true
+fancy-regex.workspace = true
+kamadak-exif.workspace = true
+zip.workspace = true
+sha2.workspace = true
+indexmap.workspace = true
+dunce.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

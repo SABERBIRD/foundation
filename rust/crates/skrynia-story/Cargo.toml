@@ -1,0 +1,17 @@
+[package]
+name = "skrynia-story"
+version = "0.1.0"
+description = "A spoken story about an imported batch («Розкажи, що це за подія»): its note, the tidy text, the cues in it (dates, people, places, labels) and the proposals they lead to. Nothing is applied without the user's yes."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-labels.workspace = true
+skrynia-slices = { path = "../skrynia-slices" }
+serde_json.workspace = true
+chrono.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

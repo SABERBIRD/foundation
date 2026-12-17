@@ -1,0 +1,23 @@
+[package]
+name = "skrynia-review"
+version = "0.1.0"
+description = "What the user decides about labels and files (marks, merges, the bin, undo), what the archive shows him to decide (findings, questions), and grouping events from the fused graphs."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-store.workspace = true
+skrynia-labels.workspace = true
+skrynia-graphs = { path = "../skrynia-graphs" }
+skrynia-import = { path = "../skrynia-import" }
+rusqlite.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+caseless.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

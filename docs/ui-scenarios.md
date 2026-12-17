@@ -1,0 +1,81 @@
+# Basic scenarios of the Скриня window (checked every round)
+
+Each scenario: what he does → what must happen. "Archive" = a test
+archive with ≥ 40 files of mixed kinds (photo, video, audio, note, PDF, text), ≥ 2 labels, ≥ 1 identical pair.
+Automate each with tauri-driver/WebDriver (the window tests in CI or a script anyone can run); mark the ones that
+can only be checked by eye.
+
+## Files and viewer
+S1  Click a tile → it is selected (outline), nothing opens.
+S2  Double click a tile → the viewer opens on that file. Enter on a selected tile does the same.
+S3  Ctrl+click adds/takes away one tile; Shift+click selects a range; arrows move the selection.
+S4  Drag on empty space or a tile → a frame selects every tile it touches; Esc undoes; the click that ends a drag
+    neither selects nor clears.
+S5  Click on an empty place of the page → the selection is let go.
+S6  Viewer ‹ › and ←/→ go to the previous/next file; the buttons do not move between files of different size or kind.
+S7  Wheel around the picture or over the strip → previous/next file; over the picture after a rest → zoom.
+S8  Viewer opens every kind: photo, video, audio, note, PDF, text; none is blank, each has a name and its facts.
+S9  Esc / ✕ / Back closes the viewer → the same page, the same scroll place, the file just seen is selected.
+S43 Paging through photos with ← → (after a moment on each): every step puts one picture on the stage, already
+    decoded; nothing shows first and is then drawn again. Holding → ends on the right picture, drawn.
+S10 In the viewer: add a label (type, suggestions, Enter or «Додати»), it shows at once; × takes it off; Esc leaves
+    the field without a change.
+
+## Labels on many files
+S11 Select several files → one bar everywhere: «Вибрано N», their labels with × (and «+» for «3 з 5»),
+    «Додати мітку…», «У кошик». With no labels: «Міток немає».
+S12 × on a label in the bar → taken off the selected files; toast «Повернути» puts it back.
+S13 Right-click a selected file → «Відкрити», «Прибрати мітку ›», «Додати мітку…», «У кошик».
+
+## Search
+S14 «Пошук»: the chip row shows «Усі файли», then slices and labels; label chips start with «#».
+S15 Click a label chip → it goes into the field, files are filtered, no panel opens; click again → it leaves.
+S16 «Усі файли» → the field is empty and all files show; if already all, nothing jumps.
+S17 Backspace in an empty field removes the last chip; × on a chip removes it.
+S18 «Зберегти зріз» shows only when the field differs from the open slice; saving gives a toast with «Скасувати».
+S19 A new label put on in any page appears in the chip row without reopening the archive.
+
+## Moving around
+S20 Every tab opens at once with its title and layout, never blank, also while the core is busy.
+S21 Back/forward (keys, mouse side buttons, buttons) go through pages in order, and back from a page reached
+    from the viewer returns to the viewer's place.
+S22 The years column scrolls the grid; scrolling is smooth with 1000+ files.
+
+## Bin, duplicates, notes
+S23 «У кошик» / Delete → the files leave the page; toast «Повернути» brings them back to the same place.
+S24 «Кошик»: restore one file → it returns to where it lay; the list does not jump.
+S25 «Дублікати»: each group shows full folder, name, date, size, W×H for photo/video; «Дублікати» and «Схожі» apart.
+S26 «Нотатки»: the tab lists all notes; the field takes typing at once; a new note appears in the list.
+
+## Leaving and the core
+S27 Every field that opens in place can be left: Esc, «Скасувати», a click elsewhere, another tab.
+S28 Nothing shows paths, commands or "install X"; nothing is accepted or merged without a press.
+S29 A merge or split proposal shows before and after sets on one screen, captioned.
+S30 The label page shows its switches («Показувати файли мітки скрізь», «Чутливе», «18+») and «Інші назви» with a line each; the name is renamed in place.
+
+## Adding the same file twice
+S31 Adding a folder with a file whose name is taken in the target folder by other content: everything else is added; one window asks «Пропустити / Замінити / Зберегти обидва», both cards shown; «Зберегти обидва» gives `назва (2)`, the old file is untouched.
+S32 Adding a file that is byte-for-byte the one already in that folder: «Цей файл уже лежить тут», only «Пропустити / Зберегти обидва».
+S33 Adding a file whose content lies in another folder: «Такий самий файл уже є в архіві: Папка: …», «Не додавати / Зберегти копію / Додати посиланням»; a link shows in the folder as the file with an arrow mark, and the real file shows the same mark.
+S34 «Замінити» puts the old file in «Кошик», from where it can be put back.
+S35 Closing the question window adds nothing more and changes nothing; «Так само для решти» answers the rest of the same kind.
+S36 Delete on two selected files, one with a link elsewhere: the one without goes to «Кошик» at once; for the other one window asks «Пропустити цей файл / У кошик разом з посиланнями». «Пропустити» leaves it and its link; «У кошик разом…» takes the link away too, and «Повернути» brings both back.
+S37 A GIF and a PNG with the same picture are under «Схожі», never «Дублікати»; the card says the formats differ.
+
+## Merging labels and keeping the place (2026-12-14)
+S38 A proposal to merge labels («Знахідки», «Мітки») shows an empty name field and «Злити» disabled; a click on the empty field opens a list of the labels being merged; picking one fills the field and enables «Злити»; typing a new name shows it first as «нова назва». (Checked inside S29.)
+S39 The label page's «…» menu has no «Коли діє мітка…».
+S40 In «Усі файли», scrolled down: deleting a selected file, or putting a label on selected files and letting the selection go, redraws the grid in place: no empty page, the files at the top of the window stay there.
+S41 On a label page scrolled down, putting a file in the bin or taking a label off keeps the page where it was. (By eye.)
+
+## His labels first (2026-12-14 13:15)
+S42 Two labels named «Озеро», the archive asking about one of them on three files (shown as a question in the viewer). Selecting those three files and «Додати мітку…» → «Озеро» → Enter makes it his on each: the viewer shows «Озеро» once, as his, with no question.
+
+
+## Small pictures stay sharp (2026-12-14 16:07)
+S44 «Розтягувати малі картинки на весь екран» off: a 64×64 picture opens at its own size. Zoomed in with +, it is drawn on the canvas over the stage, first enlarged by a whole number with no smoothing, then smoothed down: two pixels at 10.5 screen pixels each meet in an edge at most two screen pixels wide.
+S45 The setting on: the same picture fills the stage and is drawn the sharp way; a large photo is still only fitted. The switch in «Параметри» shows the choice.
+S46 In «Усі файли» the 64×64 picture's tile is the file itself, not its JPEG preview, and once shown it is an n× copy made with no smoothing that the window smooths down to the tile.
+
+## Labels found by any word, a part or a slip (2026-12-14 18:08)
+S47 A label «Crystal Plus Hester» on two files. In the search field «Plus», «hes crys», «crstl» and «Hetser» each list it under «Мітки», with the first line «Шукати…» still highlighted. In «Додати мітку…» «plus» lists it without highlighting it (Enter would make the label «plus»); ↓ highlights it. In «Ще…» «plsu» shows it.

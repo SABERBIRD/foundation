@@ -1,0 +1,25 @@
+[package]
+name = "skrynia-device"
+version = "0.1.0"
+description = "What this device can do (processor, memory, graphics card, disk, power), short speed tests on tiny bundled inputs, and the models chosen for each job from them, as a proposal the user confirms."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+# the speed test of ONNX Runtime on the processor and the graphics card (the runtime the setup step placed)
+onnx = ["dep:ort", "skrynia-ocr/onnx"]
+
+[dependencies]
+skrynia-ocr = { path = "../skrynia-ocr" }
+skrynia-parse = { path = "../skrynia-parse" }
+serde_json.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

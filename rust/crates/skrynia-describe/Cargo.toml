@@ -1,0 +1,19 @@
+[package]
+name = "skrynia-describe"
+version = "0.1.0"
+description = "Describing photos with a local model that sees pictures: the list of models, whether each fits this device (worked out from its size, before any download), the user's own model by its Hugging Face name, and what installing one takes."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-device = { path = "../skrynia-device" }
+skrynia-store.workspace = true
+skrynia-import = { path = "../skrynia-import" }
+skrynia-parse = { path = "../skrynia-parse" }
+rusqlite.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
