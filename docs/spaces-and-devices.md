@@ -95,6 +95,9 @@ the rest through Скриня. In code the traveller may be called a thin client
 - Devices in different networks need a relay (the user: "some volunteer server"). Скриня must not tie users to
   the author's own ecosystem or server (his worry: "users from China would go to my server?").
 - Use proven libraries for connections, login and encryption; do not invent our own.
+- *(Direction, 2026-12-19: this transfer is made by us but is **not part of the core**. It is our own connector,
+  a sandboxed module with the same open permissions as any other, turned on with one button. See
+  `docs/decisions.md`, "Everything outside the folder is a connector".)*
 
 ### 1.7 Adding a device, the device list, accounts
 

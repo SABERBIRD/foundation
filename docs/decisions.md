@@ -1918,3 +1918,60 @@ The assistant asked whether the journal should record the author of every change
   timer is switched on; when space runs out, the oldest go first.
 - A file that has an author keeps the rules of the entry «Deleting in a shared space: like a group chat»: others
   only hide it, and it stays.
+
+## Everything outside the folder is a connector (the user, 2026-12-19, voice call)
+
+**A direction, decided, not built.** He agreed on the call («Ну, начебто логічно», «Значить, теж додати в
+документацію»). It follows two earlier rules: the core works fully without AI, and Скриня only wraps the folder.
+
+**What the core does and does not do**
+- The core works with the space folder on this device and nothing else. It never opens a network connection.
+- Everything that reaches outside the folder (other devices, clouds, backups, export) is a **connector**: a
+  separate add-on that runs on top of the core.
+- Without any connector Скриня still works fully on one device.
+
+**What a connector is**
+- A small module written for Скриня's own interface. A connector for some other program cannot be put into
+  Скриня; each one is written for Скриня.
+- The heavy part (talking to a cloud, encryption, compression) comes from ready, proven libraries; the connector
+  is a thin layer between them and Скриня.
+- Examples: Скриня's own device-to-device transfer, Dropbox, Google Drive, a backup to S3-compatible storage,
+  export. One S3 connector covers many cloud storage services at once, because they all accept the same S3
+  requests.
+
+**Permissions and the manifest**
+- Скриня has **one open set of permissions**, the same for every connector, ours included. Examples: read files,
+  write files, see the change journal, use the trash, know the keepers, use the network.
+- Each connector carries a **manifest**: what it does and which permissions from that set it needs.
+- Before a connector is turned on, the user sees that list in plain words and agrees to it. One button turns it
+  on. No paths, commands or "install X somewhere" are ever shown.
+- A connector gets only what its manifest lists and the user agreed to. Nothing more, and no hidden extra
+  rights.
+
+**How a connector runs**
+- Each connector is a **WebAssembly module run in a sandbox inside Скриня**. It is not a separate program: phones
+  do not allow starting other programs (iPhone forbids it, Android limits it), and the rule is the same
+  experience on every system. The same module runs on Windows, Mac, Linux, Android and iPhone.
+- The sandbox gives the module nothing by itself; it can reach files, the journal or the network only through
+  the permissions it was granted.
+- A connector runs on a schedule or when something changes in the space, within what the system lets
+  Скриня do in the background.
+
+**Our own transfer is a connector too**
+- "We build our own transfer" (`docs/spaces-and-devices.md` 1.6) means **we make it ourselves**, not that it
+  lives inside the core. Device-to-device transfer (keepers and travellers, trash, journal with authors) is our
+  own connector, shipped with Скриня and turned on with one button.
+- It has **no privileges**. It asks for more permissions than others, through the same door and the same
+  manifest. So anyone can write an equal connector, and ours proves the door works.
+
+**Rules a connector that syncs should keep** (the same as the space rules)
+- Changes go field by field; when two edits meet, the newest wins and the old value stays in the history.
+- A delete that comes from elsewhere moves the file to the trash, never erases it.
+- Data that leaves the device is encrypted in transit (rule of 2026-12-12).
+
+**Risk**
+- A connector with wide access could leak private files. The permission list must be honest and easy to
+  understand, so the user knows what he agrees to.
+
+**Not decided here:** the list of permissions itself, how connectors are found and updated, and who may publish
+them.
