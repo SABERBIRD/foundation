@@ -6,6 +6,7 @@ changes how Скриня keeps a space on several devices.
 
 Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
 2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Sections 1.24–1.25 come from the chat and call of 2026-12-15. Section 1.26 comes from the chat of 2026-12-16.
+Section 1.27 and the open question 2.12 come from the voice call of 2026-12-19; 1.27 changes 1.14 and 2.2 (3).
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -129,6 +130,9 @@ the rest through Скриня. In code the traveller may be called a thin client
   timer.)* Old versions follow the trash rule of 1.4: nothing is removed by itself; a timer is only a setting the
   user turns on; without it, the oldest go first when space runs out, and the size watch of 1.4 counts them too.
 - A user who wants another backup tool on top of Скриня uses it separately; it makes its own copy elsewhere.
+- *(2026-12-19, voice call.)* These old versions are the space's **history**. There is no separate
+  versioning feature for single files: a version of a file appears only when two devices or people changed it,
+  and it goes straight into this history. Travellers do not download the history. Details in 1.27.
 
 ### 1.9 Encryption: in transit only (decided 2026-12-12)
 
@@ -199,12 +203,17 @@ Several travellers, possibly of different users, may gather changes offline. The
 principle («теоретично, да»):
 
 - **Labels merge**: the union of both sides, nothing is lost.
-- **Two different edits** of a description or of the file itself: both versions are kept, the conflict is
-  marked, and the person chooses.
+- ~~**Two different edits** of a description or of the file itself: both versions are kept, the conflict is
+  marked, and the person chooses.~~ *(Replaced 2026-12-19, voice call: no copy next to the file and no question.
+  The folder holds one file, the newer one; the other version goes to the history of the keepers and comes back
+  with one click. For a description or another text field, the newest edit wins and the old value goes to the
+  history. "Newer" is the order in the change journal, not the devices' clocks. See 1.27.)*
 - **Delete against edit**: the edit wins and the file comes back. This holds for files deleted by hand too: if
   someone deleted a file and another person changed it, the file comes back, and the user sees it as a new
   version of the file. (Evening call, 2026-12-11.)
-- **Core rule: never overwrite silently.**
+- **Core rule: never overwrite silently.** *(Since 2026-12-19 this means: nothing replaced is ever lost. The
+  newer version may take the file's place without asking, but the replaced one always stays in the history with
+  its author and comes back with one click, 1.27.)*
 
 ### 1.15 Recognition, AI models and the paid service (evening call, 2026-12-11)
 
@@ -381,6 +390,39 @@ The user picked one window for all spaces («третій варіант… де
 - The same file in several spaces is neither a duplicate nor a copy: a traveller downloads it once and shows it in
   each space, a keeper keeps it in each space folder, and «Дублікати» lists such files in a separate tab only to
   look at, never offering to delete them (decisions.md, "The same file in several spaces").
+- *(2026-12-19, voice call.)* Switching between spaces on the side panel and the «Усі сховища» view: see 1.27.
+
+### 1.27 Switching spaces, the all-spaces view, and versions as history (voice call of 2026-12-19)
+
+The user agreed to record this («Да, я думаю, записуй»). The full entry is in [decisions.md](decisions.md),
+"Switching spaces, the all-spaces view, and file versions as history". **Decided, not built.**
+
+**Switching spaces and the all-spaces view**
+- On the side panel he moves between spaces with a **two-finger swipe**, and with **buttons** that do the same
+  for anyone who does not know about the swipe.
+- With **two or more spaces** there is one more view, **all spaces**: it looks like one space and its search
+  covers the data of every space at once. This is the common root of the one tree of 1.26, not a new
+  mechanism: standing there, search covers all spaces.
+- The all-spaces view is **on by default** and can be turned off in «Параметри» (a setting of the device, as all
+  settings are).
+- Open: what the buttons look like, where the all-spaces view stands among the spaces, and the swipe on a phone.
+  The buttons follow a familiar pattern; nothing new is invented for them.
+
+**Versions of a file are history**
+- **No separate per-file versioning.** The space's change journal (2.1) already records what happened to every
+  file and is where going back is done.
+- A version of a file appears **only when two devices or people changed the same file**. The folder always
+  holds **one** file, the newer one. The other version goes **silently into the history**: no copy next to the
+  file, no question. It comes back with **one click**.
+- **Text fields** (a description, a label's text): the newest edit of each field wins, the old value goes into the
+  history. Labels themselves still merge (1.14).
+- **"Newer" is decided by the order in the change journal**, not by the devices' clocks, which can be wrong.
+- In a shared space **every history entry carries its author** (user and device, 2.1 (10)), so he sees who
+  changed a file and can bring his own version back.
+- **Only keepers keep the history** (1.8). Travellers do not download it. When space runs out, the oldest
+  versions go first, as in the trash (1.4).
+- This replaces "two different edits keep both versions and the person chooses" (1.14, 2.2 (3)). "An edit beats
+  a delete" and "labels merge" stay.
 
 ## 2. Proposals and open questions
 
@@ -424,7 +466,9 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    hash, and if in doubt Скриня asks. While the app runs, the system reports changes; a full comparison is needed
    only after start. Open: how labels move to a new version of a file edited by hand.
 3. Other devices get "was X, now Y" and apply it only if they still have X. When two devices changed the same
-   file differently, nothing is overwritten: both versions stay and Скриня asks the user. *(Agreed in principle
+   file differently, ~~nothing is overwritten: both versions stay and Скриня asks the user~~ the newer change
+   (by the order in the change journal) becomes the file in the folder and the other version goes to the
+   keepers' history; nothing is asked and nothing is lost *(replaced 2026-12-19, 1.27)*. *(Agreed in principle
    on the evening call, 2026-12-11, together with merging labels and "an edit beats a delete": 1.14.)*
 4. A file that vanished from the folder by hand counts as a local removal, and Скриня asks what was meant. Скриня
    never brings a vanished file back by itself (unlike OneDrive). A real delete first goes to the trash on the
@@ -544,6 +588,21 @@ Proposal for Скриня:
   (The user: «Да. От про це я забув», then turned to phone-only users, 1.15. Not confirmed.)
 - Settings show the recognition level each device gives (basic, good, best) and what would improve it.
 - A short speed test on first start, because the hardware list does not tell everything.
+
+### 2.12 Another sync program on the same space while our transfer is on (voice call, 2026-12-19; open)
+
+Discussed, **not decided**. If the user runs some other folder-sync program on a space while Скриня's own
+transfer (1.6) also works on it, the two fight over the same files.
+
+- **Rejected:** hiding the space folder from other programs. It breaks "Скриня is a wrapper over an ordinary
+  folder" (1.1).
+- **Idea:** a first line of defence is the marker files that known sync programs leave in a folder (1.24 already
+  notices such folders to warn once). A second is noticing files that arrive on one device from another when our
+  own transfer did not carry them. In either case Скриня pauses its own transfer for that space and tells the
+  user.
+- **The user's doubt:** Скриня cannot recognise every such program.
+- **Safety net either way:** nothing is overwritten silently (replaced versions go to the history, 1.27) and
+  deletes go to the trash (1.4).
 
 ## 3. Not discussed yet
 

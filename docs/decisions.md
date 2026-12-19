@@ -558,6 +558,10 @@ places where this meets older entries: section 4, items 7, 9, 10.
 - **Conflicts between offline changes** (agreed in principle): labels merge; two different edits of a
   description or a file keep both versions and the person chooses; an edit beats a delete and the file comes
   back. Never overwrite silently. This holds for files deleted by hand too: the file comes back as a new version.
+  *(Changed 2026-12-19: two edits no longer keep both versions side by side and nobody is asked. The folder holds
+  the newer one, the other goes to the keepers' history and comes back with one click; "never overwrite silently"
+  now means "nothing replaced is lost". See "Switching spaces, the all-spaces view, and file versions as
+  history".)*
 - **Google sign-in is not part of Скриня itself.** It needs our own server, so it comes only together with the
   paid services (cloud keeper, relay), not before. Скриня itself pairs devices by QR code or words.
 
@@ -1810,6 +1814,10 @@ belong to the device" below). On the phone he may search all spaces and on the c
 **Open (from the research, not asked yet):** with only one space, whether its root folder is shown or its folders
 straight away.
 
+**Added 2026-12-19:** moving between spaces on the side panel (two-finger swipe and buttons) and the all-spaces
+view, which is this common root, on by default and switchable off — see "Switching spaces, the all-spaces view,
+and file versions as history".
+
 **Ideas for later, not decided** (phones are far off; this changes the basic layout, so nothing is built and the
 current sidebar with «Папки» / «Мітки» stays as decided on 2026-12-13):
 
@@ -1966,6 +1974,7 @@ The assistant asked whether the journal should record the author of every change
 
 **Rules a connector that syncs should keep** (the same as the space rules)
 - Changes go field by field; when two edits meet, the newest wins and the old value stays in the history.
+  (For a whole file the same holds: see "Switching spaces, the all-spaces view, and file versions as history".)
 - A delete that comes from elsewhere moves the file to the trash, never erases it.
 - Data that leaves the device is encrypted in transit (rule of 2026-12-12).
 
@@ -1975,3 +1984,48 @@ The assistant asked whether the journal should record the author of every change
 
 **Not decided here:** the list of permissions itself, how connectors are found and updated, and who may publish
 them.
+
+## Switching spaces, the all-spaces view, and file versions as history (the user, 2026-12-19, voice call)
+
+Asked «Записати це в документацію?», he answered «Да, я думаю, записуй». **Decided, not built.** Details:
+`docs/spaces-and-devices.md` 1.27 and 2.12.
+
+**Switching spaces**
+- On the side panel he moves from one space to another with a **two-finger swipe**, and with **buttons** that do
+  the same, for anyone who does not know about the swipe.
+- With **two or more spaces** there is an **all-spaces view**. It looks like one more space, and its search covers
+  the data of every space at once. It is the common root of the one tree decided on 2026-12-16 ("Several spaces in
+  one window"): standing there, search covers all spaces. Nothing new is added to that decision; this is how he
+  reaches it.
+- The all-spaces view is **on by default** and can be turned off in «Параметри». Like every setting, it belongs
+  to the device.
+- Open: the look of the buttons (a familiar pattern, nothing invented), where the all-spaces view stands among the
+  spaces, and how the swipe works on a phone.
+
+**File versions are history, not copies**
+- His worry: keeping both versions side by side makes too many copies and too much data, above all with heavy
+  photos and video; he was not sure per-file versions are needed at all.
+- **No separate per-file versioning.** The space's change journal already shows what happened to each file and is
+  where going back is done.
+- A version of a file appears **only when two devices or people changed the same file**. The folder always holds
+  **one** file, the newer one. The other version goes **silently into the history** (no copy next to the file, no
+  question) and comes back with **one click**.
+- **Text fields** (a description, a label's text): the newest edit of each field wins; the old value goes into
+  the history. Labels on a file still merge.
+- **"Newer" is decided by the order in the change journal, not by the devices' clocks.**
+- In a shared space **every history entry carries its author** (user and device, see "Every change in the journal
+  carries its author, from day one"), so he sees who changed a file and can bring his own version back.
+- **Only keepers keep the history**; travellers do not download it. When space runs out, the oldest versions go
+  first, the same rule as the trash.
+- **This replaces** the 2026-12-11 rule "two different edits keep both versions and the person chooses"
+  (marked above, and in `docs/spaces-and-devices.md` 1.14 and 2.2 (3)). "Never overwrite silently" now means
+  "nothing replaced is ever lost". "An edit beats a delete" and "labels merge" stay as they were.
+
+**Open, not decided: another sync program on the same space**
+- If he runs some other folder-sync program on a space while Скриня's own transfer also runs there, the two
+  conflict.
+- Hiding the folder is rejected: it breaks "Скриня is a wrapper over an ordinary folder".
+- Idea: recognise the marker files that known sync programs leave, as a first line; also notice files arriving
+  between devices that our transfer did not carry. Then pause our transfer for that space and tell the user.
+- His doubt: Скриня cannot recognise every program. The safety net holds either way: nothing is overwritten
+  silently (replaced versions go to the history) and deletes go to the trash.
