@@ -372,7 +372,7 @@ body.rail-drag, body.rail-drag * { cursor: col-resize !important; user-select: n
 .i-tag { --i: url("icons/tag.svg"); } .i-circle-help { --i: url("icons/circle-help.svg"); } .i-inbox { --i: url("icons/inbox.svg"); }
 .i-folder-tree { --i: url("icons/folder-tree.svg"); } .i-trash-2 { --i: url("icons/trash-2.svg"); } .i-history { --i: url("icons/history.svg"); }
 .i-chart-column { --i: url("icons/chart-column.svg"); } .i-cpu { --i: url("icons/cpu.svg"); } .i-settings { --i: url("icons/settings.svg"); }
-.i-folder { --i: url("icons/folder.svg"); } .i-mic { --i: url("icons/mic.svg"); } .i-check { --i: url("icons/check.svg"); }
+.i-folder { --i: url("icons/folder.svg"); } .i-panel-left { --i: url("icons/panel-left.svg"); } .i-mic { --i: url("icons/mic.svg"); } .i-check { --i: url("icons/check.svg"); }
 .i-x { --i: url("icons/x.svg"); } .i-square { --i: url("icons/square.svg"); } .i-undo-2 { --i: url("icons/undo-2.svg"); } .i-arrow-left { --i: url("icons/arrow-left.svg"); } .i-arrow-right { --i: url("icons/arrow-right.svg"); }
 /* the archive's folders, as they lie on disk (kept for the folder pages; the rail shows «Папки» instead) */
 .tree-list { display: flex; flex-direction: column; }
@@ -691,7 +691,7 @@ dialog.sheet input { width: 100%; box-sizing: border-box; }
 
 /* ================================================================ «Темна кімната»: the look picked on 13 Dec 2026
    (notes/design-loop/final/SPEC.md). Rules here come last and win over the older ones above. */
-.i-sliders { --i: url("icons/sliders-horizontal.svg"); } .i-chevron-down { --i: url("icons/chevron-down.svg"); }
+.i-sliders { --i: url("icons/sliders-horizontal.svg"); } .i-external-link { --i: url("icons/external-link.svg"); } .i-chevron-down { --i: url("icons/chevron-down.svg"); }
 .i-info { --i: url("icons/info.svg"); } .i-map-pin { --i: url("icons/map-pin.svg"); } .i-calendar { --i: url("icons/calendar.svg"); }
 .i-hard-drive { --i: url("icons/hard-drive.svg"); } .i-scan-text { --i: url("icons/scan-text.svg"); } .i-ellipsis { --i: url("icons/ellipsis.svg"); }
 .i-chevron-left { --i: url("icons/chevron-left.svg"); } .i-chevron-right { --i: url("icons/chevron-right.svg"); }
@@ -865,11 +865,10 @@ h2 { font-weight: 500; }
 .ql-side dl.about a { color: var(--text); }
 .ql-side .about-head { font-size: 12px; margin: 0 0 10px; }
 .labs { gap: 8px; }
-.labs .label, .labs .label-input { background: none; color: var(--text); border: 1px solid var(--line-strong); padding: 6px 12px 6px 10px;
-  margin: 0; gap: 7px; font-size: 14px; }
-.labs .label::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+/* a label in the viewer looks like a label everywhere else (the selection bar, the chips): «#name» in a pill */
+.labs .label, .labs .label-input { background: var(--hover); color: var(--text); border: 1px solid var(--line); padding: 3px 10px;
+  margin: 0; gap: 4px; font-size: 13px; line-height: 1.3; }
 .labs .label.add { border-style: dashed; border-color: var(--line); color: var(--muted); cursor: pointer; }
-.labs .label.add::before { display: none; }
 .labs .label.add .ic { width: 14px; height: 14px; }
 .labs .label.add:hover { color: var(--text); border-color: var(--line-strong); filter: none; }
 .labs .label-input { border-radius: var(--r-pill); width: 150px; outline: none; border-color: var(--accent); }
@@ -1201,8 +1200,9 @@ dialog.sheet .own { display: flex; flex-direction: column; gap: 4px; margin: 0 0
 .dup-facts { list-style: none; margin: 0; padding: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .dup-facts li { overflow-wrap: anywhere; }
 .dup-facts li.nm { color: var(--text, inherit); font-weight: 500; }
-.dup-facts li.diff { color: var(--accent); }
-.dup-facts li.diff::before { content: "≠ "; }
+.dup-facts li.diff .diff-word { display: block; font-size: 11.5px; color: var(--accent); }
+.dup-facts li.diff { color: var(--text); }
+.dup-file .thumb.on { outline: 3px solid var(--accent); outline-offset: 2px; }
 .dup-file > button { align-self: flex-start; }
 
 /* ---- a finding is one label question (pages.js labelAsk) */
@@ -1261,7 +1261,7 @@ dialog.sheet .own { display: flex; flex-direction: column; gap: 4px; margin: 0 0
 .labs .label .x .ic { width: 13px; height: 13px; }
 .labs .label .x:hover { background: var(--hover); color: var(--text); }
 .labs .label.unsure { border-style: dashed; }
-.labs .label.unsure::before { background: var(--warn, #e0a640); }
+.labs .label.unsure { border-color: var(--warn, #e0a640); }
 .side-pick .label.add { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--line); background: none;
   color: var(--muted); border-radius: var(--r-pill); padding: 6px 12px 6px 10px; font-size: 14px; }
 .side-pick .label.add:hover { color: var(--text); border-color: var(--line-strong); }
@@ -1358,3 +1358,54 @@ dialog.sheet.clash-sheet { width: min(620px, 94vw); }
    for its place and size; a tile waits hidden for its sharp copy so it is drawn once */
 .ql-sharp { position: absolute; z-index: 1; pointer-events: none; }
 img.sharpening { visibility: hidden; }
+
+/* the offer to move the old year/month folders is a one-time job: only on «Усі файли» and «Папки» */
+body:not([data-rail="search"]):not([data-rail="folders-root"]) #to-root.offer { display: none; }
+.news .news-list { margin: 4px 0 0 18px; padding: 0; }
+.news .news-list li { margin: 2px 0; }
+
+/* the second panel (decisions.md: «A second panel»): «Папки» and «Мітки» only, ~240 px, collapsible, width kept */
+.panel2 { position: relative; flex: none; width: var(--panel2-w, 240px); min-width: 180px; max-width: 420px; display: flex; flex-direction: column;
+  border-right: 1px solid var(--line); background: var(--side); font-size: 14px; min-height: 0; }
+.panel2-head { display: flex; align-items: center; gap: 6px; padding: 12px 8px 6px 14px; }
+.panel2-title { flex: 1; font-weight: 600; color: var(--muted); font-size: 13px; }
+.panel2-body { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 12px; }
+.panel2-edge { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 24; }
+.panel2-edge:hover::before, .panel2-edge.drag::before { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--accent); opacity: .6; }
+.panel2-search { width: 100%; box-sizing: border-box; margin: 0 0 8px; }
+.panel2-show { position: absolute; left: calc(var(--rail, 64px) + 8px); bottom: 14px; z-index: 30; }
+.panel2-list .tree-item .count, .tree-list .tree-item .count { margin-left: auto; color: var(--muted); font-size: 12px; }
+.panel2-empty { color: var(--muted); padding: 6px 10px; }
+button.icon-btn { border: 0; background: none; padding: 5px; border-radius: var(--r-s); color: var(--muted); }
+button.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+button.icon-btn .ic { width: 18px; height: 18px; }
+
+/* «Розповіді»: imports as cards by years and months (decisions.md, «Розповіді») */
+.story-filter { margin: 4px 0 6px; }
+.story-filter button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.batch-year .year-title { font-size: 40px; font-weight: 300; letter-spacing: -.02em; margin: 30px 0 0; }
+.batch-year .month-title { font-size: 20px; font-weight: 400; color: var(--muted); margin: 18px 0 10px; text-transform: none; }
+.batch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px 16px; }
+.batch-card { position: relative; cursor: default; border-radius: var(--r-m); padding: 6px; outline: none; }
+.batch-card:hover { background: var(--hover); }
+.batch-card.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.batch-card:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.batch-cover { display: grid; gap: 2px; aspect-ratio: 4 / 3; border-radius: var(--r-m); overflow: hidden; background: var(--surf2);
+  grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr 1fr; }
+.batch-cover > span { min-width: 0; min-height: 0; display: flex; background: var(--surf2); }
+.batch-cover > span > img, .batch-cover .tile-icon { width: 100%; height: 100%; object-fit: cover; }
+.batch-cover > span:first-child { grid-row: 1 / 4; }
+.batch-cover.n1 { grid-template-columns: 1fr; } .batch-cover.n1 > span:first-child { grid-row: 1 / 4; }
+.batch-cover.n2 > span:nth-child(2) { grid-row: 1 / 4; }
+.batch-cover.n3 > span:nth-child(2) { grid-row: 1 / 3; }
+.batch-info { padding: 8px 2px 0; padding-right: 40px; }
+.batch-info .name { font-weight: 500; }
+.batch-info .sub { font-size: var(--fs-m); color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.batch-info .told .ic { width: 14px; height: 14px; }
+.batch-mic { position: absolute; right: 6px; bottom: 6px; }
+.batch-mic .ic { width: 20px; height: 20px; }
+.story-head { position: sticky; top: -28px; z-index: 5; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: -28px -36px 12px; padding: 16px 36px 12px; background: var(--bg);
+  border-bottom: 1px solid var(--line); }
+#story .story-head h2 { flex: 1; margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0; line-height: 1.3; }
+.story-files { margin-top: 18px; }

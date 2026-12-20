@@ -624,6 +624,11 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
             })?;
             Ok(json!({"label": lid}))
         }
+        "undo_merge" => {
+            // «Повернути» in the toast after a merge: both labels exactly as they were before it
+            let lid = write(core, move |con| labelops::undo_merge(con, &strings(&a, "labels")))?;
+            Ok(json!({"label": lid}))
+        }
         "delete_label" => {
             let kind = write(core, move |con| {
                 labelops::delete(con, Some(session), s(&a, "id"))
@@ -963,6 +968,24 @@ pub(crate) mod tests {
             .unwrap()
         };
         assert_eq!((count("Чорні"), count("Руді"), count("Нове")), (3, 3, 0));
+        drop(con);
+        // «Так» on the merge card, then «Повернути» in its toast: both labels are back
+        let kept = act(&core, "answer_finding", &json!({"key": merge["key"], "yes": true, "name": "Шрайк"})).unwrap()["label"]
+            .as_str().unwrap().to_owned();
+        assert_eq!(count2(&core, "Shrike") + count2(&core, "Шрайк"), 3);
+        act(&core, "undo_merge", &json!({"labels": [kept]})).unwrap();
+        assert!(count2(&core, "Shrike") > 0 && count2(&core, "Шрайк") > 0);
+    }
+
+    fn count2(core: &Core, name: &str) -> i64 {
+        core.reader().unwrap()
+            .query_row(
+                "SELECT count(DISTINCT s.file_id) FROM applied_statements s JOIN labels l ON l.id=s.label_id
+                 WHERE l.name=? AND s.sign=1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap()
     }
 
     #[test]
@@ -1013,6 +1036,70 @@ pub(crate) mod tests {
         assert!(u["questions"].is_array() && u["labels"].is_array(), "{u}");
         act(&core, "trash", &json!({"files": [ids[3]]})).unwrap();
         act(&core, "restore", &json!({"files": [ids[3]]})).unwrap();
+    }
+
+    #[test]
+    fn merge_can_be_undone() {
+        let (_d, core, ids) = archive(4);
+        let (a, b) = (ids[0].clone(), ids[3].clone());
+        let sea = act(&core, "mark", &json!({"files": [a], "name": "Море", "sign": 1})).unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let forest = core
+            .writer()
+            .submit(Priority::User, move |con| {
+                let l: String = con.query_row("SELECT id FROM labels WHERE name='Ліс'", [], |r| r.get(0))?;
+                skrynia_store::upgrade::add_alias(con, &l, "Forest", 1)?;
+                con.execute("DELETE FROM file_labels WHERE label_id=? AND file_id=?", params![l, b])?;
+                Ok(l)
+            })
+            .wait()
+            .unwrap();
+        let before = |core: &Core| {
+            let (sea, forest) = (sea.clone(), forest.clone());
+            core.writer()
+                .submit(Priority::User, move |con| {
+                    let mut out = Vec::new();
+                    for l in [&sea, &forest] {
+                        let name: Option<String> =
+                            con.query_row("SELECT name FROM labels WHERE id=?", [l], |r| r.get(0)).ok();
+                        let mut st = con.prepare(
+                            "SELECT file_id||':'||source||':'||value FROM file_labels WHERE label_id=? ORDER BY 1",
+                        )?;
+                        let files: Vec<String> =
+                            st.query_map([l], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                        let mut st = con.prepare("SELECT alias FROM label_aliases WHERE label_id=? ORDER BY 1")?;
+                        let al: Vec<String> = st.query_map([l], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                        out.push((name, files, al));
+                    }
+                    Ok(out)
+                })
+                .wait()
+                .unwrap()
+        };
+        let was = before(&core);
+        assert_eq!(was[1].2, vec!["Forest".to_owned()]);
+        act(&core, "merge", &json!({"id": forest, "into_id": sea})).unwrap();
+        let mid = before(&core);
+        assert!(mid[1].0.is_none(), "the dropped label is gone after a merge");
+        let back = act(&core, "undo_merge", &json!({"labels": [sea]})).unwrap();
+        assert_eq!(back["label"], json!(sea));
+        assert_eq!(before(&core), was, "both labels come back exactly");
+        assert!(act(&core, "undo_merge", &json!({"labels": [sea]})).is_err(), "only once");
+        // a later change to the kept label blocks the undo
+        act(&core, "merge", &json!({"id": forest, "into_id": sea})).unwrap();
+        act(&core, "rename", &json!({"id": sea, "name": "Морe"})).unwrap();
+        assert!(act(&core, "undo_merge", &json!({"labels": [sea]})).is_err());
+        // «Можливо, одне й те саме» on «Мітки» merges with the name he gives; «Повернути» still brings both back
+        let hill = act(&core, "mark", &json!({"files": [ids[1]], "name": "Гора", "sign": 1})).unwrap()["label"]
+            .as_str().unwrap().to_owned();
+        act(&core, "label_pair", &json!({"a": sea, "b": hill, "act": "merge", "name": "Пейзаж"})).unwrap();
+        act(&core, "undo_merge", &json!({"labels": [sea, hill]})).unwrap();
+        let names = core.reader().unwrap()
+            .prepare("SELECT name FROM labels WHERE id IN (?,?) ORDER BY name").unwrap()
+            .query_map([&sea, &hill], |r| r.get::<_, String>(0)).unwrap().flatten().collect::<Vec<_>>();
+        assert_eq!(names, vec!["Гора".to_owned(), "Морe".to_owned()]);
     }
 
     #[test]
@@ -1245,7 +1332,7 @@ pub(crate) mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|n| n["title"] == "З твоїми мітками"),
+                .any(|n| n["title"] == "З тими ж мітками"),
             "{c}"
         );
         assert_eq!(c["similar"], false);

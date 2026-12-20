@@ -211,6 +211,231 @@ fn is_top_event(l: &crate::Label) -> bool {
 
 /// Merge two labels into one with a common name (`labelops.merge`). An event stays an event; a folder
 /// facet only gives its files. Returns (the label kept, files moved).
+/// The rows that hold two labels, as they are before a merge: the labels themselves, which files carry
+/// them, their other names, links and use. «Повернути» after a merge puts exactly these rows back
+/// (`undo_merge`), so the dropped label comes back with its id, name, aliases, settings and its files.
+const LABEL_ROWS: [(&str, &str); 7] = [
+    // his own statements first: putting them back makes their copies in file_labels (schema 10)
+    ("user_labels", "label_id"),
+    ("file_labels", "label_id"),
+    ("label_aliases", "label_id"),
+    ("label_use", "label_id"),
+    ("personal_label_names", "label_id"),
+    ("previously_adopted_events", "label_id"),
+    ("label_links", "from_id"),
+];
+
+fn has_table(con: &Connection, table: &str) -> Result<bool> {
+    Ok(con
+        .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [table], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+fn rows_of(con: &Connection, table: &str, cond: &str, ids: &[&str]) -> Result<Vec<Value>> {
+    let marks = vec!["?"; ids.len()].join(",");
+    let sql = format!("SELECT * FROM {table} WHERE {}", cond.replace("{ids}", &marks));
+    let mut st = con.prepare(&sql)?;
+    let names: Vec<String> = st.column_names().iter().map(|c| (*c).to_owned()).collect();
+    let mut rows = st.query(rusqlite::params_from_iter(ids.iter()))?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let mut m = Map::new();
+        for (i, n) in names.iter().enumerate() {
+            use rusqlite::types::ValueRef;
+            let v = match r.get_ref(i)? {
+                ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                ValueRef::Integer(x) => json!(x),
+                ValueRef::Real(x) => json!(x),
+                ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+            };
+            m.insert(n.clone(), v);
+        }
+        out.push(Value::Object(m));
+    }
+    Ok(out)
+}
+
+fn snapshot(con: &Connection, a: &str, b: &str) -> Result<Value> {
+    let ids = [a, b];
+    let mut snap = Map::new();
+    snap.insert("labels".into(), json!(rows_of(con, "labels", "id IN ({ids})", &ids)?));
+    for (table, col) in LABEL_ROWS {
+        if !has_table(con, table)? {
+            continue;
+        }
+        let cond = if table == "label_links" {
+            "from_id IN ({ids}) OR to_id IN ({ids})".to_owned()
+        } else {
+            format!("{col} IN ({{ids}})")
+        };
+        let ids2: Vec<&str> = if table == "label_links" { vec![a, b, a, b] } else { vec![a, b] };
+        let rows = {
+            let marks = vec!["?"; 2].join(",");
+            let sql = cond.replace("{ids}", &marks);
+            rows_of(con, table, &sql, &ids2)?
+        };
+        snap.insert(table.into(), json!(rows));
+    }
+    Ok(Value::Object(snap))
+}
+
+fn put_rows(con: &Connection, table: &str, rows: &[Value], replace: bool) -> Result<()> {
+    for row in rows {
+        let Some(m) = row.as_object() else { continue };
+        let cols: Vec<&String> = m.keys().collect();
+        let sql = format!(
+            "INSERT {} INTO {table}({}) VALUES({})",
+            if replace { "OR REPLACE" } else { "OR IGNORE" },
+            cols.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(","),
+            vec!["?"; cols.len()].join(",")
+        );
+        let vals: Vec<rusqlite::types::Value> = m
+            .values()
+            .map(|v| match v {
+                Value::Null => rusqlite::types::Value::Null,
+                Value::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
+                Value::Number(n) => n
+                    .as_i64()
+                    .map(rusqlite::types::Value::Integer)
+                    .unwrap_or_else(|| rusqlite::types::Value::Real(n.as_f64().unwrap_or(0.0))),
+                Value::String(t) => rusqlite::types::Value::Text(t.clone()),
+                other => rusqlite::types::Value::Text(other.to_string()),
+            })
+            .collect();
+        con.execute(&sql, rusqlite::params_from_iter(vals))?;
+    }
+    Ok(())
+}
+
+/// «Повернути» right after a merge: the two labels as they were before it, row for row. Refused when
+/// the kept label was changed again after the merge (the user's later work is never undone).
+/// `labels` are the ids the window knows: the kept label, or both of a pair.
+pub fn undo_merge(con: &Connection, labels: &[String]) -> Result<String> {
+    let mut found: Option<(i64, String, String)> = None;
+    for l in labels {
+        let row: Option<(i64, String, String)> = con
+            .query_row(
+                "SELECT id,data,entity_id FROM journal WHERE action='merge' AND entity='label' AND entity_id=?
+                 AND json_extract(data,'$.до') IS NOT NULL AND json_extract(data,'$.скасовано') IS NULL
+                 ORDER BY id DESC LIMIT 1",
+                [l],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some(r) = row {
+            if found.as_ref().is_none_or(|f| r.0 > f.0) {
+                found = Some(r);
+            }
+        }
+    }
+    let Some((jid, data, keep)) = found else {
+        return refuse("Це злиття вже не повернути.");
+    };
+    let keep = keep.as_str();
+    let later: Option<i64> = con
+        .query_row(
+            "SELECT j.id FROM journal j, json_each(j.label_refs) r WHERE j.id>? AND r.value=?
+             AND j.action NOT IN ('undo') LIMIT 1",
+            params![jid, keep],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if later.is_some() {
+        return refuse("Після злиття мітку вже змінювали, тому повернути його не можна.");
+    }
+    let mut d = object(Some(data));
+    let snap = d.get("до").cloned().unwrap_or(Value::Null);
+    let labels: Vec<Value> = snap["labels"].as_array().cloned().unwrap_or_default();
+    let ids: Vec<String> = labels
+        .iter()
+        .filter_map(|l| l["id"].as_str().map(str::to_owned))
+        .collect();
+    if ids.len() != 2 {
+        return refuse("Це злиття вже не повернути.");
+    }
+    let marks = "?,?";
+    let files: BTreeSet<String> = {
+        let mut st = con.prepare(&format!(
+            "SELECT DISTINCT file_id FROM file_labels WHERE label_id IN ({marks})"
+        ))?;
+        let v = st
+            .query_map(params![ids[0], ids[1]], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+        v
+    };
+    // the labels first (the dropped one comes back under its own id), then what hangs on them
+    for l in &labels {
+        let id = l["id"].as_str().unwrap_or_default();
+        let there = con
+            .query_row("SELECT 1 FROM labels WHERE id=?", [id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if there {
+            let m = l.as_object().cloned().unwrap_or_default();
+            for (k, v) in m.iter().filter(|(k, _)| k.as_str() != "id") {
+                let val = match v {
+                    Value::Null => rusqlite::types::Value::Null,
+                    Value::Number(n) => n
+                        .as_i64()
+                        .map(rusqlite::types::Value::Integer)
+                        .unwrap_or_else(|| rusqlite::types::Value::Real(n.as_f64().unwrap_or(0.0))),
+                    Value::String(t) => rusqlite::types::Value::Text(t.clone()),
+                    other => rusqlite::types::Value::Text(other.to_string()),
+                };
+                con.execute(&format!("UPDATE labels SET {k}=? WHERE id=?"), params![val, id])?;
+            }
+        } else {
+            put_rows(con, "labels", std::slice::from_ref(l), false)?;
+        }
+    }
+    // first take away every row of both labels, then put the old ones back in order: his statements before the
+    // rest of file_labels (their copies come with them), so the schema's guards see each of his statements first
+    for (table, _) in LABEL_ROWS.iter().rev() {
+        if !has_table(con, table)? {
+            continue;
+        }
+        if *table == "label_links" {
+            con.execute(
+                "DELETE FROM label_links WHERE from_id IN (?1,?2) OR to_id IN (?1,?2)",
+                params![ids[0], ids[1]],
+            )?;
+        } else {
+            con.execute(
+                &format!("DELETE FROM {table} WHERE label_id IN ({marks})"),
+                params![ids[0], ids[1]],
+            )?;
+        }
+    }
+    for (table, _) in LABEL_ROWS {
+        if !has_table(con, table)? {
+            continue;
+        }
+        let rows: Vec<Value> = snap.get(table).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        put_rows(con, table, &rows, true)?;
+    }
+    let mut all = files;
+    for r in snap["file_labels"].as_array().into_iter().flatten() {
+        if let Some(f) = r["file_id"].as_str() {
+            all.insert(f.to_owned());
+        }
+    }
+    d.remove("до");
+    d.insert("скасовано".into(), json!({"коли": skrynia_store::now()}));
+    con.execute(
+        "UPDATE journal SET data=? WHERE id=?",
+        params![skrynia_store::dumps(&Value::Object(d)), jid],
+    )?;
+    log(con, "undo", "journal", &jid.to_string(), json!({"дія": "merge"}))?;
+    for i in &ids {
+        recheck_later(con, Some(i))?;
+    }
+    for f in &all {
+        reindex(con, f)?;
+    }
+    Ok(keep.to_owned())
+}
+
 pub fn merge(
     con: &Connection,
     src_id: &str,
@@ -239,6 +464,8 @@ pub fn merge(
             ));
         }
     }
+    // the two labels as they are now, for «Повернути»
+    let before = snapshot(con, &src.id, &tgt.id)?;
     if src.kind == "facet" {
         let fids = move_files(con, &src.id, &tgt.id)?;
         log(
@@ -246,7 +473,7 @@ pub fn merge(
             "merge",
             "label",
             &tgt.id,
-            json!({"from": src.name, "files": fids.len()}),
+            json!({"from": src.name, "files": fids.len(), "до": before}),
         )?;
         recheck_later(con, Some(&tgt.id))?;
         return Ok((tgt.id, fids));
@@ -309,7 +536,7 @@ pub fn merge(
         "merge",
         "label",
         &keep.id,
-        json!({"from": [gone.name, keep.name], "name": new_name, "files": fids.len()}),
+        json!({"from": [gone.name, keep.name], "name": new_name, "files": fids.len(), "до": before}),
     )?;
     recheck_later(con, Some(&keep.id))?;
     for fid in &fids {

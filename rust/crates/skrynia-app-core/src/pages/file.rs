@@ -347,7 +347,7 @@ pub fn card(core: &Core, args: &Value) -> Res<Value> {
         ("Поруч у часі", "'event'", 120, true),
         ("З того самого листа", "'letter'", 60, true),
         (
-            "З твоїми мітками",
+            "З тими ж мітками",
             "'tag','entity','collection'",
             120,
             false,

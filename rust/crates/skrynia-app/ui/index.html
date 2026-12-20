@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-rail="search">
   <!-- the first screen, before any archive is open: what Скриня is and two ways in -->
   <section id="welcome" class="welcome" hidden>
     <div class="welcome-box">
@@ -48,8 +48,17 @@
   </aside>
   <div id="rail-ghost" class="rail-ghost" hidden></div>
   <div id="rail-tip" class="rail-tip" hidden></div>
+  <!-- the second panel: only in «Папки» (the folder tree) and «Мітки» (the labels with a search of their own) -->
+  <aside id="panel2" class="panel2" hidden aria-label="Друга панель">
+    <div class="panel2-head"><span id="panel2-title" class="panel2-title"></span>
+      <button id="panel2-hide" class="icon-btn quiet" title="Сховати панель" aria-label="Сховати панель"><i class="ic i-panel-left"></i></button></div>
+    <div id="panel2-body" class="panel2-body"></div>
+    <div id="panel2-edge" class="panel2-edge" role="separator" aria-label="Потягни, щоб змінити ширину"></div>
+  </aside>
+  <button id="panel2-show" class="panel2-show icon-btn quiet" hidden title="Показати панель" aria-label="Показати панель"><i class="ic i-panel-left"></i></button>
   <main>
     <div id="to-root" class="move-bar" role="status" hidden></div>
+    <div id="news" class="move-bar news" role="status" hidden></div>
     <section id="findings" class="tab">
       <h1 class="big-title">Знахідки</h1>
       <p id="findings-sub" class="big-sub"></p>
@@ -123,31 +132,37 @@
     <section id="overview" class="tab"></section>
 
     <section id="story" class="tab">
-      <h2>Розповіді</h2>
-      <div class="slices">
-        <aside>
-          <h3>Імпорти</h3>
-          <div id="batch-list" class="slice-list"></div>
-        </aside>
-        <div class="slice-main">
-          <h3 id="story-batch"></h3>
-          <div id="story-strip" class="strip"></div>
-          <div id="story-tell" hidden>
-            <button id="story-mic" class="big"><i class="ic i-mic"></i>Розкажи, що на цих файлах</button>
-            <p id="story-line" class="muted"></p>
-            <div id="story-live" class="phrases" hidden></div>
-            <p id="story-draft" class="draft"></p>
-            <details class="more">
-              <summary>Або написати текстом</summary>
-              <textarea id="story-typed" rows="3" placeholder="Наприклад: похід на Говерлу з Андрієм, вихідні 14–15 липня"></textarea>
-              <div class="row"><button id="story-save-typed" class="quiet">Зберегти розповідь</button></div>
-            </details>
-            <div id="story-others" class="chips"></div>
-          </div>
+      <!-- every import as a card, by years and months; a card opens on a double click (or Enter) -->
+      <div id="story-list-view">
+        <h1 class="big-title">Розповіді</h1>
+        <p class="big-sub">Кожна картка — файли, які ти додав за один раз. Розкажи голосом, що на них: хто, де, коли.
+          Скриня запропонує мітки, і нічого не зміниться, поки не скажеш «Так».</p>
+        <div class="chips story-filter" role="group" aria-label="Які показати">
+          <button data-f="all" class="on">Усі</button><button data-f="untold">Без розповіді</button></div>
+        <div id="batch-list" class="batch-years"></div>
+      </div>
+      <!-- one import opened: its header stays on top while its files scroll under it -->
+      <div id="story-open" hidden>
+        <div class="story-head">
+          <button id="story-back" class="quiet"><i class="ic i-chevron-left"></i>Усі розповіді</button>
+          <h2 id="story-batch"></h2>
+          <button id="story-mic"><i class="ic i-mic"></i>Розказати про ці фото</button>
+        </div>
+        <div id="story-tell">
+          <p id="story-line" class="muted"></p>
+          <div id="story-live" class="phrases" hidden></div>
+          <p id="story-draft" class="draft"></p>
+          <div id="story-others" class="chips"></div>
           <p id="story-error" class="error"></p>
           <article id="story-note" class="detail" hidden></article>
           <div id="story-cards"></div>
+          <details class="more">
+            <summary>Або написати текстом</summary>
+            <textarea id="story-typed" rows="3" placeholder="Наприклад: похід на Говерлу з Андрієм, вихідні 14–15 липня"></textarea>
+            <div class="row"><button id="story-save-typed" class="quiet">Зберегти розповідь</button></div>
+          </details>
         </div>
+        <div id="story-strip" class="hits jgrid story-files" data-selscope=""></div>
       </div>
     </section>
 

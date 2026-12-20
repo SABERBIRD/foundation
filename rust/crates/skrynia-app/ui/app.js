@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 // with the archive's generation at that moment. The same read at the same generation is answered from
 // here at once, so a tab opens with no wait; any change in the archive (the user's or the background
 // work's) moves the generation on, and the next read asks the core again. Changes always go to the core.
-const READS = new Set(["page", "people_groups", "story_batches", "story_proposals", "folder_list", "filter_run",
+const READS = new Set(["page", "people_groups", "story_batches", "story_batch_files", "story_proposals", "folder_list", "filter_run",
   "slices_list", "labels_all", "label_twins", "label_info", "overview"]);
 const kept = new Map(); // read key -> {gen, value}
 const asking = new Map(); // read key -> the promise of the read under way
@@ -170,6 +170,8 @@ function showTab(name) {
 }
 
 function markRail(name) {
+  document.body.dataset.rail = name;
+  panel2(name);
   document.querySelectorAll("nav.pages button").forEach((x) => {
     x.classList.toggle("on", x.dataset.tab === name);
     if (x.dataset.tab === name) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
@@ -292,8 +294,33 @@ $("w-open").addEventListener("click", async () => {
   if (p) openArchive(p, { trust: true });
 });
 
+// «Що нового»: changes to how the basic things work (clicks, keys, layout) are told once, before he meets them
+// (his rule, 2026-12-13 14:00). Each entry is said once; «Зрозуміло» puts it away for good.
+const NEWS = [
+  ["2026-12-20-one-click", "Тепер файл відкривається одним кліком, усюди: у сітці, у «Знахідках», «Дублікатах», «Розповідях» і «Нотатках». Щоб вибрати кілька файлів, клацай з Ctrl чи Shift, обведи їх рамкою або натисни й потримай на сенсорному екрані."],
+  ["2026-12-20-story-cards", "«Розповіді» тепер картки за роками й місяцями; мікрофон на картці одразу починає розповідь."],
+  ["2026-12-20-panel2", "У «Папках» і «Мітках» зліва з'явилась друга панель: дерево папок або список міток з пошуком. Її можна сховати кнопкою вгорі."],
+  ["2026-12-20-merge-undo", "Після об'єднання двох міток унизу є «Повернути»: обидві мітки повертаються такими, як були."],
+];
+function showNews() {
+  const bar = $("news");
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem("news-seen") || "[]"); } catch { seen = []; }
+  const fresh = NEWS.filter(([k]) => !seen.includes(k));
+  if (!fresh.length) return (bar.hidden = true);
+  fill(bar,
+    el("div", { class: "move-text" }, el("b", { text: "Що нового. " }),
+      fresh.length === 1 ? fresh[0][1] : el("ul", { class: "news-list" }, fresh.map(([, t]) => el("li", { text: t })))),
+    el("button", { class: "quiet", text: "Зрозуміло", onclick: () => {
+      localStorage.setItem("news-seen", JSON.stringify([...seen, ...fresh.map(([k]) => k)]));
+      bar.hidden = true;
+    } }));
+  bar.hidden = false;
+}
+
 function archiveOpened(o) {
   archive = o;
+  showNews();
   showWelcome(false);
   // device.js: a new or changed device gets its speed test (a proposal only), once the archive may be written to
   if (typeof deviceOpened === "function") deviceOpened(o);
@@ -327,11 +354,16 @@ async function checkToRoot(o) {
   if (toRootRunning) return;
   if (s.copy || !(s.files || s.resume)) return;
   if (s.resume && o && o.work_ok) return startToRoot();
+  // a one-time job: offered only on «Усі файли» and «Папки», and «Не зараз» puts it away until the next start
+  if (toRootLater) return;
   fill(bar,
     el("span", { class: "move-text", text: `Старі папки «рік/місяць»: ${filesText(s.files)} можна перекласти в головну папку під їхніми іменами.` }),
-    el("button", { text: "Перекласти", onclick: startToRoot }));
+    el("button", { class: "quiet", text: "Не зараз", onclick: () => { toRootLater = true; bar.hidden = true; bar.classList.remove("offer"); } }),
+    el("button", { text: "Перекласти", onclick: () => { bar.classList.remove("offer"); startToRoot(); } }));
+  bar.classList.add("offer");
   bar.hidden = false;
 }
+let toRootLater = false;
 
 let toRootRunning = false;
 
@@ -536,8 +568,8 @@ function picture(h) {
   return el("span", { class: "tile-icon" }, icon(KIND_ICON[h.kind] || "file"), h.ext ? el("small", { text: h.ext.toUpperCase() }) : null);
 }
 
-// A tile in a grid, as in Finder or Photos: a click selects it, a double-click (or Space) opens it in
-// Quick Look, where ← and → go through the same grid. `list` is the grid's files, in order.
+// A tile in a grid: one click (or Space, or Enter) opens it in Quick Look, where ← and → go through the same
+// grid; Ctrl/⌘-click, Shift-click, the frame or a long press selects. `list` is the grid's files, in order.
 // «2:14»: how long a recording is
 function clockText(s) {
   s = Math.round(s);
@@ -693,6 +725,7 @@ function linkMark(h) {
   return m;
 }
 
+
 function hitCard(h, list) {
   const card = el("div", { class: "hit", tabindex: "-1", "aria-label": h.name },
     el("div", { class: "thumb" }, tileFace(h)),
@@ -706,13 +739,28 @@ function hitCard(h, list) {
   if (!h.thumb) card.classList.add(h.kind === "audio" ? "voice" : h.kind === "document" && h.lines ? "doc" : "noimg");
   card._hit = h;
   card._list = list;
-  card.addEventListener("click", (e) => { e.stopPropagation(); selectCard(card, e); });
-  card.addEventListener("dblclick", () => openCard(card));
+  // One click opens the file on every device (docs/decisions.md, «One click opens a file on every device»,
+  // 2026-12-15). Selecting: Ctrl/⌘-click or Shift-click, the frame, or a long press on a touch screen.
+  card.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (card._held) { card._held = false; return; }
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return selectCard(card, e);
+    openCard(card);
+  });
+  card.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    const x = e.clientX, y = e.clientY;
+    const t = setTimeout(() => { card._held = true; selectCard(card, { ctrlKey: true }); }, 500);
+    const stop = (m) => { if (m.type !== "pointermove" || Math.hypot(m.clientX - x, m.clientY - y) > 10) { clearTimeout(t); off(); } };
+    const off = () => ["pointermove", "pointerup", "pointercancel"].forEach((k) => card.removeEventListener(k, stop));
+    ["pointermove", "pointerup", "pointercancel"].forEach((k) => card.addEventListener(k, stop));
+  });
+  card.addEventListener("contextmenu", (e) => { if (card._held) e.preventDefault(); });
   return card;
 }
 
-// Selection as in Photos and Finder: a click selects one file, Ctrl/⌘-click adds or takes one away,
-// Shift-click selects everything up to it. A page that can do something with the selected files shows
+// Selection as in Photos and Finder: Ctrl/⌘-click adds a file or takes it away, Shift-click selects
+// everything up to it (a plain click opens the file). A page that can do something with the selected files shows
 // its bar only while something is selected (selectionBar).
 function selectCard(card, e) {
   const grid = card.parentElement;
@@ -865,16 +913,6 @@ function selectionBar(scope, build, opts = {}) {
     }));
   };
   scope.addEventListener("selchange", draw);
-  // the bar comes up under the pointer of a double click on a file near the bottom of the window: the second
-  // click, on the same file under the bar, still opens the file (single click selects, double click opens)
-  bar.addEventListener("click", (e) => {
-    if (Date.now() - (bar._shown || 0) > 500 || e.detail < 2) return;
-    const card = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.(".hit")).find(Boolean);
-    if (!card || !card.classList.contains("on") || !scope.contains(card)) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    openCard(card);
-  }, true);
   scope.addEventListener("click", (e) => { if (!e.target.closest(".hit, .selbar, button, input, a, select")) clearSelection(scope); });
   scope._bar = bar;
   return bar;
@@ -1096,6 +1134,7 @@ function labelPicker(ids, done, opts = {}) {
       else if (e.key === "ArrowUp" && found.length) { e.preventDefault(); hl = hl <= 0 ? found.length - 1 : hl - 1; draw(); }
     });
     box.classList.add("picking");
+    box._close = close;
     box.replaceChildren(el("span", { class: "pick-field" }, input, list), add, cancel);
     document.addEventListener("pointerdown", away, true);
     input.focus();
@@ -1204,8 +1243,16 @@ function sheet(title, body, buttons, { cancel = "Готово" } = {}) {
   return d;
 }
 
+// Opening never changes what is selected (one click opens, 2026-12-15): the file only gets the keyboard, so
+// Enter, Space and the arrows go on from it.
+function focusCard(card) {
+  if (card.parentElement) card.parentElement._anchor = card;
+  card.focus({ preventScroll: true });
+}
 function openCard(card) {
-  selectCard(card);
+  // a «Назва мітки» field left open in the page is let go, as a click anywhere else does
+  document.querySelectorAll(".selbar-pick.picking").forEach((b) => b._close?.());
+  focusCard(card);
   const list = card._list || [...card.parentElement.querySelectorAll(":scope > .hit")].map((c) => c._hit).filter(Boolean);
   quickLook(list, Math.max(0, list.indexOf(card._hit)), card.parentElement);
 }
@@ -1382,12 +1429,12 @@ function closeQuickLook() {
   $("ql-stage").replaceChildren();
   $("ql-film").replaceChildren();
   qlPics.clear();
-  // the file just seen is selected in the page it was opened from, which stays where it was scrolled
+  // the file just seen gets the keyboard in the page it was opened from, which stays where it was scrolled
   const h = ql.list[ql.i];
   let grid = ql.grid;
   if (grid && !grid.isConnected) grid = [...document.querySelectorAll(".tab.on .hit")].find((c) => c._hit?.id === h?.id)?.parentElement || null;
   const card = grid && h && [...grid.querySelectorAll(":scope > .hit")].find((c) => c._hit === h || c._hit?.id === h.id);
-  if (card) { selectCard(card); card.scrollIntoView({ block: "nearest" }); }
+  if (card) { focusCard(card); card.scrollIntoView({ block: "nearest" }); }
 }
 
 // Going from the viewer to another page (a label, a folder, similar files): Back from there opens the viewer
@@ -1685,7 +1732,7 @@ function fileSide(f) {
 
   // the labels: name chips, × takes one off, a doubtful one asks «так / ні»; «+ Мітка» is the same picker as
   // in the selection bar
-  const labs = el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: l.name })));
+  const labs = el("div", { class: "chips labs" }, f.labels.map((l) => el("span", { class: "label", text: "#" + l.name })));
   const line = el("p", { class: "muted small side-line" });
   const again = () => { if (ql.file && ql.file.id === id) showInfo(true); loadSlices(); };
   const picker = labelPicker([id], (name) => act("mark", { files: [id], name, sign: 1 })
@@ -1735,7 +1782,7 @@ function fileSide(f) {
     fill(labs, mine.map((l) => {
       const ask = l.ctl === "ask" || l.ctl === "old";
       const chip = el("span", { class: "label" + (ask ? " unsure" : ""), title: ask ? (l.ctl === "old" ? "Звідки ця мітка, невідомо" : l.doubts.join("; ")) : "" },
-        el("a", { text: l.shown, title: "Сторінка мітки", onclick: () => { leaveViewer(); window.openLabel(l.id, { tab: currentTab() }); } }),
+        el("a", { text: "#" + l.shown, title: "Сторінка мітки", onclick: () => { leaveViewer(); window.openLabel(l.id, { tab: currentTab() }); } }),
         ask ? el("button", { class: "x yes", title: "Так, мітка правильна", "aria-label": `Так, «${l.shown}» правильна`, onclick: () => act("mark", { files: [id], label: l.id, sign: 1, review: l.ctl === "old" })
           .then(again).catch((e) => toast(plain(e))) }, icon("check")) : null,
         l.ctl === "drop" || ask ? el("button", { class: "x", title: "Прибрати з цього файлу", "aria-label": `Прибрати «${l.shown}»`, onclick: () => act("drop", { files: [id], label: l.id })
@@ -1748,7 +1795,8 @@ function fileSide(f) {
     }));
     // what is near: the same event, the same letter, the same labels; a press opens the file here
     fill(near, c.near.map((n) => {
-      const d = el("details", { class: "near" }, el("summary", {}, n.title, " ", el("span", { class: "badge", text: String(n.files.length) })),
+      // «Поруч у часі», then how many files in words, not a bare number
+      const d = el("details", { class: "near" }, el("summary", {}, n.title, " ", el("span", { class: "muted small", text: filesText(n.files.length) })),
         el("div", { class: "near-strip" }, n.files.slice(0, 30).map((h, k) => el("button", { class: "ql-frame", title: h.name, "aria-label": h.name,
           onclick: () => quickLook(n.files, k, null) }, picture(h)))));
       d.open = n.open && n.files.length <= 12;
@@ -3515,8 +3563,7 @@ async function loadNotes() {
       row.focus({ preventScroll: true });
     };
     const open = () => (h.own ? openOwnNote(h) : window.openFileView(h.id, archived));
-    row.addEventListener("click", pick);
-    row.addEventListener("dblclick", open);
+    row.addEventListener("click", () => { pick(); open(); });
     row.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); open(); }
       else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -3694,7 +3741,10 @@ async function tellAbout(batch) {
   selectBatch(batch);
 }
 
+// «Розповіді»: every import as a card, grouped by years and months like «Усі файли» (decisions.md, «Розповіді»).
+// One click or Enter opens a card; the microphone on a card opens it and starts telling.
 let batches = [];
+let storyFilter = "all";
 async function loadBatches() {
   try {
     batches = (await invoke("story_batches")).batches || [];
@@ -3702,30 +3752,85 @@ async function loadBatches() {
     storyError(e);
     return;
   }
-  $("batch-list").replaceChildren(...batches.map((b) => el("button", {
-    class: b.id === story.batch ? "on" : "",
-    onclick: () => selectBatch(b.id),
-  }, el("span", { class: "batch-thumbs" }, (b.samples || []).slice(0, 3).map((h) => el("span", {}, picture(h)))),
-    el("span", { class: "batch-name" }, batchTitle(b), b.folder ? el("small", { text: b.folder }) : null, batchCopies(b) ? el("small", { text: batchCopies(b) }) : null),
-    b.stories.length ? icon("mic") : null)));
-  if (!batches.length) $("batch-list").append(el("p", { class: "muted", text: "Тут з'являться файли, які ти додаси." }));
-  else if (story.batch == null) selectBatch(batches[0].id);
+  drawBatches();
+  if (story.batch != null && !$("story-open").hidden) {
+    const b = batches.find((x) => x.id === story.batch);
+    if (b) $("story-batch").textContent = batchTitle(b);
+  }
 }
 
-function selectBatch(id) {
+function drawBatches() {
+  const list = $("batch-list");
+  const shown = storyFilter === "untold" ? batches.filter((b) => !b.stories.length) : batches;
+  if (!batches.length) return fill(list, el("div", { class: "empty" }, icon("book-open"), el("p", { class: "empty-title", text: "Тут з'являться файли, які ти додаси" })));
+  if (!shown.length) return fill(list, el("p", { class: "muted", text: "Про всі додані файли вже є розповідь." }));
+  const years = [];
+  for (const b of shown) {
+    const d = new Date(b.started);
+    const y = d.getFullYear(), m = d.getMonth();
+    let Y = years[years.length - 1];
+    if (!Y || Y.y !== y) years.push((Y = { y, months: [] }));
+    let M = Y.months[Y.months.length - 1];
+    if (!M || M.m !== m) Y.months.push((M = { m, items: [] }));
+    M.items.push(b);
+  }
+  const month = (m) => new Date(2000, m, 1).toLocaleDateString("uk", { month: "long" });
+  fill(list, years.map((Y) => el("section", { class: "batch-year" },
+    el("h2", { class: "year-title", text: String(Y.y) }),
+    Y.months.map((M) => [el("h3", { class: "month-title", text: month(M.m) }),
+      el("div", { class: "batch-grid" }, M.items.map(batchCard))]))));
+}
+
+function batchCard(b) {
+  const open = () => selectBatch(b.id);
+  const card = el("div", { class: "batch-card", tabindex: "0", "data-batch": String(b.id),
+    onclick: open, onkeydown: (e) => e.key === "Enter" && e.target === card && open() },
+    el("div", { class: "batch-cover n" + Math.min(4, (b.samples || []).length) }, (b.samples || []).slice(0, 4).map((h) => el("span", {}, picture(h)))),
+    el("div", { class: "batch-info" },
+      el("div", { class: "name", text: batchTitle(b) }),
+      b.folder ? el("div", { class: "sub", text: b.folder }) : null,
+      batchCopies(b) ? el("div", { class: "sub", text: batchCopies(b) }) : null,
+      b.stories.length ? el("div", { class: "sub told" }, icon("book-open"), b.stories.length === 1 ? "Є розповідь" : `Розповідей: ${b.stories.length}`) : null),
+    el("button", { class: "icon-btn batch-mic", title: "Розказати про ці фото", "aria-label": "Розказати про ці фото",
+      onclick: (e) => { e.stopPropagation(); selectBatch(b.id, true); } }, icon("mic")));
+  return card;
+}
+
+for (const f of document.querySelectorAll(".story-filter button")) f.addEventListener("click", () => {
+  storyFilter = f.dataset.f;
+  document.querySelectorAll(".story-filter button").forEach((x) => x.classList.toggle("on", x === f));
+  drawBatches();
+});
+$("story-back").addEventListener("click", () => storyList());
+function storyList() {
+  if (storyRecording) return;
+  $("story-open").hidden = true;
+  $("story-list-view").hidden = false;
+  document.querySelector(`.batch-card[data-batch="${story.batch}"]`)?.classList.add("on");
+}
+
+async function selectBatch(id, talk) {
   story.batch = id;
   story.name = null;
   storyError();
   const b = batches.find((x) => x.id === id);
-  document.querySelectorAll("#batch-list button").forEach((x, i) => x.classList.toggle("on", batches[i]?.id === id));
-  // the list already says «Додано 13 грудня: 36 файлів»; above the pictures the day alone is enough
-  $("story-batch").textContent = b ? humanDate(b.started, { time: false, short: true }) : "";
-  fill($("story-strip"), (b?.samples || []).map((h) => el("span", { title: h.name }, picture(h))));
-  $("story-tell").hidden = false;
+  $("story-list-view").hidden = true;
+  $("story-open").hidden = false;
+  $("story").scrollTop = 0;
+  $("story-batch").textContent = b ? batchTitle(b) : "";
+  fill($("story-strip"));
   $("story-note").hidden = true;
-  fill($("story-cards"),);
+  fill($("story-cards"));
   $("story-others").replaceChildren(...(b?.stories || []).map((n) => el("button", { text: n, onclick: () => openStory(n) })));
+  if (talk && !storyRecording) $("story-mic").click();
   if (b && b.stories.length) openStory(b.stories[0]);
+  try {
+    const files = (await invoke("story_batch_files", { batch: id })).files || [];
+    if (story.batch !== id) return;
+    fill($("story-strip"), files.map((h) => hitCard(h, files)));
+  } catch (e) {
+    storyError(e);
+  }
 }
 
 $("story-mic").addEventListener("click", async () => {
@@ -3747,7 +3852,7 @@ $("story-mic").addEventListener("click", async () => {
       const s = await invoke("story_stop", { batch: story.batch });
       storyRecording = false;
       mic.classList.remove("on");
-      mic.replaceChildren(icon("mic"), "Розкажи, що на цих файлах");
+      mic.replaceChildren(icon("mic"), "Розказати про ці фото");
       $("story-draft").textContent = "";
       $("story-live").hidden = true;
       $("story-line").textContent = "";
@@ -3757,7 +3862,7 @@ $("story-mic").addEventListener("click", async () => {
   } catch (e) {
     storyRecording = false;
     mic.classList.remove("on");
-    mic.replaceChildren(icon("mic"), "Розкажи, що на цих файлах");
+    mic.replaceChildren(icon("mic"), "Розказати про ці фото");
     $("story-line").textContent = "";
     storyError(e);
   }
@@ -4113,6 +4218,75 @@ async function treeList(dir, box) {
 
 function loadTree() {
   treeList("", $("tree-root"));
+  if (panel2Now === "folders-root") treeList("", $("panel2-body").querySelector(".tree-list") || $("panel2-body"));
+}
+
+// ---------------------------------------------------------------- the second panel
+// Beside the sidebar in two tabs only (decisions.md, «A second panel»): in «Папки» the folder tree, in «Мітки»
+// the list of labels with a search of its own. About 240 px wide; its edge is dragged to change the width,
+// the button at its top hides it, and both are kept between runs. Rows here are places to go, as in the
+// sidebar of Finder: one click opens the folder or the label.
+let panel2Now = null;
+const PANEL2 = { "folders-root": "Папки", labels: "Мітки" };
+function panel2Closed() { return localStorage.getItem("panel2-closed") === "1"; }
+function panel2(name) {
+  const box = $("panel2"), show = $("panel2-show");
+  const want = PANEL2[name] ? name : null;
+  if (!want) { box.hidden = true; show.hidden = true; panel2Now = null; return; }
+  box.hidden = panel2Closed();
+  show.hidden = !panel2Closed();
+  if (panel2Now === want) return;
+  panel2Now = want;
+  $("panel2-title").textContent = PANEL2[want];
+  const body = $("panel2-body");
+  if (want === "folders-root") {
+    const list = el("div", { class: "tree-list panel2-list" });
+    fill(body, list);
+    treeList("", list);
+  } else panel2Labels(body);
+}
+async function panel2Labels(body) {
+  const find = el("input", { class: "panel2-search", type: "search", placeholder: "Знайти мітку", "aria-label": "Знайти мітку" });
+  const list = el("div", { class: "tree-list panel2-list" });
+  fill(body, find, list);
+  let all = [];
+  const draw = () => {
+    const q = find.value.trim().toLocaleLowerCase("uk");
+    const shown = q ? all.filter((l) => l.name.toLocaleLowerCase("uk").includes(q)) : all;
+    fill(list, shown.length ? shown.map((l) => {
+      const row = el("div", { class: "tree-item", tabindex: "0", "data-label": l.id,
+        onclick: () => openLabel(l.id, { tab: "labels" }), onkeydown: (e) => e.key === "Enter" && openLabel(l.id, { tab: "labels" }) },
+        icon("tag"), el("span", { class: "nm", text: l.name }), el("span", { class: "count", text: String(l.files) }));
+      return row;
+    }) : el("p", { class: "panel2-empty", text: q ? "Такої мітки немає" : "Міток ще немає" }));
+  };
+  find.addEventListener("input", draw);
+  find.addEventListener("keydown", (e) => { if (e.key === "Escape" && find.value) { e.stopPropagation(); find.value = ""; draw(); } });
+  draw();
+  try { all = (await page("albums")).labels; } catch (e) { console.error(e); }
+  draw();
+}
+function panel2Refresh() { const n = panel2Now; panel2Now = null; if (n) panel2(n); }
+$("panel2-hide").addEventListener("click", () => { localStorage.setItem("panel2-closed", "1"); panel2Refresh(); });
+$("panel2-show").addEventListener("click", () => { localStorage.setItem("panel2-closed", "0"); panel2Refresh(); });
+{
+  const w = parseInt(localStorage.getItem("panel2-w"), 10);
+  if (w >= 180 && w <= 420) document.documentElement.style.setProperty("--panel2-w", w + "px");
+  $("panel2-edge").addEventListener("pointerdown", (e) => {
+    const edge = $("panel2-edge"), box = $("panel2");
+    const left = box.getBoundingClientRect().left;
+    edge.classList.add("drag");
+    edge.setPointerCapture(e.pointerId);
+    const move = (m) => {
+      const px = Math.round(Math.max(180, Math.min(420, m.clientX - left)));
+      document.documentElement.style.setProperty("--panel2-w", px + "px");
+      localStorage.setItem("panel2-w", String(px));
+    };
+    const up = () => { edge.classList.remove("drag"); edge.removeEventListener("pointermove", move); edge.removeEventListener("pointerup", up); };
+    edge.addEventListener("pointermove", move);
+    edge.addEventListener("pointerup", up);
+    e.preventDefault();
+  });
 }
 
 // A folder as Finder shows it: its folders first, then its files, in one grid. A double-click goes into

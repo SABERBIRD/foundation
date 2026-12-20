@@ -1040,6 +1040,32 @@ the screen and scrolls away, and nothing says what a "подія" is here.
 - One plain line says what a batch or event here is, in his words of 2026-12-12 (a batch of files added together,
   described by voice).
 
+- Built (round 3, 2026-12-13; pushed 2026-12-20 with one click to open): every import is a card in a grid, grouped by years and months, with the line «Кожна
+  картка — файли, які ти додав за один раз…» under the title and the chips «Усі» / «Без розповіді». One click
+  or Enter opens a card. Each card has a microphone that opens it and starts telling;
+  an opened import keeps its header (back, title, «Розказати про ці фото») on top while all its files scroll
+  under it. The word «подія» is not used on the page.
+
+### Round 3 of the UX loop (2026-12-13, built; pushed 2026-12-20 under the one-click rule of 2026-12-15)
+
+- **«Повернути» after every merge of two labels.** Whichever way two labels are merged (a finding, «Можливо, одне й
+  те саме» on «Мітки», «Об'єднати з іншою міткою…» on a label page), the note that says so has «Повернути». It
+  brings both labels back as they were: ids, names, aliases, settings and exactly their files. It is refused,
+  with a plain line, once the kept label was changed again after the merge, so later work is never undone.
+- **«Що нового».** When an update changes how something basic behaves (clicks, keys, layout), one line on top of
+  the window says so in plain words until he presses «Зрозуміло». Each line is shown once.
+- **One click opens, in every list of files and cards** (applying «One click opens a file on every device»,
+  2026-12-15): tiles, «Знахідки», «Дублікати», «Розповіді», «Нотатки». Ctrl/⌘-click, Shift-click, the frame and a
+  long press on a touch screen select. «Що нового» says it first: «Тепер файл відкривається одним кліком…». The
+  2026-12-13/14 fixes for a double click under the selection bar are gone with it.
+- **The one-time offer to move old «рік/місяць» folders** shows only on «Усі файли» and «Папки», has «Не зараз»,
+  and disappears once the job is not needed.
+- **Дублікати**: «Зберегти дублікати» on every group and «Це не дублікати» on groups that are not exact copies; each
+  heading once, with its count; what differs between two files is said in words («інша дата», «інший розмір»),
+  never by a bare sign; the folder is shown whole from the archive's own folder; a thumbnail opens on one click.
+- **The viewer's panel**: labels look the same as everywhere («#Море»); the other files with the same labels are
+  «З тими ж мітками: N файлів». «Відкрити в іншій програмі» keeps its icon until «Переглянути в» / «Редагувати в»
+  (2026-12-15) is built; that is its own work, not this round.
 
 ### More fixes from testing the window (2026-12-13, 14:20)
 

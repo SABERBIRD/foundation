@@ -7,7 +7,7 @@ can only be checked by eye.
 
 ## Files and viewer
 S1  Click a tile → it is selected (outline), nothing opens.
-S2  Double click a tile → the viewer opens on that file. Enter on a selected tile does the same.
+S2  One click on a tile → the viewer opens on that file (since 2026-12-15). Enter on a selected tile does the same; Ctrl/⌘-click, Shift-click, the frame or a long press select.
 S3  Ctrl+click adds/takes away one tile; Shift+click selects a range; arrows move the selection.
 S4  Drag on empty space or a tile → a frame selects every tile it touches; Esc undoes; the click that ends a drag
     neither selects nor clears.
@@ -15,7 +15,7 @@ S5  Click on an empty place of the page → the selection is let go.
 S6  Viewer ‹ › and ←/→ go to the previous/next file; the buttons do not move between files of different size or kind.
 S7  Wheel around the picture or over the strip → previous/next file; over the picture after a rest → zoom.
 S8  Viewer opens every kind: photo, video, audio, note, PDF, text; none is blank, each has a name and its facts.
-S9  Esc / ✕ / Back closes the viewer → the same page, the same scroll place, the file just seen is selected.
+S9  Esc / ✕ / Back closes the viewer → the same page, the same scroll place; the file just seen has the keyboard (Enter opens it again, arrows go on from it), and viewing selects nothing (one click, 2026-12-15).
 S43 Paging through photos with ← → (after a moment on each): every step puts one picture on the stage, already
     decoded; nothing shows first and is then drawn again. Holding → ends on the right picture, drawn.
 S10 In the viewer: add a label (type, suggestions, Enter or «Додати»), it shows at once; × takes it off; Esc leaves
@@ -79,3 +79,8 @@ S46 In «Усі файли» the 64×64 picture's tile is the file itself, not i
 
 ## Labels found by any word, a part or a slip (2026-12-14 18:08)
 S47 A label «Crystal Plus Hester» on two files. In the search field «Plus», «hes crys», «crstl» and «Hetser» each list it under «Мітки», with the first line «Шукати…» still highlighted. In «Додати мітку…» «plus» lists it without highlighting it (Enter would make the label «plus»); ↓ highlights it. In «Ще…» «plsu» shows it.
+
+## Round 3 of the UX loop (2026-12-13)
+S48 After two labels are merged, «Повернути» in the note brings both back with their files.
+S49 «Папки» and «Мітки» have a second panel (folder tree; labels with a search); it hides and shows, other tabs have none.
+S50 «Розповіді»: import cards by years and months, a line on what a card is, no «подія»; one click opens a card; the opened header stays on top.

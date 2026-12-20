@@ -5,6 +5,11 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 rust="$here/.."
 cd "$rust"
+# a driver left running from another run would answer instead and open its own archive
+if python3 -c "import socket,sys;s=socket.socket();sys.exit(0 if s.connect_ex(('127.0.0.1',4444))==0 else 1)"; then
+  echo "Port 4444 is already taken (another tauri-driver is running?). Stop it first, then run again." >&2
+  exit 2
+fi
 cargo build -q -p skrynia-app -p skrynia-cli
 work=$(mktemp -d /tmp/skrynia-ui-XXXX)
 python3 "$here/make_archive.py" "$work/src"

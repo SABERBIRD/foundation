@@ -689,7 +689,14 @@ async fn feature_stop(state: State<'_, App>, key: String) -> Res<()> {
 #[tauri::command]
 async fn story_batches(state: State<'_, App>) -> Res<Value> {
     let core = state.core()?;
-    off(move || story::batches(&core, 30)).await
+    // every import, so «Розповіді» can lay them out by years and months
+    off(move || story::batches(&core, 2000)).await
+}
+
+#[tauri::command]
+async fn story_batch_files(state: State<'_, App>, batch: i64) -> Res<Value> {
+    let core = state.core()?;
+    off(move || story::batch_files(&core, batch)).await
 }
 
 #[tauri::command]
@@ -1011,6 +1018,7 @@ fn main() {
             slice_restore,
             slice_put_back,
             story_batches,
+            story_batch_files,
             story_get,
             story_write,
             story_stop,

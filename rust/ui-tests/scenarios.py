@@ -148,6 +148,16 @@ def home(w):
     w.tab("search")
     w.js("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
     w.wait("return document.querySelectorAll('#hits .hit').length>0", "у «Усі файли» немає файлів", 20)
+    # an open «Назва мітки» field and the selection are left the way he would leave them: Esc, then Esc
+    f = w.js("return document.querySelector('.tab.on .selbar-pick.picking input')")
+    if f:
+        w.click(f)
+        w.key(KEY["esc"])
+        w.wait("return !document.querySelector('.tab.on .selbar-pick.picking')", "Esc не закрив поле «Назва мітки»")
+    if w.js("return !!document.querySelector('.tab.on .hit.on')"):
+        w.js("document.activeElement&&document.activeElement.blur&&document.activeElement.blur()")
+        w.key(KEY["esc"])
+        w.wait("return !document.querySelector('.tab.on .hit.on')", "Esc не зняв вибір")
 
 
 def setup(w):
@@ -161,20 +171,21 @@ def setup(w):
 
 
 def s1(w):
+    """Ctrl+click selects a file and does not open it (one click opens, 2026-12-15)."""
     home(w)
     t = w.js("return document.querySelectorAll('#hits .hit')[2]")
-    w.click(t)
-    check(picked(w) == [2], f"після кліку вибрано {picked(w)}, а мав бути третій файл")
-    check(not ql_open(w), "один клік відкрив перегляд")
+    w.click(t, mods=[KEY["ctrl"]])
+    check(picked(w) == [2], f"після Ctrl+кліку вибрано {picked(w)}, а мав бути третій файл")
+    check(not ql_open(w), "Ctrl+клік відкрив перегляд")
 
 
 def s2(w):
     home(w)
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[1]"), count=2)
-    w.wait("return !document.getElementById('ql').hidden", "подвійний клік не відкрив перегляд")
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[1]"))
+    w.wait("return !document.getElementById('ql').hidden", "один клік не відкрив перегляд")
     w.key(KEY["esc"])
     w.wait("return document.getElementById('ql').hidden", "Esc не закрив перегляд")
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[3]"))
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[3]"), mods=[KEY["ctrl"]])
     w.key(KEY["enter"])
     w.wait("return !document.getElementById('ql').hidden", "Enter на вибраному файлі не відкрив перегляд")
     w.key(KEY["esc"])
@@ -183,12 +194,13 @@ def s2(w):
 def s3(w):
     home(w)
     hs = lambda i: w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i)
-    w.click(hs(0))
+    w.click(hs(0), mods=[KEY["ctrl"]])
     w.click(hs(2), mods=[KEY["ctrl"]])
     check(picked(w) == [0, 2], f"Ctrl+клік: вибрано {picked(w)}")
     w.click(hs(2), mods=[KEY["ctrl"]])
     check(picked(w) == [0], f"Ctrl+клік удруге не зняв вибір: {picked(w)}")
-    w.click(hs(0))
+    w.click(hs(0), mods=[KEY["ctrl"]])
+    w.click(hs(0), mods=[KEY["ctrl"]])
     w.click(hs(3), mods=[KEY["shift"]])
     check(picked(w) == [0, 1, 2, 3], f"Shift+клік: вибрано {picked(w)}")
     w.key(KEY["right"])
@@ -197,7 +209,7 @@ def s3(w):
 
 def s5(w):
     home(w)
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"))
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"), mods=[KEY["ctrl"]])
     check(picked(w), "файл не вибрався")
     # an empty place of the page: the heading area above the grid
     gap = w.js("""const h=[...document.querySelectorAll('#hits .hit')];const a=h[0].getBoundingClientRect(),b=h[1].getBoundingClientRect();
@@ -208,7 +220,7 @@ def s5(w):
 
 def s6(w):
     home(w)
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"), count=2)
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"))
     w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
     pos = []
     for _ in range(3):
@@ -227,7 +239,7 @@ def s8(w):
     kinds = w.js("""const out={};document.querySelectorAll('#hits .hit').forEach((h,i)=>{const k=(h._hit&&h._hit.kind)||'?';if(!(k in out))out[k]=i});return out""")
     bad = []
     for kind, i in kinds.items():
-        w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i), count=2)
+        w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i))
         try:
             w.wait("return !document.getElementById('ql').hidden && document.getElementById('ql-name').textContent.trim() && document.getElementById('ql-stage').children.length", f"{kind}: порожній перегляд", 6)
         except Fail as e:
@@ -246,20 +258,22 @@ def s9(w):
     time.sleep(0.5)
     top = w.js("return document.getElementById('hits').scrollTop")
     i = w.js("const r=document.getElementById('hits').getBoundingClientRect();const h=[...document.querySelectorAll('#hits .hit')];return h.findIndex(x=>x.getBoundingClientRect().top>r.top+20)")
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i), count=2)
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i))
     w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
     w.key(KEY["esc"])
     w.wait("return document.getElementById('ql').hidden", "Esc не закрив перегляд")
     check(w.js("return document.getElementById('search').classList.contains('on')"), "після закриття відкрилась інша сторінка")
     now = w.js("return document.getElementById('hits').scrollTop")
     check(abs(now - top) < 40, f"сітка прокрутилась: була {top}, стала {now}")
-    check(picked(w) == [i], f"щойно переглянутий файл не вибраний: {picked(w)}, мав бути {i}")
+    # viewing selects nothing (one click opens, 2026-12-15); the file just seen has the keyboard
+    check(picked(w) == [], f"перегляд вибрав файли: {picked(w)}")
+    check(w.js("return document.activeElement===document.querySelectorAll('#hits .hit')[arguments[0]]", i), "щойно переглянутий файл не має клавіатури")
 
 
 def s10(w):
     """Add a label in the viewer: type, a visible «Додати», it shows at once; × takes it off; Esc leaves the field."""
     home(w)
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"), count=2)
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"))
     w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
     if w.js("return document.getElementById('ql-side').hidden"):
         w.click(w.find("#ql-info"))
@@ -286,7 +300,7 @@ def s10(w):
 def s19(w):
     """A label put on in the selection bar shows in the chip row at once (R1.6), with «#»."""
     home(w)
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[2]"))
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[2]"), mods=[KEY["ctrl"]])
     w.click(w.find("#search .selbar .selbar-pick > button", 5))
     w.wait("return document.activeElement && document.activeElement.matches('#search .selbar input')", "поле мітки не отримало курсор")
     w.keys("lis")
@@ -387,17 +401,21 @@ def s30(w):
 
 
 def s21(w):
-    """From the viewer to a label page and Back: the viewer opens again on the same file."""
+    """From the viewer to a label page and Back: the viewer opens again on the same file. First, one click on a file
+    opens the viewer while the selection bar's «Назва мітки» field is open (round 3, R3.1, under one click)."""
     home(w)
+    hs = w.js("return [...document.querySelectorAll('#hits .hit')]")
+    w.click(hs[0], mods=[KEY["ctrl"]])
+    w.wait("return !document.querySelector('#search .selbar').hidden", "панель вибраного не з'явилась")
+    time.sleep(0.4)
+    pick = w.js("return [...document.querySelectorAll('#search .selbar button')].find(x=>x.textContent.includes('мітк'))")
+    check(pick, "у панелі вибраного немає «Додати мітку…»")
+    w.click(pick)
+    w.wait("return !!document.querySelector('#search .selbar-pick.picking input')", "поле «Назва мітки» не відкрилось")
     t = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name.startsWith('море-'))")
-    # the file at the bottom of the window, where the selection bar comes up after the first click
-    w.js("""const t=arguments[0], b=document.getElementById('hits'), r=t.getBoundingClientRect();
-        b.scrollTop += r.top + r.height/2 - (innerHeight - 50)""", t)
-    time.sleep(0.3)
-    x, y = w.js("""const r=arguments[0].getBoundingClientRect();
-        return [Math.round(r.left+r.width/2), Math.round(Math.max(r.top+10, Math.min(r.bottom-10, innerHeight-50)))]""", t)
-    w.click([x, y], count=2)
-    w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
+    w.click(t)
+    w.wait("return !document.getElementById('ql').hidden", "при відкритому полі «Назва мітки» клік по файлу не відкрив перегляд")
+    check(not w.js("return !!document.querySelector('#search .selbar-pick.picking')"), "поле «Назва мітки» лишилось відкритим після кліку по файлу")
     name = w.js("return document.getElementById('ql-name').textContent")
     if w.js("return document.getElementById('ql-side').hidden"):
         w.click(w.find("#ql-info"))
@@ -442,7 +460,7 @@ def s40(w):
     check(was > 0, "сітку не вдалося прокрутити (замало файлів у тестовому архіві)")
     t = w.js("""const b=arguments[0], r=b.getBoundingClientRect();
         return [...b.querySelectorAll('.hit')].find(x=>{const q=x.getBoundingClientRect();return q.top>r.top+60&&q.bottom<r.bottom-120})""", box)
-    w.click(t)
+    w.click(t, mods=[KEY["ctrl"]])
     time.sleep(0.6)
     bar = "document.getElementById('hits').previousElementSibling"
     w.click(w.js(f"return {bar}.querySelector('.selbar-pick button')"))
@@ -458,7 +476,7 @@ def s40(w):
 def s11(w):
     home(w)
     hs = lambda i: w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", i)
-    w.click(hs(0))
+    w.click(hs(0), mods=[KEY["ctrl"]])
     w.click(hs(1), mods=[KEY["ctrl"]])
     bar = w.find(".selbar", 5)
     text = w.js("return arguments[0].textContent", bar)
@@ -470,7 +488,7 @@ def s11(w):
 def s13(w):
     home(w)
     t = w.js("return document.querySelectorAll('#hits .hit')[0]")
-    w.click(t)
+    w.click(t, mods=[KEY["ctrl"]])
     w.click(t, button=2)
     menu = w.find(".ctx, .pop-menu, [role=menu]", 5)
     text = w.js("return arguments[0].textContent", menu)
@@ -539,7 +557,7 @@ def s23(w):
     home(w)
     n = tiles(w)
     name = w.js("return document.querySelectorAll('#hits .hit')[0]._hit.name")
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"))
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[0]"), mods=[KEY["ctrl"]])
     w.key(KEY["delete"])
     w.wait("return document.querySelectorAll('#hits .hit').length===arguments[0]-1", "Delete не прибрав файл зі сторінки", 8, n)
     undo = w.js("return [...document.querySelectorAll('#toast button')].find(b=>/Повернути|Скасувати/.test(b.textContent))||null")
@@ -558,10 +576,25 @@ def s25(w):
     check(any(h.startswith("Дублікати") for h in heads) and any(h.startswith("Схожі") for h in heads), f"розділи: {heads}")
     bad = w.js("""return [...document.querySelectorAll('#dups .dup-file')].map(f=>f.innerText).filter(t=>!(/Папка:|У кошику/.test(t) && /\\d+(,\\d)? (Б|КБ|МБ|ГБ)/.test(t) && /\\d+ × \\d+/.test(t) && /(Знято|Змінено|Створено|Дата|Додано)/.test(t)))""")
     check(not bad, f"картка без папки, розміру, пікселів чи дати: {bad[:1]}")
+    # round 3 (R3.3): each heading once, what differs in words, the whole folder, both answers, one click opens a picture
+    text = w.js("return document.getElementById('dups').innerText")
+    check("≠" not in text, "на картках лишився знак «≠» без слів")
+    check(sum(1 for h in heads if h.startswith("Дублікати")) == 1, f"заголовок «Дублікати» не один: {heads}")
+    root = w.js("return folderName(archive.data)")
+    wh = w.js("return [...document.querySelectorAll('#dups .dup-facts li')].map(x=>x.textContent).filter(t=>t.startsWith('Папка:'))")
+    check(wh and all(t.startswith(f"Папка: {root}") for t in wh), f"папка не від головної папки архіву: {wh[:2]}")
+    btns = w.js("return [...document.querySelectorAll('#dups .group-actions button')].map(b=>b.textContent)")
+    check("Зберегти дублікати" in btns, f"немає «Зберегти дублікати»: {btns}")
+    if w.js("return [...document.querySelectorAll('#dups .dup-part')][1].querySelectorAll('.dupcard').length"):
+        check("Це не дублікати" in btns, f"у схожих немає «Це не дублікати»: {btns}")
+    th = w.js("return document.querySelector('#dups .dup-file .thumb')")
+    w.click(th)
+    w.wait("return !document.getElementById('ql').hidden", "клік по мініатюрі не відкрив перегляд")
+    w.key(KEY["esc"])
 
 
 def s26(w):
-    """«Нотатки»: the list of every note, newest first; a typed note joins it; a double click opens a note."""
+    """«Нотатки»: the list of every note, newest first; a typed note joins it; one click opens a note."""
     home(w)
     w.tab("dictate")
     w.wait("return document.querySelectorAll('#notes-list .note-row').length>=3", "у списку «Усі нотатки» менше 3 нотаток архіву")
@@ -578,10 +611,7 @@ def s26(w):
     check("perevirka spysku" in first, f"нова нотатка не перша в списку: «{first}»")
     row = w.js("return [...document.querySelectorAll('#notes-list .note-row')].find(r=>r.textContent.includes('З архіву'))")
     w.click(row)
-    check(w.js("return arguments[0].classList.contains('on')", row), "один клік не вибрав нотатку")
-    check(w.js("return document.getElementById('ql').hidden"), "один клік відкрив нотатку (має лише вибрати)")
-    w.click(row, count=2)
-    w.wait("return !document.getElementById('ql').hidden", "подвійний клік не відкрив нотатку з архіву")
+    w.wait("return !document.getElementById('ql').hidden", "клік не відкрив нотатку з архіву")
     w.key(KEY["esc"])
     w.wait("return document.getElementById('ql').hidden", "Esc не закрив переглядач")
 
@@ -619,70 +649,139 @@ def pictures(w, out):
     """The screens of this round, for the report (PICTURES=<folder> ./run.sh)."""
     os.makedirs(out, exist_ok=True)
     home(w)
-    # the selection bar and the right-click menu with «Прибрати мітку ›»
-    sea = w.js("return [...document.querySelectorAll('#hits .hit')].filter(h=>h._hit&&h._hit.name.startsWith('море-')).slice(0,2)")
-    w.click(sea[0])
-    w.click(sea[1], mods=(KEY["ctrl"],))
-    w.click(sea[1], button=2)
-    sub = w.js("return [...document.querySelectorAll('.ctx .ctx-subrow, .omenu-list .has-sub')][0]||null")
-    if sub:
-        w.click(sub)
-    time.sleep(0.4)
-    w.shot(f"{out}/07-selection-bar-and-menu.png")
-    w.key(KEY["esc"]); w.key(KEY["esc"])
-    # the viewer with its side panel
+    # «Розповіді»: cards by years and months, then one opened
+    w.tab("story")
+    w.wait("return document.querySelectorAll('#batch-list .batch-card').length>0", "немає карток імпортів", 20)
+    time.sleep(1)
+    w.shot(f"{out}/01-story-cards.png")
+    w.click(w.find("#batch-list .batch-card"))
+    w.wait("return document.querySelectorAll('#story-strip .hit').length>0", "картка не відкрилась", 15)
+    time.sleep(1)
+    w.js("document.getElementById('story').scrollTop=400")
+    time.sleep(0.5)
+    w.shot(f"{out}/02-story-opened-header-stays.png")
+    w.click(w.find("#story-back"))
+    # the second panel in «Папки» and in «Мітки»
+    w.js("localStorage.setItem('panel2-closed','0')")
+    w.tab("folders-root")
+    w.find("#panel2 .tree-item.folder")
+    time.sleep(1)
+    w.shot(f"{out}/03-panel2-folders.png")
+    w.tab("labels")
+    w.wait("return document.querySelectorAll('#panel2 .tree-item[data-label]').length>=2", "у панелі немає міток")
+    time.sleep(0.8)
+    w.shot(f"{out}/04-panel2-labels.png")
+    # «Повернути» after a merge
     home(w)
-    w.click(w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name.startsWith('море-'))"), count=2)
+    w.call("POST", "/execute/async", {"script": """const d=arguments[arguments.length-1];page('albums').then(a=>{const m=Object.fromEntries(a.labels.map(l=>[l.name,l.id]));
+      return act('merge',{id:m['Гори'],into_id:m['Море']})}).then(r=>{mergedToast('«Гори» тепер у «Море».',[r.label]);d(1)},e=>d(String(e)))""", "args": []})
+    time.sleep(0.5)
+    w.shot(f"{out}/05-merge-undo-toast.png")
+    w.click(w.find("#toast button"))
+    time.sleep(1)
+    # Дублікати
+    w.js("goTo('dups')")
+    w.wait("return document.querySelectorAll('#dups .dup-file').length>0", "немає дублікатів", 20)
+    time.sleep(1)
+    w.shot(f"{out}/06-duplicates.png")
+    # the viewer's side panel
+    home(w)
+    w.click(w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name.startsWith('море-'))"))
     w.wait("return !document.getElementById('ql').hidden", "перегляд не відкрився")
-    if w.js("return document.getElementById('ql-side').hidden"):
+    time.sleep(0.6)
+    if w.js("return !!document.getElementById('ql-info')") and not w.js("return !!document.querySelector('.ql-side:not([hidden]), #ql-side:not([hidden])')"):
         w.click(w.find("#ql-info"))
     time.sleep(0.8)
-    w.shot(f"{out}/08-viewer-side-panel.png")
+    w.shot(f"{out}/07-viewer-side-panel.png")
     w.key(KEY["esc"])
-    # the label page with its settings
-    home(w)
-    w.click(w.js("return [...document.querySelectorAll('#search-top .tok.label.pick')].find(x=>x.textContent.includes('Море'))"))
-    w.click(w.find(".label-page-link", 8))
-    w.wait("return !!document.querySelector('#view .label-settings')", "сторінка мітки без налаштувань")
-    w.js("document.querySelector('#view .label-settings').scrollIntoView({block:'center'})")
-    time.sleep(0.6)
-    w.shot(f"{out}/09-label-page-settings.png")
-    w.key(KEY["backspace"])
-    # «Нотатки» with the list of every note
-    w.tab("dictate")
-    w.wait("return document.querySelectorAll('#notes-list .note-row').length>=3", "список нотаток порожній")
-    w.click(w.js("return document.querySelectorAll('#notes-list .note-row')[1]"))
-    w.shot(f"{out}/10-notes-list.png")
-    # the graph map
-    home(w)
-    w.js("goTo('overview')")
-    b = w.wait("return [...document.querySelectorAll('#overview nav.sub button')].find(x=>x.textContent.includes('Карта'))||null", "немає «Карта зв'язків»")
-    w.click(b)
-    time.sleep(1.2)
-    w.shot(f"{out}/11a-graph-map-building.png")
-    time.sleep(6)
-    w.shot(f"{out}/11-graph-map.png")
-    # «Ховати 18+» in Settings
+    # R3.9: the explanations in Параметри and one icon size on a bar
     w.tab("setup")
-    w.js("document.getElementById('hide-adult').closest('.set-row').scrollIntoView({block:'center'})")
-    time.sleep(0.4)
-    w.shot(f"{out}/12-settings-hide-adult.png")
-    # a split proposal: what is now and what will be (made-up data, as in S29)
+    time.sleep(1)
+    w.shot(f"{out}/08-settings.png")
+    w.js("const t=document.querySelector('#setup');t&&(t.scrollTop=700)")
+    time.sleep(0.5)
+    w.shot(f"{out}/09-settings-lower.png")
     home(w)
-    w.js("""const h=[...document.querySelectorAll('#hits .hit')].map(x=>x._hit).filter(Boolean);
-      const g={key:'t-split',ask:'split',label:'x',about:{id:'x',name:'Море'},names:['Пляж','Пірс'],count:6,files:h.slice(0,6),
-        before:[{label_id:'x',name:'Море',count:6,files:h.slice(0,6)}],after:[{label_id:'x',name:'Пляж',count:3,files:h.slice(0,3)},{label_id:null,name:'Пірс',count:2,files:h.slice(3,5)}]};
-      openView((v)=>drawFinding(v,'t-split',g),{tab:'findings'})""")
-    time.sleep(1.2)
-    w.js("let e=document.querySelector('#view .label-ask');while(e){e.scrollTop=0;e=e.parentElement}")
-    time.sleep(0.3)
-    w.shot(f"{out}/13-split-proposal.png")
-    # the list of findings
+    sea = w.js("return [...document.querySelectorAll('#hits .hit')].filter(h=>h._hit&&h._hit.name.startsWith('море-')).slice(0,2)")
+    w.click(sea[0], mods=(KEY["ctrl"],))
+    w.click(sea[1], mods=(KEY["ctrl"],))
+    time.sleep(0.6)
+    w.shot(f"{out}/10-selection-bar-icons.png")
     w.key(KEY["esc"])
-    w.tab("findings")
-    time.sleep(1.5)
-    w.shot(f"{out}/14-findings.png")
 
+
+def s48(w):
+    """«Повернути» in the toast after two labels are merged brings both back with their files (R3.2)."""
+    home(w)
+    count = "const d=arguments[arguments.length-1];page('albums').then(a=>d(Object.fromEntries(a.labels.map(l=>[l.name,[l.id,l.files]]))),e=>d(String(e)))"
+    was = w.call("POST", "/execute/async", {"script": count, "args": []})
+    check("Море" in was and "Гори" in was, f"немає міток Море і Гори: {was}")
+    sea, hills = was["Море"][0], was["Гори"][0]
+    w.call("POST", "/execute/async", {"script": "const d=arguments[arguments.length-1];act('merge',{id:arguments[0],into_id:arguments[1]}).then(r=>{mergedToast('«Гори» тепер у «Море».',[r.label]);d(1)},e=>d(String(e)))", "args": [hills, sea]})
+    back = w.find("#toast button")
+    check("Повернути" in w.js("return arguments[0].innerText", back), "у повідомленні немає «Повернути»")
+    mid = w.call("POST", "/execute/async", {"script": count, "args": []})
+    check("Гори" not in mid, "мітка Гори лишилась після об'єднання")
+    w.click(back)
+    w.wait("return /повернуто/.test(document.querySelector('#toast').innerText)", "немає відповіді, що мітки повернуто")
+    now = w.call("POST", "/execute/async", {"script": count, "args": []})
+    check(now.get("Море") == was["Море"] and now.get("Гори") == was["Гори"], f"мітки не такі, як були: {was} → {now}")
+
+
+def s49(w):
+    """The second panel: in «Папки» the folder tree, in «Мітки» the labels with a search; elsewhere none;
+    it hides and shows again, and stays as he left it (R3.4)."""
+    home(w)
+    w.js("localStorage.setItem('panel2-closed','0')")
+    check(w.js("return document.getElementById('panel2').hidden"), "друга панель видна в «Усі файли»")
+    w.tab("folders-root")
+    w.find("#panel2 .tree-item.folder")
+    check(w.js("return document.getElementById('panel2-title').innerText") == "Папки", "заголовок панелі не «Папки»")
+    w.tab("labels")
+    find = w.find("#panel2 input.panel2-search")
+    w.wait("return document.querySelectorAll('#panel2 .tree-item[data-label]').length>=2", "у панелі немає міток")
+    w.click(find)
+    w.keys("mo")  # Latin on purpose (driver keymap): nothing matches, the list says so
+    w.wait("return /немає/.test(document.getElementById('panel2-body').innerText)", "пошук у панелі не фільтрує")
+    w.js("const f=document.querySelector('#panel2 input.panel2-search');f.value='Мо';f.dispatchEvent(new Event('input'))")
+    rows = w.js("return [...document.querySelectorAll('#panel2 .tree-item[data-label]')].map(r=>r.innerText)")
+    check(len(rows) == 1 and rows[0].startswith("Море"), f"пошук «Мо» дав {rows}")
+    w.click(w.find("#panel2 .tree-item[data-label]"))
+    w.wait("return document.getElementById('view').classList.contains('on') && /Море/.test(document.getElementById('view').innerText)", "клік по мітці в панелі не відкрив її")
+    check(not w.js("return document.getElementById('panel2').hidden"), "панель зникла на сторінці мітки")
+    w.click(w.find("#panel2-hide"))
+    check(w.js("return document.getElementById('panel2').hidden"), "кнопка не сховала панель")
+    w.tab("folders-root")
+    check(w.js("return document.getElementById('panel2').hidden"), "сховану панель знову видно в «Папки»")
+    w.click(w.find("#panel2-show"))
+    w.find("#panel2 .tree-item.folder")
+    w.tab("search")
+    check(w.js("return document.getElementById('panel2').hidden && document.getElementById('panel2-show').hidden"), "панель видно поза «Папки» і «Мітки»")
+
+
+def s50(w):
+    """«Розповіді»: imports as cards by years and months, one line on what a card is, no «подія»; one click opens
+    a card with all its files under a header that stays on top (R3.5)."""
+    home(w)
+    w.tab("story")
+    cards = w.wait("return [...document.querySelectorAll('#batch-list .batch-card')]", "немає карток імпортів", 20)
+    check(w.js("return !!document.querySelector('#batch-list .year-title') && !!document.querySelector('#batch-list .month-title')"), "картки не згруповано за роками й місяцями")
+    text = w.js("return document.getElementById('story').innerText")
+    check("подія" not in text.lower() and "події" not in text.lower(), "на сторінці є слово «подія»")
+    check("за один раз" in text, "немає рядка про те, що таке картка")
+    check(all(w.js("return !!arguments[0].querySelector('.batch-mic')", c) for c in cards), "не на кожній картці є мікрофон")
+    # the largest import: its files must all be there, and the page long enough to scroll under the header
+    big, n = w.js("""const b=[...batches].sort((x,y)=>y.files-x.files)[0];return [document.querySelector(`.batch-card[data-batch="${b.id}"]`), b.files]""")
+    w.click(big)
+    w.wait("return !document.getElementById('story-open').hidden", "клік не відкрив картку")
+    w.wait("return document.querySelectorAll('#story-strip .hit').length===arguments[0]", f"у відкритій картці не всі {n} файлів", 15, n)
+    w.js("document.getElementById('story').scrollTop=2000")
+    time.sleep(0.3)
+    top = w.js("const h=document.querySelector('#story .story-head').getBoundingClientRect(),t=document.getElementById('story').getBoundingClientRect();return Math.abs(h.top-t.top)")
+    check(top < 4, f"шапка відкритої картки не тримається вгорі ({top}px)")
+    check(w.js("return !!document.querySelector('#story .story-head #story-mic')"), "у шапці немає кнопки розповіді")
+    w.click(w.find("#story-back"))
+    w.wait("return !document.getElementById('story-list-view').hidden", "«Усі розповіді» не повернули до карток")
 
 
 # ---------------------------------------------------------------- adding the same file twice (S31–S35)
@@ -782,7 +881,7 @@ def s36(w):
     tile = lambda n: w.js("return [...document.querySelectorAll(arguments[1])].find(h=>h._hit&&h._hit.disk_name===arguments[0])||null", n, sel)
     links = lambda: ("копія плану.txt", "link", True) in [tuple(x) for x in top_names(w)]
     check(tile("план.txt") and links(), "немає файлу з посиланням з S31 і S33")
-    w.click(tile("план.txt"))
+    w.click(tile("план.txt"), mods=[KEY["ctrl"]])
     w.click(tile("план (2).txt"), mods=[KEY["ctrl"]])
     w.key(KEY["delete"])
     sh = clash_sheet(w)
@@ -794,7 +893,7 @@ def s36(w):
     check("план.txt" in names() and links(), f"після «Пропустити» щось зникло: {top_names(w)}")
     w.js("openFolder('')")
     w.wait(has, "папка не показала файл з посиланням", 15, "план.txt", sel)
-    w.click(tile("план.txt"))
+    w.click(tile("план.txt"), mods=[KEY["ctrl"]])
     w.key(KEY["delete"])
     clash_sheet(w)
     press(w, "У кошик разом з посиланнями")
@@ -831,8 +930,8 @@ def s42(w):
     chip = "return [...document.querySelectorAll('#ql .labs .label')].filter(x=>x.textContent.includes('Озеро')).map(x=>x.classList.contains('unsure'))"
 
     def viewer(i):
-        w.click(hit(i), count=2)
-        w.wait("return !document.getElementById('ql').hidden", "подвійний клік не відкрив перегляд")
+        w.click(hit(i))
+        w.wait("return !document.getElementById('ql').hidden", "клік не відкрив перегляд")
         w.wait(chip.replace("return ", "return (") + ").length>0", "у перегляді немає мітки «Озеро»", 10)
         got = w.js(chip)
         w.key(KEY["esc"])
@@ -840,7 +939,7 @@ def s42(w):
         return got
 
     check(viewer(idx[0]) == [True], "до початку «Озеро» мало бути питанням архіву")
-    w.click(hit(idx[0]))
+    w.click(hit(idx[0]), mods=[KEY["ctrl"]])
     for i in idx[1:]:
         w.click(hit(i), mods=[KEY["ctrl"]])
     w.click(w.find("#search .selbar .selbar-pick > button", 5))
@@ -862,7 +961,7 @@ def s43(w):
     at = w.js("""const hs=[...document.querySelectorAll('#hits .hit')].map(c=>c._hit&&c._hit.kind);
         for(let i=0;i+3<hs.length;i++) if(hs[i]==='image'&&hs[i+1]==='image'&&hs[i+2]==='image'&&hs[i+3]==='image') return i; return -1""")
     check(at >= 0, "у тестовому архіві немає чотирьох фото поспіль")
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", at), count=2)
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[arguments[0]]", at))
     w.wait("const i=document.querySelector('#ql-stage img.ql-img');return i&&i.complete&&i.naturalWidth>0", "фото не з'явилося в перегляді", 8)
     for step, key in enumerate(["right", "right", "left"]):
         time.sleep(1.2)  # the next pictures are read ahead meanwhile
@@ -887,11 +986,11 @@ def s43(w):
 
 
 def open_named(w, name):
-    """Opens the file of that name from «Усі файли» in the viewer, by a double click on its tile."""
+    """Opens the file of that name from «Усі файли» in the viewer, by one click on its tile."""
     home(w)
     hit = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit&&h._hit.name===arguments[0])||null", name)
     check(hit, f"у тестовому архіві немає {name}")
-    w.click(hit, count=2)
+    w.click(hit)
     w.wait("const i=document.querySelector('#ql-stage img.ql-img');return i&&i.complete&&i.naturalWidth>0&&i.offsetWidth>0", f"{name} не з'явився в перегляді", 8)
     time.sleep(0.4)
 
@@ -987,7 +1086,7 @@ def s47(w):
     w.key(KEY["esc"])
     w.js("const i=document.getElementById('ff-input'); i.value=''; i.dispatchEvent(new Event('input')); i.blur()")
     # «Додати мітку…» in the selection bar
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[3]"))
+    w.click(w.js("return document.querySelectorAll('#hits .hit')[3]"), mods=[KEY["ctrl"]])
     w.click(w.find("#search .selbar .selbar-pick > button", 5))
     w.wait("return document.activeElement && document.activeElement.matches('#search .selbar input')", "поле мітки не отримало курсор")
     w.keys("plus")
@@ -1011,7 +1110,8 @@ def s47(w):
 SCENARIOS = {"S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
-             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47}
+             "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
+             "S48": s48, "S49": s49, "S50": s50}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

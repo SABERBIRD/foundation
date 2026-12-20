@@ -82,7 +82,7 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
         .into_iter()
         .map(|mut b| {
             let id = b["id"].as_i64();
-            b["samples"] = json!(id.map(|i| crate::browse::batch_sample(&con, i, 8)).unwrap_or_default());
+            b["samples"] = json!(id.map(|i| crate::browse::batch_sample(&con, i, 4)).unwrap_or_default());
             b["stories"] = stories
                 .iter()
                 .filter(|s| s.batch == id)
@@ -92,6 +92,12 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
         })
         .collect();
     Ok(json!({"batches": rows}))
+}
+
+/// Every file of one import, in the order they were taken, for the opened card on «Розповіді».
+pub fn batch_files(core: &Core, batch: i64) -> Res<Value> {
+    let con = core.reader()?;
+    Ok(json!({"files": crate::browse::batch_sample(&con, batch, 5000)}))
 }
 
 /// All stories, newest first.
