@@ -3761,8 +3761,10 @@ async function loadBatches() {
 
 function drawBatches() {
   const list = $("batch-list");
-  const shown = storyFilter === "untold" ? batches.filter((b) => !b.stories.length) : batches;
-  if (!batches.length) return fill(list, el("div", { class: "empty" }, icon("book-open"), el("p", { class: "empty-title", text: "Тут з'являться файли, які ти додаси" })));
+  // an import that brought nothing new (every file was skipped) has nothing to tell about
+  const real = batches.filter((b) => b.files > 0);
+  const shown = storyFilter === "untold" ? real.filter((b) => !b.stories.length) : real;
+  if (!real.length) return fill(list, el("div", { class: "empty" }, icon("book-open"), el("p", { class: "empty-title", text: "Тут з'являться файли, які ти додаси" })));
   if (!shown.length) return fill(list, el("p", { class: "muted", text: "Про всі додані файли вже є розповідь." }));
   const years = [];
   for (const b of shown) {

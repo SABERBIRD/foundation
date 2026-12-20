@@ -654,7 +654,7 @@ def pictures(w, out):
     w.wait("return document.querySelectorAll('#batch-list .batch-card').length>0", "немає карток імпортів", 20)
     time.sleep(1)
     w.shot(f"{out}/01-story-cards.png")
-    w.click(w.find("#batch-list .batch-card"))
+    w.click(w.js("""const b=[...batches].sort((x,y)=>y.files-x.files)[0];return document.querySelector(`.batch-card[data-batch="${b.id}"]`)"""))
     w.wait("return document.querySelectorAll('#story-strip .hit').length>0", "картка не відкрилась", 15)
     time.sleep(1)
     w.js("document.getElementById('story').scrollTop=400")
