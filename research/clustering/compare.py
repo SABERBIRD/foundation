@@ -304,7 +304,7 @@ def mean_tables(tables):
         res[nm]["needs_k"] = rows[0]["needs_k"]
         if "noise" in rows[0]:
             res[nm]["noise"] = float(np.mean([r["noise"] for r in rows]))
-        for k in ("groups", "b3", "no_big", "strangers_grouped"):
+        for k in ("groups", "b3", "no_big", "strangers_grouped", "all_pairs"):
             if k in rows[0]:
                 res[nm][k] = float(np.mean([r[k] for r in rows]))
     return res
@@ -431,12 +431,18 @@ def same_thing(dirname):
         extra["Скриня зараз (взаємні сусіди + поріг)"] = dict(p=p, r=r, f=f, best_f=f, best_t=None,
                                                               ms=meta["app_thing_ms"], lab=None, needs_k=False)
         res = run_table(S, score, rule_t, extra, k_true, X=M, ks=range(2, len(units) - 1))
+        # «everything at once»: an item's label should hold all its photos, from any shoot
+        any_mask = product[:, None] & product[None, :]
+        for nm, v in res.items():
+            lab = app if v["lab"] is None else expand(v["lab"])
+            v["all_pairs"] = fast_pairwise(lab, thing, any_mask)[2]
         tables.append(res)
         print(f"  архів {seed}: частин {len(units)}, класів {k_true}, поріг за правилом {rule_t:.3f}",
               file=sys.stderr)
     res = mean_tables(tables)
     print_table("B. ТА САМА РІЧ НА РІЗНИХ ЗЙОМКАХ, вхід — середній вигляд частин зйомок; поріг за правилом "
-                "max(0,8; 97-й процентиль); рахуються лише пари фото товару з різних зйомок", res)
+                "max(0,8; 97-й процентиль); рахуються лише пари фото товару з різних зйомок", res,
+                ("F1 по всіх фото речі (будь-яка зйомка)", lambda nm, v: f"{100*v['all_pairs']:5.0f}"))
     return res
 
 
