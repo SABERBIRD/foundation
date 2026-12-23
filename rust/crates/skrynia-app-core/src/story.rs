@@ -245,55 +245,16 @@ fn photos(con: &Connection, facts: &[Facts]) -> Res<Vec<Photo>> {
         .collect())
 }
 
-/// A pause this long between two photos starts another outing, when the graphs found none (too few
-/// files for them to learn from, or nothing but the time to go by).
-const PAUSE: f64 = 3.0 * 3600.0;
-
-/// Outings by time alone: dated files in order, split at long pauses (groups of two or more).
-fn by_time(facts: &[Facts]) -> Vec<Vec<String>> {
-    let mut dated: Vec<(f64, &str)> = facts
-        .iter()
-        .filter_map(|f| f.t.map(|t| (t, f.id.as_str())))
-        .collect();
-    dated.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(b.1)));
-    let mut out: Vec<Vec<String>> = Vec::new();
-    let mut last: Option<f64> = None;
-    for (t, id) in dated {
-        if last.is_none_or(|l| t - l > PAUSE) {
-            out.push(Vec::new());
-        }
-        out.last_mut().unwrap().push(id.to_string());
-        last = Some(t);
-    }
-    out.retain(|g| g.len() > 1);
-    out
-}
-
-/// The outings the graphs see among these files, as lists of file ids (each outing's parts together);
-/// by time alone when the graphs found none.
+/// The groups the graphs see among these files (groups without chains, where every graph votes), as lists
+/// of file ids. When the graphs find none, there are none: time alone never makes a group (the user,
+/// 2026-12-23; docs/decisions.md). Photos left alone are still compared with older events one by one.
 fn outings(facts: &[Facts]) -> Vec<Vec<String>> {
     if facts.len() < 2 {
         return Vec::new();
     }
     let ev = fusion::events(facts, true, false);
-    let mut out: Vec<Vec<String>> = ev
-        .sessions
-        .iter()
-        .map(|parts| {
-            parts
-                .iter()
-                .flat_map(|&p| ev.groups.get(p).cloned().unwrap_or_default())
-                .collect::<Vec<_>>()
-        })
-        .filter(|g| !g.is_empty())
-        .collect();
-    if out.is_empty() {
-        out = ev.groups.clone();
-    }
+    let mut out = ev.groups;
     out.retain(|g| g.len() > 1);
-    if out.is_empty() {
-        out = by_time(facts);
-    }
     out
 }
 

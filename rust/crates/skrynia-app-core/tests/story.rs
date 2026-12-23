@@ -146,7 +146,20 @@ fn a_story_proposes_and_only_a_yes_changes_the_archive() {
 fn a_new_event_needs_a_name_and_only_the_chosen_photos() {
     let dir = tempfile::tempdir().unwrap();
     let (core, batch, _) = archive(dir.path());
+    // the batch has nothing but the time to go by: time alone never makes a group (2026-12-23)
     let s = story::write(&core, Some(batch), "Ранок біля озера.").unwrap();
+    let name = s["name"].as_str().unwrap().to_string();
+    let p = story::proposals(&core, &name).unwrap();
+    assert!(
+        !p["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "together"),
+        "{p}"
+    );
+    // the day he names picks its photos
+    let s = story::write(&core, Some(batch), "Ранок біля озера 14 липня.").unwrap();
     let name = s["name"].as_str().unwrap().to_string();
     let p = story::proposals(&core, &name).unwrap();
     let together = p["proposals"]

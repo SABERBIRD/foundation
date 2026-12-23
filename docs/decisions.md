@@ -2090,8 +2090,10 @@ him»; «All graphs vote… no hand rules»; time, folder, format and camera are
   one proposal instead of several; face groups appear where they were missing (groups kept from before are rebuilt
   once, the first time the people page opens). «Розповіді» match a story's sentences to these parts, not to the
   old time outings. No card's wording changed.
-- **Found, not changed:** when the graphs find no group at all in a story's import, «Розповіді» still fall back to
-  splitting it by time alone (`story.rs`, `by_time`). Left for his word.
+- **«Розповіді» never split by time alone** (the user, 22:38: «Звісно прибрати»). When the graphs found no group in a
+  story's import, the story used to split it at three-hour pauses. That fallback is removed: with no group from
+  the graphs there is no "these photos look like one event" card; photos left alone are still compared with older
+  events one by one, and the days he names in the story still pick their photos.
 - **Measured twice before and after, the same numbers both times** (examples/graphs_quality.rs and the comparison
   script on the simulated archive, 3 seeds): related files pair precision 82 → 100 (F1 60 → 65, without the big
   import 80 → 100); the same thing across shoots F1 48 → 97, on all photos of a thing 75 → 97, precision 100;

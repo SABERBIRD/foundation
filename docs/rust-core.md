@@ -827,8 +827,8 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
 - **Cards** (`propose`, `app-core/story.rs`):
   - "these N photos fit event X": an existing event named in the story or with photos near the batch in
     time (up to 30 days) or place (2 km), with its reasons and the event's own photos to compare;
-  - "these N photos look like one event": an outing of the batch (from the graphs' fusion, or by time with
-    a three-hour pause where the fusion has too little to go on), with photos taken nearby in the days
+  - "these N photos look like one event": a group of the batch from the graphs' fusion (never by time
+    alone: where the graphs find no group there is no such card, 2026-12-23), with photos taken nearby in the days
     around it that belong to no event yet; it needs a name (typed, or the one heard in the story).
   Every photo on a card has a tick. «Так» writes only the ticked photos, as the user's statements, first in
   the writer's line; the unticked ones are remembered and not offered for that event again. «Ні» is
