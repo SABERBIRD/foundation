@@ -147,7 +147,8 @@ which links), never on a lone heuristic, and carries its reasons so the interfac
 - **What is ported.** The facts of a file; the 13 graphs between files with their levels; candidate pairs per
   blocking rule; Fellegi–Sunter learning with co-training seeds, sessions per rule, the monotone order and the
   archive prior; groups without chains (union by the cutoff, then average linkage inside each component);
-  the learned pause between outings and the outing question; outings over parts; the same-thing question with
+  the learned pause between outings and the outing question (outings over parts by the rhythm were removed
+  on 2026-12-23: each part stands alone, decisions.md); the same-thing question with
   its own look levels and cutoff; series of visits; label suggestions spread through the same-thing graph.
 - **Same results as Python.** `tests/python_reference.rs` has the Python code write a synthetic archive (24
   products shot on two dates, copies, places, the user's own marks and rejections) and run everything on it;
@@ -353,9 +354,10 @@ whether a person is in the picture), so this is new work, not a port.
   than 20 pixels are only counted (`small`). Derived data: it can be rebuilt, is not backed up, and never leaves
   the device.
 - **Levels.** SFace's published level for "the same person" is a cosine of 0.363; 0.5 is "almost certainly",
-  0.3 "maybe". With 50 faces or more the archive calibrates itself: 20,000 random pairs of faces from different
-  files, and the "same" and "maybe" levels are raised to the 99.9th and 99th percentiles of those (most random
-  pairs are different people), never lowered.
+  0.3 "maybe". The archive uses them as they are. (Until 2026-12-23 it raised them to the 99.9th and 99th
+  percentiles of random pairs; in a family archive random pairs are often the same person, so almost no group
+  formed. See decisions.md, "Three grouping fixes from the clustering comparison".) An adjusted level, if ever
+  needed, is learned from the user's «Так / Ні».
 - **Groups.** Faces are grouped by average linkage at the "same" level, with what the user said as hard rules:
   faces he named one person start together, faces of different people, faces on one photo, a face he said is
   not this person, and two faces he said are different people are never joined. Faces under 32 pixels are not

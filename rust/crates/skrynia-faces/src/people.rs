@@ -1,9 +1,10 @@
 //! The same-person question between faces, the groups proposed from it, and the user's own statements.
 //!
 //! - **Levels.** Two faces are compared by the cosine of their embeddings, with the embedding model's levels
-//!   ([`Levels`]): "almost surely the same person", "probably", "perhaps", "different". On an archive with
-//!   many faces the levels are raised so that at most 1 random pair in 1000 counts as "probably" (an archive
-//!   of one family has more alike faces than the test set the levels came from); they are never lowered.
+//!   ([`Levels`]): "almost surely the same person", "probably", "perhaps", "different". The archive does not
+//!   raise them from random pairs: in one family's archive one person is on a large share of the faces, so
+//!   random pairs are often the same person and a level set from them leaves almost no group (measured
+//!   2026-12-23, notes/clustering-compare.md). A level adjusted later comes from the user's own Так / Ні.
 //! - **Groups.** Faces join a group only when they are "probably" alike on average with every face already in
 //!   it (average linkage), never by a chain of single look-alikes, and never against a statement of the user.
 //!   A group is only a proposal: "these may be one person".
@@ -21,7 +22,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
-use skrynia_graphs::rng::NumpyRng;
 use skrynia_store::journal;
 use skrynia_store::labels::{self, Assign, Scope};
 use skrynia_store::{dumps, Priority, Result, Writer};
@@ -129,42 +129,6 @@ pub fn main_model(con: &Connection) -> Result<Option<String>> {
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-fn quantile(values: &mut [f32], q: f64) -> f32 {
-    values.sort_by(f32::total_cmp);
-    let pos = q * (values.len() - 1) as f64;
-    let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
-    let t = (pos - lo as f64) as f32;
-    values[lo] * (1.0 - t) + values[hi] * t
-}
-
-/// The model's levels, raised for this archive when random pairs of faces from different files are often
-/// this alike (at most 1 pair in 1000 may be "probably the same", 1 in 100 "perhaps"). Needs 50 faces.
-pub fn calibrate(levels: Levels, faces: &[FaceRow]) -> Levels {
-    if faces.len() < 50 {
-        return levels;
-    }
-    let idx: Vec<usize> = (0..faces.len()).collect();
-    let mut rng = NumpyRng::new(11);
-    let a = rng.choice(&idx, 20_000);
-    let b = rng.choice(&idx, 20_000);
-    let mut sims: Vec<f32> = a
-        .iter()
-        .zip(&b)
-        .filter(|(x, y)| faces[**x].key.file != faces[**y].key.file)
-        .map(|(x, y)| cosine(&faces[*x].embedding, &faces[*y].embedding))
-        .collect();
-    if sims.len() < 1000 {
-        return levels;
-    }
-    let same = levels.same.max(quantile(&mut sims, 0.999));
-    let maybe = levels.maybe.max(quantile(&mut sims, 0.99)).min(same);
-    Levels {
-        sure: levels.sure.max(same),
-        same,
-        maybe,
-    }
 }
 
 // ------------------------------------------------------------------ the user's statements
@@ -558,7 +522,6 @@ pub fn refresh(writer: &Writer, reader: &Connection, levels: Levels) -> Result<S
     };
     let faces = load(reader, &model)?;
     let said = statements(reader, &faces)?;
-    let levels = calibrate(levels, &faces);
     let groups = group(&faces, &levels, &said);
     let value = to_json(&model, &faces, &levels, &said, &groups);
     let summary = Summary {

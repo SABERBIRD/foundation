@@ -118,7 +118,8 @@ Goal: an event is found by all graphs; time is one vote. Retire the old `events.
    same look). Known truth: the camera stream splits into its scenes; café visits are separate events (they belong
    to a series, stage 6).
 2. Measure today's two levels (`fusion.groups` parts + `fusion.sessions` rhythm) on it. The rhythm step is a
-   time-first cut; on the body camera it must fail — show by numbers.
+   time-first cut; on the body camera it must fail — show by numbers. *(Done 2026-12-23: the rhythm step is removed, every
+   part stands alone; see decisions.md, "Three grouping fixes from the clustering comparison".)*
 3. Proposal (research first, write it for him): outings from the "one outing" question alone (time weighted as
    learned, no first cut); parts inside an outing from the same question at its own scale, or not at all if the
    archive shows no need. Fix `fusion.groups` for components above `max_full` (split them by the same average-link

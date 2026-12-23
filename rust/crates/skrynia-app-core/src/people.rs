@@ -71,7 +71,18 @@ pub fn groups(core: &Core, faces: usize) -> Res<Value> {
 
 fn read_groups(core: &Core, faces: usize) -> Res<Value> {
     let con = core.reader()?;
-    let g = people::groups(&con).map_err(err)?;
+    let mut g = people::groups(&con).map_err(err)?;
+    // groups kept from before 2026-12-23 were made with a level raised from random pairs; they are rebuilt
+    // once with the model's own level (docs/decisions.md, "Three grouping fixes")
+    if let Some(kept) = g["levels"]["same"].as_f64() {
+        let model = Models::locate(&core.data)
+            .map(|m| m.levels)
+            .unwrap_or_default();
+        if (kept - f64::from(model.same)).abs() > 0.001 {
+            refresh(core)?;
+            g = people::groups(&con).map_err(err)?;
+        }
+    }
     let mut names = HashMap::new();
     let mut out = Vec::new();
     for (n, grp) in g["groups"].as_array().into_iter().flatten().enumerate() {

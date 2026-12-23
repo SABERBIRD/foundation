@@ -327,6 +327,30 @@ pub fn find(visits: &[Visit]) -> (Vec<Vec<usize>>, BTreeMap<Pair, Edge>) {
     (series, edges)
 }
 
+/// Visits joined through any link (connected parts of the link graph), groups of two or more.
+fn joined(n: usize, edges: &BTreeMap<Pair, Edge>) -> Vec<Vec<usize>> {
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    for (a, b) in edges.keys() {
+        let (x, y) = (find(&mut parent, *a), find(&mut parent, *b));
+        if x != y {
+            parent[x.max(y)] = x.min(y);
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    groups.into_values().filter(|g| g.len() > 1).collect()
+}
+
 /// A day in seconds.
 const DAY: f64 = 86_400.0;
 
@@ -389,10 +413,13 @@ fn look_bar(visits: &[Visit]) -> f64 {
 /// Visits that show the same thing (positions into `visits`; `sizes` is how many files each has; with
 /// `outing`, two visits of the same outing are never linked; with `place`, being at the same place
 /// counts). Two visits are linked when their mean
-/// looks are each other's nearest (among the three nearest) and look alike more than the archive's own
-/// bar, or they were at the same place (≤300 m) and look alike (≥0.7), or they share a label of his
-/// that few visits carry. The calendar never decides. A group is a clique: every two visits in it are
-/// linked. Measured on a test archive with known answers (notes/graphs-quality.md).
+/// looks are alike more than the archive's own bar (a plain threshold: a thing shot three times or more
+/// has more than one close neighbour, so the old "each other's nearest" condition split it; the user,
+/// 2026-12-23, notes/clustering-compare.md), or they were at the same place (≤300 m) and look alike
+/// (≥0.7), or they share a label of his that few visits carry. The calendar never decides. A group here is
+/// a clique: every two visits in it are linked, so nothing joins by a chain (the series review, where the
+/// place cue could chain landscapes); [`same_thing_parts`] joins the links itself. Measured on a test
+/// archive with known answers (notes/graphs-quality.md).
 pub fn linked(
     visits: &[Visit],
     sizes: &[usize],
@@ -407,17 +434,6 @@ pub fn linked(
     };
     let big = |a: usize| sizes.get(a).copied().unwrap_or(0) >= 2;
     let apart = |a: usize, b: usize| outing.is_none_or(|o| o[a] != o[b]);
-    let nearest: Vec<Vec<usize>> = (0..n)
-        .map(|a| {
-            let mut o: Vec<(f64, usize)> = (0..n)
-                .filter(|b| *b != a && big(*b) && apart(a, *b))
-                .map(|b| (cos(a, b), b))
-                .filter(|x| x.0.is_finite())
-                .collect();
-            o.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
-            o.into_iter().take(3).map(|x| x.1).collect()
-        })
-        .collect();
     // a label counts only when few visits carry it (a broad one like «товар» says nothing about the thing)
     let mut carriers: BTreeMap<&String, usize> = BTreeMap::new();
     for v in visits {
@@ -434,7 +450,7 @@ pub fn linked(
             }
             let c = cos(a, b);
             let mut cues = BTreeSet::new();
-            if nearest[a].contains(&b) && nearest[b].contains(&a) && c >= bar {
+            if c >= bar {
                 cues.insert("вигляд");
             }
             let same_place = place
@@ -537,7 +553,11 @@ pub fn same_thing_parts(facts: &[Facts]) -> Vec<Vec<usize>> {
         .map(|m| summarise(&m.iter().map(|i| &facts[*i]).collect::<Vec<_>>()))
         .collect();
     let sizes: Vec<usize> = parts.iter().map(Vec::len).collect();
-    let (found, _) = linked(&visits, &sizes, Some(&outings), false);
+    // the same thing shot many times: every part above the archive's bar joins its thing (connected
+    // parts, not cliques: lighting differs between shoots, so not every two parts of a thing pass the bar;
+    // measured F1 85 as cliques, 99 joined; the bar is high and nothing was joined wrongly; 2026-12-23)
+    let (_, edges) = linked(&visits, &sizes, Some(&outings), false);
+    let found = joined(visits.len(), &edges);
     let mut out: Vec<Vec<usize>> = found
         .into_iter()
         .map(|g| {

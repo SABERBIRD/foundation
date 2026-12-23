@@ -138,9 +138,9 @@
 
 - **«Забути цю папку»** (2026-12-08, user): test imports left placements that mean nothing (a photo "lies" in four folders, three of them test copies) and fool the folder graph. A folder page (`/folder`, reached from «Папки» or any path on a file card) shows what forgetting would do; forgetting removes only the placements under that folder, files keep their other places, a file that lay only there goes to the bin; the journal undoes it exactly (removed rows are kept in it). Module `skrynia/folders.py`.
 - **Later: the archive learns which folders to trust** (2026-12-08, user agreed): a folder whose files are all copies from elsewhere and whose content is mixed weighs little in the folder graph. Not built yet.
-- **Two levels: shoot / outing, and parts inside it** (2026-12-08, user agreed after the «чому окремо» pages): in his archive the folder means the product and time means the outing (walk 2020-09-25: backpack / messenger / glasses case in three folders; 2020-06-07: bag and wallet). One mixed question split them inconsistently. Level 1 «зйомка» — taken in one outing, time and camera decide, folder weighs little; level 2 «частина» — inside it, folder, look and colours decide. Each level learns its own weights.
+- **Two levels: shoot / outing, and parts inside it** (2026-12-08, user agreed after the «чому окремо» pages): in his archive the folder means the product and time means the outing (walk 2020-09-25: backpack / messenger / glasses case in three folders; 2020-06-07: bag and wallet). One mixed question split them inconsistently. Level 1 «зйомка» — taken in one outing, time and camera decide, folder weighs little; level 2 «частина» — inside it, folder, look and colours decide. Each level learns its own weights. *(Superseded 2026-12-23: the rhythm step is removed — see "Three grouping fixes from the clustering comparison".)*
 
-- **Level 1 «зйомка» by the archive's own pause rhythm, not by a second learned question** (2026-12-08): tried first as one more Fellegi–Sunter question (time, folder, same picture, GPS) — on the synthetic archive not one part joined: nothing but time itself shows that two pictures in different product folders were one outing, so EM taught on folder-chosen pairs learns "same part" again. Now: pictures with a clock that knows the moment lie on one time line; a pause longer than the learned boundary ends an outing; the boundary comes from a Gaussian mixture on log pauses (2–4 humps by BIC; boundary below the longest hump — PhotoTOC / Cooper et al. idea). Parts (level 2, the fused graphs) are never split; a part with copy dates only stays its own outing. Synthetic: outings recall 0.72 → 0.95 without look. Risk to watch on real data: a person who shoots every few hours for days could get a chained outing — check the longest outings.
+- **Level 1 «зйомка» by the archive's own pause rhythm, not by a second learned question** (2026-12-08): tried first as one more Fellegi–Sunter question (time, folder, same picture, GPS) — on the synthetic archive not one part joined: nothing but time itself shows that two pictures in different product folders were one outing, so EM taught on folder-chosen pairs learns "same part" again. Now: pictures with a clock that knows the moment lie on one time line; a pause longer than the learned boundary ends an outing; the boundary comes from a Gaussian mixture on log pauses (2–4 humps by BIC; boundary below the longest hump — PhotoTOC / Cooper et al. idea). Parts (level 2, the fused graphs) are never split; a part with copy dates only stays its own outing. Synthetic: outings recall 0.72 → 0.95 without look. Risk to watch on real data: a person who shoots every few hours for days could get a chained outing — check the longest outings. *(Superseded 2026-12-23: the rhythm step is removed — see "Three grouping fixes from the clustering comparison".)*
 - **Hide a label's files everywhere until switched back** (2026-12-08, user): a toggle on the label page («🙈 Сховати файли звідусіль»); its files vanish from every list, event, search result and «Графи», the label itself stays in «Мітки» (marked 🙈) and in search, and its own page still shows them. Display only — grouping and processing still see the files. Sub-labels are hidden with their parent. Journal: «сховав / знову показав файли мітки».
 - **A user label named like a folder stays a label** (2026-12-08, user: «Таня» vanished): the system's event named after the folder («Таня · 1 травня 2021») no longer merges with a same-named label (only user-named events do), and a label the user put on files is turned into an event only with an event word in its name, not by a folder-name match. The folder page button now says what it does: «Поставити мітку «Таня» на всі N файлів папки».
 
@@ -2055,3 +2055,49 @@ Asked «Записати це в документацію?», he answered «Да
   between devices that our transfer did not carry. Then pause our transfer for that space and tell the user.
 - His doubt: Скриня cannot recognise every program. The safety net holds either way: nothing is overwritten
   silently (replaced versions go to the history) and deletes go to the trash.
+
+## Three grouping fixes from the clustering comparison (the user, 2026-12-23 21:12, typed)
+
+He read the comparison (notes/clustering-compare.md) and answered «Так, роби правки». Before that (19:52) he
+restated the rule the comparison had to follow: the archive does not split files by dates, by things or by any
+other single field; it looks at everything at once. A date, a thing or a person is reached through its own label
+(«натисну на мітку конкретної дати… конкретної речі»). This is the 2026-12-13 rule («Nothing but labels reaches
+him»; «All graphs vote… no hand rules»; time, folder, format and camera are separate graphs). **Built.**
+
+- **The rhythm step is removed.** After the votes, the code glued parts into "outings" by the archive's own pause
+  rhythm alone, so time decided on its own over the other graphs: files of different things shot the same day
+  were put together (pair precision 100 → 82 on the test archives). Now every part (a group without chains, where
+  all graphs vote) stands on its own, and proposals are made from parts. Time stays one graph among the others.
+  This supersedes the 2026-12-08 entries «Two levels: shoot / outing» and «Level 1 «зйомка» by the archive's own
+  pause rhythm». The outing question's time levels (the long-pause level of the time graph) are a vote, not a
+  cut, and stay.
+- **"The same content in separate parts": a plain threshold.** Two parts are linked when their mean looks are
+  more alike than the archive's own bar (as before: the 97th percentile of the cosines between parts, never
+  below 0.8). The extra condition "each is the other's nearest, among the three nearest" is removed: a thing shot
+  three times or more has more than one close neighbour, so the condition split it. Parts above the bar are joined
+  into one proposal through any link, not only when every two of them pass the bar: light differs between shoots,
+  so not every two parts of one thing pass it (measured on all photos of a thing: before 75, threshold with
+  "every two linked" 85, threshold with joining 97, and nothing was joined wrongly). The bar is high, so this does
+  not chain different things on the test archives; his archive is the check. The series review keeps "every two
+  linked", because there being at the same place is also a link and could chain landscapes.
+- **Faces: the model's own levels.** The archive no longer raises the "same person" level until only 1 random
+  pair of faces in 1000 passes it. In one family's archive one person is on a large share of the faces, so many
+  random pairs are that person, the level rose to about 0.8 and almost no group formed (F1 1 %). The SFace level
+  0.363 with the same average linkage gave 94 %. If the level needs adjusting later, it is learned from his
+  «Так / Ні», like every other weight.
+- **What he sees:** only proposals, as before; nothing is labelled, merged or named by the archive. Proposals of
+  related files no longer join different things shot on one day into one card; things shot many times come as
+  one proposal instead of several; face groups appear where they were missing (groups kept from before are rebuilt
+  once, the first time the people page opens). «Розповіді» match a story's sentences to these parts, not to the
+  old time outings. No card's wording changed.
+- **Found, not changed:** when the graphs find no group at all in a story's import, «Розповіді» still fall back to
+  splitting it by time alone (`story.rs`, `by_time`). Left for his word.
+- **Measured twice before and after, the same numbers both times** (examples/graphs_quality.rs and the comparison
+  script on the simulated archive, 3 seeds): related files pair precision 82 → 100 (F1 60 → 65, without the big
+  import 80 → 100); the same thing across shoots F1 48 → 97, on all photos of a thing 75 → 97, precision 100;
+  the label checks and the series review unchanged. Faces: Скриня's grouping at the model's level 94 % against
+  1 % with the raised level (made-up vectors; no real faces in the tests). New test: one person on most faces of
+  a family archive is one group.
+- **Measured on test data only** (the simulated archive and made-up face vectors). His own archive is the next
+  check: the measuring program reads his labels of people and things as the right answers.
+

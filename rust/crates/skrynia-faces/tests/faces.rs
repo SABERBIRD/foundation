@@ -559,3 +559,56 @@ fn a_person_in_a_video_is_one_face_followed_through_it() {
         [(None, vec!["відео".to_string(), "фото".to_string()])]
     );
 }
+
+/// One person on most of the faces, as in one family's archive: the archive keeps the model's own level
+/// and does not raise it from random pairs, which here are mostly that person (2026-12-23,
+/// notes/clustering-compare.md: a raised level left almost no group).
+#[test]
+fn one_person_on_most_faces_is_still_one_group() {
+    let src = tempfile::tempdir().unwrap();
+    let folder = src.path().join("родина");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut names = Vec::new();
+    for i in 0..60usize {
+        let name = format!("f{i:02}.bmp");
+        // the same person in slightly different light; each picture differs, so none is a copy
+        let colour = if i % 2 == 0 { RED } else { RED2 };
+        std::fs::write(
+            folder.join(&name),
+            bmp(200, 120, &[(5 + i, 10, 60, colour)]),
+        )
+        .unwrap();
+        names.push(name);
+    }
+    for (i, colour) in [BLUE, GREEN].into_iter().enumerate() {
+        let name = format!("x{i}.bmp");
+        std::fs::write(folder.join(&name), bmp(200, 120, &[(20, 20, 60, colour)])).unwrap();
+        names.push(name);
+    }
+    let (_dir, writer, reader, db) = setup(&folder);
+    let stop = AtomicBool::new(false);
+    let mut opt = Options::for_archive(&db);
+    opt.enqueue_faces = true;
+    parse::run_queue(&writer, &reader, &opt, None, &stop, |_, _| {}).unwrap();
+    let mut engine = StandIn { fail: false };
+    job::run_queue(
+        &writer,
+        &reader,
+        &mut engine,
+        &Config::default(),
+        None,
+        &stop,
+        |_, _| {},
+    )
+    .unwrap();
+    let ids: Vec<(String, &str)> = names
+        .iter()
+        .map(|n| (fid(&reader, n), n.as_str()))
+        .collect();
+    let s = refresh(&writer, &reader);
+    assert_eq!(s.faces, 62);
+    let g = groups(&reader, &ids);
+    assert_eq!(g.len(), 1, "one group, not one per shade");
+    assert_eq!(g[0].1.len(), 60);
+    assert!(g[0].1.iter().all(|n| n.starts_with('f')));
+}

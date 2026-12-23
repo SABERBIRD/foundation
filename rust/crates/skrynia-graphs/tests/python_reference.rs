@@ -218,19 +218,31 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
         skrynia_graphs::weigh::Combine::SUM,
         &[],
     );
-    assert_eq!(json!(events.groups), py["events"]["groups"], "event parts");
+    // the parts are Python's; the rhythm step that glued them into outings is gone (docs/decisions.md,
+    // 2026-12-23), so each part stands alone and its members' support is counted inside the part
+    let sorted = |v: &serde_json::Value| {
+        let mut g: Vec<Vec<String>> = serde_json::from_value(v.clone()).unwrap();
+        for x in &mut g {
+            x.sort();
+        }
+        g.sort();
+        g
+    };
     assert_eq!(
-        json!(events.sessions),
-        py["events"]["sessions"],
-        "event outings"
+        sorted(&json!(events.groups)),
+        sorted(&py["events"]["groups"]),
+        "event parts"
     );
+    assert_eq!(events.sessions.len(), events.groups.len(), "one part each");
+    assert!(events
+        .sessions
+        .iter()
+        .enumerate()
+        .all(|(i, s)| s == &vec![i]));
+    assert!(events.pause.is_none(), "no learned pause");
     assert!(
-        close(
-            events.pause.unwrap(),
-            py["events"]["pause"].as_f64().unwrap(),
-            1e-9
-        ),
-        "learned pause"
+        events.groups.windows(2).all(|w| w[0].len() >= w[1].len()),
+        "largest part first"
     );
     same_table(
         "event weights in events",
@@ -238,13 +250,11 @@ fn rust_and_python_agree_on_graphs_events_things_suggestions_and_series() {
         &py["events"]["weights"],
         1e-6,
     );
-    let support = py["events"]["member_support"].as_object().unwrap();
-    assert_eq!(events.member_support.len(), support.len());
-    for (id, v) in &events.member_support {
-        assert!(
-            close(*v, support[id].as_f64().unwrap(), 1e-9),
-            "support {id}"
-        );
+    for g in &events.groups {
+        for id in g {
+            let v = events.member_support.get(id).copied().unwrap_or(f64::NAN);
+            assert!(v > 0.0 && v <= 1.0, "support {id}");
+        }
     }
     let outings = fusion::events_with(
         &all,

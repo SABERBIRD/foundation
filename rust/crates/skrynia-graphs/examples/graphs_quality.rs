@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use skrynia_graphs::facts::Field;
 use skrynia_graphs::facts::{name_sequence, Facts};
-use skrynia_graphs::fusion::{self, groups_with, learn, sessions, Levels, Model, Question};
+use skrynia_graphs::fusion::{self, groups_with, learn, Levels, Model, Question};
 use skrynia_graphs::graphs::{self, candidates, event_graphs, union, Graph, Pair};
 use skrynia_graphs::labelcheck::{self, Ask};
 use skrynia_graphs::series;
@@ -869,13 +869,9 @@ fn run_events(facts: &[Facts], graphs: Vec<Box<dyn Graph>>, how: Fuse) -> EventR
     let p = fused(&model, &l, how);
     let scorer = |lv: &Levels| fused(&model, lv, how);
     let parts = groups_with(facts, &pairs, &p, &model, 0.5, 2500, &scorer);
-    let (outs, _) = sessions(facts, &parts, None);
-    let outing_groups: Vec<Vec<usize>> = outs
-        .iter()
-        .map(|ps| ps.iter().flat_map(|k| parts[*k].clone()).collect())
-        .collect();
+    // as the app since 2026-12-23: no rhythm step, every part stands on its own
     EventRun {
-        outings: labels_of(facts.len(), &outing_groups),
+        outings: labels_of(facts.len(), &parts),
         parts: labels_of(facts.len(), &parts),
         pair_p: p,
         pairs,

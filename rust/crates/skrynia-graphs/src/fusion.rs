@@ -887,7 +887,7 @@ impl Divide<'_> {
     }
 }
 
-// ------------------------------------------------------------------ the rhythm of outings
+// ------------------------------------------------------------------ the pause fit (outing question's time levels)
 
 /// numpy's `linspace(start, stop, num)`.
 fn linspace(start: f64, stop: f64, num: usize) -> Vec<f64> {
@@ -1053,11 +1053,6 @@ pub fn pause_fit(times: &[f64]) -> Option<(f64, f64)> {
     Some((gap, num / den))
 }
 
-/// The pause that separates two outings (None with too few timed pictures).
-pub fn rhythm(times: &[f64]) -> Option<f64> {
-    pause_fit(times).map(|f| f.0)
-}
-
 /// Learn the outing question: a long pause has its own level whose m is capped by the fitted tail.
 pub fn learn_outing(
     facts: &[Facts],
@@ -1094,76 +1089,18 @@ pub fn learn_outing_with(
     (model, levels)
 }
 
-/// Outings over parts: a pause longer than the learned rhythm ends an outing; a part is never split.
-pub fn sessions(
-    facts: &[Facts],
-    parts: &[Vec<usize>],
-    trace: Option<&mut Trace>,
-) -> (Vec<Vec<usize>>, Option<f64>) {
-    let mut timed: Vec<(f64, usize)> = Vec::new();
-    for (p, part) in parts.iter().enumerate() {
-        for &i in part {
-            if let Some(t) = facts[i].t.filter(|_| facts[i].reliable()) {
-                timed.push((t, p));
-            }
-        }
-    }
-    timed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let gap = rhythm(&timed.iter().map(|x| x.0).collect::<Vec<_>>());
-    let mut votes: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-    let (mut run, mut last) = (0usize, None::<f64>);
-    for (t, p) in &timed {
-        if let (Some(l), Some(g)) = (last, gap) {
-            if t - l > g {
-                run += 1;
-            }
-        }
-        last = Some(*t);
-        let v = votes.entry(*p).or_default();
-        match v.iter_mut().find(|(r, _)| *r == run) {
-            Some(slot) => slot.1 += 1,
-            None => v.push((run, 1)),
-        }
-    }
-    let mut by: Vec<((bool, usize), Vec<usize>)> = Vec::new();
-    for p in 0..parts.len() {
-        let key = match (votes.get(&p), gap) {
-            (Some(v), Some(_)) => {
-                let mut best = v[0];
-                for x in v {
-                    if x.1 > best.1 {
-                        best = *x;
-                    }
-                }
-                (true, best.0)
-            }
-            _ => (false, p),
-        };
-        match by.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, ps)) => ps.push(p),
-            None => by.push((key, vec![p])),
-        }
-    }
-    let size = |ps: &Vec<usize>| ps.iter().map(|p| parts[*p].len()).sum::<usize>();
-    let mut out: Vec<Vec<usize>> = by.into_iter().map(|(_, ps)| ps).collect();
-    out.sort_by_key(|ps| std::cmp::Reverse(size(ps)));
-    if let Some(trace) = trace {
-        trace.push(json!({"step": "зйомки (рівень 1)", "pause": gap.filter(|g| *g != 0.0).map(|g| g.round_ties_even() as i64),
-                          "outings": out.iter().filter(|ps| size(ps) > 1).count()}));
-    }
-    (out, gap)
-}
-
 /// What `events` found.
 pub struct Events {
     pub ids: Vec<String>,
     /// Parts (groups without chains) as file ids.
     pub groups: Vec<Vec<String>>,
-    /// Outings as positions into `groups`.
+    /// Positions into `groups`, one part each: parts are no longer glued into outings by the time rhythm
+    /// (docs/decisions.md, 2026-12-23). Kept as a list so the callers stay as they were.
     pub sessions: Vec<Vec<usize>>,
+    /// Always `None` since the rhythm step is gone (kept for the stored JSON's shape).
     pub pause: Option<f64>,
     pub outing: bool,
-    /// Mean probability of each member among its observed neighbours in the same outing.
+    /// Mean probability of each member among its observed neighbours in the same part.
     pub member_support: BTreeMap<String, f64>,
     pub model: Model,
     /// Graphs that vote almost the same on almost every pair.
@@ -1184,8 +1121,8 @@ impl Events {
     }
 }
 
-/// Outings and their parts from the fused graphs (Python: `fusion.events` without a previous result;
-/// Rust always recomputes, see docs/rust-core.md).
+/// Parts (groups without chains) from the fused graphs, where every graph votes and none decides alone
+/// (Python: `fusion.events` without a previous result; Rust always recomputes, see docs/rust-core.md).
 pub fn events(facts: &[Facts], monotone: bool, outing: bool) -> Events {
     events_with(
         facts,
@@ -1239,11 +1176,14 @@ pub fn events_with(
         json!({"step": "групи без ланцюжків", "events": gs.iter().filter(|g| g.len() > 1).count(),
                       "largest": largest}),
     );
-    let (outs, gap) = if outing {
-        ((0..gs.len()).map(|i| vec![i]).collect(), None)
-    } else {
-        sessions(facts, &gs, Some(&mut trace))
-    };
+    // every part stands on its own: no step glues parts together by the time rhythm on top of the votes,
+    // since time is only one of the graphs (the user, 2026-12-23; docs/decisions.md)
+    let mut outs: Vec<Vec<usize>> = (0..gs.len()).map(|i| vec![i]).collect();
+    if !outing {
+        // largest first, as the outings were
+        outs.sort_by_key(|ps| std::cmp::Reverse(gs[ps[0]].len()));
+    }
+    let gap: Option<f64> = None;
     let mut parts: Vec<Vec<usize>> = Vec::new();
     let mut sess: Vec<Vec<usize>> = Vec::new();
     for ps in &outs {
