@@ -1144,6 +1144,10 @@ fn main() {
         debug_series(&f, &t);
         return;
     }
+    if let Ok(dir) = std::env::var("EXPORT") {
+        export_for_clustering(&dir);
+        return;
+    }
     if std::env::var("COMBINE").is_ok() {
         combine_report();
         return;
@@ -2192,5 +2196,99 @@ fn combine_report() {
             100.0 * mean(4),
             mean(5)
         );
+    }
+}
+
+// ------------------------------------------------------------------ export for the clustering comparison
+
+/// Writes, for each test archive, what another program needs to try other ways of grouping on the same
+/// input: the right answers, the app's own groups, every file's look and the app's probability for every
+/// pair of files (`EXPORT=<dir>`; see notes/clustering-compare.md).
+fn export_for_clustering(dir: &str) {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).unwrap();
+    for seed in [7u64, 11, 23] {
+        let (facts, truth, _) = archive(seed);
+        let n = facts.len();
+        let start = std::time::Instant::now();
+        let ev = fusion::events(&facts, true, false);
+        let app_events_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let index: HashMap<&str, usize> = facts
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id.as_str(), i))
+            .collect();
+        let mut part = vec![-1i64; n];
+        let mut outing = vec![-1i64; n];
+        for (k, g) in ev.groups.iter().enumerate() {
+            for id in g {
+                part[index[id.as_str()]] = k as i64;
+            }
+        }
+        for (o, s) in ev.sessions.iter().enumerate() {
+            for k in s {
+                for id in &ev.groups[*k] {
+                    outing[index[id.as_str()]] = o as i64;
+                }
+            }
+        }
+        let start = std::time::Instant::now();
+        let thing_groups = series::same_thing_parts(&facts);
+        let app_thing_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let mut thing = vec![-1i64; n];
+        for (k, g) in thing_groups.iter().enumerate() {
+            for i in g {
+                thing[*i] = k as i64;
+            }
+        }
+        let mut f = std::fs::File::create(format!("{dir}/{seed}_files.tsv")).unwrap();
+        writeln!(f, "i\tshoot\tshoot_day\tthing\tseries\tproduct\tt\tfolder\tcamera\tlat\tlon\tapp_part\tapp_outing\tapp_thing").unwrap();
+        for i in 0..n {
+            let t = &truth[i];
+            let (lat, lon) = facts[i].gps.unwrap_or((f64::NAN, f64::NAN));
+            writeln!(
+                f,
+                "{i}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{lat}\t{lon}\t{}\t{}\t{}",
+                t.shoot,
+                t.shoot_day,
+                t.thing.map(|x| x as i64).unwrap_or(-1),
+                t.series.map(|x| x as i64).unwrap_or(-1),
+                t.product as u8,
+                facts[i].t.unwrap_or(f64::NAN),
+                facts[i].folders.first().cloned().unwrap_or_default(),
+                facts[i].camera.clone().unwrap_or_default(),
+                part[i],
+                outing[i],
+                thing[i]
+            )
+            .unwrap();
+        }
+        let mut look = Vec::with_capacity(n * DIM * 4);
+        for fa in &facts {
+            for x in fa.look.as_ref().unwrap() {
+                look.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        std::fs::write(format!("{dir}/{seed}_look.f32"), look).unwrap();
+        let all: Vec<Pair> = (0..n)
+            .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+            .collect();
+        let start = std::time::Instant::now();
+        let p = ev.model.score(&fusion::levels(&facts, &all, &ev.model.graphs));
+        let score_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let mut bytes = Vec::with_capacity(p.len() * 8);
+        for x in &p {
+            bytes.extend_from_slice(&x.to_le_bytes());
+        }
+        std::fs::write(format!("{dir}/{seed}_p.f64"), bytes).unwrap();
+        std::fs::write(
+            format!("{dir}/{seed}_meta.json"),
+            serde_json::json!({"n": n, "dim": DIM, "app_events_ms": app_events_ms,
+                "app_thing_ms": app_thing_ms, "score_all_pairs_ms": score_ms,
+                "graphs": ev.model.graphs.iter().map(|g| g.name().to_string()).collect::<Vec<_>>()})
+            .to_string(),
+        )
+        .unwrap();
+        println!("seed {seed}: {n} files, {} pairs written to {dir}", p.len());
     }
 }
