@@ -374,7 +374,8 @@ agreed to this plan («Да, думаю, так і робимо»).
   space (a journal of labels, 2.1 (1)), and the database must move out of the space folder.
 - **Built (2026-12-24):** the database, previews and models are on the device, and until the journal exists each device
   keeps in the space a copy of what the user entered, so a backup or another computer gets his labels. See
-  decisions.md, "The database, previews and models live on the device: how it is built".
+  decisions.md, "The database, previews and models live on the device: how it is built". The journal that replaces
+  that copy: [journal.md](journal.md) (2026-12-24).
 
 ### 1.26 Several spaces in one window (chat of 2026-12-16)
 
@@ -436,6 +437,9 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
 
 ### 2.1 Data: journals, not a synced database
 
+*(2026-12-24: the user said «Давай журнал», and that it must hold changes to files and other data, not only labels.
+The journal's build, with what differs from the points below, is in [journal.md](journal.md).)*
+
 1. The real data of a space is a **journal of changes**: small append-only files, each device writing only into
    its own folder (for example `.skrynia/journal/<device>/`) and never touching another device's files. Any sync
    tool then copies journals without conflicts. Reason: a SQLite file changed on two devices between syncs, or
@@ -446,6 +450,7 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
    syncing the folder with any tool needs no settings.
 3. The journal starts from zero (the first entries are "file added, hash, size"), and Скриня writes a
    **snapshot** of the state now and then, so a rebuild needs the last snapshot plus the later changes.
+   *(2026-12-24: no snapshots for now; reading a whole journal takes seconds, journal.md, section 8.)*
 4. Journal and snapshots describe every file (hash, size, labels, which device has it) but do not contain files.
    So each device has the full catalogue even when it holds only some files.
 5. Name of the hidden folder: something like `.skrynia`. On Windows it needs the hidden attribute (a leading dot
@@ -467,6 +472,7 @@ Proposed by the assistant, not confirmed by the user. Where the user reacted, it
 
 1. Labels are bound to the file's content hash, not its name, so a rename or move by hand keeps them. A file
    deleted by hand keeps its labels for a while, and they come back if the same file comes back. How long, open.
+   *(2026-12-24, default: with no time limit, journal.md, section 4.)*
 2. Finding what changed: Скриня compares two snapshots of the folder (path, size, date, hash). Same hash, new
    path = rename; same path, new hash = content changed; a slightly edited photo can be matched by a similar
    hash, and if in doubt Скриня asks. While the app runs, the system reports changes; a full comparison is needed

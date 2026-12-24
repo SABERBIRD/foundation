@@ -2272,3 +2272,30 @@ model now apply to all spaces on this device.)*
 
 **Known limits.** The database of a space he removed or deleted stays on the device; nothing deletes it by itself. A
 drive letter that changed is not searched for: he opens the folder once and it is recognised.
+
+## The journal of every change in a space (the user, 2026-12-24 17:03, typed)
+
+His words: «Давай журнал, але в ньому ж повинні бути не тільки мітки, правильно, а ще й інші дані, бо змінюватись
+будуть не тільки мітки, а й самі файли, правильно ж?» The assistant's answer: files (added, renamed, moved, changed,
+deleted, brought back), his data (labels, «Так/Ні», names of people, descriptions, dates), and by each entry who did it
+and on which device; the files themselves are not in the journal. Carrying files and journals between devices is a
+separate step after this one. The build is described in [journal.md](journal.md).
+
+- **Each device writes only its own files** in `.skrynia/journal/<device>/`, one readable line an entry (the proposal
+  of `docs/spaces-and-devices.md` 2.1, now taken).
+- **Two parts:** `files` (what the space holds) and `own` (his labels, answers, people, notes). When spaces are shared,
+  only `files` goes to other people, so his labels and answers stay his (2026-12-12, 2026-12-15).
+- **Every entry has its author** (user and device). A file put into the folder outside Скриня has no author
+  (2026-12-16).
+- **Newer is decided by the order in the journal**, not by clocks; labels merge; an edit beats a delete; the replaced
+  value stays in the journal (2026-12-11, 2026-12-19).
+- **The database can be made again from the journal**, on another computer or after a loss. The copy of his labels in
+  `.skrynia/saved/` goes once the journal has been written and checked.
+
+**Defaults, each open to his word:**
+- *(Basic change.)* **Скриня now notices what is done in the folder by hand** (when the space opens, when he comes
+  back to the window, and every few minutes): a renamed or moved file is followed, a changed one is read again, a new
+  one is added, a missing one leaves the pages. Until now none of this was noticed.
+- A file changed by hand or by another program keeps his labels, date and answers (open in 2.2 (2)).
+- Labels of a file deleted by hand are kept with no time limit and come back with the file (open in 2.2 (1)).
+- The same label typed on two devices is one label, as when it is typed twice on one.

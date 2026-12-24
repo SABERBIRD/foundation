@@ -37,6 +37,7 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
 | `skrynia-slices` | The label filter («і / або / без», kind, date, people, place), label notes with aliases, and saved filters (slices) as small files in the space's service folder. | Label filter |
 | `skrynia-home` | Where a space's database, previews, models and tools are on this device; moving them out of the space's folder; the copy of what the user entered that stays in the folder. | 2026-12-24 |
+| `skrynia-changes` | The journal of every change in a space ([journal.md](journal.md)): what a transaction changed, written with its author; merging the journals of several devices; the database made again from them; noticing changes made in the folder by hand. | 2026-12-24 |
 | `skrynia-app-core` | What the window asks of the core: browsing and search, one file with all that is known of it, the face groups and naming, the background work with pause and progress, the dictation session with the microphone. Tested without a window. | Milestone 7 |
 | `skrynia-app` | The Tauri shell and its HTML interface. Talks only to `skrynia-app-core`. | Milestone 7 |
 
