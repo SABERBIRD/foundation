@@ -93,3 +93,11 @@ S54 With a folder or label chosen, every chip shows its number among the found f
 S55 Typing «шр» in «Знайти мітку» leaves only labels with that part in a word, the part marked; Esc clears it.
 S56 «…» on a label chip opens its settings at the right (rename, the three switches, «Інші назви», «Об'єднати…»); on a phone the panel slides from the left and a tap filters and closes it.
 
+
+## Several spaces in one window (2026-12-24)
+S57 One archive open, then «Параметри» → «Сховища» → «Створити нове…» → the emoji picker → a folder: the window now has two spaces; the old one asks for its emoji once; the sidebar shows «Усі сховища» and the two emoji at its bottom, the new space marked.
+S58 A click on the other emoji (or a two-finger swipe over the sidebar) moves into that space: «Усі файли» shows only its files, the search field shows its emoji with a small magnifier, «Папки» marks its root.
+S59 «Усі сховища»: the grid shows the files of both spaces, each tile with its space's emoji, the plain magnifier in the field; a word in one space's file names finds it; a label name that exists in both spaces finds the files of both.
+S60 In «Усі сховища» one click on a tile opens the viewer; adding a label there puts it on the file in its own space.
+S61 «Параметри»: «Усі сховища» off → its button and its row in the tree go away; a space switched off «У пошуку по всіх сховищах» leaves the all-spaces grid.
+S62 «Прибрати з вікна» on a space: it leaves the window, its folder stays; with one space left the row of buttons is gone and the field shows the plain magnifier.

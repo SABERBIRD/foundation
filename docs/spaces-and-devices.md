@@ -408,6 +408,9 @@ The user agreed to record this («Да, я думаю, записуй»). The fu
 - Open: what the buttons look like, where the all-spaces view stands among the spaces, and the swipe on a phone.
   The buttons follow a familiar pattern; nothing new is invented for them.
 
+*(2026-12-24: built in today's layout, see decisions.md, "Several spaces in one window: how it is built". The
+buttons are a row of the spaces' emoji at the bottom of the sidebar, «Усі сховища» first.)*
+
 **Versions of a file are history**
 - **No separate per-file versioning.** The space's change journal (2.1) already records what happened to every
   file and is where going back is done.

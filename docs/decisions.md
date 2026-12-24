@@ -2144,3 +2144,53 @@ answer: «не супер, але давай поки так». **Decided for no
 - He called it «не супер»: it may be revisited. The half-circle panel tabs and the Telegram-like back of 2026-12-16
   stay ideas for later.
 
+
+## Several spaces in one window: how it is built (2026-12-24)
+
+He said «го кілька сховищ в одному вікні». This builds the decisions of 2026-12-16 ("Several spaces in one
+window", "Settings belong to the device", "The same file in several spaces") and 2026-12-19 ("Switching spaces,
+the all-spaces view…") in today's layout. The tree goes into the «Папки» panel for now; once «Файли» is built
+(2026-12-24, "Folders and labels on one page") the same tree is its «Теки» tab. **Built.** Details that the
+decisions left open are settled here as defaults; each says so.
+
+- **Where the list lives.** The spaces opened in the window are a setting of the device (settings file of the
+  app, not the space): their folders in the order they were added, which one he is in, «Усі сховища» on or off,
+  and the spaces left out of the search over all spaces. A space's own emoji lives in the space
+  (`.skrynia/space.json`), so it travels with the folder (spaces-and-devices.md 1.5). A window that had one
+  archive before keeps it as its first space.
+- **Adding a space.** «Відкрити наявне…» and «Створити нове…» in «Параметри» → «Сховища» (and on the welcome
+  screen) add a space next to the ones already open and move him into it. *(Basic change: before this, they
+  replaced the archive that was open.)* «Прибрати з вікна» on a space's row closes it in this window only; its
+  folder and files stay as they are.
+- **The emoji.** Making a space asks for its emoji first. Adding a space that has none asks too, and so does a
+  space already open once a second space joins it. The picker shows only Скриня's own set: Noto Emoji pictures
+  (Google, Apache 2.0), the proposal of 2026-12-16, about 180 of them in groups, shipped with the window. A click
+  on the emoji of a space's row in «Параметри» changes it.
+- **Moving between spaces (the side panel).** With two or more spaces, a row of buttons at the bottom of the
+  sidebar, above «Параметри»: «Усі сховища» first (when on), then the spaces' emoji in their order; the one he is
+  in is marked; the name shows on hover. This is the pattern of the Arc browser (spaces as icons at the bottom of
+  the sidebar, two-finger swipe between them). A **two-finger swipe left or right** over the sidebar or the second
+  panel moves to the next or previous one, on a trackpad and on a touch screen; it stops at the ends. With one
+  space nothing is shown.
+- **What follows the space he is in.** Every tab works on the space he is in: «Усі файли», search, «Знахідки»,
+  «Люди», «Нотатки», «Розповіді», «Мітки», «Кошик», «Дублікати», «Параметри» of that space (where new files go,
+  «Ховати 18+»). Adding files puts them into that space.
+- **«Усі сховища».** Shown with two or more spaces, on by default, off with a switch in «Параметри» (a setting of
+  the device). There «Усі файли» shows the files of every space that is not left out, in one grid by date, each
+  tile with the emoji of its space; one search covers them. Labels: one word finds a label of that name in every
+  space (2026-12-09); the same name is one suggestion. A file opened there opens in its own space (its card, its
+  labels, the bin). A file with the same bytes in two spaces is one tile with both emoji (it is the same file,
+  2026-12-16). Adding files there asks into which space. A slice is saved in a space, so «Зберегти зріз» is not
+  offered there; the slices of every space are listed. **Open (asked 2026-12-24):** what «Знахідки», «Люди»,
+  «Нотатки», «Розповіді» and «Кошик» show there; until he answers they show the space he was in last.
+- **The tree.** With two or more spaces «Папки» shows «Усі сховища» on top (when on), then each space as a folder
+  with its emoji and name; it opens to show its folders. A click on a space or on one of its folders moves him
+  into that space and opens it. The space he is in is marked in the tree. With one space the tree shows its
+  folders straight away, as before (the open question of 2026-12-16 is left as it was).
+- **The search field.** With two or more spaces: in a space the field shows its emoji with a small magnifier at
+  its lower right; in «Усі сховища» the plain magnifier. With one space, the plain magnifier as before.
+- **A space that cannot be opened now** (a disk that is not connected): its button and its row are grey with
+  «Зараз недоступне»; the other spaces work. It is tried again at the next start.
+- **Background work, one space at a time.** Each space reads its files in its own turn, so two spaces never load
+  their models at once on one computer. The turn passes on when a space has nothing left to read; new files in a
+  space bring it back. The switch «Розбирати файли у фоні» pauses and resumes all of them.
