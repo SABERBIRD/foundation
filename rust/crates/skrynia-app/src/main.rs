@@ -373,7 +373,8 @@ fn start_work(app: &AppHandle, core: &Arc<Core>, key: &str, paused: bool) -> Wor
         let mine = {
             let mut s = state.spaces.lock().unwrap();
             let mine = s.turn.as_deref() == Some(k.as_str()) || s.turn.is_none();
-            if v["idle"] == true && !v["paused"].as_bool().unwrap_or(false) {
+            // resting, or paused (a space not let in yet): the next space may work meanwhile
+            if v["idle"] == true {
                 s.rested(&k);
             }
             mine
