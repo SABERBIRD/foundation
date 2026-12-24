@@ -1476,3 +1476,9 @@ dialog.emoji-pick h3 { margin: 0 0 4px; font-size: 16px; }
 .tree-kids { padding-left: 14px; }
 #space-rows + .set-row, #space-rows .set-row + .set-row { border-top: 1px solid var(--line); }
 .ff-icon.ff-space .ff-mini { width: 12px; height: 12px; }
+
+/* «Усі сховища»: which space a page of one space shows */
+.space-note { display: flex; align-items: center; gap: 8px; margin: 12px 24px 0; padding: 6px 12px; width: fit-content;
+  border-radius: 10px; background: var(--side); color: var(--muted); font-size: 13px; }
+.space-note[hidden] { display: none; }
+.space-note .emo { width: 18px; height: 18px; }

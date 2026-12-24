@@ -68,6 +68,7 @@ function setSpaces(r) {
   $("place-bar").hidden = true;
   drawSpaceBar();
   drawSearchMark();
+  drawSpaceNote(document.body.dataset.rail);
   if ($("space-rows")) drawSpaceRows();
 }
 
@@ -369,4 +370,19 @@ async function askMissingEmoji() {
     try { setSpaces(await invoke("space_emoji", { key: s.key, emoji: e })); } catch (err) { toast(plain(err)); }
   }
   loadTree();
+}
+
+// ---------------------------------------------------------------- the pages of one space in «Усі сховища»
+
+// Only «Усі файли» (with search) and «Папки» cover every space. Every other page («Знахідки», «Люди»,
+// «Нотатки», «Розповіді», «Кошик», «Мітки»…) shows the space he was in last (his pick, 2026-12-24), and says
+// which one at its top.
+const ALL_PAGES = new Set(["search", "folders-root", "setup"]);
+function drawSpaceNote(tab) {
+  const note = $("space-note");
+  if (!note) return;
+  const s = inAll() && several() && tab && !ALL_PAGES.has(tab) ? spaceByKey(spaces.last) : null;
+  note.hidden = !s;
+  if (!s) return fill(note);
+  fill(note, emojiPic(s.emoji), el("span", { text: `Сховище «${s.name}», де ти був останнім` }));
 }

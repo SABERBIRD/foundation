@@ -257,6 +257,7 @@ function showTab(name) {
 function markRail(name) {
   document.body.dataset.rail = name;
   panel2(name);
+  if (typeof drawSpaceNote === "function") drawSpaceNote(name);
   document.querySelectorAll("nav.pages button").forEach((x) => {
     x.classList.toggle("on", x.dataset.tab === name);
     if (x.dataset.tab === name) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
