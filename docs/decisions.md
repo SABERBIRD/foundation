@@ -954,6 +954,8 @@ description with pictures is in `notes/design-loop/final/SPEC.md` (project files
 - **A second panel** beside the sidebar in two tabs only (his ask 13:53): in «Папки» the folder tree, in «Мітки» the
   list of labels with a search of its own. It is about 240 px wide and can be collapsed; its width and state are
   kept. Other tabs have no second panel. The tree was there before (design-review.md) and is not to be dropped.
+  *(Superseded 2026-12-24: one «Файли» tab with one panel that has two tabs, «Теки» and «Мітки» — see "Folders and
+  labels on one page" at the end.)*
 - The rest as in SPEC.md: floating search with slice chips under it, large month names, an even grid without
   captions, years in a strip of their own at the right, the file on black with «Відомості» at the right, the label
   page with a cover, findings as cards with «Так» / «Ні», a light and a dark theme.
@@ -2102,4 +2104,43 @@ him»; «All graphs vote… no hand rules»; time, folder, format and camera are
   a family archive is one group.
 - **Measured on test data only** (the simulated archive and made-up face vectors). His own archive is the next
   check: the measuring program reads his labels of people and things as the right answers.
+
+## Folders and labels on one page (the user, 2026-12-20 to 2026-12-24, typed)
+
+He found the separate pages wooden: «окрема сторінка з тегами, окреме дерево файлів… виглядає якось не дуже
+зручно». He looked at a prototype with three variants (one panel with folders and labels together, as in Finder or
+Gmail; one panel with two tabs, as in Obsidian or digiKam; no panel, search only, as in Google Photos). He chose the
+panel with tabs: «найкраще підходить другий… явно краще за інші два». Labels as a long list were the main trouble
+(«Списком мітки - незручно»), so the labels tab was redrawn with a search, recent labels and all labels as chips. His
+answer: «не супер, але давай поки так». **Decided for now, not built.** Prototype: the page «Скриня: теки й мітки на
+одній сторінці» (claude.ai), source in the project files `notes/prototypes/one-page-folders-labels.html`.
+
+- **One tab «Файли»** replaces «Усі файли», «Папки» and «Мітки» in the sidebar. The other tabs (Знахідки, Люди,
+  Нотатки, Розповіді, Кошик, Параметри) stay as they are.
+- **Beside the sidebar one panel with two tabs, «Теки» and «Мітки»**, and a search field of its own under them
+  («Знайти теку» / «Знайти мітку»). The right side is always the same grid of files. This replaces the second panel
+  of 2026-12-13 (two panels in two tabs).
+- **«Теки»**: the one tree of 2026-12-16: «Усі сховища» on top, each space a top folder with its emoji. A number
+  beside each folder: its files under the labels now chosen; folders with none are pale.
+- **«Мітки», from the top**: «Вибрані» (labels now in the filter, highlighted), «Недавні» (the 12 labels he used
+  last; the one just used comes first), «Усі мітки» as chips, several in a row (like keywords in Lightroom), most
+  files first. The number on a chip is its files among those now in the grid; labels with none are pale at the end
+  («Немає серед цих файлів»). Typing in the field leaves only labels that have the typed part in any word of the
+  name, the part marked; Esc or × clears it.
+- **A click on a folder** shows that folder in the grid and puts a folder chip into the search field; search is then
+  limited to it (the 2026-12-16 rule). **A click on a label** shows the files with it in the current folder and puts
+  a «#» chip into the field; a second click takes it off. **Ctrl/⌘-click** on a label adds it as «і». Under the
+  field, while a filter is on, a row «Разом із цим:» shows the labels that the found files also carry, with numbers;
+  a press adds one as «і». This row is the same on every device; with no filter the row shows slices and the most
+  used labels, as before.
+- **The label page moves into a side panel.** «…» on a chip (or beside the name over the grid when one label is
+  chosen) opens the label's settings at the right: name renamed in place, «Показувати файли мітки скрізь»,
+  «Чутливе», «18+», «Інші назви», «Об'єднати з іншою міткою». A click on a label no longer opens its own page.
+- **Phone**: the same panel slides in from the left (☰ or a swipe from the edge), with the sections (Знахідки,
+  Нотатки, Кошик…) as rows above its two tabs, as in Gmail. A tap on a folder or label filters and closes the panel.
+- **Basic behaviour changes** (his rule: the window says it once): the three tabs become one; a click on a label
+  filters instead of opening a page. First time: «Теки й мітки тепер на одній сторінці: клік на мітку показує її
+  файли».
+- He called it «не супер»: it may be revisited. The half-circle panel tabs and the Telegram-like back of 2026-12-16
+  stay ideas for later.
 

@@ -82,5 +82,14 @@ S47 A label «Crystal Plus Hester» on two files. In the search field «Plus», 
 
 ## Round 3 of the UX loop (2026-12-13)
 S48 After two labels are merged, «Повернути» in the note brings both back with their files.
-S49 «Папки» and «Мітки» have a second panel (folder tree; labels with a search); it hides and shows, other tabs have none.
+S49 «Папки» and «Мітки» have a second panel (folder tree; labels with a search); it hides and shows, other tabs have none. *(Replaced by S51–S56 once «Файли» is built.)*
 S50 «Розповіді»: import cards by years and months, a line on what a card is, no «подія»; one click opens a card; the opened header stays on top.
+
+## Folders and labels on one page (2026-12-24, decided, not built)
+S51 The sidebar has «Файли» and no «Усі файли», «Папки», «Мітки»; beside it one panel with the tabs «Теки» and «Мітки»; the grid is the same under both.
+S52 «Теки»: a click on a folder shows it in the grid, puts a folder chip in the search field and limits search to it; × on the chip goes back to all spaces.
+S53 «Мітки»: «Недавні» (12) above «Усі мітки» as chips, most files first; a click on a label filters the grid in the current folder and moves it to the front of «Недавні»; a second click takes it off; Ctrl/⌘-click adds it as «і».
+S54 With a folder or label chosen, every chip shows its number among the found files; labels with none are pale at the end under «Немає серед цих файлів».
+S55 Typing «шр» in «Знайти мітку» leaves only labels with that part in a word, the part marked; Esc clears it.
+S56 «…» on a label chip opens its settings at the right (rename, the three switches, «Інші назви», «Об'єднати…»); on a phone the panel slides from the left and a tap filters and closes it.
+
