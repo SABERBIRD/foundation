@@ -1718,9 +1718,9 @@ agreed at 18:10: «Да, думаю, так і робимо.» Details: [spaces-
 - **The database, previews and cache live outside the space folder**, one set per device, never copied by a sync.
 - **Open:** hidden dot-folder or visible folder for labels; `.md` or an own extension that opens Скриня on the
   label's page (not important now, his words). Visible `.md` files would show in Obsidian as notes.
-- **Needed in code before two devices share a space (not done here):** write which label is on which file into
-  the space (a journal of labels; today it is only in `skrynia.sqlite`), and move `skrynia.sqlite` out of the
-  space folder.
+- **Needed in code before two devices share a space:** write which label is on which file into the space (a journal
+  of labels; today it is only in `skrynia.sqlite`; not done yet), and move `skrynia.sqlite` out of the space folder
+  (built 2026-12-24, "The database, previews and models live on the device: how it is built").
 
 ## One feature for the user, a different inside on each device (the user, 2026-12-15 20:29, typed)
 
@@ -2194,3 +2194,79 @@ decisions left open are settled here as defaults; each says so.
 - **Background work, one space at a time.** Each space reads its files in its own turn, so two spaces never load
   their models at once on one computer. The turn passes on when a space has nothing left to read; new files in a
   space bring it back. The switch «Розбирати файли у фоні» pauses and resumes all of them.
+
+## The database, previews and models live on the device: how it is built (2026-12-24)
+
+He said «Го, винось базу» to: «Далі я б винесла базу, прев'ю й моделі з теки сховища. Тоді моделі не доведеться
+ставити в кожне нове сховище окремо, а в теці лишаться твої файли.» This builds the decision of 2026-12-15 ("What
+travels with the space and what stays on the device") and "Settings belong to the device" (2026-12-16). **Built.**
+What the decisions left open is settled here as defaults; each says so.
+
+**Where things are**
+
+- **On the device**, in the app's own local data folder (`%LOCALAPPDATA%\ua.skrynia.app` on Windows, the matching
+  folder on macOS and Linux, the app's sandbox on a phone):
+  - `spaces/<space id>/`: that space's `skrynia.sqlite`, its copies made before an upgrade, and `кеш/` (previews and
+    video copies for playing);
+  - `моделі/`, `інструменти/`, `.skrynia/device/`: the recognition models, the tools and this device's choice of
+    models, **one set for every space** on the device.
+- **In the space's folder**: his files (`Оригінали`, `Нотатки`, `Диктування`, `Розповіді`, the bin) and `.skrynia/`
+  with what travels with the space: label notes, slices, stories' answers, the duplicates' learning, the emoji, the
+  space's id, and the kept copy of what he entered (below).
+- **Paths to originals** are now per device too (the open point of 2026-12-15): they are in the database, and the
+  shared folder holds none.
+
+**How a space finds its database.** `.skrynia/space.json` carries the space's `id` (a UUID). The device keeps, beside
+each database, the folder where it last saw that space.
+
+- *Moved, renamed, another drive letter*: the folder has the id, the old place is gone, so the same database is
+  used and the paths to originals follow the folder. Opening it in the window is enough; its old, unreachable row in
+  the list is replaced.
+- *A copy of the folder on the same device* (a backup): the id's old place still holds the same space, so the copy
+  gets an id and a database of its own. Two folders never share one database. The two paths are first checked to be
+  really two folders (a file written through one is looked for through the other), so a network name or a link to
+  the same folder does not make it a copy.
+- *No `.skrynia` any more*: if the device knows this path and the files its database lists are there, the same
+  database is used.
+
+**Nothing he entered is lost with the folder.** Until now a copy of the space's folder carried the database with it:
+labels, Так/Ні, names of people, dates. Which label is on which file is still only in the database (the journal of
+2.1 is the next step), so moving the database out alone would quietly drop all that from every backup and from the
+folder opened on another computer. Therefore each device keeps in the space **a copy of what he entered**:
+`.skrynia/saved/<device>.sqlite`.
+
+- It is an ordinary database of the same schema without what the device can work out again: read text, faces,
+  descriptions, look vectors, search index, queues, suggestions. It is a few megabytes, not hundreds.
+- It is written whole beside the old one and put in its place, so any sync tool may copy it. Each device writes only
+  its own file (2.1 (1)). It follows a change within about half a minute (more
+  slowly for a large space on a slow disk) and is brought up to date when the window closes.
+- **A folder with no database on this device** (another computer, Windows installed anew, a backup) gets one from the
+  newest copy: labels, answers, people and dates are there at once, and the background work reads the files again.
+- It holds his own labels and answers, which never go to other people by themselves (2026-12-15). So a space shared
+  with others, once those exist, must not carry this file.
+- It is a copy, **not sync**: two devices that both have a database do not see each other's later labels. That needs
+  the journal with authors (2026-12-16), which replaces this copy.
+
+**The move of an existing space** happens by itself when the window opens it.
+
+1. *The database first*, before the space opens: it is closed properly (all of it in one file), copied to the device,
+   the copy is read back and compared, and only then put in its place; the old one is set aside in
+   `.skrynia/moved.sqlite` and deleted at the next start, once the new one has opened. Cut off at any point, the next
+   start finishes or begins again; there is never a moment with no whole database.
+2. *Models and tools*, then *previews and video copies*, in the background while the window works. Each file is
+   copied under a temporary name, put in place, and only then deleted from the space. Until a preview is moved it is
+   shown from the old place. On the same disk a folder is simply renamed. Nothing is downloaded again.
+3. *A second space with models of its own*: what the device lacks is taken, what it already has byte for byte is
+   deleted from the space, and a different model for the same job stays where it is, untouched.
+- **Not enough room on the device's disk** (default: a gigabyte must stay free for the database and the models, five
+  for previews and video copies): that part stays in the space and works from there as before; «Параметри» →
+  «Сховища» says so. It is tried again at every start.
+- **Another program holds the database** (an older window still open): nothing moves this time.
+- An archive of an older schema is brought up to date first, in its folder, and then moved.
+
+**What he sees.** One line in «Що нового»; while the move goes on, its progress in the space's row in «Параметри»;
+recognition installed once works in every space, also a new one. *(Basic change: «Встановити» and the choice of a
+model now apply to all spaces on this device.)*
+
+**Known limits.** The database of a space he removed or deleted stays on the device; nothing deletes it by itself. A
+drive letter that changed is not searched for: he opens the folder once and it is recognised.

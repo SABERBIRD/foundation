@@ -101,3 +101,8 @@ S59 «Усі сховища»: the grid shows the files of both spaces, each til
 S60 In «Усі сховища» one click on a tile opens the viewer; adding a label there puts it on the file in its own space.
 S61 «Параметри»: «Усі сховища» off → its button and its row in the tree go away; a space switched off «У пошуку по всіх сховищах» leaves the all-spaces grid.
 S62 «Прибрати з вікна» on a space: it leaves the window, its folder stays; with one space left the row of buttons is gone and the field shows the plain magnifier.
+
+## The database, previews and models on the device (2026-12-24)
+S64 An archive of the older layout (`skrynia.sqlite`, `кеш`, `моделі`, `інструменти` in its folder) opens as before: the same files, labels and pictures, also while the move goes on; afterwards none of the four is left in the folder.
+S65 «Параметри» → a model installed once is «Встановлено» in every space of the window, also in a new one.
+S66 A copy of a space's folder opened beside it is a space of its own with the same files and the labels he put; a label added in one does not appear in the other.

@@ -372,6 +372,9 @@ agreed to this plan («Да, думаю, так і робимо»).
   folder, label notes are written to `.skrynia/labels/`, and which label is on which file is kept only in the
   database. Before two devices can share one space, which label is on which file must also be written into the
   space (a journal of labels, 2.1 (1)), and the database must move out of the space folder.
+- **Built (2026-12-24):** the database, previews and models are on the device, and until the journal exists each device
+  keeps in the space a copy of what the user entered, so a backup or another computer gets his labels. See
+  decisions.md, "The database, previews and models live on the device: how it is built".
 
 ### 1.26 Several spaces in one window (chat of 2026-12-16)
 
