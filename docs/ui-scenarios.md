@@ -101,3 +101,4 @@ S59 «Усі сховища»: the grid shows the files of both spaces, each til
 S60 In «Усі сховища» one click on a tile opens the viewer; adding a label there puts it on the file in its own space.
 S61 «Параметри»: «Усі сховища» off → its button and its row in the tree go away; a space switched off «У пошуку по всіх сховищах» leaves the all-spaces grid.
 S62 «Прибрати з вікна» on a space: it leaves the window, its folder stays; with one space left the row of buttons is gone and the field shows the plain magnifier.
+S63 In «Усі сховища», «Люди», «Знахідки», «Нотатки», «Розповіді» and «Кошик» show the space he was in last, with a line at the top naming it with its emoji; «Усі файли» and «Папки» have no such line.

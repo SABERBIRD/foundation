@@ -1227,6 +1227,21 @@ def s61(w):
     call_async(w, "invoke('space_hide',{key:arguments[0],hidden:false}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", SPACE2["data"])
 
 
+def s63(w):
+    """«Усі сховища»: the pages of one space show the space he was in last and say so at the top; «Усі файли» does not."""
+    home_any(w)
+    w.click(w.find('#space-bar .space-btn[data-space="*"]'))
+    w.wait("return spaces.now==='*'", "не перейшло в «Усі сховища»")
+    check(w.js("return document.getElementById('space-note').hidden"), "у «Усіх файлах» є рядок про одне сховище")
+    last = w.js("return spaceByKey(spaces.last).name")
+    for tab in ["findings", "people", "dictate", "story", "trash"]:
+        w.tab(tab)
+        w.wait("return !document.getElementById('space-note').hidden && document.getElementById('space-note').innerText.includes(arguments[0]) && !!document.querySelector('#space-note img')",
+               f"на «{tab}» немає рядка про сховище «{last}»", 10, last)
+    w.tab("search")
+    check(w.js("return document.getElementById('space-note').hidden"), "рядок лишився в «Усіх файлах»")
+
+
 def s62(w):
     """«Прибрати з вікна»: the space leaves the window, its folder stays; with one space the row is gone and the field
     shows the plain magnifier."""
@@ -1249,7 +1264,7 @@ SCENARIOS = {"S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
              "S48": s48, "S49": s49, "S50": s50,
-             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S62": s62}
+             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S62": s62}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

@@ -2181,8 +2181,10 @@ decisions left open are settled here as defaults; each says so.
   space (2026-12-09); the same name is one suggestion. A file opened there opens in its own space (its card, its
   labels, the bin). A file with the same bytes in two spaces is one tile with both emoji (it is the same file,
   2026-12-16). Adding files there asks into which space. A slice is saved in a space, so «Зберегти зріз» is not
-  offered there; the slices of every space are listed. **Open (asked 2026-12-24):** what «Знахідки», «Люди»,
-  «Нотатки», «Розповіді» and «Кошик» show there; until he answers they show the space he was in last.
+  offered there; the slices of every space are listed. **Decided (his answer, 2026-12-24 10:46, «Останнє
+  сховище»):** every other page there («Знахідки», «Люди», «Нотатки», «Розповіді», «Кошик», and the same way «Мітки»,
+  «Невпевнено», «Дублікати») shows the space he was in last, and a line at its top says which one: its emoji and
+  «Сховище «…», де ти був останнім». Only «Усі файли» (with search) and «Папки» cover every space.
 - **The tree.** With two or more spaces «Папки» shows «Усі сховища» on top (when on), then each space as a folder
   with its emoji and name; it opens to show its folders. A click on a space or on one of its folders moves him
   into that space and opens it. The space he is in is marked in the tree. With one space the tree shows its
