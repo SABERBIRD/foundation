@@ -167,10 +167,20 @@ pub(crate) fn follow(db: &Path, from: &Path, to: &Path) -> Res<()> {
         .map_err(err)?;
     con.busy_timeout(Duration::from_secs(30)).map_err(err)?;
     for (id, path) in volumes(&con).map_err(err)? {
-        if let Ok(rel) = Path::new(&path).strip_prefix(from) {
-            con.execute("UPDATE volumes SET path=? WHERE id=?", params![to.join(rel).to_string_lossy(), id])
-                .map_err(err)?;
-        }
+        let old = Path::new(&path);
+        let new = match old.strip_prefix(from) {
+            Ok(rel) => to.join(rel),
+            // the same folder written another way (a network name, another case of letters)
+            Err(_) => {
+                let name = |p: Option<&Path>| p.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_lowercase());
+                match old.file_name().map(|n| to.join(n)) {
+                    Some(p) if !old.is_dir() && p.is_dir() && name(old.parent()) == name(Some(from)) => p,
+                    _ => continue,
+                }
+            }
+        };
+        con.execute("UPDATE volumes SET path=? WHERE id=?", params![new.to_string_lossy(), id])
+            .map_err(err)?;
     }
     Ok(())
 }

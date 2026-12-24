@@ -22,8 +22,8 @@ fn old(space: &Path) -> String {
     put(&src.join("лист.txt"), "Привіт");
     let core = Core::open_or_create(space).unwrap();
     core.import(&src, |_, _| {}).unwrap();
-    let id = core.reader().unwrap().query_row("SELECT id FROM files", [], |r| r.get(0)).unwrap();
-    id
+    let con = core.reader().unwrap();
+    con.query_row("SELECT id FROM files", [], |r| r.get(0)).unwrap()
 }
 
 fn open(space: &Path, home: &Home) -> Arc<Core> {
@@ -52,14 +52,14 @@ fn an_old_archive_moves_while_it_is_open() {
     assert_ne!(core.store, core.data);
     let con = core.reader().unwrap();
     // before anything moved: the preview and the tool are found where they are
-    assert_eq!(browse::thumb(&con, &id).unwrap(), space.join(&preview).display().to_string());
+    assert_eq!(Path::new(&browse::thumb(&con, &id).unwrap()), space.join(&preview));
     assert_eq!(core.tools(), space);
     assert!(install::ready(&core.tools(), "video"));
 
     assert_eq!(go(&core, &home), 1);
     assert_eq!(core.tools(), home.dir());
     assert!(install::ready(&core.tools(), "video"));
-    assert_eq!(browse::thumb(&con, &id).unwrap(), core.store.join(&preview).display().to_string());
+    assert_eq!(Path::new(&browse::thumb(&con, &id).unwrap()), core.store.join(&preview));
     assert!(!space.join("кеш").exists() && !space.join("інструменти").exists());
     assert_eq!(core.place.shown()["step"], json!(null));
     // new previews are written beside the database, never into the folder

@@ -118,8 +118,8 @@ fn a_move_cut_off_anywhere_finishes_at_the_next_start() {
         let part = new.with_file_name("skrynia.sqlite.part");
         let note = l.store.join("move.json");
         let sha = |p: &Path| {
-            let out = std::process::Command::new("sha256sum").arg(p).output().unwrap();
-            String::from_utf8(out.stdout).unwrap().split(' ').next().unwrap().to_string()
+            let h = <sha2::Sha256 as sha2::Digest>::digest(fs::read(p).unwrap());
+            h.iter().map(|b| format!("{b:02x}")).collect::<String>()
         };
         fs::rename(&new, &part).unwrap();
         fs::write(&note, format!("{{\"sha256\":\"{}\"}}", sha(&part))).unwrap();
@@ -209,6 +209,28 @@ fn a_moved_or_renamed_folder_keeps_its_database() {
     assert_eq!(m.moved_from.as_deref(), Some(space.as_path()));
     assert_eq!(volume(&m.db()), there.join("Оригінали").to_string_lossy());
     assert_eq!(go(&there, &home).moved_from, None);
+}
+
+/// The database can name the folder in another way than the window does (letters of another case).
+#[test]
+fn a_moved_folder_written_another_way_keeps_its_files() {
+    let d = disk();
+    let (space, home) = (d.root.join("Архів"), Home::at(d.root.join("home")));
+    old_space(&space, 1);
+    let l = go(&space, &home);
+    let con = Connection::open(l.db()).unwrap();
+    let old = d.root.join("АРХІВ").join("Оригінали");
+    con.execute("UPDATE volumes SET path=?", [old.to_string_lossy()]).unwrap();
+    con.execute("INSERT INTO volumes(node_id, name, path, kind) VALUES(1, 'x', '/other/Оригінали', 'hdd')", []).unwrap();
+    drop(con);
+    let to = d.root.join("Нова назва");
+    fs::rename(&space, &to).unwrap();
+    let l = go(&to, &home);
+    let all: Vec<String> = Connection::open(l.db()).unwrap()
+        .prepare("SELECT path FROM volumes ORDER BY id").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    // a folder on another disk that is not there now is not mistaken for it
+    assert_eq!(all, [to.join("Оригінали").to_string_lossy().into_owned(), "/other/Оригінали".into()]);
 }
 
 fn copy_dir(a: &Path, b: &Path) {
