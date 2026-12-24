@@ -35,7 +35,92 @@ function refreshGen({ fresh = false } = {}) {
   return genAsked;
 }
 
+// ---------------------------------------------------------------- several spaces (spaces.js draws them)
+// Every call goes to a space: the one he is in, or in «Усі сховища» («*») the space an id came from. Ids
+// shown in «Усі сховища» carry their space («§3§<id>», tagged by the core or here), so a file opened there
+// opens in its own space. Calls that have an answer over all spaces go there as «*».
+const SPACE_FREE = new Set(["settings", "generation", "open_spaces", "spaces", "space_go", "space_remove", "space_emoji",
+  "space_hide", "all_view_set", "open_archive", "upgrade_archive", "old_folders", "dictate_language"]);
+const OVER_ALL = new Set(["filter_run", "labels_all", "label_suggest", "overview", "slices_list"]);
+let spaces = { now: "", last: "", all_view: true, list: [] };
+const TAG = /^§(\d+)§([\s\S]*)$/;
+const ID_LIKE = /^(?:[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const inAll = () => spaces.now === "*";
+const spaceByNum = (n) => spaces.list.find((x) => x.num === Number(n));
+const spaceByKey = (k) => spaces.list.find((x) => x.key === k);
+// the tags taken off an argument (a file's tag wins over a label's)
+function untagArgs(v, found) {
+  if (typeof v === "string") {
+    const m = TAG.exec(v);
+    if (!m) return v;
+    found.push({ num: Number(m[1]), file: /^[0-9a-f]{64}$/i.test(m[2]) });
+    return m[2];
+  }
+  if (Array.isArray(v)) return v.map((x) => untagArgs(x, found));
+  if (v && typeof v === "object") {
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[untagArgs(k, found)] = untagArgs(x, found);
+    return o;
+  }
+  return v;
+}
+// an answer read from one space while he is in «Усі сховища»: its ids carry that space
+function tagAnswer(v, num) {
+  if (typeof v === "string") return ID_LIKE.test(v) ? `§${num}§${v}` : v;
+  if (Array.isArray(v)) return v.map((x) => tagAnswer(x, num));
+  if (v && typeof v === "object") {
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[ID_LIKE.test(k) ? `§${num}§${k}` : k] = tagAnswer(x, num);
+    return o;
+  }
+  return v;
+}
+function routeCall(cmd, args) {
+  if (SPACE_FREE.has(cmd) || (args && "space" in args)) return { args, num: null };
+  const found = [];
+  const clean = untagArgs(args || {}, found);
+  const tag = found.find((f) => f.file) || found[0];
+  if (tag && spaceByNum(tag.num)) return { args: { ...clean, space: spaceByNum(tag.num).key }, num: inAll() ? tag.num : null };
+  if (!inAll()) return { args: { ...clean, space: spaces.now || null }, num: null };
+  if (OVER_ALL.has(cmd)) return { args: { ...clean, space: "*" }, num: null };
+  const last = spaceByKey(spaces.last) || spaces.list.find((x) => x.open);
+  return { args: { ...clean, space: last ? last.key : null }, num: last ? last.num : null };
+}
+
+// files selected in «Усі сховища» from several spaces: the change is made in each space with its own files
+function splitBySpace(args) {
+  const found = [];
+  untagArgs(args || {}, found);
+  const nums = [...new Set(found.filter((f) => f.file).map((f) => f.num))];
+  if (nums.length < 2) return null;
+  const keep = (v, n) => {
+    if (Array.isArray(v)) return v.filter((x) => { const m = typeof x === "string" && TAG.exec(x); return !m || Number(m[1]) === n; }).map((x) => keep(x, n));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, keep(x, n)]));
+    return v;
+  };
+  return nums.map((n) => keep(args, n));
+}
+
+// a call that skips what the window keeps (a file read ahead), still sent to its own space
+async function coreRouted(cmd, args) {
+  const routed = routeCall(cmd, args);
+  const v = await coreInvoke(cmd, routed.args);
+  return routed.num == null ? v : tagAnswer(v, routed.num);
+}
+
 async function invoke(cmd, args = {}) {
+  const parts = SPACE_FREE.has(cmd) || READS.has(cmd) ? null : splitBySpace(args);
+  if (parts) {
+    let last;
+    for (const a of parts) last = await invoke(cmd, a);
+    return last;
+  }
+  const routed = routeCall(cmd, args);
+  if (routed.num == null) return invokeIn(cmd, routed.args);
+  return tagAnswer(await invokeIn(cmd, routed.args), routed.num);
+}
+
+async function invokeIn(cmd, args = {}) {
   if (!READS.has(cmd)) {
     if (cmd === "open_archive") { kept.clear(); asking.clear(); knownGen = null; }
     if (!QUIET.has(cmd)) userChanges++;
@@ -219,11 +304,13 @@ async function pickFolder(title) {
 
 // Open (or make) the archive in a folder. A folder the user picked, or one from the list of recent ones,
 // is their go for the background work too.
-async function openArchive(data, { create = false, trust } = {}) {
+async function openArchive(data, { create = false, trust, emoji = null } = {}) {
   welcomeNote();
   try {
-    const o = await invoke("open_archive", { data, create, trust: trust ?? null });
+    const o = await invoke("open_archive", { data, create, trust: trust ?? null, emoji });
+    if (o.spaces) setSpaces(o.spaces);
     archiveOpened(o);
+    askMissingEmoji();
     return true;
   } catch (e) {
     const s = String(e);
@@ -285,10 +372,14 @@ async function drawRecent() {
   return s;
 }
 
-$("w-create").addEventListener("click", async () => {
-  const p = await pickFolder("Де створити архів");
-  if (p) openArchive(p, { create: true });
-});
+// making a space asks for its emoji first (docs/decisions.md, 2026-12-16)
+async function createSpace() {
+  const emoji = await pickEmoji("Вибери емодзі для нового сховища", null);
+  if (!emoji) return;
+  const p = await pickFolder("Де створити сховище");
+  if (p) openArchive(p, { create: true, emoji });
+}
+$("w-create").addEventListener("click", createSpace);
 $("w-open").addEventListener("click", async () => {
   const p = await pickFolder("Відкрити архів");
   if (p) openArchive(p, { trust: true });
@@ -301,6 +392,7 @@ const NEWS = [
   ["2026-12-20-story-cards", "«Розповіді» тепер картки за роками й місяцями; мікрофон на картці одразу починає розповідь."],
   ["2026-12-20-panel2", "У «Папках» і «Мітках» зліва з'явилась друга панель: дерево папок або список міток з пошуком. Її можна сховати кнопкою вгорі."],
   ["2026-12-20-merge-undo", "Після об'єднання двох міток унизу є «Повернути»: обидві мітки повертаються такими, як були."],
+  ["2026-12-24-spaces", "Кілька сховищ в одному вікні. «Відкрити наявне…» і «Створити нове…» в «Параметрах» тепер додають сховище поруч, а не замінюють відкрите. Між сховищами — кнопки з емодзі внизу бічної панелі або свайп двома пальцями вліво-вправо по ній; «Усі сховища» шукає в усіх одразу."],
 ];
 function showNews() {
   const bar = $("news");
@@ -318,7 +410,7 @@ function showNews() {
   bar.hidden = false;
 }
 
-function archiveOpened(o) {
+function archiveOpened(o, { keepTab = false } = {}) {
   archive = o;
   showNews();
   showWelcome(false);
@@ -335,8 +427,11 @@ function archiveOpened(o) {
   loadFeatures();
   checkToRoot(o);
   if (currentTab() === "setup") loadSettings();
+  else if (keepTab && currentTab() === "view" && railNowTab() === "folders-root") openFolder("");
   else goTo(currentTab() === "view" ? "search" : currentTab());
 }
+// the page of the sidebar he is on (a folder, a label or a file open over it keeps it marked)
+function railNowTab() { return document.body.dataset.rail; }
 
 // ---------------------------------------------------------------- old year/month folders
 // Files of the old layout (folders by year and month) go to the archive's main folder under their own
@@ -444,21 +539,19 @@ async function loadSideCounts() {
 // ---------------------------------------------------------------- «Налаштування»
 
 async function loadSettings() {
-  $("arch-name").textContent = archive ? `Папка «${folderName(archive.data)}»: тут лежать твої файли.` : "";
+  drawSpaceRows();
   loadPlace();
   loadFeatures();
   showPower();
   showWork();
 }
 
+// both add a space beside the ones open (before 2026-12-24 they replaced the archive that was open)
 $("arch-open").addEventListener("click", async () => {
-  const p = await pickFolder("Відкрити архів");
+  const p = await pickFolder("Відкрити сховище");
   if (p) openArchive(p, { trust: true });
 });
-$("arch-create").addEventListener("click", async () => {
-  const p = await pickFolder("Де створити архів");
-  if (p) openArchive(p, { create: true });
-});
+$("arch-create").addEventListener("click", createSpace);
 
 async function showPower() {
   try {
@@ -511,7 +604,8 @@ listen("work", ({ payload: w }) => {
   lastWork = w;
   // the people page follows the faces as they are found and grouped
   if ((w.step === "faces" || w.step === "groups" || w.idle) && $("people").classList.contains("on")) loadPeoplePaced();
-  const line = workText(w);
+  const whose = several() && w.space ? spaceByKey(w.space) : null;
+  const line = (whose && !w.idle ? `${whose.emoji || whose.name} · ` : "") + workText(w);
   // the background work shows as a dot on «Параметри» (its name and tip say what is going on)
   const busy = line !== "Усе розібрано";
   $("work-line").textContent = busy ? line : "";
@@ -734,7 +828,8 @@ function hitCard(h, list) {
     // the same bytes the archive keeps in another folder: shown where the user put it, with where it is kept
     h.copy_of != null ? el("div", { class: "sub", text: h.copy_here ? `та сама, що «${h.copy_name}»` : `та сама, що в «${h.copy_of ? h.copy_of.split("/").pop() : "Архів"}»` }) : null,
     // a file he keeps in more than one folder by a link: every place carries the same arrow, the real one too
-    h.linked ? linkMark(h) : null);
+    h.linked ? linkMark(h) : null,
+    spaceMark(h));
   if (h.copy_of != null) card.classList.add("copy");
   if (!h.thumb) card.classList.add(h.kind === "audio" ? "voice" : h.kind === "document" && h.lines ? "doc" : "noimg");
   card._hit = h;
@@ -1489,7 +1584,7 @@ const qlInfos = new Map(); // id -> { gen, p }
 function qlInfo(id, ahead) {
   const k = qlInfos.get(id);
   if (k && k.gen === knownGen && knownGen != null) return k.p;
-  const p = ahead ? coreInvoke("file", { id }) : invoke("file", { id });
+  const p = ahead ? coreRouted("file", { id }) : invoke("file", { id });
   qlInfos.set(id, { gen: knownGen, p });
   p.catch(() => qlInfos.delete(id));
   if (qlInfos.size > 40) qlInfos.delete(qlInfos.keys().next().value);
@@ -2922,7 +3017,7 @@ function drawSaveButton() {
   const any = toks.some(isTerm) || !!complex || !!d?.querySelector(".kind-chip.on") || !!datesOf($("date-when").value) || !!keptNear;
   const save = $("slice-save");
   const same = openSlice && openSlice.q === JSON.stringify(buildQuery());
-  if (save && $("slice-name").hidden) save.hidden = !any || !!same;
+  if (save && $("slice-name").hidden) save.hidden = !any || !!same || inAll();
 }
 window.addEventListener("resize", () => (fitTimer = later(fitTop, 100, fitTimer)));
 let fitTimer = null;
@@ -4020,6 +4115,15 @@ function showCards(r, done) {
 // The archive opened last opens again; with none, the welcome screen asks for one.
 (async () => {
   const s = await drawRecent();
+  let r = null;
+  try { r = await invoke("open_spaces"); } catch (e) { console.error(e); }
+  if (r && r.list.some((x) => x.open)) {
+    setSpaces(r);
+    await spaceEntered();
+    askMissingEmoji();
+    return;
+  }
+  // nothing opened: the folder opened last, so an archive that wants «Оновити» says so
   if (s.data && (await openArchive(s.data))) return;
   showWelcome(true);
 })();
@@ -4053,9 +4157,11 @@ function toast(...kids) {
 
 async function addPaths(paths) {
   if (!paths || !paths.length) return;
+  const space = await spaceForNew();
+  if (inAll() && !space) return;
   toast("Додаю в архів…");
   try {
-    await invoke("import_paths", { paths });
+    await invoke("import_paths", { paths, space });
   } catch (e) {
     toast(plain(e, "Не вдалося додати файли."));
   }
@@ -4187,31 +4293,38 @@ document.addEventListener("keydown", (e) => {
 const treeOpen = new Set();
 
 
-async function treeList(dir, box) {
+// `space`: the folders of that space (a space's folder in the tree of several spaces); a click on one
+// moves into that space first.
+async function treeList(dir, box, space) {
   let r;
   try {
-    r = await invoke("folder_list", { dir });
+    r = await invoke("folder_list", space ? { dir, space } : { dir });
   } catch (e) {
     console.error(e);
     return fill(box);
   }
   const rows = [];
+  const mark = (p) => (space ? `${space}\n${p}` : p);
   for (const f of r.folders) {
     const kids = el("div", { class: "tree-kids" });
-    kids.hidden = !treeOpen.has(f.path);
-    const row = el("div", { class: `tree-item folder${treeOpen.has(f.path) ? " open" : ""}` },
+    kids.hidden = !treeOpen.has(mark(f.path));
+    const row = el("div", { class: `tree-item folder${treeOpen.has(mark(f.path)) ? " open" : ""}` },
       el("span", { class: "arrow", text: "▸" }), icon("folder"), el("span", { class: "nm", text: f.name }), el("span", { class: "count", text: String(f.files) }));
     row.dataset.path = f.path;
+    if (space) row.dataset.space = space;
     row.addEventListener("click", (e) => {
       const onArrow = e.target.closest(".arrow");
-      const open = onArrow ? !treeOpen.has(f.path) : true;
-      if (open) treeOpen.add(f.path); else treeOpen.delete(f.path);
+      const open = onArrow ? !treeOpen.has(mark(f.path)) : true;
+      if (open) treeOpen.add(mark(f.path)); else treeOpen.delete(mark(f.path));
       row.classList.toggle("open", open);
       kids.hidden = !open;
-      if (open) treeList(f.path, kids);
-      if (!onArrow) openFolder(f.path);
+      if (open) treeList(f.path, kids, space);
+      if (!onArrow) {
+        if (space && space !== spaces.now) goSpace(space, { then: () => openFolder(f.path) });
+        else openFolder(f.path);
+      }
     });
-    if (treeOpen.has(f.path)) treeList(f.path, kids);
+    if (treeOpen.has(mark(f.path))) treeList(f.path, kids, space);
     rows.push(row, kids);
   }
   fill(box, ...rows);
@@ -4219,8 +4332,9 @@ async function treeList(dir, box) {
 }
 
 function loadTree() {
-  treeList("", $("tree-root"));
-  if (panel2Now === "folders-root") treeList("", $("panel2-body").querySelector(".tree-list") || $("panel2-body"));
+  if (!spaceRoots($("tree-root"))) treeList("", $("tree-root"));
+  const box = $("panel2-body").querySelector(".tree-list") || $("panel2-body");
+  if (panel2Now === "folders-root" && !spaceRoots(box)) treeList("", box);
 }
 
 // ---------------------------------------------------------------- the second panel
@@ -4244,7 +4358,7 @@ function panel2(name) {
   if (want === "folders-root") {
     const list = el("div", { class: "tree-list panel2-list" });
     fill(body, list);
-    treeList("", list);
+    if (!spaceRoots(list)) treeList("", list);
   } else panel2Labels(body);
 }
 async function panel2Labels(body) {
@@ -4296,7 +4410,8 @@ $("panel2-show").addEventListener("click", () => { localStorage.setItem("panel2-
 let folderNow = null;
 function openFolder(path) {
   document.querySelectorAll(".tree-item.on").forEach((x) => x.classList.remove("on"));
-  document.querySelector(`.tree-item[data-path="${CSS.escape(path)}"]`)?.classList.add("on");
+  const sel = several() ? `.tree-item[data-path="${CSS.escape(path)}"][data-space="${CSS.escape(spaces.now)}"]` : `.tree-item[data-path="${CSS.escape(path)}"]`;
+  document.querySelector(path || !several() ? sel : `.tree-item.space-root[data-space="${CSS.escape(spaces.now)}"]`)?.classList.add("on");
   folderNow = path;
   markRail("folders-root");
   openView((v) => drawFolder(v, path), null, `folder:${path}`);
@@ -4311,6 +4426,15 @@ function refreshFolder() {
 async function drawFolder(v, path) {
     folderNow = path;
     markRail("folders-root");
+    // «Усі сховища»: the spaces are its folders
+    if (!path && inAll() && several()) {
+      return fill(v, el("h2", { text: "Усі сховища" }), el("div", { class: "albums" }, openSpaces().map((s) => el("div", {
+        class: "album space-album", tabindex: "0",
+        onclick: () => goSpace(s.key, { then: () => openFolder("") }),
+        onkeydown: (e) => e.key === "Enter" && goSpace(s.key, { then: () => openFolder("") }) },
+        el("div", { class: "cover" }, emojiPic(s.emoji, "emo big-emo")),
+        el("div", { class: "name", text: s.name })))));
+    }
     let r;
     try {
       r = await invoke("folder_list", { dir: path });
@@ -4321,8 +4445,10 @@ async function drawFolder(v, path) {
     const parts = path ? path.split("/") : [];
     // the way back up shows only inside a folder, as in Photos: ‹ and the name of the folder above
     const up = parts.slice(0, -1).join("/");
+    // with several spaces the top of a space is called by the space's name
+    const top = several() && spaceHere() ? spaceHere().name : "Архів";
     const crumbs = parts.length ? el("button", { class: "back-up", onclick: () => openFolder(up) },
-      icon("chevron-left"), parts.length > 1 ? parts[parts.length - 2] : "Архів") : null;
+      icon("chevron-left"), parts.length > 1 ? parts[parts.length - 2] : top) : null;
     // folders as albums, as on «Мітки»: the first picture inside, the name, how many files; a click opens it
     const albums = r.folders.length ? el("div", { class: "albums" }, r.folders.map((f) => el("div", { class: "album", tabindex: "0",
       onclick: () => openFolder(f.path), onkeydown: (e) => e.key === "Enter" && openFolder(f.path) },
@@ -4332,7 +4458,7 @@ async function drawFolder(v, path) {
     const grid = files.length ? el("div", { class: "hits jgrid folder-files", "data-selscope": "" }, files.map((h) => hitCard(h, files))) : null;
     // selected files: labels on and off, or into the bin, as on «Усі файли» (the folder itself stays as it is)
     const bar = grid ? selectionBar(grid, () => [], { changed: () => loadSlices() }) : null;
-    fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : "Архів" }),
+    fill(v, crumbs, el("h2", { text: parts.length ? parts[parts.length - 1] : top }),
       albums, bar, grid,
       albums || grid ? null : el("div", { class: "empty" }, icon("folder-open"), el("p", { class: "empty-title", text: "Папка порожня" })));
 }

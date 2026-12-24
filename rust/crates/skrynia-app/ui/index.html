@@ -41,6 +41,8 @@
       <button data-tab="trash"><span class="ico"><i class="ic i-trash-2"></i></span><span class="lbl">Кошик</span></button>
     </nav>
     <div id="tree-root" class="tree-list" hidden></div>
+    <!-- the spaces: «Усі сховища» and each space's emoji; a click or a two-finger swipe over the panel moves between them -->
+    <nav id="space-bar" class="space-bar" aria-label="Сховища" hidden></nav>
     <nav class="pages bottom" aria-label="Параметри">
       <button data-tab="setup"><span class="ico"><i class="ic i-settings"></i><b id="work-dot" class="work-dot" hidden></b></span><span class="lbl">Параметри<small id="work-line" class="work-line"></small></span></button>
     </nav>
@@ -81,14 +83,15 @@
     <section id="setup" class="tab">
       <div class="settings">
         <h2>Параметри</h2>
-        <h3 class="set-head">Архів</h3>
+        <h3 class="set-head">Сховища</h3>
         <div class="set-list">
+          <div id="space-rows"></div>
           <div class="set-row">
-            <div class="set-name">Архів<small id="arch-name"></small></div>
-            <div class="set-ctl"><button id="arch-open" class="quiet">Відкрити інший…</button><button id="arch-create" class="quiet">Створити новий…</button></div>
+            <div class="set-name">Додати сховище<small>Воно з'явиться поруч з тими, що вже відкриті.</small></div>
+            <div class="set-ctl"><button id="arch-open" class="quiet">Відкрити наявне…</button><button id="arch-create" class="quiet">Створити нове…</button></div>
           </div>
           <div class="set-row">
-            <div class="set-name">Нові файли класти в<small>Куди Скриня кладе файли, які ти додаєш.</small></div>
+            <div class="set-name">Нові файли класти в<small id="new-place-name"></small><small>Куди Скриня кладе файли, які ти додаєш.</small></div>
             <div class="set-ctl"><select id="new-place" aria-label="Куди класти нові файли"></select></div>
           </div>
         </div>
@@ -328,6 +331,7 @@
   <div id="toast" class="toast-bar" hidden></div>
   <script src="sharp.js"></script>
   <script src="app.js"></script>
+  <script src="spaces.js"></script>
   <script src="install.js"></script>
   <script src="pages.js"></script>
   <script src="graphmap.js"></script>

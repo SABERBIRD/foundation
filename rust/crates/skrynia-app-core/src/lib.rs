@@ -28,6 +28,7 @@ pub mod describe;
 pub mod device;
 pub mod dictate;
 pub mod install;
+pub mod many;
 pub mod merge;
 
 pub mod pages;

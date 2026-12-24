@@ -367,6 +367,7 @@ body.rail-drag, body.rail-drag * { cursor: col-resize !important; user-select: n
 /* a Lucide icon as a mask: it takes the colour of the text around it (icons/README.md says how to add one) */
 .ic { display: inline-block; width: 16px; height: 16px; flex: none; background: currentColor;
   -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.i-layers { --i: url("icons/layers.svg"); }
 .i-archive { --i: url("icons/archive.svg"); } .i-search { --i: url("icons/search.svg"); } .i-book-open { --i: url("icons/book-open.svg"); }
 .i-users { --i: url("icons/users.svg"); } .i-notebook-pen { --i: url("icons/notebook-pen.svg"); } .i-lightbulb { --i: url("icons/lightbulb.svg"); }
 .i-tag { --i: url("icons/tag.svg"); } .i-circle-help { --i: url("icons/circle-help.svg"); } .i-inbox { --i: url("icons/inbox.svg"); }
@@ -1411,3 +1412,66 @@ button.icon-btn .ic { width: 18px; height: 18px; }
 .story-files { margin-top: 18px; }
 .batch-cover .tile-icon { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted); }
 .batch-cover .tile-icon .ic { width: 34px; height: 34px; }
+
+/* ---------------------------------------------------------------- several spaces (spaces.js) */
+/* Скриня's own emoji pictures (ui/emoji): the same on every device */
+.emo { width: 20px; height: 20px; flex: none; display: inline-grid; place-items: center; object-fit: contain; }
+.emo-text { font-size: 17px; line-height: 1; }
+.emo-none .ic { width: 16px; height: 16px; color: var(--muted); }
+/* the row of spaces at the bottom of the sidebar: «Усі сховища», then each space's emoji (narrow: a column) */
+.space-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: auto; padding: 8px 0 0; }
+.space-bar[hidden] { display: none; }
+.space-bar:not([hidden]) ~ nav.pages.bottom { margin-top: 0; }
+body.rail-wide .space-bar { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; padding-left: 6px; }
+.space-btn { width: 40px; height: 36px; border: 0; background: none; border-radius: 10px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+.space-btn .lbl { display: none !important; }
+.space-btn .ico { width: 34px; height: 30px; border-radius: 9px; display: grid; place-items: center; }
+.space-btn .ico .ic { width: 19px; height: 19px; }
+.space-btn:hover:not(:disabled) .ico { background: var(--hover); filter: none; }
+.space-btn.on .ico { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.space-btn.gone { opacity: .4; cursor: default; }
+/* the tree: a space is a folder with its emoji; the one he is in is marked by a bar at its left */
+.tree-item.space-root { font-weight: 500; }
+.tree-item.space-root.here { box-shadow: inset 3px 0 0 var(--accent); }
+.tree-item.space-root.gone { opacity: .45; cursor: default; }
+.tree-item .tree-emo { width: 16px; height: 16px; }
+.tree-item .arrow.blank { visibility: hidden; }
+/* the search field: the emoji of the space it searches, with a small magnifier at its lower right */
+.ff-icon.ff-space { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 2px; flex: none; }
+.ff-icon.ff-space .emo { width: 20px; height: 20px; }
+.ff-icon.ff-space .ff-mini { position: absolute; right: -4px; bottom: -3px; width: 11px; height: 11px; color: var(--text);
+  background: var(--panel); border-radius: 50%; padding: 1px; box-sizing: content-box; }
+/* a tile in «Усі сховища»: the emoji of its space */
+.hit .space-mark { position: absolute; left: 6px; top: 6px; z-index: 2; display: inline-flex; gap: 2px; padding: 2px 3px; border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 85%, transparent); pointer-events: none; }
+.hit .space-mark .emo { width: 15px; height: 15px; }
+.album.space-album .cover { display: grid; place-items: center; background: var(--side); }
+.album .big-emo { width: 56px; height: 56px; }
+/* «Параметри» → «Сховища» */
+.set-row.space-row .set-name { flex: 1; }
+.set-row.space-row.gone .set-name { opacity: .55; }
+.emoji-change { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: grid; place-items: center; padding: 0; flex: none; }
+.emoji-change .emo { width: 24px; height: 24px; }
+.inline-switch { display: inline-flex; align-items: center; gap: 8px; margin-right: 8px; }
+/* the emoji picker and «Куди додати файли?» */
+dialog.emoji-pick { width: min(440px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 48px)); padding: 16px; border: 1px solid var(--line);
+  border-radius: var(--r-m); background: var(--panel); color: var(--text); display: flex; flex-direction: column; gap: 8px; }
+dialog.emoji-pick:not([open]) { display: none; }
+dialog.emoji-pick::backdrop { background: rgba(0,0,0,.35); }
+dialog.emoji-pick h3 { margin: 0 0 4px; font-size: 16px; }
+.emoji-groups { overflow-y: auto; min-height: 0; }
+.emoji-group { margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px; }
+.emoji-btn { height: 40px; border: 0; background: none; border-radius: 8px; padding: 0; display: grid; place-items: center; }
+.emoji-btn:hover, .emoji-btn:focus-visible { background: var(--hover); }
+.emoji-btn.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.emoji-btn .emo { width: 26px; height: 26px; }
+.space-list { display: flex; flex-direction: column; gap: 4px; }
+.space-choice { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: none; text-align: left; color: var(--text); }
+.space-choice:hover { background: var(--hover); }
+.space-choice .emo { width: 22px; height: 22px; }
+.row.end { justify-content: flex-end; }
+/* a folder's folders sit under it, a step to the right (as in Finder's and Explorer's trees) */
+.tree-kids { padding-left: 14px; }
+#space-rows + .set-row, #space-rows .set-row + .set-row { border-top: 1px solid var(--line); }
+.ff-icon.ff-space .ff-mini { width: 12px; height: 12px; }

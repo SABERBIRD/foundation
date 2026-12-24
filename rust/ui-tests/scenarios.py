@@ -1107,11 +1107,149 @@ def s47(w):
     home(w)
 
 
+
+# ---------------------------------------------------------------- several spaces in one window (S57–S62)
+
+SPACE2 = {}
+
+
+def call_async(w, script, *args):
+    return w.call("POST", "/execute/async", {"script": "const d=arguments[arguments.length-1];" + script, "args": list(args)})
+
+
+def all_names(w):
+    return w.js("return [...document.querySelectorAll('#hits .hit')].map(h=>h._hit&&h._hit.name)")
+
+
+def s57(w):
+    """A second space joins the window: its emoji first, the old space asks for its emoji once, the row of spaces
+    at the bottom of the sidebar shows «Усі сховища» and both emoji, the new one marked."""
+    home(w)
+    src = tempfile.mkdtemp(prefix="skrynia-space2-src-")
+    for i in range(3):
+        open(os.path.join(src, f"робота-{i}.txt"), "w").write(f"Квартальний звіт номер {i}.\n")
+    data2 = tempfile.mkdtemp(prefix="skrynia-space2-")
+    SPACE2.update(src=src, data=data2)
+    ok = call_async(w, "openArchive(arguments[0],{create:true,emoji:'🌻'}).then(d,(e)=>d(String(e)))", data2)
+    check(ok is True, f"друге сховище не відкрилось: {ok}")
+    w.wait("return !!document.querySelector('dialog.emoji-pick[open]')", "старе сховище не спитало емодзі")
+    w.click(w.find('dialog.emoji-pick[open] .emoji-btn[title="🏠"]'))
+    w.wait("return !document.querySelector('dialog.emoji-pick[open]')", "вибір емодзі не закрився")
+    n = w.wait("return document.querySelectorAll('#space-bar .space-btn').length", "немає рядка сховищ")
+    check(n == 3, f"у рядку сховищ {n} кнопок, а не 3")
+    check(w.js("return document.querySelector('#space-bar .space-btn.on').dataset.space") == data2, "нове сховище не позначене")
+    check(w.js("return !!document.querySelector('#space-bar .space-btn[data-space=\"*\"]')"), "немає «Усі сховища»")
+    check(w.js("return spaces.list.find(x=>x.key!==arguments[0]).emoji") == "🏠", "емодзі старого сховища не збереглось", )
+    call_async(w, "invoke('import_paths',{paths:[arguments[0]],space:spaces.now}).then(()=>d(1),(e)=>d(String(e)))", src)
+    w.tab("search")
+    w.wait("return document.querySelectorAll('#hits .hit').length===3", "у новому сховищі не 3 файли", 60)
+
+
+def s58(w):
+    """Moving into the other space (a click, or two fingers over the sidebar): only its files, its emoji in the search
+    field, its root marked in «Папки»."""
+    home_any(w)
+    old = w.js("return spaces.list.find(x=>x.key!==arguments[0]).key", SPACE2["data"])
+    w.click(w.find(f'#space-bar .space-btn[data-space="{old}"]'))
+    w.wait("return spaces.now===arguments[0]", "клік не перевів у старе сховище", 10, old)
+    w.wait("return document.querySelectorAll('#hits .hit').length>3", "сітка не показала файли старого сховища", 20)
+    check(not any(n and n.startswith("робота-") for n in all_names(w)), "у старому сховищі видно файли нового")
+    check(w.js("return !!document.querySelector('#ff .ff-icon.ff-space img')"), "поле пошуку не показує емодзі сховища")
+    w.tab("folders-root")
+    w.wait("return !!document.querySelector('#panel2 .tree-item.space-root.here[data-space=\"'+arguments[0]+'\"]')", "у дереві не позначено корінь сховища", 10, old)
+    # two fingers to the left over the sidebar: the next space (the new one)
+    w.js("document.getElementById('tree').dispatchEvent(new WheelEvent('wheel',{deltaX:120,deltaY:0,bubbles:true,cancelable:true}))")
+    w.wait("return spaces.now===arguments[0]", "свайп не перевів у наступне сховище", 10, SPACE2["data"])
+    w.js("document.getElementById('tree').dispatchEvent(new WheelEvent('wheel',{deltaX:-120,deltaY:0,bubbles:true,cancelable:true}))")
+    time.sleep(0.8)
+    w.js("document.getElementById('tree').dispatchEvent(new WheelEvent('wheel',{deltaX:-120,deltaY:0,bubbles:true,cancelable:true}))")
+    w.wait("return spaces.now===arguments[0]", "свайп назад не перевів у старе сховище", 10, old)
+
+
+def home_any(w):
+    if ql_open(w):
+        w.key(KEY["esc"])
+    w.js("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
+    w.tab("search")
+
+
+def s59(w):
+    """«Усі сховища»: the files of both spaces, each tile with its space's emoji, the plain magnifier; one label name
+    finds the files of both spaces."""
+    home_any(w)
+    w.click(w.find('#space-bar .space-btn[data-space="*"]'))
+    w.wait("return spaces.now==='*'", "не перейшло в «Усі сховища»")
+    w.wait("return document.querySelectorAll('#hits .hit').length>3 && [...document.querySelectorAll('#hits .hit')].some(h=>h._hit&&h._hit.name.startsWith('робота-'))",
+           "у «Усіх сховищах» немає файлів обох сховищ", 20)
+    check(w.js("return [...document.querySelectorAll('#hits .hit')].every(h=>h.querySelector('.space-mark img'))"), "не на кожній плитці є емодзі сховища")
+    check(not w.js("return !!document.querySelector('#ff .ff-icon.ff-space')"), "у «Усіх сховищах» не проста лупа")
+    # «Море» in the new space too: one word, the files of both
+    rid = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit.name==='робота-0.txt')._hit.id")
+    call_async(w, "invoke('act',{name:'mark',args:{files:[arguments[0]],name:'Море',sign:1}}).then(()=>d(1),(e)=>d(String(e)))", rid)
+    r = call_async(w, "invoke('filter_run',{query:{filter:{all:[{label:'Море'}]},sort:'newest'},limit:100,offset:0}).then(d,(e)=>d(String(e)))")
+    names = [f["name"] for f in r["files"]] if isinstance(r, dict) else r
+    check(isinstance(r, dict) and "робота-0.txt" in names and any(n.startswith("море-") for n in names), f"«Море» знайшло {names}")
+
+
+def s60(w):
+    """In «Усі сховища» one click opens the viewer; a label added there goes on the file in its own space."""
+    home_any(w)
+    w.wait("return spaces.now==='*'", "не в «Усіх сховищах»")
+    tile = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>h._hit.name==='робота-1.txt')")
+    check(tile, "немає плитки робота-1.txt")
+    w.click(tile)
+    w.wait("return !document.getElementById('ql').hidden && /робота-1/.test(document.getElementById('ql-name').innerText)", "клік не відкрив файл", 10)
+    w.key(KEY["esc"])
+    rid = w.js("return arguments[0]._hit.id", tile)
+    call_async(w, "invoke('act',{name:'mark',args:{files:[arguments[0]],name:'Звіт',sign:1}}).then(()=>d(1),(e)=>d(String(e)))", rid)
+    new = call_async(w, "invoke('filter_run',{query:{filter:{all:[{label:'Звіт'}]}},limit:10,offset:0,space:arguments[0]}).then(r=>d(r.files.map(f=>f.name)),(e)=>d(String(e)))", SPACE2["data"])
+    check(new == ["робота-1.txt"], f"мітка «Звіт» у новому сховищі: {new}")
+    old = w.js("return spaces.list.find(x=>x.key!==arguments[0]).key", SPACE2["data"])
+    there = call_async(w, "invoke('filter_run',{query:{filter:{all:[{label:'Звіт'}]}},limit:10,offset:0,space:arguments[0]}).then(r=>d(r.total),(e)=>d('error'))", old)
+    check(there in (0, "error"), f"мітка «Звіт» потрапила в старе сховище: {there}")
+
+
+def s61(w):
+    """«Параметри»: «Усі сховища» off takes its button and its tree row away; a space left out of the search over all
+    spaces leaves the all-spaces grid."""
+    home_any(w)
+    w.tab("setup")
+    sw = w.find("#space-rows #all-view")
+    w.js("const s=document.getElementById('all-view');s.checked=false;s.dispatchEvent(new Event('change'))")
+    w.wait("return !document.querySelector('#space-bar .space-btn[data-space=\"*\"]') && spaces.now!=='*'", "«Усі сховища» не вимкнулись")
+    w.js("const s=document.getElementById('all-view');s.checked=true;s.dispatchEvent(new Event('change'))")
+    w.wait("return !!document.querySelector('#space-bar .space-btn[data-space=\"*\"]')", "«Усі сховища» не ввімкнулись")
+    call_async(w, "invoke('space_hide',{key:arguments[0],hidden:true}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", SPACE2["data"])
+    w.click(w.find('#space-bar .space-btn[data-space="*"]'))
+    w.tab("search")
+    w.wait("return spaces.now==='*' && document.querySelectorAll('#hits .hit').length>0 && ![...document.querySelectorAll('#hits .hit')].some(h=>h._hit.name.startsWith('робота-'))",
+           "приховане сховище лишилось у «Усіх сховищах»", 20)
+    call_async(w, "invoke('space_hide',{key:arguments[0],hidden:false}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", SPACE2["data"])
+
+
+def s62(w):
+    """«Прибрати з вікна»: the space leaves the window, its folder stays; with one space the row is gone and the field
+    shows the plain magnifier."""
+    home_any(w)
+    w.tab("setup")
+    rows = w.js("return [...document.querySelectorAll('#space-rows .space-row')].length")
+    check(rows == 2, f"у «Сховищах» {rows} рядків")
+    btn = w.js("return [...document.querySelectorAll('#space-rows .space-row')].find(r=>r.innerText.includes(arguments[0])).querySelector('button.quiet')",
+               os.path.basename(SPACE2["data"]))
+    w.click(btn)
+    w.wait("return spaces.list.length===1 && document.getElementById('space-bar').hidden", "сховище не прибралось")
+    check(os.path.isdir(SPACE2["data"]) and os.listdir(SPACE2["data"]), "тека сховища зникла з диска")
+    check(not w.js("return !!document.querySelector('#ff .ff-icon.ff-space')"), "з одним сховищем не проста лупа")
+    w.tab("search")
+    w.wait("return document.querySelectorAll('#hits .hit').length>3", "сітка порожня після прибирання")
+
+
 SCENARIOS = {"S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
-             "S48": s48, "S49": s49, "S50": s50}
+             "S48": s48, "S49": s49, "S50": s50,
+             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S62": s62}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

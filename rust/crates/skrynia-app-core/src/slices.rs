@@ -337,13 +337,7 @@ pub fn run(core: &Core, v: &Value, limit: usize, offset: usize) -> Res<Value> {
     let con = core.reader()?;
     let f = resolved(core, &con, v)?;
     let page = filter::run(&con, &f, limit, offset)?;
-    let mut st = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
-    let mut files = Vec::with_capacity(page.ids.len());
-    for (id, when) in page.ids.iter().zip(&page.whens) {
-        let mut h = st.query_row([id], |r| hit(&con, r)).map_err(err)?;
-        h["when"] = json!(when);
-        files.push(h);
-    }
+    let files = hits(core, &page.ids, &page.whens)?;
     // the months the files fall in, for the grid's headings and the years at its side (with the first page)
     let months: Vec<Value> = if offset == 0 {
         filter::months(&con, &f)?
@@ -363,6 +357,35 @@ pub fn run(core: &Core, v: &Value, limit: usize, offset: usize) -> Res<Value> {
         }
     }
     Ok(json!({"total": page.total, "files": files, "query": f.to_json(false), "parts": parts, "months": months}))
+}
+
+/// The first `limit` files of a filter (from `offset`), as ids with the date each is sorted by, with how
+/// many it finds in all and, with the first page, the months they fall in: what [`crate::many`] puts
+/// together from several spaces before it reads the tiles of the files it shows.
+pub fn run_ids(
+    core: &Core,
+    v: &Value,
+    limit: usize,
+    offset: usize,
+) -> Res<(i64, Vec<String>, Vec<Option<String>>, Vec<(String, i64)>)> {
+    let con = core.reader()?;
+    let f = resolved(core, &con, v)?;
+    let page = filter::run(&con, &f, limit, offset)?;
+    let months = if offset == 0 { filter::months(&con, &f)? } else { Vec::new() };
+    Ok((page.total, page.ids, page.whens, months))
+}
+
+/// The tiles of these files, each with the date it is sorted by.
+pub fn hits(core: &Core, ids: &[String], whens: &[Option<String>]) -> Res<Vec<Value>> {
+    let con = core.reader()?;
+    let mut st = con.prepare(&format!("{HIT} WHERE f.id=?")).map_err(err)?;
+    let mut files = Vec::with_capacity(ids.len());
+    for (id, when) in ids.iter().zip(whens) {
+        let mut h = st.query_row([id], |r| hit(&con, r)).map_err(err)?;
+        h["when"] = json!(when);
+        files.push(h);
+    }
+    Ok(files)
 }
 
 /// The saved slices, by name; a file that cannot be read is listed with its error.
