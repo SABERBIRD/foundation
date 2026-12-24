@@ -1450,6 +1450,7 @@ body.rail-wide .space-bar { flex-direction: row; flex-wrap: wrap; justify-conten
 /* «Параметри» → «Сховища» */
 .set-row.space-row .set-name { flex: 1; }
 .set-row.space-row.gone .set-name { opacity: .55; }
+.place-line:empty { display: none; }
 .emoji-change { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: grid; place-items: center; padding: 0; flex: none; }
 .emoji-change .emo { width: 24px; height: 24px; }
 .inline-switch { display: inline-flex; align-items: center; gap: 8px; margin-right: 8px; }

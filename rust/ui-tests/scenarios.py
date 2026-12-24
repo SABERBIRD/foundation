@@ -451,6 +451,8 @@ def s40(w):
     """After a change the grid is drawn again in place: scrolled down, a label put on a file and the selection let go,
     the files at the top of the window stay there (the user, 2026-12-14)."""
     home(w)
+    # «Що нового» read and put away: with every entry unread it leaves no room for a whole row of tiles
+    w.js("document.querySelector('#news:not([hidden]) button')?.click()")
     box = w.find("#hits")
     w.js("arguments[0].scrollTop=arguments[0].scrollHeight/2", box)
     time.sleep(0.5)
@@ -1244,12 +1246,87 @@ def s62(w):
     w.wait("return document.querySelectorAll('#hits .hit').length>3", "сітка порожня після прибирання")
 
 
-SCENARIOS = {"S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
+def space_store(folder):
+    return os.path.join(HOME["dir"], "spaces", json.load(open(f"{folder}/.skrynia/space.json"))["id"])
+
+
+def s64(w):
+    """The archive of the older layout has moved to the device: only his files and the service folder are left in its
+    folder, the pictures still show, and the labels are all there."""
+    home_any(w)
+    base = ARCHIVE["dir"]
+    store = space_store(base)
+    end = time.time() + 20
+    while time.time() < end and (os.path.exists(f"{base}/кеш") or os.path.exists(f"{base}/моделі")):
+        time.sleep(0.3)
+    left = sorted(os.listdir(base))
+    check(all(n in (".skrynia", "Оригінали", "Нотатки", "Диктування", "Розповіді") for n in left), f"у теці сховища лишилось: {left}")
+    check(os.path.isfile(f"{store}/skrynia.sqlite"), "бази немає на пристрої")
+    check(os.path.isdir(f"{store}/кеш/прев'ю"), "прев'ю немає на пристрої")
+    shown = w.wait("const p=[...document.querySelectorAll('#hits .hit img')].filter(i=>{const r=i.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight});return p.length&&p.every(i=>i.complete&&i.naturalWidth>0)&&p.length", "прев'ю не показались", 20)
+    check(shown > 3, f"картинок на сторінці {shown}")
+    check(any("/spaces/" in x or "%2Fspaces%2F" in x for x in w.js("return [...document.querySelectorAll('#hits .hit img')].map(i=>i.src)")),
+          "жодна картинка не береться з пристрою")
+
+
+def s65(w):
+    """A model put on the device once is installed for every space, also a new one; nothing of it goes into a folder."""
+    home_any(w)
+    tools = f"{HOME['dir']}/інструменти"
+    os.makedirs(tools, exist_ok=True)
+    shutil.copy(shutil.which("true"), f"{tools}/ffmpeg")
+    for s in w.js("return spaces.list.map(x=>x.key)"):
+        f = call_async(w, "invoke('features',{space:arguments[0]}).then(d,(e)=>d(String(e)))", s)
+        video = next(x for x in f if x["key"] == "video")
+        check(video["state"] == "installed", f"у «{os.path.basename(s)}» «Відео й звук»: {video['state']}")
+        check(not os.path.exists(f"{s}/інструменти"), "інструменти з'явились у теці сховища")
+    os.remove(f"{tools}/ffmpeg")
+
+
+def saved_labels(folder, name):
+    """How many files have his label in the copy of what he entered, kept in the space's folder."""
+    import glob, sqlite3
+    for f in glob.glob(f"{folder}/.skrynia/saved/*.sqlite"):
+        try:
+            return sqlite3.connect(f"file:{f}?mode=ro", uri=True).execute(
+                "SELECT count(*) FROM user_labels u JOIN labels l ON l.id=u.label_id WHERE l.name=?", (name,)).fetchone()[0]
+        except sqlite3.Error:
+            pass
+    return 0
+
+
+def s66(w):
+    """The space's folder, copied elsewhere, opens as a space of its own with his labels; the first one keeps its own."""
+    home_any(w)
+    base = ARCHIVE["dir"]
+    end = time.time() + 60
+    while time.time() < end and not saved_labels(base, "Море"):
+        time.sleep(0.5)
+    copy = tempfile.mkdtemp(prefix="skrynia-copy-") + "/Копія"
+    shutil.copytree(base, copy)
+    sea = "invoke('filter_run',{query:{filter:{all:[{label:'Море'}]}},limit:100,offset:0,space:arguments[0]}).then(r=>d(r.total),(e)=>d(String(e)))"
+    before = call_async(w, sea, base)
+    ok = call_async(w, "openArchive(arguments[0],{trust:true}).then(d,(e)=>d(String(e)))", copy)
+    check(ok is True, f"копія не відкрилась: {ok}")
+    w.js("document.querySelectorAll('dialog[open]').forEach(d=>d.querySelector('button.quiet')?.click())")
+    check(space_store(copy) != space_store(base), "копія ділить базу з оригіналом")
+    now = call_async(w, sea, copy)
+    check(isinstance(now, int) and now > 0, f"у копії мітка «Море»: {now}")
+    check(call_async(w, sea, base) == before, "мітки першого сховища змінились")
+    where = call_async(w, "invoke('filter_run',{query:{filter:{all:[{label:'Море'}]}},limit:5,offset:0,space:arguments[0]}).then(async r=>d([(await invoke('file',{id:r.files[0].id,space:arguments[0]})).path]),(e)=>d(String(e)))", copy)
+    check(any(p and p.startswith(copy) for p in where), f"копія показує не свої файли: {where}")
+    call_async(w, "invoke('space_remove',{key:arguments[0]}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", copy)
+    call_async(w, "spaceEntered().then(()=>d(1),(e)=>d(String(e)))")
+
+
+HOME, ARCHIVE = {}, {}
+
+SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
              "S13": s13, "S14": s14, "S15": s15, "S16": s16, "S17": s17, "S20": s20, "S21": s21, "S23": s23, "S25": s25,
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
              "S48": s48, "S49": s49, "S50": s50,
-             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S62": s62}
+             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S65": s65, "S62": s62, "S66": s66}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]
@@ -1258,6 +1335,7 @@ BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масшта�
 def main():
     app, archive = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     only = sys.argv[3:] or list(SCENARIOS)
+    ARCHIVE["dir"] = archive
     shots = os.environ.get("SHOTS")
     procs = []
     if not os.environ.get("DISPLAY"):
@@ -1267,7 +1345,9 @@ def main():
     conf = tempfile.mkdtemp(prefix="skrynia-ui-")
     os.makedirs(f"{conf}/ua.skrynia.app")
     json.dump({"data": archive, "work_ok": [archive], "recent": [archive]}, open(f"{conf}/ua.skrynia.app/settings.json", "w"))
-    env = dict(os.environ, XDG_CONFIG_HOME=conf, WEBKIT_DISABLE_COMPOSITING_MODE="1")
+    # the device's own data folder: the archive's database, previews and models move there on opening
+    HOME["dir"] = f"{conf}/data/ua.skrynia.app"
+    env = dict(os.environ, XDG_CONFIG_HOME=conf, XDG_DATA_HOME=f"{conf}/data", WEBKIT_DISABLE_COMPOSITING_MODE="1")
     procs.append(subprocess.Popen(["tauri-driver", "--port", str(PORT)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(1.5)
     failed = 0

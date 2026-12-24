@@ -65,6 +65,7 @@ function spaceOrder() {
 function setSpaces(r) {
   if (!r || !Array.isArray(r.list)) return;
   spaces = r;
+  $("place-bar").hidden = true;
   drawSpaceBar();
   drawSearchMark();
   if ($("space-rows")) drawSpaceRows();
@@ -278,6 +279,7 @@ function drawSpaceRows() {
   const many = several();
   const rows = spaces.list.map((s) => {
     const sub = !s.open ? "Зараз недоступне" : spaces.now === s.key ? "Ти тут" : "";
+    const place = dataText(s.place);
     const hide = el("input", { type: "checkbox", "aria-label": `Шукати в «${s.name}» в «Усіх сховищах»` });
     hide.checked = !s.hidden;
     hide.addEventListener("change", async () => {
@@ -285,7 +287,8 @@ function drawSpaceRows() {
     });
     return el("div", { class: "set-row space-row" + (s.open ? "" : " gone") },
       el("button", { class: "emoji-change", title: "Змінити емодзі", "aria-label": `Змінити емодзі «${s.name}»`, onclick: () => changeEmoji(s) }, emojiPic(s.emoji)),
-      el("div", { class: "set-name" }, s.name, sub ? el("small", { text: sub }) : null),
+      el("div", { class: "set-name" }, s.name, sub ? el("small", { text: sub }) : null,
+        el("small", { class: "place-line", "data-place": s.key, text: place })),
       el("div", { class: "set-ctl" },
         many && s.open && spaces.all_view ? el("label", { class: "inline-switch", title: "Шукати в «Усіх сховищах»" },
           el("span", { class: "muted small", text: "В «Усіх сховищах»" }), el("label", { class: "switch" }, hide, el("span"))) : null,
@@ -306,6 +309,39 @@ function drawSpaceRows() {
       el("div", { class: "set-ctl" }, el("label", { class: "switch" }, allSwitch, el("span")))) : null);
   $("new-place-name").textContent = many ? `У сховищі «${(spaceHere() || spaceByKey(spaces.last) || {}).name || ""}»` : "";
 }
+
+// What a space's row says about its data on this device: what moves out of its folder now, and what stayed
+// there (docs/decisions.md, 2026-12-24, "The database, previews and models live on the device").
+function dataText(p) {
+  if (!p) return "";
+  const part = p.total ? Math.floor((100 * p.done) / p.total) : 0;
+  if (p.step === "models") return `Переношу моделі на цей пристрій: ${part}%`;
+  if (p.step === "cache") return `Переношу прев'ю на цей пристрій: ${nf(p.done)} з ${nf(p.total)}`;
+  const say = [];
+  if (p.room_mb) say.push(`На цьому пристрої замало місця, тож частина даних лишилась у теці сховища. Треба звільнити ще ~${mbText(p.room_mb)}.`);
+  if (p.copy_failed) say.push("Не вдалося записати копію міток у теку сховища. Перевір, чи є місце на її диску.");
+  return say.join(" ");
+}
+
+listen("place", async ({ payload: p }) => {
+  if (p.step === "db") {
+    // the database moves before the space opens; a small one is there before a line could be read
+    if (p.total < 30e6) return;
+    const bar = $("place-bar");
+    const meter = el("progress", { class: "move-meter" });
+    meter.max = p.total;
+    meter.value = p.done;
+    fill(bar, el("span", { class: "move-text", text: `Переношу базу сховища «${folderName(p.key)}» на цей пристрій: ${Math.floor((100 * p.done) / p.total)}%` }), meter);
+    bar.hidden = false;
+    return;
+  }
+  const s = spaceByKey(p.key);
+  if (s) s.place = p;
+  const line = [...document.querySelectorAll(".place-line")].find((x) => x.dataset.place === p.key);
+  if (line) line.textContent = dataText(p);
+  // all settled: the models may be read from another place now
+  if (!p.step && $("setup").classList.contains("on")) loadFeatures();
+});
 
 async function changeEmoji(s) {
   const e = await pickEmoji(`Емодзі для «${s.name}»`, s.emoji);

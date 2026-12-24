@@ -9,14 +9,14 @@ use crate::{install, Core, Res};
 
 /// The models with whether each fits here, the recommended one, the one in use, and the feature's state.
 pub fn options(core: &Core) -> Res<Value> {
-    let mut v = skrynia_describe::options(&core.data, &Probe::recent(&core.data));
-    v["features"] = install::list(&core.data);
+    let mut v = skrynia_describe::options(&core.tools(), &Probe::recent(&core.tools()));
+    v["features"] = install::list(&core.tools());
     Ok(v)
 }
 
 /// The user picks a model from the list.
 pub fn choose(core: &Core, id: &str) -> Res<Value> {
-    skrynia_describe::choose(&core.data, id)?;
+    skrynia_describe::choose(&core.tools(), id)?;
     options(core)
 }
 
@@ -24,8 +24,8 @@ pub fn choose(core: &Core, id: &str) -> Res<Value> {
 /// read), kept and chosen. The error is a plain sentence for the window.
 pub fn add(core: &Core, name: &str) -> Res<Value> {
     let m = skrynia_describe::lookup(name)?;
-    skrynia_describe::add_own(&core.data, &m)?;
-    skrynia_describe::choose(&core.data, &m.id)?;
+    skrynia_describe::add_own(&core.tools(), &m)?;
+    skrynia_describe::choose(&core.tools(), &m.id)?;
     options(core)
 }
 

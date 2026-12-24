@@ -3856,6 +3856,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "skrynia-app-core",
+ "skrynia-home",
  "skrynia-setup",
  "tauri",
  "tauri-build",
@@ -3875,6 +3876,7 @@ dependencies = [
  "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
+ "skrynia-home",
  "skrynia-import",
  "skrynia-labels",
  "skrynia-media",
@@ -3898,6 +3900,7 @@ dependencies = [
  "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
+ "skrynia-home",
  "skrynia-import",
  "skrynia-media",
  "skrynia-ocr",
@@ -3964,6 +3967,21 @@ dependencies = [
  "serde_json",
  "skrynia-store",
  "tempfile",
+]
+
+[[package]]
+name = "skrynia-home"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.10.9",
+ "skrynia-device",
+ "skrynia-store",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

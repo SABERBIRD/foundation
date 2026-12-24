@@ -439,7 +439,8 @@ pub fn setup_install(core: &Core, part: &str, values: &Value) -> Res<String> {
         .flatten()
         .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
         .collect();
-    skrynia_setup::install(&core.data, part, &values)
+    let _moving = core.place.models_settled();
+    skrynia_setup::install(&core.tools(), part, &values)
 }
 
 // ---------------------------------------------------------------- the two commands
@@ -477,7 +478,7 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "votes_part" => graphs::votes_part(core, args),
         "graph_map" => map::page(core, args),
         "setup" => Ok(
-            json!({"parts": skrynia_setup::parts_json(&core.data), "data": core.data.display().to_string()}),
+            json!({"parts": skrynia_setup::parts_json(&core.tools()), "data": core.data.display().to_string()}),
         ),
         _ => Err(format!("невідома сторінка: {name}")),
     }

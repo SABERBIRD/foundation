@@ -75,7 +75,7 @@ fn read_groups(core: &Core, faces: usize) -> Res<Value> {
     // groups kept from before 2026-12-23 were made with a level raised from random pairs; they are rebuilt
     // once with the model's own level (docs/decisions.md, "Three grouping fixes")
     if let Some(kept) = g["levels"]["same"].as_f64() {
-        let model = Models::locate(&core.data)
+        let model = Models::locate(&core.tools())
             .map(|m| m.levels)
             .unwrap_or_default();
         if (kept - f64::from(model.same)).abs() > 0.001 {
@@ -111,7 +111,7 @@ fn read_groups(core: &Core, faces: usize) -> Res<Value> {
         }));
     }
     // what the tab says while there are no groups yet: is the model there, how many pictures wait
-    let data = &core.data;
+    let data = &core.tools();
     let model = skrynia_faces::onnx::Models::locate(data)
         .ok()
         .filter(|_| skrynia_ocr::onnx::runtime_path(data).is_file())
@@ -156,7 +156,7 @@ fn group_faces(con: &Connection, number: usize) -> Res<Vec<FaceRef>> {
 
 /// Rebuild the groups after the user's word (with the installed model's levels, or the defaults).
 fn refresh(core: &Core) -> Res<Value> {
-    let levels = Models::locate(&core.data)
+    let levels = Models::locate(&core.tools())
         .map(|m| m.levels)
         .unwrap_or_default();
     let s = people::refresh(core.writer(), &core.reader()?, levels).map_err(err)?;

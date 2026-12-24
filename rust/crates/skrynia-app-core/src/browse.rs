@@ -53,7 +53,7 @@ pub fn overview(core: &Core) -> Res<Value> {
         "kinds": kinds,
         "waiting": waiting(&con),
         "suggestions": count(&con, "SELECT COUNT(*) FROM label_suggestions"),
-        "installed": installed(&core.data),
+        "installed": installed(&core.tools()),
     }))
 }
 
@@ -128,15 +128,23 @@ pub(crate) fn small_itself(
     .then(|| p.clone())
 }
 
-/// The small preview the Python app made when it read the file (`<data>/кеш/прев'ю/ab/abcd….jpg`).
+/// The small preview made when the file was read (`<store>/кеш/прев'ю/ab/abcd….jpg`, beside the database).
+/// While the previews of an older layout move, one not moved yet is found where it was.
 pub fn thumb(con: &Connection, fid: &str) -> Option<String> {
-    let data = Path::new(con.path()?).parent()?;
-    let p = data
-        .join("кеш")
-        .join("прев'ю")
-        .join(fid.get(..2).unwrap_or(fid))
-        .join(format!("{fid}.jpg"));
-    p.is_file().then(|| p.display().to_string())
+    let store = Path::new(con.path()?).parent()?;
+    let at = |root: &Path| {
+        let p = root
+            .join("кеш")
+            .join("прев'ю")
+            .join(fid.get(..2).unwrap_or(fid))
+            .join(format!("{fid}.jpg"));
+        p.is_file().then(|| p.display().to_string())
+    };
+    at(store).or_else(|| {
+        let old = crate::place::old_cache_of(store)?;
+        // moved between the two looks: it is in its new place now
+        at(&old).or_else(|| at(store))
+    })
 }
 
 /// Where a file of the archive lies on disk.
@@ -521,11 +529,18 @@ pub fn file(core: &Core, fid: &str) -> Res<Value> {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs());
-    let play = match playback::serve(&con, &core.data, fid).map_err(err)? {
+    let mut serve = playback::serve(&con, &core.store, fid).map_err(err)?;
+    if serve == Serve::Waiting {
+        // a copy of an older layout that has not moved yet
+        if let Some(old) = crate::place::old_cache_of(&core.store) {
+            serve = playback::serve(&con, &old, fid).map_err(err)?;
+        }
+    }
+    let play = match serve {
         Serve::Play { path, mime } => json!({"path": path.display().to_string(), "mime": mime}),
         // a copy is needed and nothing can make one until «Відео й звук» is installed: say so, never wait
         Serve::Waiting
-            if skrynia_media::tools::Tools::locate(&core.data)
+            if skrynia_media::tools::Tools::locate(&core.tools())
                 .ffmpeg_command()
                 .is_none() =>
         {

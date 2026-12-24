@@ -137,14 +137,14 @@ fn a_schema_8_archive_is_brought_up_and_its_old_folders_moved() {
         .unwrap();
     }
     assert!(Core::open(&data).err().unwrap().contains("«Оновити архів»"));
-    assert_eq!(Core::old_folders(&data), 1);
-    let up = Core::upgrade(&data).unwrap();
+    assert_eq!(Core::old_folders(&data, None), 1);
+    let up = Core::upgrade(&data, None).unwrap();
     assert!(up["backup"].is_string(), "{up}");
     let core = Core::open(&data).unwrap();
     let done = core.to_root_run(|_, _| {}).unwrap();
     assert_eq!(done["moved"], 1, "{done}");
     assert!(data.join("Оригінали").join("старе фото.txt").is_file());
-    assert_eq!(Core::old_folders(&data), 0);
+    assert_eq!(Core::old_folders(&data, None), 0);
 }
 
 fn says(tokens: &[u32]) -> Said {

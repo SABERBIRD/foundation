@@ -16,9 +16,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 use rusqlite::Connection;
+use skrynia_home::{Home, Layout};
 use skrynia_import::import;
 use skrynia_store::{Archive, Priority, Writer};
 
@@ -33,6 +34,7 @@ pub mod merge;
 
 pub mod pages;
 pub mod people;
+pub mod place;
 pub mod power;
 pub mod slices;
 pub mod story;
@@ -47,7 +49,14 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
 
 /// An open archive.
 pub struct Core {
+    /// The space: the user's folder.
     pub data: PathBuf,
+    /// The folder of its database and previews on this device (the space itself in the older layout).
+    pub store: PathBuf,
+    /// Where the models, the tools and the device's choice are read from ([`Core::tools`]).
+    tools: RwLock<PathBuf>,
+    /// Where the data was found when the space opened, and what moves still ([`place`]).
+    pub place: place::Place,
     writer: Writer,
     /// Changes made outside the writer (label notes, slices, stories kept as files): see [`Core::touch`].
     touched: AtomicU64,
@@ -62,19 +71,44 @@ pub struct Core {
 const KEPT_PAGES: usize = 64;
 
 impl Core {
-    /// The archive file of a data folder.
-    pub fn db(data: &Path) -> PathBuf {
-        data.join("skrynia.sqlite")
+    /// The archive file in a folder: the space's folder on the device, or a data folder with everything in it.
+    pub fn db(store: &Path) -> PathBuf {
+        store.join(skrynia_home::DB)
     }
 
-    /// Open the archive in a data folder (only the schema version the core knows).
+    /// Open the archive of a data folder that keeps everything inside it (only the schema version the core
+    /// knows). The window opens spaces with [`Core::open_at`].
     pub fn open(data: &Path) -> Res<Core> {
-        let path = Self::db(data);
+        Self::open_layout(Layout::inside(data))
+    }
+
+    /// Open the space in a folder with its data on this device: an older layout moves out of the folder
+    /// first, a folder new to this device gets a database from the copy kept in it (docs/decisions.md, "The
+    /// database, previews and models live on the device"). `progress` gets the bytes of a database moved.
+    pub fn open_at(data: &Path, home: &Home, progress: &mut dyn FnMut(u64, u64)) -> Res<Core> {
+        match skrynia_home::settle(data, home, progress)? {
+            Some(l) => Self::open_layout(l),
+            None => Err(no_archive(data)),
+        }
+    }
+
+    /// [`Core::open_at`], or a new empty space there: its files in the folder, its database on the device.
+    pub fn open_or_create_at(data: &Path, home: &Home, progress: &mut dyn FnMut(u64, u64)) -> Res<Core> {
+        if let Some(l) = skrynia_home::settle(data, home, progress)? {
+            return Self::open_layout(l);
+        }
+        let l = skrynia_home::fresh(data, home)?;
+        let mut archive = Archive::create(l.db()).map_err(err)?;
+        archive.ensure_defaults(&data.join("Оригінали")).map_err(err)?;
+        drop(archive);
+        Self::open_layout(l)
+    }
+
+    fn open_layout(layout: Layout) -> Res<Core> {
+        let data = layout.space.as_path();
+        let path = layout.db();
         if !path.is_file() {
-            return Err(format!(
-                "у {} немає архіву (skrynia.sqlite)",
-                data.display()
-            ));
+            return Err(no_archive(data));
         }
         let archive = Archive::open(&path).map_err(|e| match e {
             skrynia_store::Error::SchemaVersion { found, expected } => {
@@ -82,6 +116,10 @@ impl Core {
             }
             e => err(e),
         })?;
+        if !layout.fresh {
+            // the database on the device has opened at a later start than its move: the old one goes
+            skrynia_home::dbmove::forget_old(data, &layout.store);
+        }
         let writer = Writer::start(archive);
         // work cut off when the window closed goes back to the queue (it would never be done otherwise)
         writer
@@ -92,6 +130,9 @@ impl Core {
         let _ = skrynia_import::arrange::fix_moved_originals(&writer, data);
         Ok(Core {
             data: data.to_path_buf(),
+            store: layout.store.clone(),
+            tools: RwLock::new(layout.tools.clone()),
+            place: place::Place::new(layout),
             writer,
             touched: AtomicU64::new(0),
             kept: Mutex::new(HashMap::new()),
@@ -99,16 +140,25 @@ impl Core {
         })
     }
 
+    /// The archive file of a space, wherever it is now.
+    fn found(data: &Path, home: Option<&Home>) -> PathBuf {
+        home.and_then(|h| skrynia_home::locate(data, h))
+            .map_or_else(|| Self::db(data), |l| l.db())
+    }
+
+    /// Where the models, the tools and the device's choice are read from now: one folder for every space of
+    /// the device, or the space's own until they have moved.
+    pub fn tools(&self) -> PathBuf {
+        self.tools.read().unwrap().clone()
+    }
+
     /// Bring the archive of a data folder from schema 8 up to the current schema, only when the user asks:
     /// a full copy of its database is written next to it first. Answers `{from, to, backup}` (no backup
     /// when it was already current).
-    pub fn upgrade(data: &Path) -> Res<serde_json::Value> {
-        let path = Self::db(data);
+    pub fn upgrade(data: &Path, home: Option<&Home>) -> Res<serde_json::Value> {
+        let path = Self::found(data, home);
         if !path.is_file() {
-            return Err(format!(
-                "у {} немає архіву (skrynia.sqlite)",
-                data.display()
-            ));
+            return Err(no_archive(data));
         }
         let done = skrynia_store::upgrade::upgrade(&path).map_err(|e| match e {
             skrynia_store::Error::SchemaVersion { found, expected } => {
@@ -125,9 +175,9 @@ impl Core {
 
     /// How many files of an archive (of this schema or the previous one) lie in old year/month folders,
     /// read without opening it for work; 0 when that cannot be read.
-    pub fn old_folders(data: &Path) -> usize {
+    pub fn old_folders(data: &Path, home: Option<&Home>) -> usize {
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        Connection::open_with_flags(Self::db(data), flags)
+        Connection::open_with_flags(Self::found(data, home), flags)
             .ok()
             .and_then(|con| skrynia_import::arrange::dated_files(&con).ok())
             .unwrap_or(0)
@@ -320,8 +370,12 @@ impl Core {
     }
 
     pub fn reader(&self) -> Res<Connection> {
-        Archive::reader(Self::db(&self.data)).map_err(err)
+        Archive::reader(self.writer.path()).map_err(err)
     }
+}
+
+fn no_archive(data: &Path) -> String {
+    format!("у {} немає архіву (skrynia.sqlite)", data.display())
 }
 
 fn tell(progress: &mut impl FnMut(usize, usize), p: import::Progress) {

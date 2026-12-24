@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use rusqlite::Connection;
 use skrynia_faces::{job as faces, onnx as face_onnx, people};
+use skrynia_home::{Home, Layout};
 use skrynia_import::import;
 use skrynia_media::{playback, tools::Tools};
 use skrynia_ocr::{job as ocr, onnx, pipeline::Config};
@@ -132,8 +133,23 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Where the space's data is now: on this device once the window has opened it, else inside the folder. The
+/// command line only looks; moving it out of the folder is the window's. An archive the window has not opened
+/// (a test one) keeps everything inside its folder, models too.
+fn place(data: &Path) -> Layout {
+    Home::of_device()
+        .and_then(|h| skrynia_home::locate(data, &h))
+        .filter(|l| l.id.is_some())
+        .unwrap_or_else(|| Layout::inside(data))
+}
+
 fn db(data: &Path) -> PathBuf {
-    data.join("skrynia.sqlite")
+    place(data).db()
+}
+
+/// Where the models, the tools and the device's choice are.
+fn models_at(data: &Path) -> PathBuf {
+    place(data).tools
 }
 
 /// Open an existing archive with its writer and a reader.
@@ -250,7 +266,7 @@ fn status(data: &Path) -> Res<()> {
         "Пропозицій міток: {}",
         count(&con, "SELECT COUNT(*) FROM label_suggestions")
     );
-    let tools = Tools::locate(data);
+    let tools = Tools::locate(&models_at(data));
     println!(
         "ffmpeg: {}",
         tools.ffmpeg.as_ref().map_or(
@@ -260,7 +276,7 @@ fn status(data: &Path) -> Res<()> {
     );
     println!(
         "Моделі тексту: {}",
-        match onnx::Models::locate(data) {
+        match onnx::Models::locate(&models_at(data)) {
             Ok(m) => format!(
                 "{} ({})",
                 m.name,
@@ -271,7 +287,7 @@ fn status(data: &Path) -> Res<()> {
     );
     println!(
         "Моделі облич: {}",
-        match face_onnx::Models::locate(data) {
+        match face_onnx::Models::locate(&models_at(data)) {
             Ok(m) => format!(
                 "{} ({})",
                 m.name,
@@ -282,7 +298,7 @@ fn status(data: &Path) -> Res<()> {
     );
     println!(
         "Модель мовлення: {}",
-        match speech_onnx::Models::locate(data) {
+        match speech_onnx::Models::locate(&models_at(data)) {
             Ok(m) => format!(
                 "{} ({})",
                 m.name,
@@ -293,15 +309,15 @@ fn status(data: &Path) -> Res<()> {
     );
     println!(
         "Модель голосів: {}",
-        match voice_onnx::VoiceModel::locate(data) {
+        match voice_onnx::VoiceModel::locate(&models_at(data)) {
             Ok(m) => format!("{} ({})", m.name, m.path.display()),
             Err(_) => "не встановлено (setup --voice …)".to_string(),
         }
     );
     println!(
         "ONNX Runtime: {}",
-        if onnx::runtime_path(data).is_file() {
-            onnx::runtime_path(data).display().to_string()
+        if onnx::runtime_path(&models_at(data)).is_file() {
+            onnx::runtime_path(&models_at(data)).display().to_string()
         } else {
             "не встановлено (setup --onnxruntime)".to_string()
         }
@@ -312,18 +328,18 @@ fn status(data: &Path) -> Res<()> {
 /// Reading options: queue playback copies and text recognition once their tools are installed.
 fn options(data: &Path) -> Options {
     let mut opt = Options::for_archive(&db(data));
-    opt.enqueue_playback = Tools::locate(data).ffmpeg.is_some();
-    opt.enqueue_ocr = onnx::Models::locate(data).is_ok();
-    opt.enqueue_faces = face_onnx::Models::locate(data).is_ok();
+    opt.enqueue_playback = Tools::locate(&models_at(data)).ffmpeg.is_some();
+    opt.enqueue_ocr = onnx::Models::locate(&models_at(data)).is_ok();
+    opt.enqueue_faces = face_onnx::Models::locate(&models_at(data)).is_ok();
     opt.video_frames = opt.enqueue_playback;
-    opt.enqueue_speech = opt.enqueue_playback && speech_onnx::Models::locate(data).is_ok();
+    opt.enqueue_speech = opt.enqueue_playback && speech_onnx::Models::locate(&models_at(data)).is_ok();
     opt
 }
 
 /// Frames of videos for text and faces, through the ffmpeg of the setup step.
 fn videos(data: &Path) -> ocr::Videos {
     ocr::Videos {
-        tools: Tools::locate(data),
+        tools: Tools::locate(&models_at(data)),
         ..Default::default()
     }
 }
@@ -430,6 +446,9 @@ fn import_cmd(data: &Path, args: &Args) -> Res<()> {
     let path = db(data);
     let originals = data.join("Оригінали");
     if !path.exists() {
+        if skrynia_home::saved::newest(data).is_some() {
+            return Err("це сховище з іншого комп'ютера: спершу відкрий його у вікні Скрині".into());
+        }
         std::fs::create_dir_all(data).map_err(err)?;
         let mut archive = Archive::create(&path).map_err(err)?;
         archive.ensure_defaults(&originals).map_err(err)?;
@@ -603,7 +622,7 @@ fn setup(data: &Path, args: &Args) -> Res<()> {
                 return Err(format!("потрібні всі: {}", need.join(", ")));
             }
             let all: Vec<&str> = flags.iter().map(|(flag, _)| *flag).collect();
-            let done = skrynia_setup::install(data, key, &values)
+            let done = skrynia_setup::install(&models_at(data), key, &values)
                 .map_err(|e| format!("{e} ({})", all.join(", ")))?;
             println!("{done}");
             did = true;
@@ -620,7 +639,8 @@ fn setup(data: &Path, args: &Args) -> Res<()> {
 
 fn playback_cmd(data: &Path, args: &Args) -> Res<()> {
     let (writer, reader) = open(data)?;
-    let tools = Tools::locate(data);
+    let store = place(data).store;
+    let tools = Tools::locate(&models_at(data));
     if tools.ffmpeg.is_none() {
         return Err("ffmpeg не встановлено: setup --ffmpeg ШЛЯХ\\ffmpeg.exe".into());
     }
@@ -632,7 +652,7 @@ fn playback_cmd(data: &Path, args: &Args) -> Res<()> {
         &writer,
         &reader,
         &tools,
-        data,
+        &store,
         args.limit()?,
         &stop,
         |n, _| eprintln!("  відео {n}…"),
@@ -647,14 +667,14 @@ fn playback_cmd(data: &Path, args: &Args) -> Res<()> {
     );
     println!(
         "Копії лежать у {}",
-        data.join("кеш").join("відео").display()
+        store.join(skrynia_home::CACHE).join("відео").display()
     );
     Ok(())
 }
 
 fn ocr_cmd(data: &Path, args: &Args) -> Res<()> {
     let (writer, reader) = open(data)?;
-    let mut engine = onnx::OnnxEngine::load(data)?;
+    let mut engine = onnx::OnnxEngine::load(&models_at(data))?;
     let queued = ocr::queue_all(&writer).map_err(err)?;
     println!("Файлів у черзі на розпізнавання: {queued}");
     let stop = AtomicBool::new(false);
@@ -690,11 +710,11 @@ fn ocr_cmd(data: &Path, args: &Args) -> Res<()> {
 
 fn speech_cmd(data: &Path, args: &Args) -> Res<()> {
     let (writer, reader) = open(data)?;
-    let tools = Tools::locate(data);
+    let tools = Tools::locate(&models_at(data));
     if tools.ffmpeg.is_none() {
         return Err("звук береться через ffmpeg: setup --ffmpeg ШЛЯХ\\ffmpeg.exe".into());
     }
-    let (mut engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
+    let (mut engine, tk) = speech_onnx::OnnxSpeech::load(&models_at(data))?;
     let queued = speech::queue_all(&writer).map_err(err)?;
     println!("Записів і відео в черзі: {queued}");
     let mut sound = speech::Sound {
@@ -703,12 +723,12 @@ fn speech_cmd(data: &Path, args: &Args) -> Res<()> {
     };
     sound.options.language = args.opt("--language").map(str::to_string);
     // telling voices apart is a bonus: without the model, or if it does not load, the text is read anyway
-    let mut voices = match voice_onnx::VoiceModel::locate(data) {
+    let mut voices = match voice_onnx::VoiceModel::locate(&models_at(data)) {
         Err(_) => {
             println!("Модель голосів не встановлено: текст буде без мовців (setup --voice …)");
             None
         }
-        Ok(_) => match voice_onnx::OnnxVoices::load(data) {
+        Ok(_) => match voice_onnx::OnnxVoices::load(&models_at(data)) {
             Ok((v, same)) => {
                 if let Some(same) = same {
                     sound.voices.same = same;
@@ -760,7 +780,7 @@ fn dictate_cmd(data: &Path, args: &Args) -> Res<()> {
     if file.is_empty() {
         return Err("потрібен файл із записом: dictate ФАЙЛ".into());
     }
-    let tools = Tools::locate(data);
+    let tools = Tools::locate(&models_at(data));
     if tools.ffmpeg.is_none() {
         return Err("звук береться через ffmpeg: setup --ffmpeg ШЛЯХ\\ffmpeg.exe".into());
     }
@@ -773,7 +793,7 @@ fn dictate_cmd(data: &Path, args: &Args) -> Res<()> {
     let sound = skrynia_media::audio::samples(&tools, Path::new(&file), Some(600.0), &stop)
         .map_err(|e| format!("не вдалося взяти звук: {e:?}"))?
         .ok_or("у файлі немає звуку")?;
-    let (engine, tk) = speech_onnx::OnnxSpeech::load(data)?;
+    let (engine, tk) = speech_onnx::OnnxSpeech::load(&models_at(data))?;
     let mut opt = dictation::Options::default();
     opt.decode.language = args.opt("--language").map(str::to_string);
     let (tx, rx, handle) = dictation::spawn(Dictation::new(Box::new(engine), None, tk, opt));
@@ -932,7 +952,7 @@ fn search_cmd(data: &Path, args: &Args) -> Res<()> {
 
 fn faces_cmd(data: &Path, args: &Args) -> Res<()> {
     let (writer, reader) = open(data)?;
-    let mut engine = face_onnx::OnnxFaces::load(data)?;
+    let mut engine = face_onnx::OnnxFaces::load(&models_at(data))?;
     let queued = faces::queue_all(&writer).map_err(err)?;
     println!("Фото й відео в черзі на обличчя: {queued}");
     let stop = AtomicBool::new(false);
@@ -1078,7 +1098,7 @@ fn name_cmd(data: &Path, args: &Args) -> Res<()> {
         count.0,
         count.1
     );
-    let models = face_onnx::Models::locate(data)
+    let models = face_onnx::Models::locate(&models_at(data))
         .map(|m| m.levels)
         .unwrap_or_default();
     let s = people::refresh(&writer, &reader, models).map_err(err)?;
@@ -1090,8 +1110,8 @@ fn name_cmd(data: &Path, args: &Args) -> Res<()> {
 }
 
 fn show_device(data: &Path) {
-    let now = Probe::detect(data);
-    let st = DeviceStatus::of(data, now.clone());
+    let now = Probe::detect(&models_at(data));
+    let st = DeviceStatus::of(&models_at(data), now.clone());
     let s = &st.state;
     println!("Пристрій «{}»:", s.machine);
     for l in now.lines_uk() {
@@ -1142,29 +1162,29 @@ fn device_cmd(data: &Path, args: &Args) -> Res<()> {
         Job::from_key(k).ok_or_else(|| format!("невідома робота «{k}»"))
     };
     let load = || {
-        DeviceState::load(data, &machine_name()).unwrap_or_else(|| DeviceState::new(Probe::detect(data)))
+        DeviceState::load(&models_at(data), &machine_name()).unwrap_or_else(|| DeviceState::new(Probe::detect(&models_at(data))))
     };
     match plain.first().copied() {
         None | Some("show") => {}
         Some("test") => {
-            let probe = Probe::detect(data);
+            let probe = Probe::detect(&models_at(data));
             let mut s = load();
             let stop = AtomicBool::new(false);
             let b = skrynia_device::bench::run(
-                data,
-                &skrynia_device::state::device_dir(data),
+                &models_at(data),
+                &skrynia_device::state::device_dir(&models_at(data)),
                 &stop,
                 |step| println!("перевіряю: {step}…"),
             );
             s.tested(probe, b);
-            s.save(data)?;
+            s.save(&models_at(data))?;
             println!();
         }
         Some("accept") => {
             let jobs = plain[1..].iter().map(|k| job(Some(k))).collect::<Res<Vec<_>>>()?;
             let mut s = load();
             s.accept(&jobs);
-            s.save(data)?;
+            s.save(&models_at(data))?;
             println!("Прийнято.\n");
         }
         Some("options") => {
@@ -1187,7 +1207,7 @@ fn device_cmd(data: &Path, args: &Args) -> Res<()> {
                 .map(|o| o.id())
                 .ok_or("немає варіанта з таким номером")?;
             s.choose(j, &id)?;
-            s.save(data)?;
+            s.save(&models_at(data))?;
             println!("Обрано.\n");
         }
         Some(other) => return Err(format!("device: невідома дія «{other}»")),
@@ -1209,7 +1229,7 @@ fn main() -> ExitCode {
     };
     let data = args.data.clone();
     // the models run where the user confirmed after the device check (as before it when nothing is)
-    if let Some(s) = DeviceState::load(&data, &machine_name()) {
+    if let Some(s) = DeviceState::load(&models_at(&data), &machine_name()) {
         s.apply();
     }
     let out = match args.command.as_str() {

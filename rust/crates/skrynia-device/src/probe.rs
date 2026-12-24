@@ -274,6 +274,12 @@ impl Probe {
     }
 }
 
+/// The free room on the disk of a folder (of its nearest folder that exists), MB; `None` when the system
+/// does not say.
+pub fn disk_free(folder: &std::path::Path) -> Option<u64> {
+    imp::disk_free(folder)
+}
+
 /// This computer's name (the device file is named after it).
 pub fn machine_name() -> String {
     std::env::var("COMPUTERNAME")

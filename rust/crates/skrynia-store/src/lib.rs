@@ -25,7 +25,7 @@ mod time;
 pub mod upgrade;
 pub mod writer;
 
-pub use archive::{Archive, SCHEMA_10_SQL, SCHEMA_SQL, SCHEMA_VERSION};
+pub use archive::{schema_version, Archive, SCHEMA_10_SQL, SCHEMA_SQL, SCHEMA_VERSION};
 pub use time::{dumps, now};
 pub use writer::{Pending, Priority, Writer};
 

@@ -136,7 +136,9 @@ pub fn install(
     stop: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Res<Value> {
-    let data = &core.data;
+    // models on their way to the device's folder: this install goes after them, into the same folder
+    let _moving = core.place.models_settled();
+    let data = &core.tools();
     let f = feature(key).ok_or_else(|| format!("невідома можливість «{key}»"))?;
     let have = installed_parts(data);
     let plans: Vec<(&str, fetch::Plan)> = f

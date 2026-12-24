@@ -40,17 +40,17 @@ fn with_power(mut v: Value) -> Value {
 
 /// For the window: the device now, the last check, the proposal and what is confirmed, job by job.
 pub fn status(core: &Core) -> Res<Value> {
-    let now = Probe::detect(&core.data);
-    Ok(with_power(Status::of(&core.data, now.clone()).to_json(&now)))
+    let now = Probe::detect(&core.tools());
+    Ok(with_power(Status::of(&core.tools(), now.clone()).to_json(&now)))
 }
 
 /// Run the check (a few seconds; `step` gets each step's name). Only the proposal changes.
 pub fn test(core: &Core, stop: &AtomicBool, step: impl FnMut(&str)) -> Res<Value> {
-    let probe = Probe::detect(&core.data);
-    let mut s = State::load(&core.data, &probe.machine).unwrap_or_else(|| State::new(probe.clone()));
-    let b = bench::run(&core.data, &device_dir(&core.data), stop, step);
+    let probe = Probe::detect(&core.tools());
+    let mut s = State::load(&core.tools(), &probe.machine).unwrap_or_else(|| State::new(probe.clone()));
+    let b = bench::run(&core.tools(), &device_dir(&core.tools()), stop, step);
     s.tested(probe, b);
-    s.save(&core.data)?;
+    s.save(&core.tools())?;
     status(core)
 }
 
@@ -64,20 +64,20 @@ pub fn accept(core: &Core, jobs: &[String]) -> Res<Value> {
         .iter()
         .map(|k| Job::from_key(k).ok_or_else(|| format!("невідома робота «{k}»")))
         .collect::<Res<_>>()?;
-    let mut s = load_or_new(&core.data);
+    let mut s = load_or_new(&core.tools());
     s.accept(&jobs);
-    s.save(&core.data)?;
-    apply(&core.data);
+    s.save(&core.tools())?;
+    apply(&core.tools());
     status(core)
 }
 
 /// The user's own choice for one job (an option's id from [`status`]).
 pub fn choose(core: &Core, job: &str, id: &str) -> Res<Value> {
     let job = Job::from_key(job).ok_or_else(|| format!("невідома робота «{job}»"))?;
-    let mut s = load_or_new(&core.data);
+    let mut s = load_or_new(&core.tools());
     s.choose(job, id)?;
-    s.save(&core.data)?;
-    apply(&core.data);
+    s.save(&core.tools())?;
+    apply(&core.tools());
     status(core)
 }
 

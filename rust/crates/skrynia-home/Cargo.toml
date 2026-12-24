@@ -1,0 +1,21 @@
+[package]
+name = "skrynia-home"
+version = "0.1.0"
+description = "Where a space's data lives on this device: its database, previews and models outside the space's folder, moving them there, and the copy of what the user entered that stays in the space."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-store.workspace = true
+skrynia-device = { path = "../skrynia-device" }
+rusqlite.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+# the system's folder for an app's own data (the same crate and version the window's shell uses)
+dirs = "7"
+
+[dev-dependencies]
+tempfile.workspace = true

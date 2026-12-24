@@ -74,8 +74,10 @@ pub fn step_ua(step: &str) -> &'static str {
 }
 
 /// Reading options: queue the later steps once their tools are installed (as the command line does).
-pub fn parse_options(data: &Path) -> parse::Options {
-    let mut opt = parse::Options::for_archive(&Core::db(data));
+/// The previews go beside the database (`store`), the tools are in `tools`.
+pub fn parse_options(store: &Path, tools: &Path) -> parse::Options {
+    let data = tools;
+    let mut opt = parse::Options::for_archive(&Core::db(store));
     opt.enqueue_playback = Tools::locate(data).ffmpeg.is_some();
     opt.enqueue_ocr = ocr_onnx::Models::locate(data).is_ok();
     opt.enqueue_faces = face_onnx::Models::locate(data).is_ok();
@@ -338,7 +340,7 @@ struct Worker {
 
 impl Worker {
     fn new(core: Arc<Core>, signal: Arc<Signal>, report: Box<dyn Fn(Value) + Send>) -> Self {
-        let device = device::apply(&core.data);
+        let device = device::apply(&core.tools());
         Worker {
             core,
             signal,
@@ -383,7 +385,7 @@ impl Worker {
 
     /// Put into the queues what was read before a model or a tool was installed.
     fn queue_all(&mut self) {
-        let data = self.core.data.clone();
+        let data = self.core.tools();
         let w = self.core.writer();
         let ffmpeg = Tools::locate(&data).ffmpeg.is_some();
         if ocr_onnx::Models::locate(&data).is_ok() {
@@ -410,7 +412,7 @@ impl Worker {
                 self.retry_broken();
             }
             if self.signal.reload.swap(false, Ordering::SeqCst) {
-                self.device = device::apply(&self.core.data);
+                self.device = device::apply(&self.core.tools());
                 self.text = Slot::Empty;
                 self.faces = Slot::Empty;
                 self.speech = Slot::Empty;
@@ -605,7 +607,9 @@ impl Worker {
     /// One batch of one step; the number of files it finished.
     fn batch(&mut self, step: &str) -> Result<usize, String> {
         let core = Arc::clone(&self.core);
-        let data = core.data.as_path();
+        // the models and tools of the device
+        let tools_at = core.tools();
+        let data = tools_at.as_path();
         let writer = core.writer();
         let reader = core.reader()?;
         let stop = &self.signal.stop;
@@ -626,7 +630,7 @@ impl Worker {
                 let c = parse::run_queue(
                     writer,
                     &reader,
-                    &parse_options(data),
+                    &parse_options(&core.store, data),
                     Some(BATCH),
                     stop,
                     |_, _| {},
@@ -726,7 +730,7 @@ impl Worker {
                 Ok(c.spoken + c.silent + c.failed)
             }
             "story" => {
-                if !light_pending(data, &reader).0 {
+                if !light_pending(&core.data, &reader).0 {
                     return Ok(0);
                 }
                 speech_onnx::Models::locate(data).map_err(|e| {
@@ -737,7 +741,7 @@ impl Worker {
                 let m = self
                     .speech
                     .get(|| load_speech(data, tools, &mut voice_note))?;
-                match story::read_waiting(data, &mut m.engine, &m.tk, stop) {
+                match story::read_waiting(&core.data, &mut m.engine, &m.tk, stop) {
                     Ok(read) => Ok(usize::from(read.is_some())),
                     Err(e) => {
                         self.speech = Slot::Broken(e.clone());
@@ -751,7 +755,7 @@ impl Worker {
                     let c = parse::run_queue(
                         writer,
                         &reader,
-                        &parse_options(data),
+                        &parse_options(&core.store, data),
                         Some(1),
                         stop,
                         |_, _| {},
@@ -767,7 +771,7 @@ impl Worker {
                     return Ok(0);
                 }
                 let c =
-                    playback::run_queue(writer, &reader, &tools, data, Some(1), stop, |_, _| {})
+                    playback::run_queue(writer, &reader, &tools, &core.store, Some(1), stop, |_, _| {})
                         .map_err(|e| e.to_string())?;
                 Ok(c.original + c.copied + c.failed)
             }

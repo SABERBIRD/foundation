@@ -4,6 +4,7 @@
 //! - `work`: the background work's progress (reading files, text, faces, speech, video copies);
 //! - `import`: how far an import got, then its result;
 //! - `device`: the step of the device speed test in hand;
+//! - `place`: a space's data moving to this device (its database while it opens, then models and previews);
 //! - `to_root`: how far moving the old year/month folders to the archive's top got, then its result;
 //! - `dictation`: drafts and finished phrases while the user speaks (also while telling a story about an
 //!   import batch, which `story_stop` keeps as its own note).
@@ -19,8 +20,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use skrynia_app_core::dictate::{self, Session};
+use skrynia_app_core::place::{self, Keeper};
 use skrynia_app_core::work::Work;
 use skrynia_app_core::{browse, device, install, many, pages, people, power, slices, story, Core};
+use skrynia_home::Home;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, String>;
@@ -28,6 +31,18 @@ type Res<T> = Result<T, String>;
 struct Opened {
     core: Arc<Core>,
     work: Work,
+    /// Keeps the copy of what he entered in the space's folder; brings it up to date when dropped.
+    keeper: Keeper,
+    /// What is left of the older layout moves to the device until this says stop.
+    mover: Arc<AtomicBool>,
+    /// Its models are on their way: the background work waits, so nothing holds the old files.
+    moving: bool,
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        self.mover.store(true, Ordering::Relaxed);
+    }
 }
 
 /// «Усі сховища»: where search covers every space (docs/decisions.md, "Several spaces in one window").
@@ -109,7 +124,7 @@ impl Spaces {
         }
         for s in &self.list {
             if let Some(o) = &s.opened {
-                o.work.hold(self.turn.as_deref() != Some(s.key.as_str()));
+                o.work.hold(o.moving || self.turn.as_deref() != Some(s.key.as_str()));
             }
         }
     }
@@ -253,11 +268,17 @@ fn write_settings(app: &AppHandle, v: &Value) -> Res<()> {
     std::fs::write(p, serde_json::to_string_pretty(v).unwrap()).map_err(|e| e.to_string())
 }
 
-/// The window may show files of the data folder and of the originals (which a copy of the real archive
+/// The app's own data folder on this device: databases, previews, models (`skrynia-home`).
+fn home(app: &AppHandle) -> Option<Home> {
+    app.path().app_local_data_dir().ok().map(Home::at).or_else(Home::of_device)
+}
+
+/// The window may show files of the data folder, of its previews and of the originals (which a copy of the real archive
 /// keeps elsewhere), and nothing else.
 fn allow_files(app: &AppHandle, core: &Core) {
     let scope = app.asset_protocol_scope();
     let _ = scope.allow_directory(&core.data, true);
+    let _ = scope.allow_directory(core.store.join(skrynia_home::CACHE), true);
     if let Ok(con) = core.reader() {
         if let Ok(rows) = con.prepare("SELECT path FROM volumes").and_then(|mut st| {
             st.query_map([], |r| r.get::<_, String>(0))?
@@ -298,6 +319,7 @@ fn spaces_shown(app: &AppHandle, state: &App) -> Value {
                 "hidden": s.hidden.contains(&x.key),
                 "turn": s.turn.as_deref() == Some(x.key.as_str()),
                 "work_ok": work_ok(app, &x.key),
+                "place": x.opened.as_ref().map(|o| o.core.place.shown()),
             })
         })
         .collect();
@@ -396,12 +418,34 @@ async fn add_space(app: &AppHandle, state: &App, path: PathBuf, create: bool) ->
         return Ok(key);
     }
     let p = path.clone();
-    let core = off(move || if create { Core::open_or_create(&p) } else { Core::open(&p) }).await?;
+    let device = home(app).ok_or("немає місця для даних Скрині на цьому пристрої")?;
+    let (h, teller, k) = (device.clone(), app.clone(), key.clone());
+    let core = off(move || {
+        // the database of an older layout moves first: the window says how far it is
+        let mut last: Option<std::time::Instant> = None;
+        let mut told = |done: u64, total: u64| {
+            if done == total || last.is_none_or(|t| t.elapsed().as_millis() >= 200) {
+                last = Some(std::time::Instant::now());
+                let _ = teller.emit("place", json!({"key": k, "step": "db", "done": done, "total": total}));
+            }
+        };
+        if create {
+            Core::open_or_create_at(&p, &h, &mut told)
+        } else {
+            Core::open_at(&p, &h, &mut told)
+        }
+    })
+    .await?;
     let core = Arc::new(core);
     allow_files(app, &core);
+    if let Some(from) = &core.place.layout.moved_from {
+        followed(app, state, &from.display().to_string(), &key)?;
+    }
     let work = start_work(app, &core, &key, !work_ok(app, &key));
+    let keeper = Keeper::start(Arc::clone(&core), device.clone());
+    let mover = Arc::new(AtomicBool::new(false));
+    let opened = Some(Opened { core: Arc::clone(&core), work, keeper, mover: Arc::clone(&mover), moving: true });
     let mut s = state.spaces.lock().unwrap();
-    let opened = Some(Opened { core, work });
     match s.list.iter_mut().find(|x| x.key == key) {
         Some(x) => {
             x.opened = opened;
@@ -415,7 +459,70 @@ async fn add_space(app: &AppHandle, state: &App, path: PathBuf, create: bool) ->
     }
     s.epoch += 1;
     s.fix_turn();
+    drop(s);
+    start_mover(app, &core, &key, device, mover);
     Ok(key)
+}
+
+/// The folder of a space has moved: its settings of this device follow, and its old row, which cannot be
+/// opened any more, leaves the list.
+fn followed(app: &AppHandle, state: &App, from: &str, key: &str) -> Res<()> {
+    let mut st = read_settings(app);
+    let into = st["new_files"][from].clone();
+    if into.is_string() && st["new_files"][key].is_null() {
+        st["new_files"][key] = into;
+    }
+    if let Some(ok) = st["work_ok"].as_array_mut() {
+        let has = |ok: &[Value], k: &str| ok.iter().any(|v| v.as_str() == Some(k));
+        if has(ok, from) && !has(ok, key) {
+            ok.push(json!(key));
+        }
+    }
+    write_settings(app, &st)?;
+    let mut s = state.spaces.lock().unwrap();
+    s.list.retain(|x| x.key != from || x.opened.is_some());
+    if s.hidden.remove(from) {
+        s.hidden.insert(key.to_string());
+    }
+    Ok(())
+}
+
+/// What is left of the older layout in a space's folder moves to this device, on its own thread.
+fn start_mover(app: &AppHandle, core: &Arc<Core>, key: &str, home: Home, stop: Arc<AtomicBool>) {
+    let (app, core, key) = (app.clone(), Arc::clone(core), key.to_string());
+    std::thread::spawn(move || {
+        let state = app.state::<App>();
+        let told = || {
+            let mut v = core.place.shown();
+            v["key"] = json!(key);
+            let _ = app.emit("place", v);
+        };
+        let settled = |changed: bool| {
+            {
+                let mut s = state.spaces.lock().unwrap();
+                if let Some(o) = s.list.iter_mut().find(|x| x.key == key).and_then(|x| x.opened.as_mut()) {
+                    o.moving = false;
+                }
+                s.fix_turn();
+            }
+            if changed {
+                models_changed(&state);
+            }
+        };
+        place::move_rest(&core, &home, &stop, &told, &settled);
+    });
+}
+
+/// The models of this device changed: they are one set, so every space's work takes them and every space's
+/// pages are read again.
+fn models_changed(state: &App) {
+    for s in &state.spaces.lock().unwrap().list {
+        if let Some(o) = &s.opened {
+            o.work.installed();
+            o.work.reload_models();
+            o.core.touch();
+        }
+    }
 }
 
 /// At the start: open every space kept in the device's settings. A space that cannot be opened now (a disk
@@ -611,17 +718,19 @@ async fn open_archive(
 /// Bring the archive of a data folder from schema 8 up to the current schema, when the user presses the
 /// button: a full copy of the database is written next to it first.
 #[tauri::command]
-async fn upgrade_archive(data: String) -> Res<Value> {
+async fn upgrade_archive(app: AppHandle, data: String) -> Res<Value> {
     let path = PathBuf::from(data.trim());
-    off(move || Core::upgrade(&path)).await
+    let home = home(&app);
+    off(move || Core::upgrade(&path, home.as_ref())).await
 }
 
 /// Files in old year/month folders of an archive not opened yet (one of the previous schema): its
 /// «Оновити» then moves them too.
 #[tauri::command]
-async fn old_folders(data: String) -> Res<usize> {
+async fn old_folders(app: AppHandle, data: String) -> Res<usize> {
     let path = PathBuf::from(data.trim());
-    off(move || Ok(Core::old_folders(&path))).await
+    let home = home(&app);
+    off(move || Ok(Core::old_folders(&path, home.as_ref()))).await
 }
 
 /// The files still in the old year/month folders (see `Core::to_root_state`).
@@ -898,7 +1007,7 @@ async fn work_retry(state: State<'_, App>) -> Res<()> {
 #[tauri::command]
 async fn runtime_aside(state: State<'_, App>, space: Option<String>) -> Res<()> {
     let core = state.core_in(&space)?;
-    off(move || install::set_runtime_aside(&core.data)).await
+    off(move || install::set_runtime_aside(&core.tools())).await
 }
 
 /// Start dictating from the microphone; `dictation` events carry the drafts and phrases.
@@ -915,7 +1024,7 @@ async fn dictate_start(
     }
     let emitter = app.clone();
     let session = off(move || {
-        Session::with_microphone(&core.data, language, move |v| {
+        Session::with_microphone(&core.tools(), language, move |v| {
             let _ = emitter.emit("dictation", v);
         })
     })
@@ -1012,8 +1121,7 @@ async fn setup_install(state: State<'_, App>,
     let core = state.core_in(&space)?;
     let out =
         off(move || pages::setup_install(&core, &part, &values.unwrap_or(Value::Null))).await?;
-    state.work_of(&space, |w| w.installed());
-    state.touch_in(&space);
+    models_changed(&state);
     Ok(out)
 }
 
@@ -1046,7 +1154,7 @@ async fn open_outside(state: State<'_, App>,
 #[tauri::command]
 async fn features(state: State<'_, App>, space: Option<String>) -> Res<Value> {
     let core = state.core_in(&space)?;
-    off(move || Ok(install::list(&core.data))).await
+    off(move || Ok(install::list(&core.tools()))).await
 }
 
 /// Install a feature: `install` events carry `{key, done, total}` bytes while it downloads. The
@@ -1076,11 +1184,7 @@ async fn feature_install(app: AppHandle, state: State<'_, App>,
     })
     .await;
     state.installing.lock().unwrap().remove(&key);
-    state.touch_in(&space);
-    state.work_of(&space, |w| {
-        w.installed();
-        w.reload_models();
-    });
+    models_changed(&state);
     if let Err(e) = &r {
         // the details go to the log; the window says it in plain words
         eprintln!("встановлення «{key}»: {e}");
@@ -1292,8 +1396,7 @@ async fn device_accept(state: State<'_, App>,
     space: Option<String>, jobs: Vec<String>) -> Res<Value> {
     let core = state.core_in(&space)?;
     let r = off(move || device::accept(&core, &jobs)).await?;
-    state.work_of(&space, |w| w.reload_models());
-    state.touch_in(&space);
+    models_changed(&state);
     Ok(r)
 }
 
@@ -1303,8 +1406,7 @@ async fn device_choose(state: State<'_, App>,
     space: Option<String>, job: String, id: String) -> Res<Value> {
     let core = state.core_in(&space)?;
     let r = off(move || device::choose(&core, &job, &id)).await?;
-    state.work_of(&space, |w| w.reload_models());
-    state.touch_in(&space);
+    models_changed(&state);
     Ok(r)
 }
 
@@ -1551,6 +1653,16 @@ fn main() {
             device_accept,
             device_choose
         ])
-        .run(tauri::generate_context!())
-        .expect("the window starts");
+        .build(tauri::generate_context!())
+        .expect("the window starts")
+        .run(|app, event| {
+            // the window has closed: the copies of what he entered are brought up to date first
+            if let tauri::RunEvent::Exit = event {
+                let mut s = app.state::<App>().inner().spaces.lock().unwrap();
+                for o in s.list.iter_mut().filter_map(|x| x.opened.as_mut()) {
+                    o.mover.store(true, Ordering::Relaxed);
+                    o.keeper.finish();
+                }
+            }
+        });
 }
