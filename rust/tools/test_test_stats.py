@@ -126,9 +126,9 @@ class Stats(unittest.TestCase):
         (self.found / "list.json").write_text(json.dumps(every))
         ts.write_lines(self.data / "broken.jsonl", [{"name": "f.rs: change 1", "when": "2026"}])
         ts.plan(argparse.Namespace(data=str(self.data), list=str(self.found / "list.json"), out=str(self.found), jobs=2, per_job=1, seed=""))
-        text = "".join((self.found / f"{i}.toml").read_text() for i in range(2))
-        self.assertIn("change\\\\ 0", text)
-        self.assertIn("change\\\\ 2", text)
+        left_out = [(self.found / f"skip-{i}.txt").read_text().splitlines() for i in range(2)]
+        self.assertEqual([len(x) for x in left_out], [2, 2], "one place a job")
+        self.assertEqual(set(left_out[0]) & set(left_out[1]), {"f.rs:1:1: change 1"}, "tried already, so it waits")
 
     def test_equal_changes_in_one_function_stay_apart(self):
         got = ts.names_of([{"name": f"f.rs:{line}:1: replace + with - in go"} for line in (3, 9)])

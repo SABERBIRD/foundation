@@ -21,8 +21,9 @@ env:
   MUTANTS_VERSION: 27.1.0
   NEXTEST_VERSION: 0.9.154
   DAYS_BETWEEN: 7
-  JOBS: 2
-  PER_JOB: 12
+  JOBS: 10
+  # about as many as fit in three hours; what does not fit goes first the next time
+  PER_JOB: 180
 
 jobs:
   plan:
@@ -112,13 +113,17 @@ jobs:
           SKRYNIA_REQUIRE_FFMPEG: 1
           SKRYNIA_PYTHON: python
           JOB: ${{ matrix.job }}
+          # one small change at a time: only what it touches is built again
+          CARGO_INCREMENTAL: 1
         run: |
           curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C ~/.cargo/bin
           cargo install -q cargo-mutants --version "$MUTANTS_VERSION" --locked
+          mkdir ../mutants.out
+          cp "../plan/skip-$JOB.txt" ../mutants.out/caught.txt
           code=0
           # what is not reached in three hours stays for the next time
           timeout -s INT 170m cargo mutants --in-place --workspace --test-workspace=true --test-tool nextest --timeout 300 \
-            --config "../plan/$JOB.toml" --output .. --no-shuffle --colors never -- --profile broken || code=$?
+            --iterate --output .. --no-shuffle --colors never -- --profile broken || code=$?
           # 2 and 3: some breakages went unnoticed or hung, which is what we came to learn; 124: out of time
           case "$code" in 0|2|3|124|130) ;; *) exit "$code" ;; esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

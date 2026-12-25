@@ -236,8 +236,9 @@ def plan(args):
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for i, job in enumerate(jobs):
-        exact = ["^" + re.escape(m["name"]) + "$" for m in job]
-        (out / f"{i}.toml").write_text("examine_re = " + json.dumps(exact, ensure_ascii=False) + "\n", "utf-8")
+        # the tool takes a list of what to leave out (its own patterns for names pass over some kinds of changes)
+        now = {m["name"] for m in job}
+        (out / f"skip-{i}.txt").write_text("".join(m["name"] + "\n" for m in every if m["name"] not in now), "utf-8")
     count = collections.Counter(m["package"] for m in every)
     (out / "possible.json").write_text(json.dumps(count), "utf-8")
     (out / "names.json").write_text(json.dumps({m["name"]: names[m["name"]] for m in chosen}, ensure_ascii=False), "utf-8")
