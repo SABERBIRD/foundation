@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Value};
+use skrynia_store::answers;
 
 /// Neighbours that vote.
 pub const K: usize = 15;
@@ -1013,7 +1014,7 @@ fn by_label(v: &Value, index: &HashMap<String, usize>) -> BTreeMap<String, BTree
 /// his answers. Returns the input and the file ids in its order.
 pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<String>)> {
     let ids: Vec<String> = con
-        .prepare("SELECT id FROM files WHERE trashed_at IS NULL AND sensitive=0 ORDER BY id")?
+        .prepare("SELECT id FROM files WHERE here AND sensitive=0 ORDER BY id")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let index: HashMap<String, usize> = ids
@@ -1063,8 +1064,8 @@ pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<Str
             }
         }
     }
-    input.kept = by_label(&meta_json(con, "label_checks_kept")?, &index);
-    for pair in meta_json(con, "labels_distinct")?
+    input.kept = by_label(&answers::value(con, answers::LABEL_KEPT)?, &index);
+    for pair in answers::value(con, answers::DISTINCT)?
         .as_array()
         .into_iter()
         .flatten()
@@ -1079,7 +1080,7 @@ pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<Str
             input.distinct.insert(p);
         }
     }
-    for (l, n) in meta_json(con, "label_checks_split_no")?
+    for (l, n) in answers::value(con, answers::LABEL_WHOLE)?
         .as_object()
         .into_iter()
         .flatten()
@@ -1088,9 +1089,9 @@ pub fn load(con: &rusqlite::Connection) -> skrynia_store::Result<(Input, Vec<Str
             .split_no
             .insert(l.clone(), n.as_u64().unwrap_or(0) as usize);
     }
-    let answers = meta_json(con, "label_checks_answers")?;
+    let counts = answers::value(con, answers::LABEL_COUNTS)?;
     for a in [Ask::Missing, Ask::Extra, Ask::Merge, Ask::Split] {
-        let v = &answers[a.as_str()];
+        let v = &counts[a.as_str()];
         input.answers[a.index()] = [
             v[0].as_u64().unwrap_or(0) as u32,
             v[1].as_u64().unwrap_or(0) as u32,
@@ -1135,44 +1136,17 @@ pub fn store(con: &rusqlite::Connection, result: &Value) -> skrynia_store::Resul
 
 /// Count one answer of his (it makes the check stricter or looser for the next run).
 pub fn count_answer(con: &rusqlite::Connection, ask: &str, yes: bool) -> skrynia_store::Result<()> {
-    let mut v = meta_json(con, "label_checks_answers")?;
-    if !v.is_object() {
-        v = json!({});
-    }
-    let cur = &v[ask];
+    let cur = answers::get(con, answers::LABEL_COUNTS, ask)?.unwrap_or(Value::Null);
     let mut pair = [cur[0].as_u64().unwrap_or(0), cur[1].as_u64().unwrap_or(0)];
     pair[if yes { 0 } else { 1 }] += 1;
-    v[ask] = json!(pair);
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES('label_checks_answers',?)",
-        [skrynia_store::dumps(&v)],
-    )?;
-    Ok(())
+    answers::say(con, answers::LABEL_COUNTS, ask, &json!(pair))
 }
 
-/// Add files to a meta map {label: [file ids]} (kept labels).
-pub fn remember(
-    con: &rusqlite::Connection,
-    key: &str,
-    label: &str,
-    files: &[String],
-) -> skrynia_store::Result<()> {
-    let mut v = meta_json(con, key)?;
-    if !v.is_object() {
-        v = json!({});
+/// «Лишити» in a check: the label stays on these files and is not asked about there again.
+pub fn keep_on(con: &rusqlite::Connection, label: &str, files: &[String]) -> skrynia_store::Result<()> {
+    for f in files {
+        answers::say(con, answers::LABEL_KEPT, &format!("{label}|{f}"), &json!(true))?;
     }
-    let mut list: BTreeSet<String> = v[label]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|x| x.as_str().map(str::to_owned))
-        .collect();
-    list.extend(files.iter().cloned());
-    v[label] = json!(list);
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-        rusqlite::params![key, skrynia_store::dumps(&v)],
-    )?;
     Ok(())
 }
 
@@ -1182,16 +1156,7 @@ pub fn keep_whole(
     label: &str,
     size: usize,
 ) -> skrynia_store::Result<()> {
-    let mut v = meta_json(con, "label_checks_split_no")?;
-    if !v.is_object() {
-        v = json!({});
-    }
-    v[label] = json!(size);
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES('label_checks_split_no',?)",
-        [skrynia_store::dumps(&v)],
-    )?;
-    Ok(())
+    answers::say(con, answers::LABEL_WHOLE, label, &json!(size))
 }
 
 #[cfg(test)]

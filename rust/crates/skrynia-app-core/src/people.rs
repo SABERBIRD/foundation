@@ -125,7 +125,7 @@ fn read_groups(core: &Core, faces: usize) -> Res<Value> {
         .unwrap_or(0);
     let pictures: i64 = con
         .query_row(
-            "SELECT COUNT(*) FROM files WHERE kind='image' AND trashed_at IS NULL",
+            "SELECT COUNT(*) FROM files WHERE kind='image' AND here",
             [],
             |r| r.get(0),
         )

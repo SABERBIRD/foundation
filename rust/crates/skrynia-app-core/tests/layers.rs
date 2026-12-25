@@ -146,17 +146,12 @@ impl Space {
         let mut v = Vec::new();
         for sql in [
             "SELECT 'mark',l.name,u.file_id,u.yes,u.how,u.at FROM user_labels u JOIN labels l ON l.id=u.label_id",
-            "SELECT 'faces',label_id,file_id,json_extract(properties,'$.faces') FROM file_labels
-             WHERE provenance='user' AND model='' AND json_extract(properties,'$.faces') IS NOT NULL",
-            "SELECT 'fact',id,json_extract(extra,'$.date_user'),json_extract(extra,'$.sensitive_user'),
-             json_extract(extra,'$.keep') FROM files",
-            "SELECT 'label',id,name,json_extract(properties,'$.renamed'),json_extract(properties,'$.hidden'),
-             json_extract(properties,'$.nsfw'),json_extract(properties,'$.sensitive'),json_extract(properties,'$.kind')
-             FROM labels WHERE role='tag'",
+            "SELECT 'carried',* FROM user_carried",
+            "SELECT 'faces',* FROM user_faces",
+            "SELECT 'fact',* FROM user_facts",
+            "SELECT 'label',* FROM user_label_facts",
             "SELECT 'alias',label_id,alias FROM label_aliases",
-            "SELECT 'answer',key,value FROM meta WHERE key IN ('labels_distinct','dismissed_events','dups_different',
-             'dups_keep_all','pair_answers','face_decisions','not_projects','label_checks_kept','label_checks_split_no',
-             'label_checks_answers')",
+            "SELECT 'answer',* FROM user_answers",
             "SELECT 'decision',id,action,files,label_uuids FROM decisions",
         ] {
             v.extend(self.rows(sql));
@@ -315,12 +310,25 @@ fn a_folder_he_called_a_project_stays_one() {
     assert_eq!(s.one("SELECT id,json_extract(extra,'$.sure') FROM label_details WHERE json_extract(extra,'$.project_root') IS NOT NULL"), format!("{label} | 1"));
 }
 
+/// Found by this very check: a project he gave another name came back under its old one, as a second label.
+#[test]
+fn a_renamed_project_is_not_made_again_under_its_old_name() {
+    let s = Space::new();
+    s.archive_works();
+    let label = s.one("SELECT id FROM label_details WHERE json_extract(extra,'$.project_root') IS NOT NULL");
+    s.act("rename", json!({"id": label, "name": "Міст"}));
+    s.archive_works();
+    let now = s.rows("SELECT id,name FROM label_details WHERE json_extract(extra,'$.project_root') IS NOT NULL");
+    assert_eq!(now, [format!("{label} | Міст")]);
+    assert_eq!(s.one(&format!("SELECT count(*) FROM applied_statements WHERE label_id='{label}' AND sign=1")), "2");
+}
+
 #[test]
 fn a_named_face_stays_when_the_label_is_put_on_the_file_too() {
     let s = Space::new();
     let a = s.id(WAVES);
     let faces = |s: &Space| {
-        s.rows("SELECT json_array_length(properties,'$.faces') FROM file_labels WHERE provenance='user' AND model=''")
+        s.rows("SELECT count(*) FROM user_faces")
     };
     s.write(move |con| people::name_faces(con, &[face(&a, 0), face(&a, 1)], "Ольга"));
     assert_eq!(faces(&s), ["2"]);
@@ -347,13 +355,97 @@ fn named_faces_go_with_the_label_into_the_one_it_is_merged_with() {
             s.act("merge", json!({"id": one, "into_id": two}));
         }
         let left = s.rows(
-            "SELECT f.file_id,json_array_length(f.properties,'$.faces') FROM file_labels f JOIN labels l ON l.id=f.label_id
-             WHERE l.name='Ольга' AND f.provenance='user'",
+            "SELECT f.file_id,count(*) FROM user_faces f JOIN labels l ON l.id=f.label_id WHERE l.name='Ольга' GROUP BY 1",
         );
         let mut want = vec![format!("{} | 2", s.id(WAVES)), format!("{} | 1", s.id(PIER))];
         want.sort();
         assert_eq!(left, want, "by search: {by_search}");
     }
+}
+
+/// Throw away all the archive worked out: every row and column of its layer, and the labels it made of which nobody
+/// said anything. What is left is the files, where they came from, and his words.
+fn forget_the_archives_layer(con: &Connection) -> skrynia_store::Result<()> {
+    con.execute_batch(
+        "DELETE FROM results; DELETE FROM embeddings; DELETE FROM label_suggestions; DELETE FROM decision_proposals;
+         DELETE FROM search; DELETE FROM tasks; DELETE FROM label_use; DELETE FROM label_guesses;
+         DELETE FROM label_links WHERE source<>'user' AND legacy<>2;
+         DELETE FROM meta WHERE key<>'schema_version';
+         -- whose space a file was added to is written when it is added, like its origins
+         DELETE FROM file_labels WHERE model<>'owner' AND (model<>'' OR provenance NOT IN ('user','merge'));
+         UPDATE files SET extra='{}',taken_at=NULL,date_source=NULL,sensitive=0,width=NULL,height=NULL,
+             pixel_hash=NULL,dhash=NULL,parse_state='pending',reader=NULL,reader_version=NULL,delete_candidate=0;
+         -- what the archive says of a label: nothing. The roots of the facets are the program's own
+         UPDATE labels SET properties=CASE WHEN json_extract(properties,'$.project_root') IS NULL THEN '{}'
+             ELSE json_object('project_root',json_extract(properties,'$.project_root')) END WHERE role IS NOT NULL;
+         -- the copies of his words are the database's own work: make them say something else
+         UPDATE labels SET name='x '||id,name_key='x' WHERE id IN (SELECT label_id FROM user_label_facts WHERE what='name');",
+    )?;
+    loop {
+        let n = con.execute(
+            "DELETE FROM labels WHERE role NOT IN ('tag','entity','collection','smart','space')
+             AND id NOT IN (SELECT label_id FROM user_labels UNION SELECT label_id FROM user_carried
+                 UNION SELECT label_id FROM user_label_facts UNION SELECT label_id FROM label_aliases
+                 UNION SELECT label_id FROM personal_label_names UNION SELECT from_id FROM label_links
+                 UNION SELECT to_id FROM label_links UNION SELECT context_parent FROM labels)",
+            [],
+        )?;
+        if n == 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// The rule itself (docs/layers.md, 1.5): the archive's layer is made again from nothing over what he said, and nothing
+/// of his is lost. A new kind of data kept in the wrong place fails here.
+#[test]
+fn all_the_archive_worked_out_can_be_thrown_away() {
+    let s = Space::new();
+    s.archive_works();
+    he_speaks(&s);
+    // the rest of what he can say: of labels, his and the archive's, and answers to its questions
+    let sea = s.one("SELECT id FROM labels WHERE name='Море' AND role='tag'");
+    let papers = s.one("SELECT id FROM labels WHERE name='Папери' AND role='tag'");
+    s.act("rename", json!({"id": papers, "name": "Документи"}));
+    s.act("hide_label", json!({"id": papers}));
+    s.act("label_flag", json!({"id": sea, "flag": "nsfw", "on": true}));
+    s.act("kind", json!({"id": sea, "kind": "місце"}));
+    s.act("label_pair", json!({"a": sea, "b": papers, "act": "distinct", "name": ""}));
+    let project = s.one("SELECT id FROM label_details WHERE json_extract(extra,'$.project_root') IS NOT NULL");
+    s.act("project", json!({"id": project, "yes": true}));
+    s.act("rename", json!({"id": project, "name": "Міст"}));
+    s.act("trash", json!({"files": [s.id(PIER)], "how": "button"}));
+    s.act("restore", json!({"files": [s.id(PIER)]}));
+    let (a, b) = (s.id(WAVES), s.id(DEAL));
+    s.write(move |con| {
+        use skrynia_store::{answers, said};
+        said::change_facts(con, &a, |f| f.keep = Some(true))?;
+        said::change_facts(con, &b, |f| f.chose = Some(json!({"чому": "ти обрав інший кадр", "лишено": a})))?;
+        answers::add(con, answers::NOT_COPIES, &json!([a, b]))?;
+        answers::add(con, answers::PAIRS, &json!([a, b, false]))?;
+        let mut m = skrynia_import::dupmodel::Model::load(con)?;
+        m.answer(&[(a, b, [0.1, 0.2, 0.0, 1.0, 0.0, 0.5])], 0.0);
+        m.save(con)
+    });
+    s.archive_works();
+    let (his, picture) = (s.his(), s.picture());
+    assert!(his.len() > 24, "{his:#?}");
+    for kind in ["mark", "faces", "fact", "label", "answer", "decision"] {
+        assert!(his.iter().any(|h| h.starts_with(kind)), "nothing of {kind}");
+    }
+
+    s.write(|con| forget_the_archives_layer(con));
+    assert_eq!(his, s.his(), "his words went with the archive's");
+    // his words are in force with nothing worked out
+    assert_eq!(s.date(WAVES), "2019-03-08T00:00:00 | user");
+    assert_eq!(s.one("SELECT name FROM labels WHERE id IN (SELECT id FROM labels WHERE name='Документи')"), "Документи");
+    assert_ne!(picture, s.picture(), "nothing was thrown away");
+
+    s.archive_works();
+    assert_eq!(his, s.his());
+    let now = s.picture();
+    let only = |x: &[String], y: &[String]| -> Vec<String> { x.iter().filter(|i| !y.contains(i)).cloned().collect() };
+    assert!(picture == now, "only before: {:#?}\nonly after: {:#?}", only(&picture, &now), only(&now, &picture));
 }
 
 /// Sixty pictures of two things, thirty of each, as the model sees them; taken over many days.

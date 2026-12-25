@@ -189,7 +189,7 @@ pub fn queue_all(writer: &Writer) -> Result<usize> {
             let ids: Vec<String> = {
                 let mut st = con.prepare(&format!(
                     "SELECT id FROM files WHERE kind='image' AND sniffed IN ({kinds})
-                     AND sensitive=0 AND trashed_at IS NULL
+                     AND sensitive=0 AND here
                      AND NOT EXISTS (SELECT 1 FROM results r WHERE r.file_id=files.id AND r.step=?1 AND r.version>=?2)
                      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.file_id=files.id AND t.kind=?1)"
                 ))?;
@@ -225,15 +225,15 @@ enum Outcome {
 }
 
 fn read_one(reader: &Connection, fid: &str, engine: &mut dyn Describer) -> Result<Outcome> {
-    let row: Option<(i64, Option<String>)> = reader
+    let row: Option<(i64, bool)> = reader
         .query_row(
-            "SELECT sensitive, trashed_at FROM files WHERE id=?",
+            "SELECT sensitive, here FROM files WHERE id=?",
             [fid],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
     match row {
-        Some((0, None)) => {}
+        Some((0, true)) => {}
         _ => return Ok(Outcome::Skip),
     }
     let Some(path) = import::file_path(reader, fid)? else {

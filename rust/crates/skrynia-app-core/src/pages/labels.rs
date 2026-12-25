@@ -50,7 +50,7 @@ pub fn albums(core: &Core) -> Res<Value> {
         .prepare(
             "SELECT l.id, coalesce(n.name,l.name), COUNT(DISTINCT fl.file_id)
              FROM labels l JOIN applied_file_labels fl ON fl.label_id=l.id
-             JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+             JOIN files f ON f.id=fl.file_id AND f.here
              LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=1
              WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
              AND fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=1) AND NOT EXISTS (
@@ -67,7 +67,7 @@ pub fn albums(core: &Core) -> Res<Value> {
     let mut cover = con
         .prepare(
             "SELECT f.id FROM applied_file_labels fl JOIN files f ON f.id=fl.file_id
-             WHERE fl.label_id=? AND fl.value>0 AND f.trashed_at IS NULL AND f.kind='image' AND f.sensitive=0
+             WHERE fl.label_id=? AND fl.value>0 AND f.here AND f.kind='image' AND f.sensitive=0
              ORDER BY f.taken_at DESC LIMIT 8",
         )
         .map_err(err)?;
@@ -109,7 +109,7 @@ pub fn selection_labels(core: &Core, files: &[String]) -> Res<Value> {
              FROM json_each(?1) sel
              JOIN applied_file_labels fl ON fl.file_id=sel.value
              JOIN labels l ON l.id=fl.label_id
-             JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+             JOIN files f ON f.id=fl.file_id AND f.here
              LEFT JOIN personal_label_names n ON n.label_id=l.id AND n.user_id=1
              WHERE l.service=0 AND (l.level='shared' OR l.author IS NULL OR l.author=1)
              AND fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=1) AND NOT EXISTS (
@@ -268,7 +268,7 @@ pub fn label(core: &Core, args: &Value) -> Res<Value> {
             let mut st = con
                 .prepare(
                     "SELECT id, extra FROM files WHERE taken_at BETWEEN datetime(?1, '-6 hours') AND datetime(?2, '+6 hours')
-                     AND trashed_at IS NULL
+                     AND here
                      AND id NOT IN (SELECT file_id FROM applied_statements WHERE label_id=?3) ORDER BY taken_at LIMIT 60",
                 )
                 .map_err(err)?;

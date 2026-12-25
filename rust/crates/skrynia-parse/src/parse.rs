@@ -21,7 +21,7 @@ use skrynia_import::{dates, import, names, pytime, Origin, Source};
 use skrynia_labels::{SENSITIVE, UNPARSED};
 use skrynia_store::labels::{self as db, Assign, Scope};
 use skrynia_store::queue::{enqueue, save_result, ResultMeta};
-use skrynia_store::{dumps, now, Priority, Result, Writer};
+use skrynia_store::{answers, dumps, now, said, Priority, Result, Writer};
 
 use crate::{decode, entities, image, readers, text};
 
@@ -153,17 +153,12 @@ pub fn update_recognised(con: &Connection, fid: &str, old: Option<&str>) -> Resu
     let new = recognised_text(con, fid)?.unwrap_or_default();
     let body = with_ocr(base, &new);
     index_search(con, fid, &name, &path, &body)?;
-    let extra: Option<String> =
-        con.query_row("SELECT extra FROM files WHERE id=?", [fid], |r| r.get(0))?;
-    let extra: Map<String, Value> = extra
-        .and_then(|e| serde_json::from_str(&e).ok())
-        .unwrap_or_default();
     let secrets = if body.is_empty() {
         entities::Secrets::default()
     } else {
         entities::scan_secrets(&body)
     };
-    apply_sensitive(con, fid, &secrets, sensitive_user(&extra))
+    apply_sensitive(con, fid, &secrets, said::facts(con, fid)?.sensitive)
 }
 
 /// A file's searchable text with the text recognised on its picture after it.
@@ -322,6 +317,8 @@ struct Facts {
     origins: Vec<OriginRow>,
     projects: IndexMap<String, String>,
     unreliable: Vec<String>,
+    /// What he said of the file itself.
+    said: said::Facts,
     /// The text recognised in the file (`skrynia-ocr`, `skrynia-speech`), when there is some.
     ocr: Option<String>,
 }
@@ -346,12 +343,9 @@ fn batch_stats(con: &Connection, origins: &[OriginRow]) -> Result<Vec<Map<String
     Ok(out)
 }
 
-/// The folders he said are no projects (meta `not_projects`, written by `skrynia-review`).
+/// The folders he said are no projects.
 fn not_projects(con: &Connection) -> Result<Vec<String>> {
-    let raw: Option<String> = con
-        .query_row("SELECT value FROM meta WHERE key='not_projects'", [], |r| r.get(0))
-        .optional()?;
-    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default())
+    Ok(serde_json::from_value(answers::value(con, answers::NOT_PROJECTS)?).unwrap_or_default())
 }
 
 fn facts(con: &Connection, fid: &str) -> Result<Facts> {
@@ -401,6 +395,7 @@ fn facts(con: &Connection, fid: &str) -> Result<Facts> {
         origins,
         projects,
         unreliable,
+        said: said::facts(con, fid)?,
         ocr: recognised_text(con, fid)?,
     })
 }
@@ -412,7 +407,8 @@ struct Plan {
     date_sig: Option<Sig>,
     dates_doubt: Option<String>,
     secrets: entities::Secrets,
-    sensitive_user: Option<bool>,
+    /// What he said of the file: the base of what is worked out here.
+    said: said::Facts,
     state: &'static str,
     flags: Vec<String>,
     extra: Map<String, Value>,
@@ -853,11 +849,7 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     }
 
     // the date: the best of the candidates; the user's own date above all
-    let date_user = extra
-        .get("date_user")
-        .filter(|v| truthy(Some(v)))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let date_user = f.said.date.clone();
     if let Some(d) = date_user.as_deref().and_then(py_fromiso) {
         cands.push((d, "user", true));
     }
@@ -917,14 +909,13 @@ fn plan(writer: &Writer, reader: &Connection, opt: &Options, fid: &str, f: &Fact
     } else {
         entities::scan_secrets(&body)
     };
-    let sensitive_user = sensitive_user(&extra);
     Ok(Plan {
         extra_text: row.extra_text.clone(),
         steps,
         date_sig,
         dates_doubt,
         secrets,
-        sensitive_user,
+        said: f.said.clone(),
         state,
         flags,
         extra,
@@ -1020,6 +1011,10 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
         Some(e) if e != p.extra_text => return Ok(None),
         Some(_) => {}
     }
+    // he said something of the file meanwhile: it is read again, on his word
+    if said::facts(con, fid)? != p.said {
+        return Ok(None);
+    }
     con.execute(
         "DELETE FROM label_statements WHERE file_id=? AND source='signal' AND model='signal' AND solid=0",
         [fid],
@@ -1033,18 +1028,23 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
         match step {
             Step::Sig(s) => put(s)?,
             Step::Project { root, name } => {
-                let mut props = Map::new();
-                props.insert("kind".into(), json!("проєкт"));
-                props.insert("project_root".into(), json!(root));
-                let label = db::label_id(
-                    con,
-                    "collection",
-                    name,
-                    None,
-                    Some(&props),
-                    None,
-                    Scope::Own,
-                )?;
+                // the label of this folder, whatever he calls it now
+                let there: Option<String> = con
+                    .prepare_cached(
+                        "SELECT id FROM labels WHERE role='collection' AND json_extract(properties,'$.project_root')=?
+                         ORDER BY created_at,id LIMIT 1",
+                    )?
+                    .query_row([root], |r| r.get(0))
+                    .optional()?;
+                let label = match there {
+                    Some(id) => id,
+                    None => {
+                        let mut props = Map::new();
+                        props.insert("kind".into(), json!("проєкт"));
+                        props.insert("project_root".into(), json!(root));
+                        db::label_id(con, "collection", name, None, Some(&props), None, Scope::Own)?
+                    }
+                };
                 assign_signal(con, fid, &label, "project", 1.0, None)?;
             }
             Step::ImageRow {
@@ -1096,7 +1096,7 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
         db::mark_uncertain(con, fid, "dates", reason, 0.4, None)?;
     }
 
-    apply_sensitive(con, fid, &p.secrets, p.sensitive_user)?;
+    apply_sensitive(con, fid, &p.secrets, p.said.sensitive)?;
 
     let unparsed = service_label(con, UNPARSED)?;
     if p.state == "ok" {
@@ -1127,13 +1127,6 @@ fn apply(con: &Connection, fid: &str, p: &Plan, task: Option<i64>) -> Result<Opt
         )?;
     }
     Ok(Some(p.state))
-}
-
-/// The user's own word on whether a file is sensitive (`extra.sensitive_user`), when they gave one.
-pub fn sensitive_user(extra: &Map<String, Value>) -> Option<bool> {
-    extra
-        .contains_key("sensitive_user")
-        .then(|| truthy(extra.get("sensitive_user")))
 }
 
 /// The «Чутливе» mark from the secrets found in a file's text (keys, tokens, passwords); the user's own

@@ -131,7 +131,7 @@ pub fn feedback(con: &Connection) -> rusqlite::Result<IndexMap<String, Vec<Answe
     let mut history: IndexMap<String, Vec<Answer>> = IndexMap::new();
     let mut st = con.prepare(
         "SELECT action,label_uuids AS labels,evidence FROM decisions \
-         WHERE user_id=1 AND id>coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='label_learning_after'),0) \
+         WHERE user_id=1 AND id>coalesce((SELECT CAST(value AS INTEGER) FROM user_answers WHERE what='label_learning_after'),0) \
            AND answered_proposal=1 AND action IN ('confirm','reject') ORDER BY id",
     )?;
     let mut rows = st.query([])?;
@@ -467,7 +467,7 @@ pub fn plan(con: &Connection, cache: &mut Option<SameThing>) -> skrynia_store::R
         let mut st = con.prepare(
             "SELECT s.file_id,s.label_id,s.value FROM trusted_label_statements s \
              JOIN label_details l ON l.id=s.label_id JOIN files f ON f.id=s.file_id \
-             WHERE s.user_id=1 AND f.trashed_at IS NULL AND f.sensitive=0 AND l.type<>'event'",
+             WHERE s.user_id=1 AND f.here AND f.sensitive=0 AND l.type<>'event'",
         )?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
@@ -495,7 +495,7 @@ pub fn plan(con: &Connection, cache: &mut Option<SameThing>) -> skrynia_store::R
     {
         let mut st = con.prepare(
             "SELECT fl.file_id,fl.label_id FROM label_statements fl JOIN files f ON f.id=fl.file_id \
-             WHERE fl.sign=1 AND f.trashed_at IS NULL AND f.sensitive=0 \
+             WHERE fl.sign=1 AND f.here AND f.sensitive=0 \
                AND NOT EXISTS (SELECT 1 FROM label_statements no \
                   WHERE no.file_id=fl.file_id AND no.label_id=fl.label_id AND no.source='user' AND no.sign<0)",
         )?;

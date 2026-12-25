@@ -243,9 +243,16 @@ fn python_and_rust_import_and_find_duplicates_alike() {
         (again["new"].clone(), again["copies"].clone()),
         (json!(0), json!(0))
     );
+    // Python goes on with its archive as it was: this schema keeps his answers where it does not look
+    let db = python_dir.path().join("skrynia.sqlite");
+    std::fs::copy(&db, python_dir.path().join("as it was")).unwrap();
     let writer = writer_on(python_dir.path());
     let again = import_folder(&writer, python_dir.path(), &src, |_| {}).unwrap();
     writer.close();
+    for end in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(python_dir.path().join(format!("skrynia.sqlite{end}")));
+    }
+    std::fs::rename(python_dir.path().join("as it was"), &db).unwrap();
     assert_eq!((again.unchanged, again.new, again.copies), (14, 0, 0));
 
     // 3. Both look for duplicates in the same pictures.
@@ -289,7 +296,12 @@ fn python_and_rust_import_and_find_duplicates_alike() {
         rust_dump["statements"], py_dump["statements"],
         "after keep all"
     );
-    assert_eq!(rust_dump["meta_keep_all"], py_dump["meta_keep_all"]);
+    let kept = skrynia_store::answers::value(
+        &Archive::reader(rust_dir.path().join("skrynia.sqlite")).unwrap(),
+        skrynia_store::answers::KEEP_ALL,
+    )
+    .unwrap();
+    assert_eq!(kept, py_dump["meta_keep_all"]);
 
     // 5. Files in the trash: one that went there as a duplicate stays in its group but is not the one to
     // keep; one the user threw out himself leaves the groups.
@@ -311,6 +323,16 @@ fn python_and_rust_import_and_find_duplicates_alike() {
             )
             .unwrap();
         }
+        // since schema 11 what he chose among duplicates is kept beside the file, not in its extra
+        if dir == rust_dir.path() {
+            con.execute(
+                r#"INSERT INTO user_facts(file_id,chose,at)
+                   SELECT DISTINCT file_id,'{"чому":"менший кадр"}','2026-12-12T01:00:00' FROM origins
+                   WHERE rel LIKE '%/b.jpg'"#,
+                [],
+            )
+            .unwrap();
+        }
     }
     let py_refresh = run(&py, &["refresh", p]);
     let rust_refresh = dups::refresh(&writer).unwrap();
@@ -322,11 +344,10 @@ fn python_and_rust_import_and_find_duplicates_alike() {
         "with files in the trash"
     );
 
-    // 6. Each side's refresh of the other's archive changes nothing.
+    // 6. A refresh of the archive the Python side made, brought to this schema, changes nothing.
     let writer_py = writer_on(python_dir.path());
     dups::refresh(&writer_py).unwrap();
     writer_py.close();
-    run(&py, &["refresh", r]);
     assert_eq!(run(&py, &["dump", p])["statements"], py_dump["statements"]);
     assert_eq!(run(&py, &["dump", r])["statements"], py_dump["statements"]);
     writer.close();

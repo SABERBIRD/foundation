@@ -30,7 +30,7 @@ pub fn derive(con: &Connection, files: Option<&[String]>) -> Result<usize> {
             SELECT r.file_id,r.target,json_group_array(DISTINCT r.source)
             FROM related r
             JOIN labels l ON l.id=r.target JOIN files f ON f.id=r.file_id
-            WHERE r.target<>r.source AND l.service=0 AND l.role IS NOT NULL AND f.trashed_at IS NULL
+            WHERE r.target<>r.source AND l.service=0 AND l.role IS NOT NULL AND f.here
               AND NOT EXISTS (SELECT 1 FROM trusted_label_statements veto
                               WHERE veto.user_id=1 AND veto.file_id=r.file_id AND veto.label_id=r.target AND veto.value<0)
             GROUP BY r.file_id,r.target ORDER BY r.file_id,r.target",

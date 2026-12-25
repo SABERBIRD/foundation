@@ -11,6 +11,7 @@ skrynia-labels.workspace = true
 caseless.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 thiserror.workspace = true

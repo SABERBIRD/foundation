@@ -7,11 +7,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_store::labels::{assign, label_id, Assign, Scope};
+use skrynia_store::{answers, said};
 
 use crate::decisions::Capture;
 use crate::{
-    label_extra, log, meta, object, recheck_later, refuse, regroup_later, reindex, set_label_extra,
-    set_meta, uncertain, visible_label, weight, Result,
+    label_extra, log, object, recheck_later, refuse, regroup_later, reindex, set_label_extra, uncertain,
+    visible_label, weight, Result,
 };
 
 pub const USER_TYPES: [&str; 3] = ["tag", "entity", "collection"];
@@ -70,36 +71,19 @@ fn files_of(con: &Connection, lid: &str) -> Result<BTreeSet<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn dismissed(con: &Connection) -> Result<Vec<Value>> {
-    Ok(meta(con, "dismissed_events")?
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default())
-}
-
-fn save_dismissed(con: &Connection, list: Vec<Value>) -> Result<()> {
-    let keep = list.len().saturating_sub(500);
-    let v = Value::Array(list[keep..].to_vec());
-    set_meta(con, "dismissed_events", &v)?;
-    // the Python side keeps a copy with label UUIDs; file ids are the same in both
-    set_meta(con, "dismissed_events_uuid", &v)
-}
-
 /// «Це не подія»: this set of files is not proposed as one event again.
 pub fn dismiss(con: &Connection, fids: &BTreeSet<String>) -> Result<()> {
-    let mut list = dismissed(con)?;
-    list.push(json!(fids));
-    save_dismissed(con, list)
+    Ok(answers::add(con, answers::NOT_EVENTS, &json!(fids))?)
 }
 
 fn undismiss(con: &Connection, fids: &BTreeSet<String>) -> Result<()> {
-    let list: Vec<Value> = dismissed(con)?
-        .into_iter()
-        .filter(|d| {
-            let set: BTreeSet<String> = serde_json::from_value(d.clone()).unwrap_or_default();
-            (set.intersection(fids).count() as f64) < 0.5 * set.len().max(1) as f64
-        })
-        .collect();
-    save_dismissed(con, list)
+    for (about, d) in answers::all(con, answers::NOT_EVENTS)? {
+        let set: BTreeSet<String> = serde_json::from_value(d).unwrap_or_default();
+        if (set.intersection(fids).count() as f64) >= 0.5 * set.len().max(1) as f64 {
+            answers::take_back(con, answers::NOT_EVENTS, &about)?;
+        }
+    }
+    Ok(())
 }
 
 /// Move memberships to another label without upgrading their attribution.
@@ -109,7 +93,7 @@ fn move_files(con: &Connection, src: &str, tgt: &str) -> Result<Vec<String>> {
     {
         let mut st = con.prepare(
             "SELECT file_id,sign,confidence,statement_source,attribution FROM applied_statements
-             WHERE label_id=? AND source='user' AND model=''",
+             WHERE label_id=? AND source IN ('user','merge') AND model='' ORDER BY source='user'",
         )?;
         let mut rows = st.query([src])?;
         while let Some(r) = rows.next()? {
@@ -193,16 +177,10 @@ fn free(con: &Connection, kind: &str, name: &str, lid: &str) -> Result<String> {
 
 fn set_name(con: &Connection, lid: &str, name: &str, kind: &str) -> Result<()> {
     let mut ex = label_extra(con, lid)?;
-    ex.insert("renamed".into(), json!(true));
-    ex.shift_remove("aliases");
-    con.execute(
-        "UPDATE label_details SET name=?, extra=? WHERE id=?",
-        params![
-            free(con, kind, name, lid)?,
-            skrynia_store::dumps(&Value::Object(ex)),
-            lid
-        ],
-    )?;
+    if ex.shift_remove("aliases").is_some() {
+        set_label_extra(con, lid, &ex)?;
+    }
+    said::name_label(con, lid, &free(con, kind, name, lid)?)?;
     Ok(())
 }
 
@@ -215,9 +193,13 @@ fn is_top_event(l: &crate::Label) -> bool {
 /// The rows that hold two labels, as they are before a merge: the labels themselves, which files carry
 /// them, their other names, links and use. «Повернути» after a merge puts exactly these rows back
 /// (`undo_merge`), so the dropped label comes back with its id, name, aliases, settings and its files.
-const LABEL_ROWS: [(&str, &str); 7] = [
-    // his own statements first: putting them back makes their copies in file_labels (schema 10)
+const LABEL_ROWS: [(&str, &str); 11] = [
+    // his own words first: putting them back makes their copies in file_labels and labels
     ("user_labels", "label_id"),
+    ("user_carried", "label_id"),
+    ("user_faces", "label_id"),
+    ("user_label_facts", "label_id"),
+    ("label_guesses", "label_id"),
     ("file_labels", "label_id"),
     ("label_aliases", "label_id"),
     ("label_use", "label_id"),
@@ -346,7 +328,7 @@ pub fn undo_merge(con: &Connection, labels: &[String]) -> Result<String> {
         return refuse("Після злиття мітку вже змінювали, тому повернути його не можна.");
     }
     let mut d = object(Some(data));
-    let snap = d.get("до").cloned().unwrap_or(Value::Null);
+    let snap = in_schema_11(d.get("до").cloned().unwrap_or(Value::Null));
     let labels: Vec<Value> = snap["labels"].as_array().cloned().unwrap_or_default();
     let ids: Vec<String> = labels
         .iter()
@@ -365,7 +347,29 @@ pub fn undo_merge(con: &Connection, labels: &[String]) -> Result<String> {
             .collect::<rusqlite::Result<BTreeSet<_>>>()?;
         v
     };
-    // the labels first (the dropped one comes back under its own id), then what hangs on them
+    // first take away every row of both labels, his words about them too, so that nothing holds what the merge
+    // made of them. The old rows are put back in order: his statements before the rest of file_labels (their copies
+    // come with them), so the schema's guards see each of his statements first
+    for (table, _) in LABEL_ROWS.iter().rev() {
+        if !has_table(con, table)? {
+            continue;
+        }
+        if *table == "label_links" {
+            con.execute(
+                "DELETE FROM label_links WHERE from_id IN (?1,?2) OR to_id IN (?1,?2)",
+                params![ids[0], ids[1]],
+            )?;
+        } else {
+            con.execute(
+                &format!("DELETE FROM {table} WHERE label_id IN ({marks})"),
+                params![ids[0], ids[1]],
+            )?;
+        }
+    }
+    // then the labels, the one that stayed first (the dropped one comes back under its own id, and may need the
+    // name the other took), then what hangs on them
+    let mut labels = labels;
+    labels.sort_by_key(|l| l["id"] != keep);
     for l in &labels {
         let id = l["id"].as_str().unwrap_or_default();
         let there = con
@@ -388,24 +392,6 @@ pub fn undo_merge(con: &Connection, labels: &[String]) -> Result<String> {
             }
         } else {
             put_rows(con, "labels", std::slice::from_ref(l), false)?;
-        }
-    }
-    // first take away every row of both labels, then put the old ones back in order: his statements before the
-    // rest of file_labels (their copies come with them), so the schema's guards see each of his statements first
-    for (table, _) in LABEL_ROWS.iter().rev() {
-        if !has_table(con, table)? {
-            continue;
-        }
-        if *table == "label_links" {
-            con.execute(
-                "DELETE FROM label_links WHERE from_id IN (?1,?2) OR to_id IN (?1,?2)",
-                params![ids[0], ids[1]],
-            )?;
-        } else {
-            con.execute(
-                &format!("DELETE FROM {table} WHERE label_id IN ({marks})"),
-                params![ids[0], ids[1]],
-            )?;
         }
     }
     for (table, _) in LABEL_ROWS {
@@ -435,6 +421,58 @@ pub fn undo_merge(con: &Connection, labels: &[String]) -> Result<String> {
         reindex(con, f)?;
     }
     Ok(keep.to_owned())
+}
+
+/// The rows of a merge made before schema 11, as they are kept since: what he said with a label, the faces, the
+/// carried memberships and what he called the label have places of their own.
+fn in_schema_11(mut snap: Value) -> Value {
+    if !snap["user_labels"].is_array() || snap.get("user_carried").is_some() {
+        return snap;
+    }
+    let of = |v: &Value| v.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(|v| !v.is_null());
+    let (mut carried, mut faces, mut facts, mut rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut his = snap["user_labels"].as_array().cloned().unwrap_or_default();
+    for mut r in snap["file_labels"].as_array().cloned().unwrap_or_default() {
+        if r["provenance"] != "user" || r["model"] != "" {
+            rest.push(r);
+            continue;
+        }
+        let all = of(&r["properties"]);
+        let user = r["user_id"].as_i64().unwrap_or(1);
+        if r["attribution"] != "user" {
+            let yes = r["value"].as_f64().is_some_and(|v| v > 0.0);
+            let guess = r["attribution"] == "archive" && yes;
+            carried.push(json!({
+                "file_id": r["file_id"], "label_id": r["label_id"], "user_id": user,
+                "who": if guess { "archive" } else { "historical" }, "yes": yes as i64,
+                "how": if r["source"] == "confirmed" { "confirmed" } else { "set" }, "confidence": r["confidence"],
+                "said": all.as_ref().map(skrynia_store::dumps), "at": r["updated_at"],
+            }));
+            continue;
+        }
+        let (with, named) = said::without_faces(all.as_ref());
+        for f in named {
+            faces.push(json!({"file_id": r["file_id"], "label_id": r["label_id"], "user_id": user,
+                              "face": skrynia_store::dumps(&f), "at": r["updated_at"]}));
+        }
+        for h in his.iter_mut().filter(|h| h["file_id"] == r["file_id"] && h["label_id"] == r["label_id"]) {
+            h["said"] = json!(with);
+        }
+        r["properties"] = json!(with);
+        rest.push(r);
+    }
+    for l in snap["labels"].as_array().into_iter().flatten() {
+        let props = of(&l["properties"]).and_then(|p| p.as_object().cloned()).unwrap_or_default();
+        for (what, v) in skrynia_store::upgrade::label_said(l["name"].as_str().unwrap_or(""), &props) {
+            facts.push(json!({"label_id": l["id"], "what": what, "value": v.to_string(), "at": l["updated_at"]}));
+        }
+    }
+    snap["user_labels"] = json!(his);
+    snap["file_labels"] = json!(rest);
+    snap["user_carried"] = json!(carried);
+    snap["user_faces"] = json!(faces);
+    snap["user_label_facts"] = json!(facts);
+    snap
 }
 
 pub fn merge(
@@ -656,16 +694,14 @@ pub fn to_event(con: &Connection, lid: &str) -> Result<String> {
     let fs = files_of(con, lid)?;
     undismiss(con, &fs)?;
     let mut ex = tag.extra;
-    ex.insert("renamed".into(), json!(true));
     ex.insert("made_by".into(), json!("user"));
+    said::name_label(con, lid, &free(con, "event", &tag.name, lid)?)?;
+    said::say_label(con, lid, "kind", Some(&json!("подія")))?;
+    ex.insert("renamed".into(), json!(true));
     ex.insert("kind".into(), json!("подія"));
     con.execute(
-        "UPDATE label_details SET type='event',name=?,extra=? WHERE id=?",
-        params![
-            free(con, "event", &tag.name, lid)?,
-            skrynia_store::dumps(&Value::Object(ex)),
-            lid
-        ],
+        "UPDATE label_details SET type='event',extra=? WHERE id=?",
+        params![skrynia_store::dumps(&Value::Object(ex)), lid],
     )?;
     log(
         con,
@@ -699,16 +735,17 @@ pub fn to_tag(con: &Connection, lid: &str) -> Result<String> {
     )?;
     let mut ex = ev.extra;
     if ex.get("kind").and_then(Value::as_str) == Some("подія") {
+        said::say_label(con, lid, "kind", None)?;
         ex.shift_remove("kind");
     }
     ex.insert("made_by".into(), json!("user"));
+    let name = free(con, "tag", &name, lid)?;
+    if said::label_facts(con, lid)?.contains_key("name") {
+        said::name_label(con, lid, &name)?;
+    }
     con.execute(
         "UPDATE label_details SET type='tag',name=?,extra=? WHERE id=?",
-        params![
-            free(con, "tag", &name, lid)?,
-            skrynia_store::dumps(&Value::Object(ex)),
-            lid
-        ],
+        params![name, skrynia_store::dumps(&Value::Object(ex)), lid],
     )?;
     log(
         con,
@@ -789,8 +826,8 @@ pub fn set_kind(con: &Connection, lid: &str, kind: &str) -> Result<String> {
     } else {
         lid.to_owned()
     };
+    said::say_label(con, &lid, "kind", Some(&json!(kind)))?;
     let mut ex = label_extra(con, &lid)?;
-    ex.insert("kind".into(), json!(kind));
     if kind == "подія" {
         if let Some((lo, hi)) = period_from_files(con, &lid)? {
             ex.entry("start").or_insert(json!(format!("{lo}T00:00:00")));
@@ -804,8 +841,7 @@ pub fn set_kind(con: &Connection, lid: &str, kind: &str) -> Result<String> {
 
 /// The pairs the user said are different labels.
 fn distinct(con: &Connection) -> Result<HashSet<BTreeSet<String>>> {
-    Ok(meta(con, "labels_distinct")?
-        .and_then(|v| serde_json::from_value::<Vec<Vec<String>>>(v).ok())
+    Ok(serde_json::from_value::<Vec<Vec<String>>>(answers::value(con, answers::DISTINCT)?)
         .unwrap_or_default()
         .into_iter()
         .map(|p| p.into_iter().collect())
@@ -814,16 +850,7 @@ fn distinct(con: &Connection) -> Result<HashSet<BTreeSet<String>>> {
 
 /// «Це різні»: the pair is not asked about again.
 pub fn mark_distinct(con: &Connection, a: &str, b: &str) -> Result<()> {
-    let mut pairs: Vec<Value> = meta(con, "labels_distinct")?
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
-    let mut pair = [a.to_owned(), b.to_owned()];
-    pair.sort();
-    pairs.push(json!(pair));
-    let keep = pairs.len().saturating_sub(2000);
-    let v = Value::Array(pairs[keep..].to_vec());
-    set_meta(con, "labels_distinct", &v)?;
-    set_meta(con, "labels_distinct_uuid", &v)?;
+    answers::add(con, answers::DISTINCT, &json!([a, b]))?;
     log(con, "distinct", "label", a, json!({"з": b}))
 }
 
@@ -1025,8 +1052,8 @@ pub fn part_pairs(con: &Connection, limit: usize) -> Result<Vec<Pair>> {
     {
         let mut st = con.prepare(
             "SELECT fl.label_id, fl.file_id FROM applied_statements fl JOIN label_details l ON l.id=fl.label_id
-             JOIN files f ON f.id=fl.file_id WHERE fl.sign=1 AND f.trashed_at IS NULL
-             AND (fl.source='user' OR fl.model='spread') AND l.type IN ('tag','entity','collection')",
+             JOIN files f ON f.id=fl.file_id WHERE fl.sign=1 AND f.here
+             AND (fl.source IN ('user','merge') OR fl.model='spread') AND l.type IN ('tag','entity','collection')",
         )?;
         let mut q = st.query([])?;
         while let Some(r) = q.next()? {

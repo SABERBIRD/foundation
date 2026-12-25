@@ -30,3 +30,30 @@ pub fn add_file(con: &Connection, c: char) -> String {
     .unwrap();
     id
 }
+
+/// An archive as an older version of the program left it: schema 8, 9 or 10, with its default rows. The
+/// connection is inside a transaction, as the store's functions ask.
+pub fn old_archive(version: i64) -> (TempDir, Connection) {
+    let dir = tempfile::tempdir().unwrap();
+    let con = Connection::open(db_path(&dir)).unwrap();
+    skrynia_store::functions::register(&con).unwrap();
+    con.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; BEGIN").unwrap();
+    con.execute_batch(skrynia_store::SCHEMA_SQL).unwrap();
+    if version == 10 {
+        con.execute_batch(skrynia_store::SCHEMA_10_SQL).unwrap();
+    }
+    if version == 8 {
+        con.execute_batch(
+            "DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
+             DROP VIEW finding_candidates; DROP TABLE previously_adopted_events; DROP TABLE label_aliases;",
+        )
+        .unwrap();
+    }
+    con.execute_batch(
+        "INSERT INTO nodes(name, is_main) VALUES('головний', 1);
+         INSERT INTO users(name, role, created_at) VALUES('я', 'admin', '2026-01-01');",
+    )
+    .unwrap();
+    con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", [version.to_string()]).unwrap();
+    (dir, con)
+}

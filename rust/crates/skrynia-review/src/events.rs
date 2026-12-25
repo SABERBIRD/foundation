@@ -13,9 +13,10 @@ use serde_json::{json, Map, Value};
 use skrynia_graphs::facts::{self, LoadOptions};
 use skrynia_graphs::{fusion, suggest};
 use skrynia_import::names::is_generic_folder;
+use skrynia_store::answers;
 use skrynia_store::labels::{assign, clear_uncertain, label_id, unassign, Assign, Scope};
 
-use crate::{label_extra, meta, object, set_label_extra, set_meta, Result};
+use crate::{label_extra, object, set_label_extra, set_meta, Result};
 
 pub const MODEL: &str = "events-v1";
 
@@ -68,7 +69,7 @@ fn load(con: &Connection) -> Result<HashMap<String, Item>> {
     let mut items = HashMap::new();
     {
         let mut st = con.prepare(
-            "SELECT id,taken_at,extra FROM files WHERE trashed_at IS NULL AND taken_at IS NOT NULL
+            "SELECT id,taken_at,extra FROM files WHERE here AND taken_at IS NOT NULL
              AND json_extract(extra,'$.project') IS NULL",
         )?;
         let mut rows = st.query([])?;
@@ -274,7 +275,7 @@ fn label_name(con: &Connection, part: &[String], members: &[String]) -> Result<O
     let mut st = con.prepare(
         "SELECT l.id, l.name, fl.file_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
          WHERE l.type IN ('tag','entity','collection') AND fl.sign=1
-         AND (fl.source='user' OR fl.model='suggest') AND fl.file_id IN (SELECT value FROM json_each(?))",
+         AND (fl.source IN ('user','merge') OR fl.model='suggest') AND fl.file_id IN (SELECT value FROM json_each(?))",
     )?;
     let mut rows = st.query([&list])?;
     while let Some(r) = rows.next()? {
@@ -321,7 +322,7 @@ fn versions(
         let mut st = con.prepare(
             "SELECT fl.file_id, fl.label_id, fl.value FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
              JOIN files f ON f.id=fl.file_id
-             WHERE l.type IN ('copies','similar') AND fl.source='model' AND (f.trashed_at IS NULL OR ?)",
+             WHERE l.type IN ('copies','similar') AND fl.source='model' AND (f.here OR ?)",
         )?;
         let mut rows = st.query([include_trashed])?;
         while let Some(r) = rows.next()? {
@@ -336,8 +337,8 @@ fn versions(
     if include_trashed {
         let replacements: HashMap<String, String> = con
             .prepare(
-                "SELECT id, json_extract(extra,'$.dedupe.лишено') FROM files
-                 WHERE json_extract(extra,'$.dedupe.лишено') IS NOT NULL",
+                "SELECT file_id, json_extract(chose,'$.лишено') FROM user_facts
+                 WHERE json_extract(chose,'$.лишено') IS NOT NULL",
             )?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -478,7 +479,7 @@ fn sync(
         let mut st = con.prepare(
             "SELECT fl.label_id, fl.file_id FROM label_statements fl JOIN label_details l ON l.id=fl.label_id
              WHERE l.type='event' AND l.parent_id=?
-             AND ((fl.source='model' AND fl.model=? AND fl.sign=1) OR fl.source='user')",
+             AND ((fl.source='model' AND fl.model=? AND fl.sign=1) OR fl.source IN ('user','merge'))",
         )?;
         let mut rows = st.query(params![parent_sql(parent), MODEL])?;
         while let Some(r) = rows.next()? {
@@ -530,11 +531,11 @@ fn sync(
                     name = ai.to_owned();
                 }
             }
-            let renamed = ex.get("renamed").is_some_and(crate::actions::truthy);
             let taken = con
                 .prepare("SELECT 1 FROM label_details WHERE type='event' AND parent_id=? AND name=? AND id<>?")?
                 .exists(params![parent_sql(parent), name, lid])?;
-            if !renamed && !taken {
+            // his own name of it stands, and the archive's is kept beside it (schema/v11.sql)
+            if !taken {
                 con.execute(
                     "UPDATE label_details SET name=? WHERE id=?",
                     params![name, lid],
@@ -721,9 +722,8 @@ pub fn regroup(con: &Connection, res: &fusion::Events) -> Result<Value> {
         [],
     )?;
     let vg = versions(con, true)?;
-    let dismissed: Vec<BTreeSet<String>> = meta(con, "dismissed_events")?
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let dismissed: Vec<BTreeSet<String>> =
+        serde_json::from_value(answers::value(con, answers::NOT_EVENTS)?).unwrap_or_default();
     let last_batch: i64 =
         con.query_row("SELECT COALESCE(MAX(id), 0) FROM batches", [], |r| r.get(0))?;
     let vetoed: HashSet<(String, String)> = con

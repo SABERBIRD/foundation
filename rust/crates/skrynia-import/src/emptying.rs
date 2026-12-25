@@ -287,7 +287,7 @@ fn files(con: &Connection, only: Option<&str>) -> Result<Vec<InBin>> {
     let mut st = con.prepare_cached(&format!(
         "SELECT f.id, f.size, f.trashed_at, v.path, l.rel_path FROM files f
          JOIN locations l ON l.file_id=f.id JOIN volumes v ON v.id=l.volume_id
-         WHERE f.trashed_at IS NOT NULL AND {which} AND json_extract(f.extra,'$.gone') IS NULL
+         WHERE f.trashed_at IS NOT NULL AND {which} AND f.gone_at IS NULL
          ORDER BY f.id, l.volume_id"
     ))?;
     let rows = st
@@ -689,7 +689,7 @@ fn erase(con: &Connection, rule: Rule, due: &[Due], remove: Remove) -> Result<(u
 fn total(con: &Connection) -> Result<i64> {
     Ok(con.query_row(
         "SELECT coalesce(sum(s.size),0) FROM bin_stays s WHERE s.seen=1 AND (s.file_id IS NULL OR EXISTS(
-           SELECT 1 FROM files f WHERE f.id=s.file_id AND f.trashed_at=s.put AND json_extract(f.extra,'$.gone') IS NULL))",
+           SELECT 1 FROM files f WHERE f.id=s.file_id AND f.trashed_at=s.put AND f.gone_at IS NULL))",
         [],
         |r| r.get(0),
     )?)
@@ -720,12 +720,12 @@ fn settle(con: &Connection, f: &InBin) -> Result<()> {
     con.execute("DELETE FROM extra_places WHERE file_id=? AND kind='link'", [id])?;
     if places::take_copy(con, id)? {
         con.execute(
-            "UPDATE files SET trashed_at=NULL,extra=json_remove(coalesce(extra,'{}'),'$.trash_from') WHERE id=?",
+            "UPDATE files SET trashed_at=NULL,trash_from=NULL WHERE id=?",
             [id],
         )?;
     } else {
         con.execute(
-            "UPDATE files SET extra=json_set(coalesce(extra,'{}'),'$.gone',?2) WHERE id=?1",
+            "UPDATE files SET gone_at=?2 WHERE id=?1",
             params![id, now()],
         )?;
         con.execute("DELETE FROM tasks WHERE file_id=? AND state='queued'", [id])?;

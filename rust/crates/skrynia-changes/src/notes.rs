@@ -1,5 +1,5 @@
 //! The small files of the service folder that hold what the user entered: label notes, slices, answers to
-//! stories, the examples the archive learns duplicates from, and the space's emoji.
+//! stories, and the space's emoji.
 //!
 //! They stay ordinary files. The journal has each field of their heads and their text by themselves, so two
 //! devices can change one note apart. What each file said when this device saw it last is kept
@@ -12,11 +12,10 @@ use std::time::UNIX_EPOCH;
 
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
-use skrynia_import::dupmodel::{Example, Model, MAX_EXAMPLES};
 use skrynia_slices::front::{self, Doc};
 use skrynia_store::{dumps, Priority, Result, Writer};
 
-use crate::line::{hash, Fields, Seen};
+use crate::line::{Fields, Seen};
 use crate::pen::{Op, Pen};
 use crate::Changes;
 
@@ -24,6 +23,7 @@ use crate::Changes;
 const FOLDERS: [(&str, &str); 4] =
     [("labels", "md"), ("labels/об'єднані", "md"), ("slices", "md"), ("stories", "json")];
 const SPACE: &str = "space.json";
+/// Seen by older versions; since schema 11 what it held is among the answers in the database.
 const EXAMPLES: &str = "dups/learning.json";
 
 /// A file as it is on the disk now: its size and time, to see a change without reading.
@@ -228,90 +228,6 @@ fn meet(pen: &mut Pen, space: &Path, kind: &'static str, id: &str) -> Result<()>
     Ok(())
 }
 
-/// The examples the archive learns duplicates from: one answer for each two files, the newest.
-fn examples(pen: &mut Pen, space: &Path) -> Result<()> {
-    let con = pen.st.con;
-    let name = disk_name(EXAMPLES);
-    let path = service(space).join(EXAMPLES);
-    let seen: Option<Stamp> = con
-        .query_row("SELECT size,at FROM log_disk WHERE path=?", [&name], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
-    let mut model = Model::load(space);
-    let id = |e: &Example| {
-        let (a, b) = if e.a <= e.b { (&e.a, &e.b) } else { (&e.b, &e.a) };
-        hash(&[a, b])
-    };
-    let says = |f: &Fields, e: &Example| f.get("y") == Some(&json!(e.y)) && f.get("x") == Some(&json!(e.x));
-    if stamp(&path) != seen {
-        let mut ops = Vec::new();
-        let mut here = BTreeSet::new();
-        for e in &model.examples {
-            let i = id(e);
-            let said = pen.st.thing("example", &i)?;
-            let alive = said.as_ref().is_some_and(|t| t.alive(&Seen::new()));
-            if !(alive && said.is_some_and(|t| says(&t.fields(), e))) {
-                let f = json!({"a": e.a, "b": e.b, "y": e.y, "x": e.x, "answer": format!("{}:{}", pen.me, e.answer)});
-                ops.push(Op::Set("example", i.clone(), f.as_object().cloned().unwrap_or_default()));
-            }
-            here.insert(i);
-        }
-        // a full list forgets its oldest: that is not a word of his
-        if model.examples.len() < MAX_EXAMPLES {
-            for i in crate::ids_of(con, "SELECT id FROM log_state WHERE kind='example' AND here=1")? {
-                if !here.contains(&i) && pen.st.thing("example", &i)?.is_some_and(|t| t.alive(&Seen::new())) {
-                    ops.push(Op::Del("example", i));
-                }
-            }
-        }
-        pen.write(ops)?;
-    }
-    let mut said = Vec::new();
-    for i in pen.st.ids("example")? {
-        if let Some(t) = pen.st.thing("example", &i)?.filter(|t| t.alive(&Seen::new())) {
-            said.push((t.last(), i, t.fields()));
-        }
-    }
-    said.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-    let from = said.len().saturating_sub(MAX_EXAMPLES);
-    let mut had: BTreeMap<String, Example> = model.examples.drain(..).map(|e| (id(&e), e)).collect();
-    let mut changed = false;
-    for (_, i, f) in &said[from..] {
-        pen.st.here("example", i, true)?;
-        match had.remove(i) {
-            Some(e) if says(f, &e) => model.examples.push(e),
-            _ => {
-                changed = true;
-                let f = Value::Object(f.clone());
-                let x: Vec<f64> = f["x"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
-                let (Some(a), Some(b), Some(y), Ok(x)) =
-                    (f["a"].as_str(), f["b"].as_str(), f["y"].as_f64(), x.try_into())
-                else {
-                    continue;
-                };
-                // the pairs of one answer on another device stay one answer here
-                let answer =
-                    u64::from_str_radix(&hash(&[f["answer"].as_str().unwrap_or("")])[..12], 16).unwrap_or(0);
-                model.examples.push(Example { a: a.to_owned(), b: b.to_owned(), y, x, answer });
-            }
-        }
-    }
-    if changed || !had.is_empty() {
-        model.learn();
-        if let Err(e) = model.save(space) {
-            eprintln!("приклади дублів: {e}");
-            return Ok(());
-        }
-    }
-    match stamp(&path) {
-        Some((size, at)) => con.execute(
-            "INSERT OR REPLACE INTO log_disk(path,size,at,file) VALUES(?,?,?,'')",
-            params![name, size, at],
-        )?,
-        None => con.execute("DELETE FROM log_disk WHERE path=?", [&name])?,
-    };
-    Ok(())
-}
-
 /// The notes there are on the disk or were seen there.
 fn all(pen: &Pen, space: &Path) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
@@ -360,8 +276,8 @@ pub fn check(c: &Changes, writer: &Writer) -> Result<()> {
             some.push(id);
         }
     }
-    let (emoji, dups) = (changed(&reader, &space, SPACE)?, changed(&reader, &space, EXAMPLES)?);
-    if some.is_empty() && !emoji && !dups {
+    let emoji = changed(&reader, &space, SPACE)?;
+    if some.is_empty() && !emoji {
         return Ok(());
     }
     writer
@@ -374,9 +290,6 @@ pub fn check(c: &Changes, writer: &Writer) -> Result<()> {
             }
             if emoji {
                 meet(&mut pen, &space, "space", "")?;
-            }
-            if dups {
-                examples(&mut pen, &space)?;
             }
             Ok(())
         })
@@ -396,7 +309,7 @@ fn safe(id: &str) -> bool {
 pub fn to_disk(pen: &Pen, touched: &BTreeMap<String, BTreeSet<String>>) -> Result<()> {
     let none = BTreeSet::new();
     let of = |k: &str| touched.get(k).unwrap_or(&none);
-    if of("doc").is_empty() && of("space").is_empty() && of("example").is_empty() {
+    if of("doc").is_empty() && of("space").is_empty() {
         return Ok(());
     }
     let Some(space) = pen.st.meta("space")?.map(PathBuf::from) else { return Ok(()) };
@@ -406,9 +319,6 @@ pub fn to_disk(pen: &Pen, touched: &BTreeMap<String, BTreeSet<String>>) -> Resul
     }
     if of("space").contains("") {
         meet(&mut pen, &space, "space", "")?;
-    }
-    if !of("example").is_empty() {
-        examples(&mut pen, &space)?;
     }
     Ok(())
 }

@@ -81,7 +81,7 @@ pub fn questions(
             "SELECT p.file_id,CAST(p.label_id AS TEXT),p.sign,p.prior,p.evidence,p.score
              FROM label_suggestions p JOIN files f ON f.id=p.file_id
              JOIN label_details l ON l.id=p.label_id
-             WHERE f.sensitive=0 AND f.trashed_at IS NULL
+             WHERE f.sensitive=0 AND f.here
                AND NOT EXISTS (SELECT 1 FROM trusted_label_statements s
                                WHERE s.user_id=1 AND s.file_id=p.file_id AND s.label_id=p.label_id)
              ORDER BY impact DESC,file_id,label_id",
@@ -143,7 +143,7 @@ pub fn questions(
         let name: Option<String> = con
             .query_row(
                 "SELECT l.name FROM files f,label_details l WHERE f.id=? AND l.id=?
-                 AND f.sensitive=0 AND f.trashed_at IS NULL
+                 AND f.sensitive=0 AND f.here
                  AND NOT EXISTS (SELECT 1 FROM trusted_label_statements s
                                  WHERE s.user_id=1 AND s.file_id=f.id AND s.label_id=l.id)",
                 params![fid, lid],
@@ -189,7 +189,7 @@ pub fn collect(
     let mut st = con.prepare(
         "SELECT f.id, fl.value, fl.confidence, coalesce(fl.model,'') FROM applied_statements fl
          JOIN files f ON f.id=fl.file_id
-         WHERE fl.label_id=? AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id",
+         WHERE fl.label_id=? AND f.here ORDER BY f.taken_at, f.id",
     )?;
     let rows = st
         .query_map([&lid], |r| {
@@ -250,7 +250,7 @@ pub fn collect(
         let Some(name) = name else { continue };
         let mut st = con.prepare(
             "SELECT f.id FROM applied_statements fl JOIN files f ON f.id=fl.file_id
-             WHERE fl.label_id=? AND fl.sign=1 AND f.trashed_at IS NULL
+             WHERE fl.label_id=? AND fl.sign=1 AND f.here
              GROUP BY f.id ORDER BY f.taken_at LIMIT 60",
         )?;
         let sure = st

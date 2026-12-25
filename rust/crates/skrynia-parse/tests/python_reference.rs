@@ -102,6 +102,12 @@ fn parsing_matches_python() {
 
     let mut want = run(&py, &["dump", dirs["python"].as_str().unwrap()]);
     let mut got = run(&py, &["dump", rust.to_str().unwrap()]);
+    // the Python side keeps what he said of a file inside `extra`; since schema 11 it has a place of its own
+    for f in want["files"].as_array_mut().unwrap() {
+        let extra = f["extra"].as_object_mut().unwrap();
+        extra.remove("date_user");
+        extra.remove("sensitive_user");
+    }
     normalise(&mut want);
     normalise(&mut got);
     for key in [

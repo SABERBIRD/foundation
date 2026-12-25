@@ -24,7 +24,7 @@ use crate::{dbmove, err, files, Home, Layout, Res, DB, SERVICE};
 /// Tables whose rows are worked out again from the files.
 const AGAIN: [&str; 4] = ["results", "embeddings", "tasks", "label_suggestions"];
 /// `meta` rows worked out again (large, and changed by the background work alone).
-const META_AGAIN: &str = "key NOT IN ('face_groups','label_suggestion_reasons','label_checks')";
+const META_AGAIN: &str = "key NOT IN ('face_groups','label_suggestion_reasons','label_checks','dups_weights')";
 /// Tables of the journal on the device: they are made from the journal's own files.
 const JOURNAL: &str = "log_";
 /// The `meta` row that says when and where a copy was made.
@@ -61,10 +61,15 @@ pub fn mark(db: &Path) -> Res<u64> {
         "SELECT coalesce(max(id),0) || ':' || count(*) FROM journal",
         "SELECT coalesce(max(id),0) || ':' || count(*) FROM decisions",
         "SELECT count(*) || ':' || coalesce(max(at),'') || ':' || coalesce(sum(yes),0) FROM user_labels",
+        "SELECT count(*) || ':' || coalesce(max(at),'') FROM user_carried",
+        "SELECT count(*) || ':' || coalesce(max(at),'') FROM user_faces",
+        "SELECT count(*) || ':' || coalesce(max(at),'') FROM user_facts",
+        "SELECT count(*) || ':' || coalesce(max(at),'') FROM user_label_facts",
+        "SELECT count(*) || ':' || coalesce(max(at),'') || ':' || coalesce(max(rowid),0) FROM user_answers",
         "SELECT count(*) || ':' || coalesce(max(updated_at),'') FROM labels",
         "SELECT count(*) || ':' || coalesce(group_concat(alias),'') FROM label_aliases",
         "SELECT count(*) || ':' || coalesce(group_concat(name),'') FROM personal_label_names",
-        "SELECT count(*) || ':' || count(trashed_at) || ':' || coalesce(sum(sensitive),0) FROM files",
+        "SELECT count(*) || ':' || count(trashed_at) || ':' || count(gone_at) || ':' || coalesce(sum(sensitive),0) FROM files",
         "SELECT count(*) || ':' || coalesce(sum(length(rel_path)),0) FROM locations",
     ] {
         con.query_row(sql, [], |r| r.get::<_, String>(0)).map_err(err)?.hash(&mut h);
@@ -247,8 +252,11 @@ pub(crate) fn restore(file: &Path, space: &Path, store: &Path) -> Res<()> {
         }
         con.execute("DELETE FROM meta WHERE key=?", [KEY])?;
         let t = con.transaction()?;
+        // a copy made by a version before schema 11 is brought up when the space opens
+        let apart: bool =
+            t.query_row("SELECT count(*)>0 FROM pragma_table_info('files') WHERE name='gone_at'", [], |r| r.get(0))?;
         let ids: Vec<String> = t
-            .prepare("SELECT id FROM files WHERE trashed_at IS NULL")?
+            .prepare(if apart { "SELECT id FROM files WHERE here" } else { "SELECT id FROM files WHERE trashed_at IS NULL" })?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for id in &ids {

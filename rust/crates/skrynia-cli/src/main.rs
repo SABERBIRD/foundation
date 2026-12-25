@@ -235,7 +235,7 @@ fn status(data: &Path) -> Res<()> {
         count(&con, "SELECT COUNT(*) FROM files"),
         count(
             &con,
-            "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL AND json_extract(extra,'$.gone') IS NULL"
+            "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL AND gone_at IS NULL"
         )
     );
     for (kind, n) in rows(
@@ -488,7 +488,7 @@ fn reparse(data: &Path) -> Res<()> {
     let n = writer
         .submit(Priority::Background, |con| {
             let ids: Vec<String> = {
-                let mut st = con.prepare("SELECT id FROM files WHERE trashed_at IS NULL")?;
+                let mut st = con.prepare("SELECT id FROM files WHERE here")?;
                 let v = st
                     .query_map([], |r| r.get(0))?
                     .collect::<rusqlite::Result<_>>()?;

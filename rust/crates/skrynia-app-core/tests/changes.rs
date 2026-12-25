@@ -20,7 +20,7 @@ use skrynia_home::Home;
 use skrynia_import::dupmodel::Model;
 use skrynia_import::emptying;
 use skrynia_review::labelops;
-use skrynia_store::Priority;
+use skrynia_store::{answers, Priority};
 
 // ---------------------------------------------------------------- a device
 
@@ -245,7 +245,7 @@ const HIS: &str = "(l.role IN ('tag','entity','collection','smart') OR l.id IN (
 
 /// What is said of a file that is not in the folder any more waits in the journal; another device has it in
 /// its database when the file comes.
-const HERE: &str = "file_id NOT IN (SELECT id FROM files WHERE json_extract(extra,'$.gone') IS NOT NULL)";
+const HERE: &str = "file_id NOT IN (SELECT id FROM files WHERE gone_at IS NOT NULL)";
 
 fn picture(d: &Device) -> Picture {
     let con = d.core.reader().unwrap();
@@ -264,15 +264,23 @@ fn picture(d: &Device) -> Picture {
         &con,
         &mut p,
         "his labels on files",
-        &format!("SELECT label_id,file_id,user_id,yes,how,at FROM user_labels WHERE {HERE}"),
+        &format!("SELECT label_id,file_id,user_id,yes,how,at,said FROM user_labels WHERE {HERE}"),
     );
+    table(
+        &con,
+        &mut p,
+        "carried",
+        &format!("SELECT label_id,file_id,user_id,who,yes,how,confidence,said,at FROM user_carried WHERE {HERE}"),
+    );
+    table(&con, &mut p, "faces", &format!("SELECT label_id,file_id,user_id,face FROM user_faces WHERE {HERE}"));
+    table(&con, &mut p, "facts of labels", "SELECT label_id,what,value FROM user_label_facts");
     table(
         &con,
         &mut p,
         "statements",
         &format!(
             "SELECT label_id,file_id,value>0,source,attribution,properties FROM file_labels
-             WHERE provenance='user' AND model='' AND {HERE}"
+             WHERE provenance IN ('user','merge') AND model='' AND {HERE}"
         ),
     );
     table(&con, &mut p, "aliases", "SELECT label_id,user_id,alias,folded FROM label_aliases");
@@ -288,8 +296,7 @@ fn picture(d: &Device) -> Picture {
         &con,
         &mut p,
         "facts",
-        "SELECT id,json_extract(extra,'$.date_user'),json_extract(extra,'$.sensitive_user'),json_extract(extra,'$.keep'),
-         json_extract(extra,'$.dedupe') FROM files WHERE json_extract(extra,'$.gone') IS NULL",
+        &format!("SELECT file_id,date,sensitive,keep,chose FROM user_facts WHERE {HERE}"),
     );
     table(
         &con,
@@ -311,44 +318,14 @@ fn picture(d: &Device) -> Picture {
         "journal page",
         "SELECT at,user_id,batch_id,action,entity,entity_id,data,label_refs FROM journal WHERE action NOT IN ('add','copy-seen')",
     );
-    // answers: their order in a list means nothing
-    let mut st = con
-        .prepare(
-            "SELECT key,value FROM meta WHERE key IN ('labels_distinct_uuid','dismissed_events_uuid','dups_different',
-             'dups_keep_all','pair_answers','face_decisions','not_projects','label_checks_kept','label_checks_split_no',
-             'label_checks_answers') OR key LIKE 'named_series:%' OR key LIKE 'dismissed_finding:%'",
-        )
-        .unwrap();
-    let mut rows: Vec<String> = st
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .unwrap()
-        .map(|r| {
-            let (k, v) = r.unwrap();
-            format!("{k} = {}", unordered(&serde_json::from_str(&v).unwrap_or(Value::String(v))))
-        })
-        .collect();
-    // no answers yet and an empty list of them are the same
-    rows.retain(|r| ![" = {}", " = []", " = {not:[]}"].iter().any(|e| r.ends_with(e)));
-    rows.sort();
-    p.insert("answers".into(), rows);
+    // «the decisions after this one» has another number in every database
+    table(&con, &mut p, "answers", "SELECT what,about,value FROM user_answers WHERE what NOT IN ('dups_example','label_learning_after')");
+    let mut examples: Vec<String> =
+        Model::load(&con).unwrap().examples.iter().map(|e| format!("{:?}", (&e.a, &e.b, e.y, e.x))).collect();
+    examples.sort();
+    p.insert("examples of copies".into(), examples);
     p.insert("notes".into(), service_files(&d.space));
     p
-}
-
-fn unordered(v: &Value) -> String {
-    match v {
-        Value::Array(a) => {
-            let mut v: Vec<String> = a.iter().map(unordered).collect();
-            v.sort();
-            format!("[{}]", v.join(","))
-        }
-        Value::Object(m) => {
-            let mut v: Vec<String> = m.iter().map(|(k, v)| format!("{k}:{}", unordered(v))).collect();
-            v.sort();
-            format!("{{{}}}", v.join(","))
-        }
-        v => v.to_string(),
-    }
 }
 
 fn service_files(space: &Path) -> Vec<String> {
@@ -368,10 +345,6 @@ fn service_files(space: &Path) -> Vec<String> {
     let space_json: Value =
         serde_json::from_str(&fs::read_to_string(space.join(".skrynia/space.json")).unwrap()).unwrap();
     out.push(format!("emoji {}", space_json["emoji"]));
-    let model = Model::load(space);
-    let mut examples: Vec<String> = model.examples.iter().map(|e| format!("{:?}", (&e.a, &e.b, e.y, e.x))).collect();
-    examples.sort();
-    out.extend(examples);
     out.sort();
     out
 }
@@ -385,8 +358,7 @@ fn places(d: &Device) -> Picture {
         &mut p,
         "files",
         "SELECT f.id,f.size,f.ext,f.kind,f.batch_id,f.added_at,f.trashed_at,replace(l.rel_path,'\\','/'),
-         json_extract(f.extra,'$.trash_from') FROM files f LEFT JOIN locations l ON l.file_id=f.id
-         WHERE json_extract(f.extra,'$.gone') IS NULL",
+         f.trash_from FROM files f LEFT JOIN locations l ON l.file_id=f.id WHERE f.gone_at IS NULL",
     );
     table(&con, &mut p, "more places", "SELECT file_id,replace(rel_path,'\\','/'),kind FROM extra_places");
     p
@@ -414,11 +386,8 @@ fn names_on(d: &Device, file: &str) -> Vec<String> {
 
 /// «Ні» to something the archive noticed (as `actions::dismiss_finding` keeps it).
 fn no_finding(d: &Device, key: &str) {
-    let key = format!("dismissed_finding:{key}");
-    d.write(move |con| {
-        con.execute("INSERT OR REPLACE INTO meta VALUES(?, datetime('now'))", [key])?;
-        Ok(())
-    });
+    let key = key.to_owned();
+    d.write(move |con| answers::say(con, answers::NOT_FINDING, &key, &json!("2026-12-24 10:00:00")));
 }
 
 /// A bit of everything he can do.
@@ -462,9 +431,8 @@ fn everything(d: &Device, f: &BTreeMap<&str, String>) {
         let olha = people::name_faces(con, &[a, b, c.clone()], "Ольга")?;
         people::not_person(con, &c, &olha)?;
         labelops::dismiss(con, &[waves, pier].into_iter().collect()).unwrap();
-        con.execute("INSERT INTO meta(key,value) VALUES('not_projects','[\"Робота\"]')", [])?;
-        con.execute("INSERT INTO meta(key,value) VALUES('named_series:a|b','Прогулянка')", [])?;
-        Ok(())
+        answers::add(con, answers::NOT_PROJECTS, &json!("Робота"))?;
+        answers::say(con, answers::NAMED_SERIES, "a|b", &json!("Прогулянка"))
     });
     // descriptions and stories
     let batch: i64 =
@@ -473,9 +441,12 @@ fn everything(d: &Device, f: &BTreeMap<&str, String>) {
     story::edit(&d.core, s["name"].as_str().unwrap(), "Ранок біля моря.").unwrap();
     slices::save(&d.core, "Морське", &json!({"filter": {"all": [{"label": "Море"}]}}), None).unwrap();
     dictate::save_note(&d.space.join("Нотатки"), "не забути ключі").unwrap();
-    let mut m = Model::load(&d.space);
-    m.answer(&[(f["лист.txt"].clone(), f["список.txt"].clone(), [0.1, 0.2, 0.0, 1.0, 0.0, 0.5])], 1.0);
-    m.save(&d.space).unwrap();
+    let two = [(f["лист.txt"].clone(), f["список.txt"].clone(), [0.1, 0.2, 0.0, 1.0, 0.0, 0.5])];
+    d.write(move |con| {
+        let mut m = Model::load(con)?;
+        m.answer(&two, 1.0);
+        m.save(con)
+    });
     // the emoji of the space
     let p = d.space.join(".skrynia/space.json");
     // the older layout has no such file yet
@@ -1027,7 +998,7 @@ fn what_he_does_in_the_folder_is_seen_and_his_labels_go_along() {
     assert_eq!(names_on(&a, &new), ["Папери"]);
     let con = a.core.reader().unwrap();
     let date: String = con
-        .query_row("SELECT json_extract(extra,'$.date_user') FROM files WHERE id=?", [&new], |r| r.get(0))
+        .query_row("SELECT date FROM user_facts WHERE file_id=?", [&new], |r| r.get(0))
         .unwrap();
     assert!(date.starts_with("2021-07-14"));
     drop(con);

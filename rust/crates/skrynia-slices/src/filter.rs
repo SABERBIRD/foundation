@@ -540,7 +540,7 @@ pub struct Page {
 pub fn run(con: &Connection, f: &Filter, limit: usize, offset: usize) -> Res<Page> {
     register(con)?;
     let (cond, params) = compiled(f)?;
-    let base = format!("FROM files f WHERE f.trashed_at IS NULL AND {cond}");
+    let base = format!("FROM files f WHERE f.here AND {cond}");
     let total: i64 = con
         .query_row(
             &format!("SELECT COUNT(*) {base}"),
@@ -580,7 +580,7 @@ pub fn months(con: &Connection, f: &Filter) -> Res<Vec<(String, i64)>> {
     let mut st = con
         .prepare(&format!(
             "SELECT coalesce(substr({WHEN_SQL},1,7),'') AS m, COUNT(*) FROM files f \
-             WHERE f.trashed_at IS NULL AND {cond} GROUP BY m ORDER BY m {dir}"
+             WHERE f.here AND {cond} GROUP BY m ORDER BY m {dir}"
         ))
         .map_err(err)?;
     let rows = st
@@ -597,7 +597,7 @@ pub fn months(con: &Connection, f: &Filter) -> Res<Vec<(String, i64)>> {
 pub fn count(con: &Connection, id: &str, proposals: bool) -> Res<i64> {
     con.query_row(
         &format!(
-            "SELECT COUNT(*) FROM files f WHERE f.trashed_at IS NULL AND {}",
+            "SELECT COUNT(*) FROM files f WHERE f.here AND {}",
             member_sql(proposals)
         ),
         [id],

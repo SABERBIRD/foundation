@@ -326,15 +326,15 @@ fn faces_are_found_grouped_and_named_only_by_the_user() {
         )
         .unwrap();
     assert_eq!(kind, "людина");
-    let (solid, sign, props): (i64, i64, String) = reader
+    let (solid, sign, faces): (i64, i64, i64) = reader
         .query_row(
-            "SELECT solid, sign, value FROM label_statements WHERE file_id=? AND label_id=? AND source='user'",
+            "SELECT solid, sign, (SELECT COUNT(*) FROM user_faces f WHERE f.file_id=s.file_id AND f.label_id=s.label_id)
+             FROM label_statements s WHERE file_id=? AND label_id=? AND source='user'",
             [p1f.file.as_str(), mama.as_str()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!((solid, sign), (1, 1));
-    assert!(props.contains("\"faces\""));
+    assert_eq!((solid, sign, faces), (1, 1, 1));
     let s = refresh(&writer, &reader);
     assert_eq!((s.named_groups, s.proposals), (1, 1));
     let all = people::groups(&reader).unwrap();
@@ -395,15 +395,8 @@ fn faces_are_found_grouped_and_named_only_by_the_user() {
     assert_eq!((s.named_groups, s.proposals), (1, 0));
     let g = groups(&reader, &names);
     assert_eq!(g[0].1.len(), 3);
-    let decisions: String = reader
-        .query_row(
-            "SELECT value FROM meta WHERE key='face_decisions'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let d: Value = serde_json::from_str(&decisions).unwrap();
-    assert_eq!(d["not"].as_array().unwrap().len(), 0);
+    let d = skrynia_store::answers::value(&reader, skrynia_store::answers::FACES).unwrap();
+    assert!(d["not"].as_array().is_none_or(Vec::is_empty), "{d}");
     assert_eq!(d["apart"].as_array().unwrap().len(), 1);
 
     // taking back one named face keeps the file's other statement about her

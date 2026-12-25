@@ -135,6 +135,12 @@ impl Core {
             skrynia_home::dbmove::forget_old(data, &layout.store);
         }
         let writer = Writer::start(archive);
+        // what he answered about copies lay in a file of the space before schema 11
+        let folder = data.to_path_buf();
+        writer
+            .submit(Priority::User, move |con| skrynia_import::dupmodel::take_file(con, &folder))
+            .wait()
+            .map_err(err)?;
         // work cut off when the window closed goes back to the queue (it would never be done otherwise)
         writer
             .submit(Priority::User, skrynia_store::queue::requeue_interrupted)

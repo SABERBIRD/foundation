@@ -44,7 +44,7 @@ pub fn service(core: &Core, args: &Value) -> Res<Value> {
     let mut st = con
         .prepare(
             "SELECT f.id, fl.value FROM applied_statements fl JOIN files f ON f.id=fl.file_id
-             WHERE fl.label_id=? AND f.trashed_at IS NULL
+             WHERE fl.label_id=? AND f.here
                AND (?3 = 0 OR f.parse_state = 'error')
              ORDER BY f.taken_at, f.id LIMIT ?2",
         )
@@ -356,10 +356,11 @@ pub fn folder(core: &Core, args: &Value) -> Res<Value> {
 
 // ---------------------------------------------------------------- «Кошик» and duplicates
 
-fn dedupe_why(extra: Option<String>) -> String {
-    extra
+/// Why a copy went to the bin: `chose` of [`skrynia_store::said::Facts`].
+fn dedupe_why(chose: Option<String>) -> String {
+    chose
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v["dedupe"]["чому"].as_str().map(str::to_owned))
+        .and_then(|v| v["чому"].as_str().map(str::to_owned))
         .unwrap_or_else(|| "у кошику".into())
 }
 
@@ -413,11 +414,12 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
     let auto = s(args, "source") == "auto";
     let con = core.reader()?;
     let sql = format!(
-        "SELECT id, extra FROM files WHERE trashed_at IS NOT NULL AND json_extract(extra,'$.gone') IS NULL{}
+        "SELECT id, u.chose FROM files LEFT JOIN user_facts u ON u.file_id=id
+         WHERE trashed_at IS NOT NULL AND gone_at IS NULL{}
          ORDER BY trashed_at DESC",
         if auto {
-            " AND json_extract(extra,'$.dedupe') IS NOT NULL
-              AND coalesce(json_extract(extra,'$.dedupe.чому'),'') <> 'ти обрав інший кадр'"
+            " AND u.chose IS NOT NULL
+              AND coalesce(json_extract(u.chose,'$.чому'),'') <> 'ти обрав інший кадр'"
         } else {
             ""
         }
@@ -508,10 +510,11 @@ pub fn dups(core: &Core) -> Res<Value> {
         .map_err(err)?;
     let mut st = con
         .prepare(
-            "SELECT f.id, fl.value, f.trashed_at IS NOT NULL, f.extra, f.size, f.added_at,
+            "SELECT f.id, fl.value, f.trashed_at IS NOT NULL,
+                    (SELECT u.chose FROM user_facts u WHERE u.file_id=f.id), f.size, f.added_at,
                     (SELECT l.rel_path FROM locations l WHERE l.file_id=f.id ORDER BY l.volume_id LIMIT 1)
              FROM applied_statements fl JOIN files f ON f.id=fl.file_id WHERE fl.label_id=?
-             AND json_extract(f.extra,'$.gone') IS NULL",
+             AND f.gone_at IS NULL",
         )
         .map_err(err)?;
     struct Group {
@@ -582,7 +585,7 @@ pub fn dups(core: &Core) -> Res<Value> {
 
     // how sure the archive is about each group it would propose: a group below the threshold is not
     // shown (and takes no room in the figures); the surest groups come first
-    let model = skrynia_import::dupmodel::Model::load(&core.data);
+    let model = skrynia_import::dupmodel::Model::load(&con).map_err(err)?;
     let (mut bytes, mut agreed_bytes, mut bin_bytes) = (0i64, 0i64, 0i64);
     // the same room said apart for real duplicates (the same pixels) and for similar files
     let (mut same_bytes, mut similar_bytes) = (0i64, 0i64);
@@ -701,7 +704,7 @@ pub fn dups(core: &Core) -> Res<Value> {
     // folders it came from, said by their names
     let mut st = con
         .prepare(
-            "SELECT f.id FROM files f JOIN origins o ON o.file_id=f.id WHERE f.trashed_at IS NULL
+            "SELECT f.id FROM files f JOIN origins o ON o.file_id=f.id WHERE f.here
              GROUP BY f.id HAVING COUNT(DISTINCT o.path) > 1 ORDER BY COUNT(o.id) DESC LIMIT 300",
         )
         .map_err(err)?;

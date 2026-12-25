@@ -125,7 +125,7 @@ pub fn slices(con: &Connection) -> Result<Tree> {
     let mut st = con.prepare(
         "WITH coverage AS (
             SELECT fl.label_id, COUNT(DISTINCT fl.file_id) AS n
-            FROM applied_file_labels fl JOIN files f ON f.id=fl.file_id AND f.trashed_at IS NULL
+            FROM applied_file_labels fl JOIN files f ON f.id=fl.file_id AND f.here
             WHERE fl.value>0 AND (fl.user_id IS NULL OR fl.user_id=?1) AND NOT EXISTS (
                 SELECT 1 FROM applied_file_labels no WHERE no.label_id=fl.label_id AND no.file_id=fl.file_id
                 AND no.user_id=?1 AND no.source IN ('set','confirmed') AND no.value<0)
@@ -200,7 +200,7 @@ pub fn ranked(con: &Connection, tree: &Tree) -> Result<Vec<String>> {
     let mut files: HashMap<String, Vec<String>> = HashMap::new();
     let mut st = con.prepare(
         "SELECT f.label_id,f.file_id FROM applied_file_labels f JOIN files x ON x.id=f.file_id
-         WHERE f.value>0 AND (f.user_id IS NULL OR f.user_id=?1) AND x.trashed_at IS NULL AND NOT EXISTS (
+         WHERE f.value>0 AND (f.user_id IS NULL OR f.user_id=?1) AND x.here AND NOT EXISTS (
             SELECT 1 FROM applied_file_labels no WHERE no.label_id=f.label_id AND no.file_id=f.file_id
             AND no.user_id=?1 AND no.source IN ('set','confirmed') AND no.value<0)",
     )?;

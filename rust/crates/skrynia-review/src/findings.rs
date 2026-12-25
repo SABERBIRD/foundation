@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use skrynia_store::answers;
 
 use crate::{meta, Result};
 
@@ -177,7 +178,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     let mut files: HashMap<String, FileRow> = HashMap::new();
     {
         let mut st = con.prepare(
-            "SELECT id,ext,taken_at,sensitive,date_source FROM files WHERE trashed_at IS NULL",
+            "SELECT id,ext,taken_at,sensitive,date_source FROM files WHERE here",
         )?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
@@ -331,10 +332,10 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
     }
     let visible = |f: &String| files.get(f).is_some_and(|r| !r.sensitive);
     // groups the user answered «ні» on: not the same thing, not a series (a new file changes the key)
-    let dismissed: HashSet<String> = con
-        .prepare("SELECT substr(key, 19) FROM meta WHERE key GLOB 'dismissed_finding:*'")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let answered = |key: &str| -> Result<HashSet<String>> {
+        Ok(answers::all(con, key)?.into_iter().map(|a| a.0).collect())
+    };
+    let dismissed = answered(answers::NOT_FINDING)?;
     if let Some(result) = meta(con, "fusion_same_thing")?.filter(|_| sure.taught) {
         let computed = result["computed"].as_str().unwrap_or("").to_owned();
         for ids in result["groups"].as_array().into_iter().flatten() {
@@ -381,10 +382,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
         }
     }
     if let Some(result) = meta(con, "fusion_series")?.filter(|_| sure.taught) {
-        let named: HashSet<String> = con
-            .prepare("SELECT key FROM meta WHERE key GLOB 'named_series:*'")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let named = answered(answers::NAMED_SERIES)?;
         for proposal in result["groups"].as_array().into_iter().flatten() {
             let mut visits: Vec<Vec<String>> = proposal["visits"]
                 .as_array()
@@ -416,7 +414,7 @@ pub fn collect(con: &Connection, hidden: &HashSet<String>) -> Result<Findings> {
                 continue;
             }
             let key = sha(&format!("series|{}", py_dumps(&visits)));
-            if named.contains(&format!("named_series:{key}")) || dismissed.contains(&key) {
+            if named.contains(&key) || dismissed.contains(&key) {
                 continue;
             }
             groups.insert(
@@ -536,8 +534,7 @@ fn label_checks(
         return Ok(());
     };
     let said = said(con)?;
-    let distinct: HashSet<Vec<String>> = meta(con, "labels_distinct")?
-        .and_then(|v| serde_json::from_value::<Vec<Vec<String>>>(v).ok())
+    let distinct: HashSet<Vec<String>> = serde_json::from_value::<Vec<Vec<String>>>(answers::value(con, answers::DISTINCT)?)
         .unwrap_or_default()
         .into_iter()
         .map(|mut p| {
@@ -545,12 +542,10 @@ fn label_checks(
             p
         })
         .collect();
-    let kept: HashMap<String, HashSet<String>> = meta(con, "label_checks_kept")?
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
-    let split_no: HashMap<String, usize> = meta(con, "label_checks_split_no")?
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let kept: HashMap<String, HashSet<String>> =
+        serde_json::from_value(answers::value(con, answers::LABEL_KEPT)?).unwrap_or_default();
+    let split_no: HashMap<String, usize> =
+        serde_json::from_value(answers::value(con, answers::LABEL_WHOLE)?).unwrap_or_default();
     let visible = |f: &String| files.get(f).is_some_and(|r| !r.sensitive);
     let empty = HashSet::new();
     let ids = |v: &Value| -> Vec<String> {

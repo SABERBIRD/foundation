@@ -9,7 +9,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_labels::{is_service_role, membership_source, name_key, tree, SENSITIVE, UNCERTAIN};
 
-use crate::{dumps, now, require_write, Error, Result};
+use crate::{dumps, now, require_write, said, Error, Result};
+
+/// The roles of labels a person makes.
+pub const HIS_ROLES: [&str; 4] = ["tag", "entity", "collection", "smart"];
 
 /// Who sees a label that is not a service label: only its author, or everyone in the shared space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +102,21 @@ pub fn label_id(
     if let Some(id) = found {
         return Ok(id);
     }
+    if author.is_none() {
+        // the archive's own label that he gave another name is still that label
+        let renamed: Option<String> = con
+            .query_row(
+                "SELECT l.id FROM label_guesses g JOIN labels l ON l.id=g.label_id
+                 WHERE g.what='name' AND g.value ->> '$'=? AND l.role=? AND l.context_parent=? AND l.level=?
+                 AND (l.level='shared' OR l.author IS NULL)",
+                params![name, role, id_or_zero(parent), level],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = renamed {
+            return Ok(id);
+        }
+    }
     let empty = Map::new();
     let props = extra.unwrap_or(&empty);
     let kept: Map<String, Value> = props
@@ -128,6 +146,13 @@ pub fn label_id(
             id_or_zero(parent)
         ],
     )?;
+    if author.is_some() && HIS_ROLES.contains(&role) && !props.contains_key("project_root") {
+        for what in said::LABEL_FACTS {
+            if let Some(v) = props.get(what) {
+                said::say_label(con, &id, what, Some(v))?;
+            }
+        }
+    }
     if let Some(part_of) = props.get("part_of").filter(|v| truthy(Some(v))) {
         con.execute(
             "UPDATE label_details SET extra=json_set(extra,'$.part_of',?) WHERE id=?",
@@ -199,6 +224,9 @@ pub fn vote(sign: i32, confidence: f64) -> f64 {
 /// Put a label on a file (`db.assign`). Assigning again from the same source updates the confidence;
 /// `confirm` also counts it as an independent confirmation. The archive never overwrites a statement
 /// the user made himself.
+///
+/// `source` "user" with no model is a statement of a person and goes to his own tables (`user_labels`, or
+/// `user_carried` for a membership he did not say himself); everything else is the archive's.
 pub fn assign(
     con: &Connection,
     file_id: &str,
@@ -207,50 +235,19 @@ pub fn assign(
     opt: &Assign,
 ) -> Result<()> {
     require_write(con)?;
+    if source == "user" && opt.model.is_empty() {
+        return state(con, file_id, label, opt);
+    }
     let t = now();
     let user = (source == "user").then_some(opt.user_id);
-    let find = || -> rusqlite::Result<Option<(i64, bool, String, String)>> {
-        con.query_row(
-            "SELECT rowid,solid,source,attribution FROM file_labels WHERE file_id=? AND label_id=?
+    let row: Option<(i64, bool, String)> = con
+        .query_row(
+            "SELECT rowid,solid,source FROM file_labels WHERE file_id=? AND label_id=?
              AND provenance=? AND model=? AND user_id IS ?",
             params![file_id, label, source, opt.model, user],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .optional()
-    };
-    let mut row = find()?;
-    // the user's own statement lives in user_labels (schema 10); the row here is its copy
-    if source == "user" && opt.model.is_empty() {
-        let was_his = row.as_ref().is_some_and(|r| r.3 == "user");
-        let his = match opt.attribution {
-            Some(a) => a == "user",
-            None => was_his,
-        };
-        if his {
-            let how = match opt.statement_source.filter(|s| !s.is_empty()) {
-                Some("confirmed") => "confirmed",
-                Some(_) => "set",
-                None => match row.as_ref().map(|r| r.2.as_str()) {
-                    Some("confirmed") => "confirmed",
-                    _ => "set",
-                },
-            };
-            con.execute(
-                "INSERT INTO user_labels(file_id,label_id,user_id,yes,how,at) VALUES(?,?,?,?,?,?)
-                 ON CONFLICT(file_id,label_id,user_id) DO UPDATE SET yes=excluded.yes,how=excluded.how,at=excluded.at",
-                params![file_id, label, opt.user_id, opt.sign > 0, how, t],
-            )?;
-            row = find()?;
-        } else if was_his {
-            // he takes his word back (an undo to what was before it): it leaves his store
-            con.execute(
-                "DELETE FROM user_labels WHERE file_id=? AND label_id=? AND user_id=?",
-                params![file_id, label, opt.user_id],
-            )?;
-            row = find()?;
-        }
-    }
-    let row = row.map(|(id, solid, src, _)| (id, solid, src));
+        .optional()?;
     if let Some((_, true, _)) = row {
         if source != "user" {
             return Ok(());
@@ -273,16 +270,7 @@ pub fn assign(
     )
     .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))?;
     let value = vote(opt.sign, opt.confidence);
-    let properties = match row {
-        // what he said with the label before (the faces it is about, the story) stays with it: putting the
-        // label on again, or taking it off, says nothing about that
-        Some((rowid, _, _)) if source == "user" && opt.model.is_empty() => {
-            let old: Option<String> =
-                con.query_row("SELECT properties FROM file_labels WHERE rowid=?", [rowid], |r| r.get(0))?;
-            with_said(old, opt.value.as_ref())
-        }
-        _ => opt.value.as_ref().map(dumps),
-    };
+    let properties = opt.value.as_ref().map(dumps);
     match row {
         Some((rowid, _, _)) => {
             con.execute(
@@ -326,6 +314,71 @@ pub fn assign(
     Ok(())
 }
 
+/// A statement of a person about a label on a file. The rows of `file_labels` are made from it by the
+/// triggers of the schema; only the archive's confidence about it is written there.
+fn state(con: &Connection, file_id: &str, label: &str, opt: &Assign) -> Result<()> {
+    if con.query_row("SELECT 1 FROM labels WHERE id=?", [label], |_| Ok(())).optional()?.is_none() {
+        return Err(Error::MissingLabel(label.to_owned()));
+    }
+    let t = now();
+    let key = params![file_id, label, opt.user_id];
+    let said: Option<(String, Option<String>)> = con
+        .query_row("SELECT how,said FROM user_labels WHERE file_id=? AND label_id=? AND user_id=?", key, |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let carried: Option<(String, String, Option<String>)> = con
+        .query_row("SELECT how,who,said FROM user_carried WHERE file_id=? AND label_id=? AND user_id=?", key, |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let before = said.as_ref().map(|s| s.0.as_str()).or(carried.as_ref().map(|c| c.0.as_str()));
+    let how = match opt.statement_source.filter(|s| !s.is_empty()).or(before) {
+        Some("confirmed") => "confirmed",
+        _ => "set",
+    };
+    // what he said with the label before (the story, the faces it is about) stays with it: putting the label
+    // on again, or taking it off, says nothing about that
+    let old = said.as_ref().map(|s| s.1.clone()).unwrap_or_else(|| carried.as_ref().and_then(|c| c.2.clone()));
+    let (new, faces) = said::without_faces(opt.value.as_ref());
+    let with = with_said(old, new.and_then(|n| serde_json::from_str(&n).ok()).as_ref());
+    let his = match opt.attribution {
+        Some(a) => a == "user",
+        None => said.is_some(),
+    };
+    if his {
+        con.execute(
+            "INSERT INTO user_labels(file_id,label_id,user_id,yes,how,at,said) VALUES(?,?,?,?,?,?,?)
+             ON CONFLICT(file_id,label_id,user_id) DO UPDATE SET yes=excluded.yes,how=excluded.how,at=excluded.at,
+             said=excluded.said",
+            params![file_id, label, opt.user_id, opt.sign > 0, how, t, with],
+        )?;
+        if !faces.is_empty() {
+            said::set_faces(con, file_id, label, &faces)?;
+        }
+        con.execute(
+            "UPDATE file_labels SET value=?4,confidence=?5,confirmations=confirmations+?6 WHERE file_id=?1 AND label_id=?2
+             AND coalesce(user_id,1)=?3 AND provenance='user' AND model=''",
+            params![file_id, label, opt.user_id, vote(opt.sign, opt.confidence), opt.confidence, opt.confirm as i64],
+        )?;
+        return Ok(());
+    }
+    // he takes his word back (an undo to what was before it): it leaves his statements
+    con.execute("DELETE FROM user_labels WHERE file_id=? AND label_id=? AND user_id=?", key)?;
+    let who = match opt.attribution.or(carried.as_ref().map(|c| c.1.as_str())) {
+        // a "no" is never a guess: whose it is was not recorded
+        Some("historical") => "historical",
+        _ if opt.sign < 0 => "historical",
+        _ => "archive",
+    };
+    con.execute("DELETE FROM user_carried WHERE file_id=? AND label_id=? AND user_id=?", key)?;
+    con.execute(
+        "INSERT INTO user_carried(file_id,label_id,user_id,who,yes,how,confidence,said,at) VALUES(?,?,?,?,?,?,?,?,?)",
+        params![file_id, label, opt.user_id, who, opt.sign > 0, how, opt.confidence, with, t],
+    )?;
+    Ok(())
+}
+
 fn object(text: Option<&str>) -> Option<Map<String, Value>> {
     match serde_json::from_str(text?) {
         Ok(Value::Object(m)) => Some(m),
@@ -333,7 +386,7 @@ fn object(text: Option<&str>) -> Option<Map<String, Value>> {
     }
 }
 
-/// The properties of his statement with the new ones over them.
+/// What he said with a statement, with the new over it.
 fn with_said(old: Option<String>, new: Option<&Value>) -> Option<String> {
     match (object(old.as_deref()), new) {
         (_, None) => old,
@@ -349,31 +402,14 @@ fn with_said(old: Option<String>, new: Option<&Value>) -> Option<String> {
 /// goes (`from`) are named with the one that stays (`to`). Call it when the memberships have moved.
 pub fn carry_faces(con: &Connection, from: &str, to: &str) -> Result<()> {
     require_write(con)?;
-    let rows: Vec<(i64, Option<String>, String)> = con
-        .prepare(
-            "SELECT t.rowid,t.properties,f.properties FROM file_labels f JOIN file_labels t
-             ON t.file_id=f.file_id AND t.label_id=?2 AND coalesce(t.user_id,1)=coalesce(f.user_id,1)
-             AND t.provenance='user' AND t.model='' AND t.value>0
-             WHERE f.label_id=?1 AND f.provenance='user' AND f.model='' AND f.value>0
-             AND json_type(f.properties,'$.faces')='array'",
-        )?
-        .query_map([from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (rowid, kept, gone) in rows {
-        let mut said = object(kept.as_deref()).unwrap_or_default();
-        let list = |m: &Map<String, Value>| m.get("faces").and_then(Value::as_array).cloned().unwrap_or_default();
-        let mut faces = list(&said);
-        for f in list(&object(Some(&gone)).unwrap_or_default()) {
-            if !faces.contains(&f) {
-                faces.push(f);
-            }
-        }
-        said.insert("faces".into(), Value::Array(faces));
-        con.execute(
-            "UPDATE file_labels SET properties=? WHERE rowid=?",
-            params![dumps(&Value::Object(said)), rowid],
-        )?;
-    }
+    con.execute(
+        "INSERT OR IGNORE INTO user_faces(file_id,label_id,user_id,face,at)
+         SELECT f.file_id,?2,f.user_id,f.face,f.at FROM user_faces f
+         JOIN user_labels t ON t.file_id=f.file_id AND t.label_id=?2 AND t.user_id=f.user_id AND t.yes=1
+         JOIN user_labels s ON s.file_id=f.file_id AND s.label_id=?1 AND s.user_id=f.user_id AND s.yes=1
+         WHERE f.label_id=?1 ORDER BY f.rowid",
+        [from, to],
+    )?;
     Ok(())
 }
 

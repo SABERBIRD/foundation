@@ -242,7 +242,7 @@ pub(crate) fn reindex(con: &Connection, fid: &str) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod testing {
     use rusqlite::{params, Connection};
-    use skrynia_store::Archive;
+    use skrynia_store::{answers, Archive};
 
     /// A new archive with `n` pictures a minute apart (ids `1…`, `2…`).
     /// His answers so far as the graphs keep them: enough of both kinds for the archive to be taught.
@@ -250,11 +250,7 @@ pub(crate) mod testing {
         let rows: Vec<(String, String, bool)> = (0..skrynia_graphs::weigh::MIN_ANSWERS + 2)
             .map(|i| (format!("a{i}"), format!("b{i}"), i % 2 == 0))
             .collect();
-        con.execute(
-            "INSERT OR REPLACE INTO meta VALUES('pair_answers', ?)",
-            [serde_json::to_string(&rows).unwrap()],
-        )
-        .unwrap();
+        answers::set(con, answers::PAIRS, &serde_json::json!(rows)).unwrap();
     }
 
     pub fn archive(n: usize) -> (tempfile::TempDir, Archive, Vec<String>) {

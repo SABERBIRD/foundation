@@ -9,8 +9,8 @@
 //!   it (average linkage), never by a chain of single look-alikes, and never against a statement of the user.
 //!   A group is only a proposal: "these may be one person".
 //! - **The user's statements.** He names a group or some faces («Мама»): each file gets the person label as
-//!   his own statement, with the faces it is about in its properties. He says a face is not that person, or
-//!   that two faces are two people: kept in meta `face_decisions` and never overridden. Faces are referred to
+//!   his own statement, with the faces it is about. He says a face is not that person, or
+//!   that two faces are two people: kept in his own tables (docs/layers.md) and never overridden. Faces are referred to
 //!   by file and box, so a statement survives a newer model.
 //! - **Proposals.** In a group with a named face, the other faces are proposed for that person, each with its
 //!   reasons (which named faces it is like, and how much). An unnamed group that is "perhaps" like a named
@@ -24,7 +24,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_store::journal;
 use skrynia_store::labels::{self, Assign, Scope};
-use skrynia_store::{dumps, Priority, Result, Writer};
+use skrynia_store::{answers, dumps, said, Priority, Result, Writer};
 
 use crate::detect::overlap;
 use crate::engine::Levels;
@@ -32,8 +32,6 @@ use crate::job::KIND;
 
 /// Meta key of the groups and proposals.
 pub const GROUPS: &str = "face_groups";
-/// Meta key of the user's statements that are about faces, not files.
-pub const DECISIONS: &str = "face_decisions";
 /// Faces smaller than this (box side, picture pixels) are described but not grouped: too few pixels to tell
 /// people apart.
 pub const MIN_GROUP_SIDE: f32 = 32.0;
@@ -83,7 +81,7 @@ fn bbox(v: &Value) -> Option<[f32; 4]> {
 pub fn load(con: &Connection, model: &str) -> Result<Vec<FaceRow>> {
     let mut st = con.prepare(
         "SELECT r.file_id, r.data FROM results r JOIN files f ON f.id=r.file_id
-         WHERE r.step=? AND r.model=? AND r.status='ok' AND f.trashed_at IS NULL ORDER BY r.file_id",
+         WHERE r.step=? AND r.model=? AND r.status='ok' AND f.here ORDER BY r.file_id",
     )?;
     let rows: Vec<(String, String)> = st
         .query_map(params![KIND, model], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -174,24 +172,13 @@ pub struct Statements {
     pub apart: BTreeSet<(usize, usize)>,
 }
 
+/// His answers about faces: `{"not": [{"face", "label"}], "apart": [[face, face]]}`.
 fn read_decisions(con: &Connection) -> Result<Map<String, Value>> {
-    let raw: Option<String> = con
-        .query_row("SELECT value FROM meta WHERE key=?", [DECISIONS], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    Ok(raw
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default())
+    Ok(answers::value(con, answers::FACES)?.as_object().cloned().unwrap_or_default())
 }
 
 fn write_decisions(con: &Connection, d: &Map<String, Value>) -> Result<()> {
-    con.execute(
-        "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        params![DECISIONS, dumps(&Value::Object(d.clone()))],
-    )?;
-    Ok(())
+    answers::set(con, answers::FACES, &Value::Object(d.clone()))
 }
 
 /// The user's statements about the given faces.
@@ -202,20 +189,16 @@ pub fn statements(con: &Connection, faces: &[FaceRow]) -> Result<Statements> {
     }
     let mut out = Statements::default();
     let mut st = con.prepare(
-        "SELECT label_id, properties FROM file_labels
-         WHERE provenance='user' AND value>0 AND properties LIKE '%\"faces\"%'",
+        "SELECT f.label_id, f.face FROM user_faces f JOIN user_labels u ON u.file_id=f.file_id AND u.label_id=f.label_id
+         AND u.user_id=f.user_id WHERE u.yes=1 ORDER BY f.rowid",
     )?;
-    let rows: Vec<(String, Option<String>)> = st
+    let rows: Vec<(String, String)> = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (label, props) in rows {
-        let Some(v) = props.and_then(|p| serde_json::from_str::<Value>(&p).ok()) else {
-            continue;
-        };
-        for r in v["faces"].as_array().into_iter().flatten() {
-            if let Some(i) = resolve(&by_file, faces, r) {
-                out.named.insert(i, label.clone());
-            }
+    for (label, face) in rows {
+        let Ok(r) = serde_json::from_str::<Value>(&face) else { continue };
+        if let Some(i) = resolve(&by_file, faces, &r) {
+            out.named.insert(i, label);
         }
     }
     let d = read_decisions(con)?;
@@ -616,29 +599,6 @@ pub fn name_faces(con: &Connection, faces: &[FaceRef], name: &str) -> Result<Str
         by_file.entry(f.file.as_str()).or_default().push(f);
     }
     for (file, refs) in by_file {
-        let old: Option<Option<String>> = con
-            .query_row(
-                "SELECT properties FROM file_labels WHERE file_id=? AND label_id=? AND provenance='user'
-                 AND model='' AND user_id=1",
-                params![file, label],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let mut props: Map<String, Value> = old
-            .flatten()
-            .and_then(|p| serde_json::from_str::<Value>(&p).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        let mut list: Vec<Value> = props
-            .get("faces")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for f in &refs {
-            list.retain(|v| !f.same(v));
-            list.push(f.to_json());
-        }
-        props.insert("faces".into(), Value::Array(list));
         labels::assign(
             con,
             file,
@@ -646,16 +606,17 @@ pub fn name_faces(con: &Connection, faces: &[FaceRef], name: &str) -> Result<Str
             "user",
             &Assign {
                 confidence: weight,
-                value: Some(Value::Object(props)),
                 statement_source: Some("set"),
                 attribution: Some("user"),
                 ..Default::default()
             },
         )?;
-        con.execute(
-            "UPDATE label_statements SET solid=1, sign=1 WHERE file_id=? AND label_id=? AND source='user'",
-            params![file, label],
-        )?;
+        let mut list = said::faces(con, file, &label)?;
+        for f in &refs {
+            list.retain(|v| !f.same(v));
+            list.push(f.to_json());
+        }
+        said::set_faces(con, file, &label, &list)?;
         let mut data = Map::new();
         data.insert("label".into(), json!(label));
         data.insert("sign".into(), json!(1));
@@ -700,31 +661,15 @@ pub fn not_person(con: &Connection, face: &FaceRef, label: &str) -> Result<()> {
         not.push(json!({"face": face.to_json(), "label": label}));
     }
     write_decisions(con, &d)?;
-    let row: Option<(i64, Option<String>)> = con
-        .query_row(
-            "SELECT rowid, properties FROM file_labels WHERE file_id=? AND label_id=? AND provenance='user'
-             AND model='' AND user_id=1 AND value>0",
+    let named = said::faces(con, &face.file, label)?;
+    let left: Vec<Value> = named.iter().filter(|v| !face.same(v)).cloned().collect();
+    said::set_faces(con, &face.file, label, &left)?;
+    if left.is_empty() && !named.is_empty() {
+        // he said the label of this face only
+        con.execute(
+            "DELETE FROM user_labels WHERE file_id=? AND label_id=? AND user_id=1 AND yes=1",
             params![face.file, label],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if let Some((rowid, Some(p))) = row {
-        if let Ok(Value::Object(mut props)) = serde_json::from_str::<Value>(&p) {
-            if let Some(Value::Array(list)) = props.get_mut("faces") {
-                let before = list.len();
-                list.retain(|v| !face.same(v));
-                if list.len() != before {
-                    if list.is_empty() {
-                        con.execute("DELETE FROM file_labels WHERE rowid=?", [rowid])?;
-                    } else {
-                        con.execute(
-                            "UPDATE file_labels SET properties=? WHERE rowid=?",
-                            params![dumps(&Value::Object(props)), rowid],
-                        )?;
-                    }
-                }
-            }
-        }
+        )?;
     }
     let mut data = Map::new();
     data.insert("label".into(), json!(label));

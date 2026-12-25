@@ -17,7 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_labels::UNCERTAIN;
 use skrynia_store::labels::{self, Assign, Scope};
-use skrynia_store::{dumps, journal, Archive, Priority, Result, Writer};
+use skrynia_store::{answers, journal, Archive, Priority, Result, Writer};
 
 use crate::names;
 use crate::pytime;
@@ -272,10 +272,10 @@ pub struct Groups {
 
 fn load_rows(con: &Connection) -> Result<Vec<Row>> {
     let mut stmt = con.prepare(
-        "SELECT id, pixel_hash, dhash, width, height, size, taken_at, date_source, extra, trashed_at,
+        "SELECT id, pixel_hash, dhash, width, height, size, taken_at, date_source, extra,
                 (SELECT rel FROM origins o WHERE o.file_id=files.id ORDER BY o.id LIMIT 1) AS rel
          FROM files WHERE pixel_hash IS NOT NULL AND json_extract(extra, '$.project') IS NULL
-         AND (trashed_at IS NULL OR json_extract(extra, '$.dedupe') IS NOT NULL)",
+         AND gone_at IS NULL AND (trashed_at IS NULL OR id IN (SELECT file_id FROM user_facts WHERE chose IS NOT NULL))",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(Row {
@@ -287,7 +287,7 @@ fn load_rows(con: &Connection) -> Result<Vec<Row>> {
             taken_at: r.get(6)?,
             date_source: r.get(7)?,
             extra: r.get(8)?,
-            rel: r.get(10)?,
+            rel: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -303,7 +303,7 @@ fn load_vectors(con: &Connection) -> Result<Vectors> {
     };
     let mut stmt = con.prepare(
         "SELECT e.file_id, e.vec FROM embeddings e JOIN files f ON f.id=e.file_id
-         WHERE e.model=? AND f.trashed_at IS NULL",
+         WHERE e.model=? AND f.here",
     )?;
     let rows = stmt.query_map([model], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
@@ -553,31 +553,13 @@ pub fn find_scored(con: &Connection, model: &crate::dupmodel::Model) -> Result<G
     Ok(found)
 }
 
-const DIFFERENT: &str = "dups_different";
-
 /// The sets of files the user said are not duplicates («Це не дублікати»), each as it was then.
 pub fn different_sets(con: &Connection) -> Result<Vec<Vec<String>>> {
-    let saved: Option<String> = con
-        .query_row("SELECT value FROM meta WHERE key=?", [DIFFERENT], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    Ok(match saved {
-        Some(s) => serde_json::from_str(&s)?,
-        None => Vec::new(),
-    })
+    sets(con, answers::NOT_COPIES)
 }
 
-fn save_different(con: &Connection, sets: &[Vec<String>]) -> Result<()> {
-    if sets.is_empty() {
-        con.execute("DELETE FROM meta WHERE key=?", [DIFFERENT])?;
-    } else {
-        con.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
-            [DIFFERENT, &dumps(&json!(sets))],
-        )?;
-    }
-    Ok(())
+fn sets(con: &Connection, key: &str) -> Result<Vec<Vec<String>>> {
+    Ok(serde_json::from_value::<Option<_>>(answers::value(con, key)?)?.unwrap_or_default())
 }
 
 /// Every pair inside one of `sets` is kept apart.
@@ -614,18 +596,7 @@ pub struct RefreshStats {
 
 /// The groups the user said to keep as they are («Це навмисно» / «Лишити всі»): each set of files.
 pub fn dismissed_sets(con: &Connection) -> Result<Vec<HashSet<String>>> {
-    let saved: Option<String> = con
-        .query_row(
-            "SELECT value FROM meta WHERE key='dups_keep_all'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(saved) = saved else {
-        return Ok(Vec::new());
-    };
-    let sets: Vec<Vec<String>> = serde_json::from_str(&saved)?;
-    Ok(sets.into_iter().map(|s| s.into_iter().collect()).collect())
+    Ok(sets(con, answers::KEEP_ALL)?.into_iter().map(|s| s.into_iter().collect()).collect())
 }
 
 fn uncertain(con: &Connection) -> Result<String> {
@@ -707,12 +678,9 @@ pub fn apply(con: &Connection, found: &Groups) -> Result<RefreshStats> {
         used.insert(lid.clone());
         let mut kept: HashSet<String> = HashSet::new();
         for m in &members {
-            let trashed: Option<Option<String>> = con
-                .query_row("SELECT trashed_at FROM files WHERE id=?", [&m.id], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            if matches!(trashed, Some(None)) {
+            let here: Option<bool> =
+                con.query_row("SELECT here FROM files WHERE id=?", [&m.id], |r| r.get(0)).optional()?;
+            if here == Some(true) {
                 kept.insert(m.id.clone());
             }
         }
@@ -791,8 +759,7 @@ pub fn apply(con: &Connection, found: &Groups) -> Result<RefreshStats> {
 /// that went to the trash as duplicates stay in (for the service page).
 pub fn refresh(writer: &Writer) -> Result<RefreshStats> {
     let reader = Archive::reader(writer.path())?;
-    let data = writer.path().parent().unwrap_or(std::path::Path::new("."));
-    let model = crate::dupmodel::Model::load(data);
+    let model = crate::dupmodel::Model::load(&reader)?;
     let found = find_scored(&reader, &model)?;
     drop(reader);
     writer
@@ -802,20 +769,10 @@ pub fn refresh(writer: &Writer) -> Result<RefreshStats> {
 
 /// `keep_flag`: the user keeps this file; it is no longer offered as a duplicate to remove.
 pub fn keep_flag(con: &Connection, file_id: &str) -> Result<()> {
-    let raw: Option<String> =
-        con.query_row("SELECT extra FROM files WHERE id=?", [file_id], |r| {
-            r.get(0)
-        })?;
-    let mut ex = match serde_json::from_str::<Value>(raw.as_deref().unwrap_or("{}"))? {
-        Value::Object(m) => m,
-        _ => Map::new(),
-    };
-    ex.insert("keep".into(), Value::Bool(true));
-    ex.shift_remove("dedupe");
-    con.execute(
-        "UPDATE files SET extra=? WHERE id=?",
-        params![dumps(&Value::Object(ex)), file_id],
-    )?;
+    skrynia_store::said::change_facts(con, file_id, |f| {
+        f.keep = Some(true);
+        f.chose = None;
+    })?;
     Ok(())
 }
 
@@ -824,29 +781,12 @@ pub fn keep_all(con: &Connection, label: &str) -> Result<()> {
     let mut members: Vec<String> = con
         .prepare(
             "SELECT fl.file_id FROM label_statements fl JOIN files f ON f.id=fl.file_id
-             WHERE fl.label_id=? AND f.trashed_at IS NULL",
+             WHERE fl.label_id=? AND f.here",
         )?
         .query_map([label], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     members.sort();
-    let saved: Option<String> = con
-        .query_row(
-            "SELECT value FROM meta WHERE key='dups_keep_all'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let mut sets: Vec<Value> = match saved {
-        Some(s) => serde_json::from_str(&s)?,
-        None => Vec::new(),
-    };
-    sets.push(json!(members));
-    let keep_from = sets.len().saturating_sub(2000);
-    let sets = Value::Array(sets.split_off(keep_from));
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key, value) VALUES('dups_keep_all', ?)",
-        [dumps(&sets)],
-    )?;
+    answers::add(con, answers::KEEP_ALL, &json!(members))?;
     let unsure = uncertain(con)?;
     con.execute(
         "DELETE FROM label_statements WHERE label_id=? AND source='model' AND model='dups'
@@ -871,7 +811,7 @@ pub fn active_members(con: &Connection, label: &str) -> Result<Vec<String>> {
     let mut members: Vec<String> = con
         .prepare(
             "SELECT DISTINCT fl.file_id FROM label_statements fl JOIN files f ON f.id=fl.file_id
-             WHERE fl.label_id=? AND f.trashed_at IS NULL",
+             WHERE fl.label_id=? AND f.here",
         )?
         .query_map([label], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -888,12 +828,7 @@ pub fn not_dups(con: &Connection, label: &str) -> Result<Vec<String>> {
     if members.len() < 2 {
         return Ok(members);
     }
-    let mut sets = different_sets(con)?;
-    if !sets.contains(&members) {
-        sets.push(members.clone());
-    }
-    let keep_from = sets.len().saturating_sub(2000);
-    save_different(con, &sets[keep_from..])?;
+    answers::add(con, answers::NOT_COPIES, &json!(members))?;
     let unsure = uncertain(con)?;
     con.execute(
         "DELETE FROM label_statements WHERE label_id=? AND source='model' AND model='dups'
@@ -943,7 +878,7 @@ pub fn search_again(con: &Connection, file_id: &str) -> Result<bool> {
     if left == sets {
         return Ok(false);
     }
-    save_different(con, &left)?;
+    answers::set(con, answers::NOT_COPIES, &json!(left))?;
     journal::log(
         con,
         "search-dups-again",

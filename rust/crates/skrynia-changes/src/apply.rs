@@ -7,16 +7,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rusqlite::types::Value as Sql;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_labels::{is_service_role, name_key, SENSITIVE, UNCERTAIN};
-use skrynia_store::{dumps, queue, Result};
+use skrynia_store::answers::{COPY_EXAMPLES, KEYS, NOT_PROJECTS};
+use skrynia_store::{answers, dumps, queue, said, Result};
 
 use crate::capture::answers_said;
-use crate::line::{Entry, Fields, Seen, What};
+use crate::line::{hash, Entry, Fields, Seen, What};
 use crate::pen::{Op, Pen};
-use crate::read::{self, Shape};
+use crate::read;
 use crate::state::halves;
+
+/// What he said with a label on files, each table with its columns but the label. The faces hang on his statement.
+const HIS_ROWS: [(&str, &str); 3] = [
+    ("user_labels", "file_id,user_id,yes,how,at,said"),
+    ("user_carried", "file_id,user_id,who,yes,how,confidence,said,at"),
+    ("user_faces", "file_id,user_id,face,at"),
+];
 
 /// What the changes touch that is worked out again afterwards.
 #[derive(Debug, Default)]
@@ -171,13 +180,14 @@ pub fn things(pen: &mut Pen, w: &mut Work, touched: &BTreeMap<String, BTreeSet<S
     for a in &events {
         adopted(pen, w, a)?;
     }
-    let mut keys: BTreeSet<&str> = of("answer").iter().filter_map(|a| a.split_once('/')).map(|a| a.0).collect();
+    let mut keys: BTreeSet<&str> = of("answer").iter().map(|a| read::key_of(a)).collect();
     if !labels.is_empty() {
-        keys.extend(read::ANSWERS.iter().map(|a| a.0));
+        keys.extend(KEYS.iter().map(|a| a.0));
     }
     for k in keys {
         answers(pen, k)?;
     }
+    examples(pen, of("example"))?;
     w.look |= !of("item").is_empty();
     Ok(())
 }
@@ -292,6 +302,9 @@ fn label(pen: &mut Pen, w: &mut Work, id: &str) -> Result<bool> {
                 if loser == id {
                     f.insert("name".into(), json!(name));
                 } else {
+                    if said::label_facts(con, &twin)?.contains_key("name") {
+                        said::name_label(con, &twin, &name)?;
+                    }
                     con.execute(
                         "UPDATE labels SET name=?,name_key=? WHERE id=?",
                         params![name, name_key(&name), twin],
@@ -384,6 +397,19 @@ fn write_label(con: &Connection, id: &str, f: &Fields) -> Result<()> {
     let name = text(f, "name").unwrap_or_else(|| "?".into());
     let role = text(f, "role");
     let project = f.contains_key("p.project_root");
+    // what he said the label is: first what he does not say any more goes, so that the archive's own is there again
+    let of: Map<String, Value> =
+        f.iter().filter_map(|(k, v)| Some((k.strip_prefix("p.")?.to_owned(), v.clone()))).collect();
+    let facts = skrynia_store::upgrade::label_said(&name, &of);
+    let guesses: Vec<(String, Option<String>)> = con
+        .prepare_cached("SELECT what,value FROM label_guesses WHERE label_id=?")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (what, v) in said::label_facts(con, id)? {
+        if !facts.iter().any(|(w, now)| *w == what && *now == v) {
+            said::say_label(con, id, &what, None)?;
+        }
+    }
     // what the archive works out about the label stays as this device has it
     let before: Option<String> =
         con.prepare_cached("SELECT properties FROM labels WHERE id=?")?.query_row([id], |r| r.get(0)).optional()?;
@@ -420,6 +446,14 @@ fn write_label(con: &Connection, id: &str, f: &Fields) -> Result<()> {
         )?
         .execute(params![id, name, name_key(&name), author, level, service, sensitive, nsfw, dumps(&Value::Object(props)),
             made, now, role, context(f)])?;
+    }
+    for (what, v) in &facts {
+        said::say_label(con, id, what, Some(v))?;
+        // the archive's own waits under his word, as it did
+        if let Some((_, own)) = guesses.iter().find(|g| g.0 == *what) {
+            con.prepare_cached("INSERT OR IGNORE INTO label_guesses(label_id,what,value) VALUES(?,?,?)")?
+                .execute(params![id, what, own])?;
+        }
     }
     match text(f, "part_of") {
         Some(p) => {
@@ -471,7 +505,7 @@ pub(crate) fn his_files(con: &Connection, id: &str) -> Result<BTreeSet<String>> 
     Ok(con
         .prepare_cached(
             "SELECT file_id FROM user_labels WHERE label_id=?1 UNION
-             SELECT file_id FROM file_labels WHERE label_id=?1 AND provenance='user' AND model=''",
+             SELECT file_id FROM user_carried WHERE label_id=?1",
         )?
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
@@ -484,6 +518,7 @@ fn drop_label(con: &Connection, w: &mut Work, id: &str) -> Result<()> {
         .collect::<rusqlite::Result<_>>()?;
     w.files.extend(files);
     con.execute("DELETE FROM user_labels WHERE label_id=?", [id])?;
+    con.execute("DELETE FROM user_carried WHERE label_id=?", [id])?;
     con.execute("DELETE FROM file_labels WHERE label_id=?", [id])?;
     con.execute(
         "DELETE FROM file_labels WHERE json_extract(properties,'$.мітка')=?1
@@ -501,12 +536,21 @@ fn fold(pen: &mut Pen, w: &mut Work, from: &str, to: &str) -> Result<()> {
     con.execute_batch("PRAGMA defer_foreign_keys=ON")?;
     let there = read::exists(con, "labels", to)?;
     let files = his_files(con, from)?;
-    type His = (String, i64, bool, String, String);
-    let his: Vec<His> = con
-        .prepare_cached("SELECT file_id,user_id,yes,how,at FROM user_labels WHERE label_id=?")?
-        .query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    con.execute("DELETE FROM user_labels WHERE label_id=?", [from])?;
+    // his words are set aside whole and said again with the other label
+    let aside: Vec<(&str, Vec<Vec<Sql>>)> = HIS_ROWS
+        .iter()
+        .map(|(table, columns)| {
+            let mut st = con.prepare_cached(&format!("SELECT {columns} FROM {table} WHERE label_id=? ORDER BY rowid"))?;
+            let n = st.column_count();
+            let rows = st
+                .query_map([from], |r| (0..n).map(|i| r.get(i)).collect::<rusqlite::Result<Vec<Sql>>>())?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok((*table, rows))
+        })
+        .collect::<Result<_>>()?;
+    for (table, _) in HIS_ROWS {
+        con.execute(&format!("DELETE FROM {table} WHERE label_id=?"), [from])?;
+    }
     // labels under it first: two of one name under one parent would stop it
     let under: Vec<(String, Option<String>)> = con
         .prepare_cached(
@@ -533,6 +577,9 @@ fn fold(pen: &mut Pen, w: &mut Work, from: &str, to: &str) -> Result<()> {
         con.execute("UPDATE labels SET context_parent=?2 WHERE context_parent=?1", [from, to])?;
     } else {
         con.execute("UPDATE labels SET id=?2 WHERE id=?1", [from, to])?;
+        for table in ["user_label_facts", "label_guesses"] {
+            con.execute(&format!("UPDATE {table} SET label_id=?2 WHERE label_id=?1"), [from, to])?;
+        }
         con.execute("UPDATE labels SET context_parent=?2 WHERE context_parent=?1", [from, to])?;
     }
     for (table, column) in [
@@ -553,11 +600,25 @@ fn fold(pen: &mut Pen, w: &mut Work, from: &str, to: &str) -> Result<()> {
     if there {
         con.execute("DELETE FROM labels WHERE id=?", [from])?;
     }
-    for (file, user, yes, how, at) in his {
-        con.prepare_cached(
-            "INSERT INTO user_labels(file_id,label_id,user_id,yes,how,at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-        )?
-        .execute(params![file, to, user, yes, how, at])?;
+    for ((table, columns), (_, rows)) in HIS_ROWS.iter().zip(aside) {
+        let marks = vec!["?"; columns.split(',').count()].join(",");
+        // a word of his said with the other label stands; a carried membership gives way to any word of his
+        let unless = match *table {
+            "user_carried" => {
+                " WHERE NOT EXISTS (SELECT 1 FROM user_labels u WHERE u.label_id=?1 AND u.file_id=?2 AND u.user_id=?3)"
+            }
+            "user_faces" => {
+                " WHERE EXISTS (SELECT 1 FROM user_labels u WHERE u.label_id=?1 AND u.file_id=?2 AND u.user_id=?3)"
+            }
+            _ => " WHERE true",
+        };
+        for row in rows {
+            let row = std::iter::once(Sql::Text(to.to_owned())).chain(row);
+            con.prepare_cached(&format!(
+                "INSERT INTO {table}(label_id,{columns}) SELECT ?,{marks}{unless} ON CONFLICT DO NOTHING"
+            ))?
+            .execute(rusqlite::params_from_iter(row))?;
+        }
     }
     for f in files {
         mark_at(pen, w, to, &f)?;
@@ -587,13 +648,7 @@ fn mark_at(pen: &mut Pen, w: &mut Work, label: &str, file: &str) -> Result<()> {
     let now = read::mark(con, label, file)?;
     let Some((want, ids)) = pen.st.mark(label, file)? else {
         if now.is_some() {
-            con.prepare_cached("DELETE FROM user_labels WHERE label_id=? AND file_id=? AND user_id=1")?
-                .execute([label, file])?;
-            con.prepare_cached(
-                "DELETE FROM file_labels WHERE label_id=? AND file_id=? AND provenance='user' AND model=''
-                 AND coalesce(user_id,1)=1",
-            )?
-            .execute([label, file])?;
+            unsay(con, label, file)?;
             w.files.insert(file.to_owned());
             w.labels.insert(label.to_owned());
         }
@@ -608,48 +663,39 @@ fn mark_at(pen: &mut Pen, w: &mut Work, label: &str, file: &str) -> Result<()> {
     let yes = want.get("yes").and_then(Value::as_bool).unwrap_or(true);
     let how = text(&want, "how").unwrap_or_else(|| "set".into());
     let at = text(&want, "at").unwrap_or_else(skrynia_store::now);
-    let p = want.get("p").map(|p| read::column_text(Some(p), "null"));
+    let word = if how == "confirmed" { "confirmed" } else { "set" };
+    let (p, faces) = said::without_faces(want.get("p"));
     match text(&want, "as") {
         None => {
-            let word = if how == "confirmed" { "confirmed" } else { "set" };
             con.prepare_cached(
-                "INSERT INTO user_labels(file_id,label_id,user_id,yes,how,at) VALUES(?1,?2,1,?3,?4,?5)
-                 ON CONFLICT(file_id,label_id,user_id) DO UPDATE SET yes=?3,how=?4,at=?5",
+                "INSERT INTO user_labels(file_id,label_id,user_id,yes,how,at,said) VALUES(?1,?2,1,?3,?4,?5,?6)
+                 ON CONFLICT(file_id,label_id,user_id) DO UPDATE SET yes=?3,how=?4,at=?5,said=?6",
             )?
-            .execute(params![file, label, yes, word, at])?;
-            con.prepare_cached(
-                "UPDATE file_labels SET properties=?3,source=?4 WHERE file_id=?1 AND label_id=?2 AND provenance='user'
-                 AND model='' AND attribution='user' AND coalesce(user_id,1)=1 AND (properties IS NOT ?3 OR source<>?4)",
-            )?
-            .execute(params![file, label, p, word])?;
+            .execute(params![file, label, yes, word, at, p])?;
+            said::set_faces(con, file, label, &faces)?;
         }
-        Some(attribution) => {
-            con.prepare_cached("DELETE FROM user_labels WHERE label_id=? AND file_id=? AND user_id=1")?
-                .execute([label, file])?;
-            con.prepare_cached(
-                "DELETE FROM file_labels WHERE label_id=? AND file_id=? AND provenance='user' AND model=''
-                 AND coalesce(user_id,1)=1",
-            )?
-            .execute([label, file])?;
+        Some(who) => {
+            unsay(con, label, file)?;
             let conf = want.get("conf").and_then(Value::as_f64).unwrap_or(0.99);
+            // a guess of the archive is only ever that a file has the label
+            let who = if who == "archive" && yes { "archive" } else { "historical" };
             con.prepare_cached(
-                "INSERT INTO file_labels(file_id,label_id,user_id,source,model,provenance,value,confidence,properties,
-                 confirmations,created_at,updated_at,attribution,solid) VALUES(?1,?2,1,?3,'','user',?4,?5,?6,1,?7,?7,?8,1)",
+                "INSERT INTO user_carried(file_id,label_id,user_id,who,yes,how,confidence,said,at) VALUES(?,?,1,?,?,?,?,?,?)",
             )?
-            .execute(params![
-                file,
-                label,
-                how,
-                skrynia_store::labels::vote(if yes { 1 } else { -1 }, conf),
-                conf,
-                p,
-                at,
-                attribution
-            ])?;
+            .execute(params![file, label, who, yes, word, conf, p, at])?;
         }
     }
     w.files.insert(file.to_owned());
     w.labels.insert(label.to_owned());
+    Ok(())
+}
+
+/// Take away what is said of a label on a file.
+fn unsay(con: &Connection, label: &str, file: &str) -> Result<()> {
+    for table in ["user_labels", "user_carried"] {
+        con.prepare_cached(&format!("DELETE FROM {table} WHERE label_id=? AND file_id=? AND user_id=1"))?
+            .execute([label, file])?;
+    }
     Ok(())
 }
 
@@ -658,29 +704,10 @@ fn fact(pen: &mut Pen, w: &mut Work, file: &str) -> Result<()> {
     let Some(have) = read::fact(con, file)? else { return pen.st.here("fact", file, false) };
     let want = pen.st.thing("fact", file)?.map(|t| t.fields()).unwrap_or_default();
     pen.st.here("fact", file, true)?;
-    if have == want {
+    if have == read::in_one_way(&want) {
         return Ok(());
     }
-    let extra: Option<String> =
-        con.prepare_cached("SELECT extra FROM files WHERE id=?")?.query_row([file], |r| r.get(0))?;
-    let mut ex: Map<String, Value> = extra
-        .and_then(|e| serde_json::from_str::<Value>(&e).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    for (field, key) in read::FACTS {
-        match want.get(field) {
-            Some(v) => ex.insert(key.to_owned(), v.clone()),
-            None => ex.shift_remove(key),
-        };
-    }
-    con.prepare_cached("UPDATE files SET extra=? WHERE id=?")?.execute(params![dumps(&Value::Object(ex)), file])?;
-    if let Some(d) = text(&want, "date") {
-        con.prepare_cached("UPDATE files SET taken_at=?,date_source='user' WHERE id=?")?.execute([&d, file])?;
-    }
-    if let Some(s) = want.get("sensitive") {
-        let on = !matches!(s, Value::Bool(false) | Value::Null) && *s != json!(0);
-        con.prepare_cached("UPDATE files SET sensitive=? WHERE id=?")?.execute(params![on, file])?;
-    }
+    said::set_facts(con, file, &read::facts_of(&want))?;
     w.read_again.insert(file.to_owned());
     Ok(())
 }
@@ -794,25 +821,19 @@ fn adopted(pen: &mut Pen, w: &mut Work, id: &str) -> Result<()> {
     pen.st.here("adopted", id, ok)
 }
 
-/// Put a row of answers together again from the journal.
-pub fn answers(pen: &mut Pen, touched: &str) -> Result<()> {
-    let Some((key, shape, cap)) = read::answer_key(touched) else { return Ok(()) };
+/// Bring the answers of a key to what the journal says.
+pub fn answers(pen: &mut Pen, key: &str) -> Result<()> {
+    let Some(shape) = read::shape_of(key) else { return Ok(()) };
     let con = pen.st.con;
     let said = answers_said(&pen.st, key, shape)?;
     for id in said.iter().flat_map(|(_, _, ids)| ids) {
         pen.st.here("answer", id, true)?;
     }
-    let mut all: Vec<(String, Value)> = said.into_iter().map(|(n, v, _)| (n, v)).collect();
-    if shape == Shape::After {
-        // decisions come with their own numbers here
-        all.truncate(1);
-    }
-    let text = read::answers_row(con, key, shape, cap, &all)?;
-    if read::has_answers(con, key, text.as_deref())? {
+    let all: Vec<(String, Value)> = said.into_iter().map(|(n, v, _)| (n, v)).collect();
+    if !read::write_answers(con, key, shape, &all)? {
         return Ok(());
     }
-    read::write_answers(con, key, text)?;
-    if key == "not_projects" {
+    if key == NOT_PROJECTS {
         no_project(con)?;
     }
     // what the archive works out is built on his answers: it looks again
@@ -820,10 +841,57 @@ pub fn answers(pen: &mut Pen, touched: &str) -> Result<()> {
     Ok(())
 }
 
+/// An answer about copies as the database keeps it: what it is about, and its value.
+pub(crate) fn example_row(f: &Fields) -> Option<(String, Value)> {
+    let about = skrynia_import::dupmodel::about(&text(f, "a")?, &text(f, "b")?);
+    // the pairs of one answer on another device stay one answer here
+    let of = text(f, "answer").unwrap_or_default();
+    let answer = u64::from_str_radix(&hash(&[&of])[..12], 16).unwrap_or(0);
+    Some((about, json!({"y": f.get("y"), "x": f.get("x"), "answer": answer})))
+}
+
+/// The answers the archive learns copies from, as the journal says them; then it learns again.
+fn examples(pen: &mut Pen, ids: &BTreeSet<String>) -> Result<()> {
+    let con = pen.st.con;
+    let mut said = Vec::new();
+    for i in ids {
+        if let Some(t) = pen.st.thing("example", i)? {
+            said.push((t.last(), i, t));
+        }
+    }
+    said.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    let mut changed = false;
+    for (_, i, t) in said {
+        let alive = t.alive(&Seen::new());
+        pen.st.here("example", i, alive)?;
+        let f = t.fields();
+        let (Some(a), Some(b)) = (text(&f, "a"), text(&f, "b")) else { continue };
+        let about = skrynia_import::dupmodel::about(&a, &b);
+        let have = answers::get(con, COPY_EXAMPLES, &about)?;
+        let same = |v: &Value| Some(&v["y"]) == f.get("y") && Some(&v["x"]) == f.get("x");
+        if !alive {
+            if have.is_some() {
+                answers::take_back(con, COPY_EXAMPLES, &about)?;
+                changed = true;
+            }
+        } else if !have.as_ref().is_some_and(same) {
+            if let Some((about, v)) = example_row(&f) {
+                answers::say(con, COPY_EXAMPLES, &about, &v)?;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        skrynia_import::dupmodel::Model::learn_again(con)?;
+        queue::enqueue(con, "regroup", "", None, 40)?;
+    }
+    Ok(())
+}
+
 /// «Це просто папка» said on another device: what the archive made of the folder here goes, as it went
 /// there, and the files are read again as ordinary ones.
 fn no_project(con: &Connection) -> Result<()> {
-    let said = "(SELECT value FROM json_each((SELECT value FROM meta WHERE key='not_projects')))";
+    let said = "(SELECT value ->> '$' FROM user_answers WHERE what='not_projects')";
     let ids = |sql: &str| -> Result<Vec<String>> {
         Ok(con.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     };

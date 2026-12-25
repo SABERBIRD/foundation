@@ -400,7 +400,7 @@ fn record(
     let t = now();
     // in the archive already, and whether it is missing from the folder (docs/journal.md)
     let exists: Option<bool> = con
-        .query_row("SELECT json_extract(extra,'$.gone') IS NOT NULL FROM files WHERE id=?", [fid], |r| r.get(0))
+        .query_row("SELECT gone_at IS NOT NULL FROM files WHERE id=?", [fid], |r| r.get(0))
         .optional()?;
     let is_new = exists != Some(false);
     if is_new {
@@ -471,8 +471,7 @@ fn record(
         if exists.is_some() {
             // it is here again, with everything he said about it
             con.execute(
-                "UPDATE files SET trashed_at=NULL, batch_id=?, extra=json_remove(extra,'$.gone','$.became','$.trash_from')
-                 WHERE id=?",
+                "UPDATE files SET trashed_at=NULL, trash_from=NULL, gone_at=NULL, became=NULL, batch_id=? WHERE id=?",
                 params![origin.batch_id, fid],
             )?;
             con.execute("DELETE FROM locations WHERE file_id=?", [fid])?;
@@ -624,7 +623,7 @@ fn store_with_tmp(
     };
     // a file he deleted from the folder by hand and adds again is added like a new one
     let known = reader
-        .query_row("SELECT 1 FROM files WHERE id=? AND json_extract(extra,'$.gone') IS NULL", [&fid], |_| Ok(()))
+        .query_row("SELECT 1 FROM files WHERE id=? AND gone_at IS NULL", [&fid], |_| Ok(()))
         .optional()?
         .is_some();
     if ask && known {
@@ -1141,7 +1140,7 @@ fn import_one(
     let known = reader
         .query_row(
             "SELECT 1 FROM origins o JOIN files f ON f.id=o.file_id
-             WHERE o.path=? AND o.mtime=? AND f.size=? AND json_extract(f.extra,'$.gone') IS NULL",
+             WHERE o.path=? AND o.mtime=? AND f.size=? AND f.gone_at IS NULL",
             params![path_text, pytime::iso_ts(mtime), meta.len() as i64],
             |_| Ok(()),
         )
@@ -1261,7 +1260,7 @@ pub fn check(con: &Connection, full: bool, mut progress: impl FnMut(usize)) -> R
     let mut stmt = con.prepare(
         "SELECT f.id, f.size, v.path, l.rel_path FROM files f
          JOIN locations l ON l.file_id=f.id JOIN volumes v ON v.id=l.volume_id
-         WHERE json_extract(f.extra,'$.gone') IS NULL",
+         WHERE f.gone_at IS NULL",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -1369,7 +1368,7 @@ pub fn copy_places(con: &Connection, volume_id: i64) -> Result<Vec<CopyPlace>> {
                 (SELECT COUNT(*) FROM origins x WHERE x.file_id=o.file_id AND x.parent_file_id IS NULL)
          FROM origins o JOIN files f ON f.id=o.file_id
          JOIN locations l ON l.file_id=o.file_id AND l.volume_id=?1
-         WHERE f.trashed_at IS NULL AND o.parent_file_id IS NULL",
+         WHERE f.here AND o.parent_file_id IS NULL",
     )?;
     let rows: Vec<(String, i64, String, String, String, i64)> = st
         .query_map([volume_id], |r| {

@@ -18,10 +18,10 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_labels::UNCERTAIN;
-use skrynia_store::journal::{log, resolve_legacy};
+use skrynia_store::journal::log;
 use skrynia_store::labels::{assign, Assign};
 use skrynia_store::queue::enqueue;
-use skrynia_store::{dumps, Error, Result};
+use skrynia_store::{answers, dumps, said, Error, Result};
 
 const USER_TYPES: [&str; 3] = ["tag", "entity", "collection"];
 
@@ -34,29 +34,13 @@ pub fn pair(a: &str, b: &str) -> (String, String) {
     }
 }
 
-fn meta_list(con: &Connection, key: &str) -> Vec<Value> {
-    con.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
-        r.get::<_, String>(0)
-    })
-    .ok()
-    .and_then(|v| serde_json::from_str::<Value>(&v).ok())
-    .and_then(|v| v.as_array().cloned())
-    .unwrap_or_default()
-}
-
-/// The pairs of labels the user called different (`labels_distinct`, and its copy by UUID).
+/// The pairs of labels the user called different.
 pub fn distinct(con: &Connection) -> HashSet<(String, String)> {
     let mut out = HashSet::new();
-    for key in ["labels_distinct", "labels_distinct_uuid"] {
-        for p in meta_list(con, key) {
-            if let Some([a, b]) = p.as_array().map(Vec::as_slice) {
-                let s = |v: &Value| {
-                    v.as_str()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| v.to_string())
-                };
-                out.insert(pair(&s(a), &s(b)));
-            }
+    for (_, p) in answers::all(con, answers::DISTINCT).unwrap_or_default() {
+        if let Some([a, b]) = p.as_array().map(Vec::as_slice) {
+            let s = |v: &Value| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+            out.insert(pair(&s(a), &s(b)));
         }
     }
     out
@@ -64,11 +48,9 @@ pub fn distinct(con: &Connection) -> HashSet<(String, String)> {
 
 /// Remember that these labels are different (`labelops.mark_distinct`, every pair of them).
 pub fn mark_distinct(con: &Connection, ids: &[String]) -> Result<()> {
-    let mut pairs = meta_list(con, "labels_distinct");
     for (i, a) in ids.iter().enumerate() {
         for b in &ids[i + 1..] {
-            let (x, y) = pair(a, b);
-            pairs.push(json!([x, y]));
+            answers::add(con, answers::DISTINCT, &json!([a, b]))?;
             let mut data = Map::new();
             data.insert("з".into(), json!(b));
             log(
@@ -82,23 +64,6 @@ pub fn mark_distinct(con: &Connection, ids: &[String]) -> Result<()> {
             )?;
         }
     }
-    let keep = pairs.len().saturating_sub(2000);
-    let pairs: Vec<Value> = pairs.split_off(keep);
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES('labels_distinct',?)",
-        [dumps(&Value::from(pairs.clone()))],
-    )?;
-    let mut by_uuid = Vec::new();
-    for p in &pairs {
-        by_uuid.push(Value::from(resolve_legacy(
-            con,
-            p.as_array().map(Vec::as_slice).unwrap_or(&[]),
-        )?));
-    }
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES('labels_distinct_uuid',?)",
-        [dumps(&Value::from(by_uuid))],
-    )?;
     Ok(())
 }
 
@@ -167,7 +132,7 @@ fn move_files(con: &Connection, from: &str, to: &str) -> Result<Vec<String>> {
     {
         let mut st = con.prepare(
             "SELECT file_id,sign,confidence,statement_source,attribution FROM applied_statements
-             WHERE label_id=? AND source='user' AND model=''",
+             WHERE label_id=? AND source IN ('user','merge') AND model='' ORDER BY source='user'",
         )?;
         for r in st.query_map([from], |r| {
             Ok((
@@ -220,19 +185,7 @@ fn move_files(con: &Connection, from: &str, to: &str) -> Result<Vec<String>> {
 
 /// An event's set of files is not proposed as its own event again (`labelops._dismiss`).
 fn dismiss(con: &Connection, fids: &[String]) -> Result<()> {
-    let mut sets = meta_list(con, "dismissed_events");
-    let mut f = fids.to_vec();
-    f.sort();
-    sets.push(Value::from(f));
-    let keep = sets.len().saturating_sub(500);
-    let sets = Value::from(sets.split_off(keep));
-    for key in ["dismissed_events", "dismissed_events_uuid"] {
-        con.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-            params![key, dumps(&sets)],
-        )?;
-    }
-    Ok(())
+    answers::add(con, answers::NOT_EVENTS, &json!(fids))
 }
 
 /// Remove a label, its automatic sub-events and the doubts about it (`labelops._drop`).
@@ -353,16 +306,16 @@ pub fn merge(con: &Connection, ids: &[String], wanted: Option<&str>) -> Result<S
     if !learn.is_empty() {
         extra.insert("learn".into(), Value::Object(learn));
     }
-    extra.insert("renamed".into(), json!(true));
-    extra.remove("aliases");
+    extra.shift_remove("aliases");
     if let Some(w) = wanted.map(str::trim).filter(|w| !w.is_empty()) {
         name = w.to_owned();
     }
     let name = free_name(con, keep.kind.as_deref(), &name, &keep.id)?;
     con.execute(
-        "UPDATE label_details SET name=?, extra=? WHERE id=?",
-        params![name, dumps(&Value::Object(extra)), keep.id],
+        "UPDATE label_details SET extra=? WHERE id=?",
+        params![dumps(&Value::Object(extra)), keep.id],
     )?;
+    said::name_label(con, &keep.id, &name)?;
     let mut data = Map::new();
     data.insert("from".into(), json!(names));
     data.insert("name".into(), json!(name));

@@ -8,15 +8,15 @@
 //! alone: «Зберегти дублікати» and putting a file of a group in the bin say "copies", «Це не дублікати»
 //! says "different". Only groups the model is sure enough about are shown, the surest first.
 //!
-//! The answers and the weights live in the space's hidden service folder,
-//! `.skrynia/dups/learning.json`. Nothing here deletes, merges or moves a file.
+//! His answers are kept with his other answers (`user_answers`, docs/layers.md); the weights learned from them
+//! are the archive's own and can be learned again. Nothing here deletes, merges or moves a file.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use skrynia_store::Result;
+use skrynia_store::{answers, Result};
 
 /// How many features a pair has.
 pub const N: usize = 6;
@@ -216,68 +216,88 @@ fn logit(w: &[f64; N + 1], x: &[f64; N]) -> f64 {
     w[0] + w[1..].iter().zip(x).map(|(a, b)| a * b).sum::<f64>()
 }
 
+/// The `meta` row of the learned weights.
+const WEIGHTS: &str = "dups_weights";
+/// The `meta` row that says the file of the older versions was read ([`take_file`]).
+const TAKEN: &str = "dups_file_taken";
+
+/// What an example is about: its two files in a fixed order.
+pub fn about(a: &str, b: &str) -> String {
+    if a <= b {
+        format!("{a}|{b}")
+    } else {
+        format!("{b}|{a}")
+    }
+}
+
+impl Example {
+    /// An example out of its row of answers.
+    pub fn from_row(about: &str, v: &Value) -> Option<Example> {
+        let (a, b) = about.split_once('|')?;
+        let x: Vec<f64> = v["x"].as_array()?.iter().filter_map(Value::as_f64).collect();
+        Some(Example {
+            a: a.to_owned(),
+            b: b.to_owned(),
+            y: v["y"].as_f64()?,
+            x: x.try_into().ok()?,
+            answer: v["answer"].as_u64().unwrap_or(0),
+        })
+    }
+
+    pub fn to_row(&self) -> (String, Value) {
+        (about(&self.a, &self.b), json!({"y": self.y, "x": self.x, "answer": self.answer}))
+    }
+}
+
 impl Model {
-    /// Where the model of the archive in `data` lives.
-    pub fn path(data: &Path) -> PathBuf {
-        data.join(".skrynia").join("dups").join("learning.json")
+    /// The model of an archive: his newest answers and the weights learned from them.
+    pub fn load(con: &Connection) -> Result<Model> {
+        let mut all = answers::all(con, answers::COPY_EXAMPLES)?;
+        let next = all.iter().filter_map(|(_, v)| v["answer"].as_u64()).max().map_or(0, |n| n.saturating_add(1));
+        all.drain(..all.len().saturating_sub(MAX_EXAMPLES));
+        let mut m = Model {
+            examples: all.iter().filter_map(|(id, v)| Example::from_row(id, v)).collect(),
+            trained: None,
+            next_answer: next,
+        };
+        let weights: Option<String> = con
+            .query_row("SELECT value FROM meta WHERE key=?", [WEIGHTS], |r| r.get(0))
+            .optional()?;
+        m.trained = weights
+            .and_then(|t| serde_json::from_str::<Vec<f64>>(&t).ok())
+            .and_then(|w| w.try_into().ok());
+        if m.trained.is_none() {
+            m.retrain();
+        }
+        Ok(m)
     }
 
-    /// The model of the archive in `data`; the defaults when there is none yet or it cannot be read.
-    pub fn load(data: &Path) -> Model {
-        let Ok(text) = std::fs::read_to_string(Self::path(data)) else {
-            return Model::default();
-        };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else {
-            return Model::default();
-        };
-        let arr = |v: &Value, n: usize| -> Option<Vec<f64>> {
-            let a: Vec<f64> = v.as_array()?.iter().filter_map(Value::as_f64).collect();
-            (a.len() == n).then_some(a)
-        };
-        let examples = v["examples"]
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter_map(|e| {
-                        let x = arr(&e["x"], N)?;
-                        Some(Example {
-                            a: e["a"].as_str()?.to_owned(),
-                            b: e["b"].as_str()?.to_owned(),
-                            y: e["y"].as_f64()?,
-                            x: x.try_into().ok()?,
-                            answer: e["answer"].as_u64().unwrap_or(0),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Model {
-            examples,
-            trained: arr(&v["weights"], N + 1).and_then(|w| w.try_into().ok()),
-            next_answer: v["next_answer"].as_u64().unwrap_or(0),
+    /// Write his answers that changed, and the weights. Runs inside a write.
+    pub fn save(&self, con: &Connection) -> Result<()> {
+        let now: HashSet<String> = self.examples.iter().map(|e| about(&e.a, &e.b)).collect();
+        let mut old = answers::all(con, answers::COPY_EXAMPLES)?;
+        // older ones than are learned from stay as they are
+        old.drain(..old.len().saturating_sub(MAX_EXAMPLES));
+        for (id, _) in old {
+            if !now.contains(&id) {
+                answers::take_back(con, answers::COPY_EXAMPLES, &id)?;
+            }
         }
+        for e in &self.examples {
+            let (id, v) = e.to_row();
+            answers::say(con, answers::COPY_EXAMPLES, &id, &v)?;
+        }
+        match self.trained {
+            Some(w) => con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", params![WEIGHTS, json!(w).to_string()])?,
+            None => con.execute("DELETE FROM meta WHERE key=?", [WEIGHTS])?,
+        };
+        Ok(())
     }
 
-    /// Write the model next to the archive (a new file put in place, so a crash leaves the old one).
-    pub fn save(&self, data: &Path) -> std::io::Result<()> {
-        let path = Self::path(data);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let examples: Vec<Value> = self
-            .examples
-            .iter()
-            .map(|e| json!({"a": e.a, "b": e.b, "y": e.y, "x": e.x, "answer": e.answer}))
-            .collect();
-        let v = json!({
-            "features": NAMES,
-            "weights": self.trained,
-            "next_answer": self.next_answer,
-            "examples": examples,
-        });
-        let tmp = path.with_extension("json.part");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default())?;
-        std::fs::rename(tmp, path)
+    /// Learn again from the answers as they are now (answers given on another device).
+    pub fn learn_again(con: &Connection) -> Result<()> {
+        con.execute("DELETE FROM meta WHERE key=?", [WEIGHTS])?;
+        Model::load(con)?.save(con)
     }
 
     /// How many answers the examples come from.
@@ -346,11 +366,6 @@ impl Model {
         changed
     }
 
-    /// Train again after examples were put in or taken out by hand (answers given on another device).
-    pub fn learn(&mut self) {
-        self.retrain();
-    }
-
     /// Logistic regression by gradient descent: each answer weighs as much as one pair, and the weights
     /// are pulled toward the defaults, so a few answers move them a little and many answers a lot.
     fn retrain(&mut self) {
@@ -363,7 +378,7 @@ impl Model {
             *per.entry(e.answer).or_default() += 1.0;
         }
         let total: f64 = per.len() as f64;
-        let mut w = self.trained.unwrap_or(DEFAULT);
+        let mut w = DEFAULT;
         let rate = 2.0 / (total + PRIOR);
         for _ in 0..1500 {
             let mut g = [0.0; N + 1];
@@ -382,6 +397,36 @@ impl Model {
         }
         self.trained = Some(w);
     }
+}
+
+/// The answers of an archive of an older version lie in a file of the space, `.skrynia/dups/learning.json`: they
+/// are taken from it once, when the archive has none and the journal knows of none. The file stays.
+pub fn take_file(con: &Connection, space: &Path) -> Result<()> {
+    if con.query_row("SELECT 1 FROM meta WHERE key=?", [TAKEN], |_| Ok(())).optional()?.is_some() {
+        return Ok(());
+    }
+    con.execute("INSERT INTO meta(key,value) VALUES(?,?)", [TAKEN, "1"])?;
+    let journal: bool = con.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='log_state')",
+        [],
+        |r| r.get(0),
+    )?;
+    let known = !answers::all(con, answers::COPY_EXAMPLES)?.is_empty()
+        || (journal
+            && con.query_row("SELECT EXISTS(SELECT 1 FROM log_state WHERE kind='example' AND here=0)", [], |r| r.get(0))?);
+    let file = std::fs::read_to_string(space.join(".skrynia").join("dups").join("learning.json"));
+    let Some(v) = file.ok().filter(|_| !known).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return Ok(());
+    };
+    for e in v["examples"].as_array().into_iter().flatten() {
+        if let (Some(a), Some(b)) = (e["a"].as_str(), e["b"].as_str()) {
+            let id = about(a, b);
+            if let Some(e) = Example::from_row(&id, e) {
+                answers::say(con, answers::COPY_EXAMPLES, &id, &e.to_row().1)?;
+            }
+        }
+    }
+    Model::learn_again(con)
 }
 
 /// The pairs of a group with their features (the first [`PAIRS_PER_ANSWER`]).
@@ -508,8 +553,39 @@ mod tests {
         assert_eq!(m.examples.len(), 1);
         assert_eq!(m.examples[0].y, 0.0);
         let dir = tempfile::tempdir().unwrap();
-        m.save(dir.path()).unwrap();
-        assert_eq!(Model::load(dir.path()), m);
-        assert!(Model::path(dir.path()).ends_with(".skrynia/dups/learning.json"));
+        let mut a = skrynia_store::Archive::create(dir.path().join("skrynia.sqlite")).unwrap();
+        a.write(|con| m.save(con)).unwrap();
+        assert_eq!(Model::load(a.connection()).unwrap(), m);
+        // the weights are only learned from the answers: without them the same come out
+        a.write(|con| Ok(con.execute("DELETE FROM meta WHERE key=?", [WEIGHTS])?)).unwrap();
+        assert_eq!(Model::load(a.connection()).unwrap(), m);
+        // one forgotten leaves the archive too
+        a.write(|con| {
+            let mut m = Model::load(con)?;
+            m.forget("a", None);
+            m.save(con)
+        })
+        .unwrap();
+        assert!(Model::load(a.connection()).unwrap().examples.is_empty());
+    }
+
+    #[test]
+    fn the_file_of_an_older_version_is_read_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(".skrynia/dups");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("learning.json"),
+            r#"{"weights":null,"next_answer":2,"examples":[{"a":"b","b":"a","y":1.0,"x":[0.9,0,1,1,1,0],"answer":1}]}"#,
+        )
+        .unwrap();
+        let mut a = skrynia_store::Archive::create(dir.path().join("skrynia.sqlite")).unwrap();
+        a.write(|con| take_file(con, dir.path())).unwrap();
+        let mut m = Model::load(a.connection()).unwrap();
+        assert_eq!((m.examples[0].a.as_str(), m.examples[0].y, m.next_answer), ("a", 1.0, 2));
+        m.forget("a", None);
+        a.write(|con| m.save(con)).unwrap();
+        a.write(|con| take_file(con, dir.path())).unwrap();
+        assert!(Model::load(a.connection()).unwrap().examples.is_empty(), "what he took back stays taken back");
     }
 }

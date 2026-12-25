@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_import::import::{is_project_dir, sha256_file, REGEN_ANYWHERE, REGEN_DIRS, SKIP_NAMES};
 use skrynia_import::places::{read_link, take_copy, LINK_EXT};
-use skrynia_store::{dumps, hints, journal, now, queue, Archive, Priority, Result, Writer};
+use skrynia_store::{dumps, hints, journal, now, queue, said, Archive, Priority, Result, Writer};
 
 use crate::items::{self, Item};
 use crate::line::Seen as Read;
@@ -568,11 +568,11 @@ fn record(con: &Connection, space: &Path, f: &Find, found: &mut Found) -> Result
             let from = items::in_volume(&volumes, &s.path).map(|v| (v.0, v.2.to_owned()));
             match (&s.bin, from) {
                 (Some(bin), Some((vid, from))) => con.execute(
-                    "UPDATE files SET trashed_at=?2,extra=json_set(coalesce(extra,'{}'),'$.trash_from',json(?3)) WHERE id=?1",
+                    "UPDATE files SET trashed_at=?2,trash_from=?3 WHERE id=?1",
                     params![s.file, bin, json!({vid.to_string(): from}).to_string()],
                 )?,
                 _ => con.execute(
-                    "UPDATE files SET trashed_at=NULL,extra=json_remove(coalesce(extra,'{}'),'$.trash_from') WHERE id=?",
+                    "UPDATE files SET trashed_at=NULL,trash_from=NULL WHERE id=?",
                     [&s.file],
                 )?,
             };
@@ -592,7 +592,7 @@ fn known_path(con: &Connection, volumes: &[(i64, PathBuf, String)], path: &str) 
     Ok(con
         .prepare_cached(
             "SELECT 1 FROM locations l JOIN files f ON f.id=l.file_id WHERE l.volume_id=?1 AND replace(l.rel_path,'\\','/')=?2
-             AND json_extract(f.extra,'$.gone') IS NULL
+             AND f.gone_at IS NULL
              UNION ALL SELECT 1 FROM extra_places WHERE volume_id=?1 AND replace(rel_path,'\\','/')=?2",
         )?
         .exists(params![vid, rel])?)
@@ -635,7 +635,7 @@ fn lose(con: &Connection, volumes: &[(i64, PathBuf, String)], i: &Item) -> Resul
         return Ok(());
     }
     con.execute(
-        "UPDATE files SET trashed_at=coalesce(trashed_at,?2),extra=json_set(coalesce(extra,'{}'),'$.gone',?2) WHERE id=?1",
+        "UPDATE files SET gone_at=?2 WHERE id=?1",
         params![i.file, now()],
     )?;
     queue::enqueue(con, "regroup", "", None, 40)?;
@@ -658,7 +658,7 @@ fn change_content(con: &Connection, volumes: &[(i64, PathBuf, String)], i: &Item
         // the old content can still lie somewhere as a copy
         if !take_copy(con, &i.file)? {
             con.execute(
-                "UPDATE files SET trashed_at=?2,extra=json_set(coalesce(extra,'{}'),'$.gone',?2,'$.became',?3) WHERE id=?1",
+                "UPDATE files SET gone_at=?2,became=?3 WHERE id=?1",
                 params![i.file, now(), file],
             )?;
         }
@@ -682,7 +682,7 @@ fn change_content(con: &Connection, volumes: &[(i64, PathBuf, String)], i: &Item
 /// Put a file of the archive at a path: its main place, or one more when it has one already. A file that was
 /// missing, or in the bin, is there again.
 fn place_file(con: &Connection, vid: i64, rel: &str, file: &str) -> Result<bool> {
-    let hidden: bool = con.query_row("SELECT trashed_at IS NOT NULL FROM files WHERE id=?", [file], |r| r.get(0))?;
+    let hidden: bool = con.query_row("SELECT NOT here FROM files WHERE id=?", [file], |r| r.get(0))?;
     let placed = con.prepare_cached("SELECT 1 FROM locations WHERE file_id=?")?.exists([file])?;
     if placed && !hidden {
         con.execute(
@@ -698,8 +698,7 @@ fn place_file(con: &Connection, vid: i64, rel: &str, file: &str) -> Result<bool>
     )?;
     if hidden {
         con.execute(
-            "UPDATE files SET trashed_at=NULL,extra=json_remove(coalesce(extra,'{}'),'$.gone','$.became','$.trash_from')
-             WHERE id=?",
+            "UPDATE files SET trashed_at=NULL,trash_from=NULL,gone_at=NULL,became=NULL WHERE id=?",
             [file],
         )?;
     }
@@ -709,24 +708,17 @@ fn place_file(con: &Connection, vid: i64, rel: &str, file: &str) -> Result<bool>
 /// His words about `from` are his words about `to` too, unless he said something about `to` already.
 fn carry(con: &Connection, from: &str, to: &str) -> Result<()> {
     con.execute(
-        "INSERT OR IGNORE INTO user_labels(file_id,label_id,user_id,yes,how,at)
-         SELECT ?2,label_id,user_id,yes,how,at FROM user_labels WHERE file_id=?1",
+        "INSERT OR IGNORE INTO user_labels(file_id,label_id,user_id,yes,how,at,said)
+         SELECT ?2,label_id,user_id,yes,how,at,said FROM user_labels WHERE file_id=?1",
         [from, to],
     )?;
-    let old = crate::read::fact(con, from)?.unwrap_or_default();
-    let new = crate::read::fact(con, to)?.unwrap_or_default();
-    let extra: Option<String> = con.query_row("SELECT extra FROM files WHERE id=?", [to], |r| r.get(0))?;
-    let mut ex: Map<String, Value> = extra
-        .and_then(|e| serde_json::from_str::<Value>(&e).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    for (field, key) in crate::read::FACTS {
-        // which of two copies he chose was about the old picture
-        if let Some(v) = old.get(field).filter(|_| field != "chose" && !new.contains_key(field)) {
-            ex.insert(key.to_owned(), v.clone());
-        }
-    }
-    con.execute("UPDATE files SET extra=? WHERE id=?", params![dumps(&Value::Object(ex)), to])?;
+    let old = said::facts(con, from)?;
+    // which of two copies he chose was about the old picture
+    said::change_facts(con, to, |f| {
+        f.date = f.date.take().or(old.date);
+        f.sensitive = f.sensitive.or(old.sensitive);
+        f.keep = f.keep.or(old.keep);
+    })?;
     Ok(())
 }
 

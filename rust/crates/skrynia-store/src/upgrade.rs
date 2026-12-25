@@ -1,4 +1,4 @@
-//! Bringing an archive of schema 8 or 9 up to schema 10.
+//! Bringing an archive of schema 8, 9 or 10 up to schema 11.
 //!
 //! Step 9 (Python: `db.migrate`, step 9, `event_review.install` and `label_links_text.install`, commit
 //! af272c2):
@@ -13,19 +13,24 @@
 //! one; nothing of his is dropped or changed. The rows stay where they were as the copy the pages read,
 //! and from then on only `user_labels` may write them (schema/v10.sql).
 //!
+//! Step 11 (2026-12-25, docs/layers.md): the rest of what he says moves to places of its own: the facts of a
+//! file and of a label, the faces he named, memberships a merge carried over, his answers; "not in the
+//! folder" gets a column apart from the bin. Nothing of his is dropped, and nothing changes in what he sees.
+//!
 //! Unlike the Python code, this never runs on its own: the caller asks for it, and a full copy of the
 //! database is written next to it first.
 
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
 use skrynia_labels::name_key;
 
 use crate::archive::{in_transaction, prepare, schema_version};
-use crate::{Error, Result, SCHEMA_10_SQL, SCHEMA_VERSION};
+use crate::{answers, dumps, now, said, Error, Result, SCHEMA_10_SQL, SCHEMA_11_SQL, SCHEMA_VERSION};
 
 /// The schema one step before the current one.
-pub const PREVIOUS_VERSION: i64 = 9;
+pub const PREVIOUS_VERSION: i64 = 10;
 
 /// The oldest schema this module brings up (older archives stay with the Python code).
 pub const OLDEST_VERSION: i64 = 8;
@@ -241,8 +246,217 @@ fn to_10(con: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Bring the archive at `path` from schema 8 or 9 to the current schema. A full copy of the database is
-/// written next to it first (`<name>-before-schema-10-<time>.sqlite`), and the upgrade runs in one
+/// Step 11: what he says of files, of labels and of faces, and his answers, each in a table of its own.
+fn to_11(con: &Connection) -> Result<()> {
+    let sql = SCHEMA_11_SQL.replace("\r\n", "\n");
+    let (tables, triggers) =
+        sql.split_once("-- ================").expect("schema/v11.sql: the tables, then the copies");
+    con.execute_batch(tables)?;
+    places(con)?;
+    file_facts(con)?;
+    // the guards of schema 10 know nothing of what is carried: the rows are moved without them
+    con.execute_batch("DROP TRIGGER user_labels_guard_insert; DROP TRIGGER user_labels_guard_update;")?;
+    statements(con)?;
+    con.execute_batch(&format!("-- {triggers}"))?;
+    label_facts(con)?;
+    his_answers(con)
+}
+
+/// "In the bin" and "not in the folder" part.
+fn places(con: &Connection) -> Result<()> {
+    // a file found missing got one time for both; one erased from the bin was put there earlier
+    con.execute_batch(
+        "UPDATE files SET gone_at=json_extract(extra,'$.gone'),became=json_extract(extra,'$.became'),
+             trashed_at=CASE WHEN trashed_at IS json_extract(extra,'$.gone') THEN NULL ELSE trashed_at END
+             WHERE json_extract(extra,'$.gone') IS NOT NULL;
+         UPDATE files SET trash_from=json_extract(extra,'$.trash_from')
+             WHERE json_extract(extra,'$.trash_from') IS NOT NULL;
+         UPDATE files SET extra=json_remove(extra,'$.gone','$.became','$.trash_from')
+             WHERE json_extract(extra,'$.gone') IS NOT NULL OR json_type(extra,'$.became') IS NOT NULL
+             OR json_type(extra,'$.trash_from') IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
+/// His words out of what was read from the files (`files.extra`).
+fn file_facts(con: &Connection) -> Result<()> {
+    const KEYS: [&str; 4] = ["date_user", "sensitive_user", "keep", "dedupe"];
+    let rows: Vec<(String, String)> = {
+        let any = KEYS.map(|k| format!("json_type(extra,'$.{k}') IS NOT NULL")).join(" OR ");
+        let mut st = con.prepare(&format!("SELECT id,extra FROM files WHERE {any}"))?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    for (id, extra) in rows {
+        let Ok(Value::Object(mut ex)) = serde_json::from_str::<Value>(&extra) else { continue };
+        let on = |v: Option<Value>| v.filter(|v| !v.is_null()).map(|v| crate::labels::truthy(Some(&v)));
+        let f = said::Facts {
+            date: ex.shift_remove("date_user").and_then(|d| d.as_str().filter(|d| !d.is_empty()).map(str::to_owned)),
+            sensitive: on(ex.shift_remove("sensitive_user")),
+            keep: on(ex.shift_remove("keep")),
+            chose: ex.shift_remove("dedupe").filter(|v| !v.is_null()),
+        };
+        said::set_facts(con, &id, &f)?;
+        con.execute("UPDATE files SET extra=? WHERE id=?", params![dumps(&Value::Object(ex)), id])?;
+    }
+    Ok(())
+}
+
+/// What he said with a label on a file, the faces it is about, and memberships nobody said one by one.
+fn statements(con: &Connection) -> Result<()> {
+    type Row = (i64, String, String, i64, String, bool, String, f64, Option<String>, String);
+    let rows: Vec<Row> = {
+        let mut st = con.prepare(
+            "SELECT rowid,file_id,label_id,coalesce(user_id,1),attribution,value>0,source,confidence,
+                 CASE WHEN json_valid(properties) AND properties<>'null' THEN properties END,updated_at
+             FROM file_labels WHERE provenance='user' AND model=''
+             AND (attribution<>'user' OR (properties IS NOT NULL AND properties<>'null')) ORDER BY rowid",
+        )?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    for (rowid, file, label, user, who, yes, how, confidence, properties, at) in rows {
+        let all = properties.as_deref().and_then(|p| serde_json::from_str::<Value>(p).ok());
+        let (said, faces) = said::without_faces(all.as_ref());
+        if who == "user" {
+            con.execute(
+                "UPDATE user_labels SET said=? WHERE file_id=? AND label_id=? AND user_id=?",
+                params![said, file, label, user],
+            )?;
+            for f in &faces {
+                con.execute(
+                    "INSERT OR IGNORE INTO user_faces(file_id,label_id,user_id,face,at)
+                     SELECT file_id,label_id,user_id,?4,at FROM user_labels WHERE file_id=?1 AND label_id=?2 AND user_id=?3",
+                    params![file, label, user, dumps(f)],
+                )?;
+            }
+            con.execute("UPDATE file_labels SET properties=? WHERE rowid=?", params![said, rowid])?;
+            continue;
+        }
+        let answered: bool = con.query_row(
+            "SELECT EXISTS(SELECT 1 FROM user_labels WHERE file_id=? AND label_id=? AND user_id=?)",
+            params![file, label, user],
+            |r| r.get(0),
+        )?;
+        if answered {
+            // he has said it himself since
+            con.execute("DELETE FROM file_labels WHERE rowid=?", [rowid])?;
+            continue;
+        }
+        let guess = who == "archive" && yes;
+        con.execute(
+            "INSERT OR IGNORE INTO user_carried(file_id,label_id,user_id,who,yes,how,confidence,said,at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                file,
+                label,
+                user,
+                if guess { "archive" } else { "historical" },
+                yes,
+                if how == "confirmed" { "confirmed" } else { "set" },
+                confidence,
+                all.as_ref().map(dumps),
+                at
+            ],
+        )?;
+        if guess {
+            con.execute(
+                "UPDATE OR REPLACE file_labels SET provenance='merge',source='derived',user_id=NULL,solid=0 WHERE rowid=?",
+                [rowid],
+            )?;
+        } else {
+            con.execute("UPDATE file_labels SET attribution='historical',solid=1 WHERE rowid=?", [rowid])?;
+        }
+    }
+    Ok(())
+}
+
+/// What he said labels are.
+fn label_facts(con: &Connection) -> Result<()> {
+    let rows: Vec<(String, Option<String>, String, String)> = {
+        let mut st = con.prepare("SELECT id,role,name,properties FROM labels")?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    let t = now();
+    for (id, _, name, properties) in rows {
+        let Ok(Value::Object(p)) = serde_json::from_str::<Value>(&properties) else { continue };
+        for (what, value) in label_said(&name, &p) {
+            // straight in, with no guess of the archive's: what it called the label is not known any more
+            con.execute(
+                "INSERT INTO user_label_facts(label_id,what,value,at) VALUES(?,?,?,?)",
+                params![id, what, value.to_string(), t],
+            )?;
+        }
+    }
+    con.execute("DELETE FROM label_guesses", [])?;
+    Ok(())
+}
+
+/// Which properties of a label are his words: (what, value). The kind of a project the archive found is its own.
+pub fn label_said(name: &str, properties: &Map<String, Value>) -> Vec<(&'static str, Value)> {
+    let project = crate::labels::truthy(properties.get("project_root"));
+    let mut out = Vec::new();
+    if crate::labels::truthy(properties.get("renamed")) {
+        out.push(("name", json!(name)));
+    }
+    for what in said::LABEL_FACTS.into_iter().filter(|w| *w != "name") {
+        match properties.get(what) {
+            None | Some(Value::Null) => {}
+            Some(v) if what == "kind" && project && v == "проєкт" => {}
+            Some(_) if what == "sure" && !project => {}
+            Some(v) => out.push((what, v.clone())),
+        }
+    }
+    out
+}
+
+/// His answers out of `meta`, one row each.
+fn his_answers(con: &Connection) -> Result<()> {
+    let rows: Vec<(String, Option<String>)> = {
+        let mut st = con.prepare("SELECT key,value FROM meta ORDER BY rowid")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    let text = |key: &str| rows.iter().find(|r| r.0 == key).and_then(|r| r.1.clone());
+    let json_of = |t: Option<String>| t.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    for (key, value) in &rows {
+        let Some((what, about)) = answers::from_meta(key) else { continue };
+        let all = match about {
+            // the row holds the answer itself: a name, a time
+            Some(about) => vec![(about.to_owned(), json!(value.clone().unwrap_or_default()))],
+            None => {
+                let mut v = json_of(value.clone()).unwrap_or(Value::Null);
+                // a copy with the labels' lasting ids says it better, when it is there
+                if let Some(c) = json_of(text(&format!("{key}_uuid"))) {
+                    if c.as_array().map(Vec::len) == v.as_array().map(Vec::len) {
+                        v = c;
+                    }
+                }
+                answers::apart(answers::shape(what).expect("a key of answers"), &v)
+            }
+        };
+        for (about, v) in all {
+            // the later of two answers to one question is his
+            con.execute("DELETE FROM user_answers WHERE what=? AND about=?", [what, about.as_str()])?;
+            con.execute(
+                "INSERT INTO user_answers(what,about,value,at) VALUES(?,?,?,NULL)",
+                params![what, about, v.to_string()],
+            )?;
+        }
+        con.execute("DELETE FROM meta WHERE key IN (?1,?1||'_uuid')", [key])?;
+    }
+    Ok(())
+}
+
+/// Bring the archive at `path` from schema 8, 9 or 10 to the current schema. A full copy of the database is
+/// written next to it first (`<name>-before-schema-11-<time>.sqlite`), and the upgrade runs in one
 /// transaction, so it either happens whole or not at all. An archive that is already current is left
 /// alone; any other version is refused.
 pub fn upgrade(path: &Path) -> Result<Upgraded> {
@@ -267,7 +481,10 @@ pub fn upgrade(path: &Path) -> Result<Upgraded> {
         if found < 9 {
             to_9(con)?;
         }
-        to_10(con)?;
+        if found < 10 {
+            to_10(con)?;
+        }
+        to_11(con)?;
         con.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
             [SCHEMA_VERSION.to_string()],

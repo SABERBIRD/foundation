@@ -1,6 +1,8 @@
 //! What the window asks of the core, on a new archive: import, the background work reading the files,
 //! search and one file, the (empty) people, and a dictation session saved to disk.
 
+mod common;
+
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -125,17 +127,7 @@ fn a_schema_8_archive_is_brought_up_and_its_old_folders_moved() {
     core.import_paths(&[loose.join("старе фото.txt")], None, |_, _| {})
         .unwrap();
     drop(core);
-    {
-        let con = rusqlite::Connection::open(Core::db(&data)).unwrap();
-        con.execute_batch(
-            "DROP TRIGGER user_labels_guard_insert; DROP TRIGGER user_labels_guard_update;
-             DROP TRIGGER user_labels_copy_gone; DROP TABLE user_labels;
-             DROP VIEW applied_statements; DROP VIEW applied_file_labels; DROP VIEW event_candidates;
-             DROP VIEW finding_candidates; DROP TABLE previously_adopted_events; DROP TABLE label_aliases;
-             UPDATE meta SET value='8' WHERE key='schema_version';",
-        )
-        .unwrap();
-    }
+    common::as_schema(&Core::db(&data), 8);
     assert!(Core::open(&data).err().unwrap().contains("«Оновити архів»"));
     assert_eq!(Core::old_folders(&data, None), 1);
     let up = Core::upgrade(&data, None).unwrap();

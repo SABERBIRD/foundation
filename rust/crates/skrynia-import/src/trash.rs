@@ -3,7 +3,7 @@
 //! `.trash`. How files leave the bin for good is in [`crate::emptying`].
 //!
 //! These run inside the writer job of the action: the file moves first, then its path in the database
-//! changes, and where it lay is kept in the file's `extra` (`trash_from`, per volume). Every move is
+//! changes, and where it lay is kept beside it (`files.trash_from`, per volume). Every move is
 //! listed in a [`Moved`], so the caller can move the files back if the job fails after them. A file that
 //! is not on disk (a drive that is not plugged in) is only marked, not moved.
 
@@ -85,21 +85,19 @@ fn free_rel(con: &Connection, vid: i64, root: &Path, want: &str) -> Result<Strin
     }
 }
 
-fn extra(con: &Connection, fid: &str) -> Result<Map<String, Value>> {
-    let raw: Option<String> =
-        con.query_row("SELECT extra FROM files WHERE id=?", [fid], |r| r.get(0))?;
-    Ok(
-        match serde_json::from_str::<Value>(raw.as_deref().unwrap_or("{}"))? {
-            Value::Object(m) => m,
-            _ => Map::new(),
-        },
-    )
+/// Where a file of the bin lay before: volume → path; `None` when the bin did not move it.
+fn lay(con: &Connection, fid: &str) -> Result<Option<Map<String, Value>>> {
+    let raw: Option<String> = con.query_row("SELECT trash_from FROM files WHERE id=?", [fid], |r| r.get(0))?;
+    Ok(raw.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| match v {
+        Value::Object(m) => Some(m),
+        _ => None,
+    }))
 }
 
-fn set_extra(con: &Connection, fid: &str, ex: Map<String, Value>) -> Result<()> {
+fn set_from(con: &Connection, fid: &str, from: Option<Map<String, Value>>) -> Result<()> {
     con.execute(
-        "UPDATE files SET extra=? WHERE id=?",
-        params![dumps(&Value::Object(ex)), fid],
+        "UPDATE files SET trash_from=? WHERE id=?",
+        params![from.map(|m| dumps(&Value::Object(m))), fid],
     )?;
     Ok(())
 }
@@ -146,9 +144,7 @@ pub fn put_in(con: &Connection, fid: &str, moved: &mut Moved) -> Result<()> {
         from.insert(vid.to_string(), Value::from(rel));
     }
     if !from.is_empty() {
-        let mut ex = extra(con, fid)?;
-        ex.insert("trash_from".into(), Value::Object(from));
-        set_extra(con, fid, ex)?;
+        set_from(con, fid, Some(from))?;
     }
     Ok(())
 }
@@ -156,10 +152,7 @@ pub fn put_in(con: &Connection, fid: &str, moved: &mut Moved) -> Result<()> {
 /// Move a file back from `.trash` to where it lay (`name (2)` if that name is taken now). A file the
 /// bin never moved (trashed before the bin lay on disk) stays where it is.
 pub fn take_out(con: &Connection, fid: &str, moved: &mut Moved) -> Result<()> {
-    let mut ex = extra(con, fid)?;
-    let Some(Value::Object(from)) = ex.shift_remove("trash_from") else {
-        return Ok(());
-    };
+    let Some(from) = lay(con, fid)? else { return Ok(()) };
     for (vid, root, rel) in places(con, fid)? {
         let Some(back) = from.get(&vid.to_string()).and_then(Value::as_str) else {
             continue;
@@ -180,16 +173,14 @@ pub fn take_out(con: &Connection, fid: &str, moved: &mut Moved) -> Result<()> {
             params![to, fid, vid],
         )?;
     }
-    set_extra(con, fid, ex)?;
-    Ok(())
+    set_from(con, fid, None)
 }
 
 /// Where a file in the bin lies now (`.trash/name`) and where it lay before, if the bin moved it.
 pub fn whereabouts(con: &Connection, fid: &str) -> Result<(Option<String>, Option<String>)> {
     let now = places(con, fid)?.into_iter().next().map(|p| p.2);
-    let before = extra(con, fid)?
-        .get("trash_from")
-        .and_then(Value::as_object)
+    let before = lay(con, fid)?
+        .as_ref()
         .and_then(|m| m.values().next())
         .and_then(Value::as_str)
         .map(str::to_owned);

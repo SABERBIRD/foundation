@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 use skrynia_home::Home;
-use skrynia_store::{Archive, Priority, Result, Writer};
+use skrynia_store::{answers, Archive, Priority, Result, Writer};
 
 pub mod apply;
 pub mod book;
@@ -68,7 +68,60 @@ pub(crate) fn prepare(con: &Connection, space: &Path, user: &str) -> Result<()> 
         st.set_meta("writer", &id)?;
         st.set_meta("user", user)?;
     }
-    Ok(())
+    remember_all(&st)
+}
+
+/// Before schema 11 a long list of answers forgot its oldest ones, though the journal has them all. They are put
+/// back once, before those he gave later: a missing answer now always means that he took it back.
+fn remember_all(st: &State) -> Result<()> {
+    /// How many answers each list held.
+    const HELD: [(&str, usize); 5] = [
+        (answers::DISTINCT, 2000),
+        (answers::NOT_EVENTS, 500),
+        (answers::KEEP_ALL, 2000),
+        (answers::PAIRS, 5000),
+        (answers::COPY_EXAMPLES, skrynia_import::dupmodel::MAX_EXAMPLES),
+    ];
+    if st.meta("answers whole")?.is_some() {
+        return Ok(());
+    }
+    for (key, held) in HELD {
+        let now = answers::all(st.con, key)?;
+        if now.len() < held {
+            continue;
+        }
+        let mut all: Vec<(String, serde_json::Value)> = Vec::new();
+        if key == answers::COPY_EXAMPLES {
+            for i in st.ids("example")? {
+                if let Some(t) = st.thing("example", &i)?.filter(|t| t.alive(&Seen::new())) {
+                    all.extend(apply::example_row(&t.fields()));
+                }
+            }
+        } else {
+            for (id, v, _) in capture::answers_said(st, key, answers::shape(key).unwrap_or(answers::Shape::List))? {
+                all.push((id[key.len() + 1..].to_owned(), v));
+            }
+        }
+        let there: BTreeSet<String> = now.into_iter().map(|a| a.0).collect();
+        all.retain(|a| !there.contains(&a.0));
+        // the oldest first, as the lists are read
+        st.con.execute_batch(
+            "CREATE TEMP TABLE later AS SELECT what,about,value,at FROM main.user_answers WHERE false;",
+        )?;
+        st.con.execute("INSERT INTO temp.later SELECT what,about,value,at FROM main.user_answers WHERE what=? ORDER BY rowid", [key])?;
+        st.con.execute("DELETE FROM main.user_answers WHERE what=?", [key])?;
+        for (about, v) in all {
+            st.con.execute(
+                "INSERT INTO main.user_answers(what,about,value) VALUES(?,?,?)",
+                params![key, about, v.to_string()],
+            )?;
+        }
+        st.con.execute_batch(
+            "INSERT INTO main.user_answers(what,about,value,at) SELECT what,about,value,at FROM temp.later ORDER BY rowid;
+             DROP TABLE temp.later;",
+        )?;
+    }
+    st.set_meta("answers whole", "1")
 }
 
 /// Who this device's user is in a space: the one its journals are of (a private space is one person's), else

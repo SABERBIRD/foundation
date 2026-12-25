@@ -102,7 +102,7 @@ pub fn queue_all(writer: &Writer) -> Result<usize> {
                 .join(",");
             let ids: Vec<String> = {
                 let mut st = con.prepare(&format!(
-                    "SELECT id FROM files WHERE ((kind='image' AND sniffed IN ({kinds})) OR kind='video') AND trashed_at IS NULL
+                    "SELECT id FROM files WHERE ((kind='image' AND sniffed IN ({kinds})) OR kind='video') AND here
                      AND NOT EXISTS (SELECT 1 FROM results r WHERE r.file_id=files.id AND r.step=? AND r.version>=?)"
                 ))?;
                 let rows = st

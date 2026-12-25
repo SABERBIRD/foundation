@@ -36,7 +36,7 @@ pub fn overview(core: &Core) -> Res<Value> {
     let con = core.reader()?;
     let mut kinds = Map::new();
     let mut st = con
-        .prepare("SELECT kind, COUNT(*) FROM files WHERE trashed_at IS NULL GROUP BY kind ORDER BY 2 DESC")
+        .prepare("SELECT kind, COUNT(*) FROM files WHERE here GROUP BY kind ORDER BY 2 DESC")
         .map_err(err)?;
     for row in st
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
@@ -48,9 +48,9 @@ pub fn overview(core: &Core) -> Res<Value> {
     Ok(json!({
         "data": core.data.display().to_string(),
         "schema": skrynia_store::SCHEMA_VERSION,
-        "files": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL"),
+        "files": count(&con, "SELECT COUNT(*) FROM files WHERE here"),
         // a file missing from the folder is not in the bin
-        "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL AND json_extract(extra,'$.gone') IS NULL"),
+        "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL AND gone_at IS NULL"),
         "kinds": kinds,
         "waiting": waiting(&con),
         "suggestions": count(&con, "SELECT COUNT(*) FROM label_suggestions"),
@@ -93,7 +93,7 @@ pub(crate) const HIT: &str =
 pub(crate) fn batch_sample(con: &Connection, batch: i64, n: usize) -> Vec<Value> {
     let Ok(mut st) = con.prepare(&format!(
         "{HIT} WHERE (f.batch_id=?1 OR f.id IN (SELECT file_id FROM origins WHERE batch_id=?1))
-           AND f.trashed_at IS NULL ORDER BY f.taken_at, f.id LIMIT ?2"
+           AND f.here ORDER BY f.taken_at, f.id LIMIT ?2"
     )) else {
         return Vec::new();
     };
@@ -263,10 +263,10 @@ pub fn search_page(core: &Core, words: &str, offset: usize, limit: usize) -> Res
     let con = core.reader()?;
     let query = fts_query(words);
     if query.is_empty() {
-        let total = count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL");
+        let total = count(&con, "SELECT COUNT(*) FROM files WHERE here");
         let mut st = con
             .prepare(&format!(
-                "{HIT} WHERE f.trashed_at IS NULL ORDER BY {} LIMIT ?1 OFFSET ?2",
+                "{HIT} WHERE f.here ORDER BY {} LIMIT ?1 OFFSET ?2",
                 skrynia_slices::filter::Sort::Newest.order_sql()
             ))
             .map_err(err)?;
@@ -281,7 +281,7 @@ pub fn search_page(core: &Core, words: &str, offset: usize, limit: usize) -> Res
     let mut ids: Vec<String> = con
         .prepare(
             "SELECT f.id FROM (SELECT file_id, min(rank) AS r FROM search WHERE search MATCH ?1 GROUP BY file_id) s
-             JOIN files f ON f.id=s.file_id WHERE f.trashed_at IS NULL ORDER BY s.r",
+             JOIN files f ON f.id=s.file_id WHERE f.here ORDER BY s.r",
         )
         .map_err(err)?
         .query_map([&query], |r| r.get(0))
@@ -293,7 +293,7 @@ pub fn search_page(core: &Core, words: &str, offset: usize, limit: usize) -> Res
     let mut st = con
         .prepare(
             "SELECT f.id, group_concat(o.rel, ' ') FROM files f LEFT JOIN origins o ON o.file_id=f.id
-             WHERE f.trashed_at IS NULL AND f.id NOT IN (SELECT file_id FROM search)
+             WHERE f.here AND f.id NOT IN (SELECT file_id FROM search)
              GROUP BY f.id ORDER BY coalesce(f.taken_at,'') DESC, f.id",
         )
         .map_err(err)?;
@@ -338,7 +338,7 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
     let mut st = con
         .prepare(
             "SELECT l.rel_path, f.id FROM locations l JOIN files f ON f.id=l.file_id
-             WHERE l.volume_id=?1 AND f.trashed_at IS NULL AND substr(l.rel_path, 1, 1)<>'.'
+             WHERE l.volume_id=?1 AND f.here AND substr(l.rel_path, 1, 1)<>'.'
                AND substr(l.rel_path, 1, length(?2))=?2",
         )
         .map_err(err)?;
@@ -394,7 +394,7 @@ pub fn folder(core: &Core, dir: &str) -> Res<Value> {
         if p.kind == "link" {
             let trashed: bool = con
                 .query_row(
-                    "SELECT trashed_at IS NOT NULL FROM files WHERE id=?",
+                    "SELECT NOT here FROM files WHERE id=?",
                     [&p.file_id],
                     |r| r.get(0),
                 )

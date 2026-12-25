@@ -136,7 +136,7 @@ pub fn page(core: &Core, args: &Value) -> Res<Value> {
 fn visible(con: &Connection, hidden: &HashSet<String>) -> Res<Vec<(String, String)>> {
     let mut st = con
         .prepare(
-            "SELECT id, coalesce(taken_at,'') FROM files WHERE sensitive=0 AND trashed_at IS NULL ORDER BY id",
+            "SELECT id, coalesce(taken_at,'') FROM files WHERE sensitive=0 AND here ORDER BY id",
         )
         .map_err(err)?;
     let rows = st

@@ -123,14 +123,14 @@ pub fn forget(con: &Connection, id: &str) -> Result<()> {
 
 /// The places of a file as the database has them now, without ids.
 pub fn places(con: &Connection, file: &str) -> Result<Vec<Item>> {
-    let row: Option<(Option<String>, Option<String>)> = con
-        .prepare_cached("SELECT trashed_at,extra FROM files WHERE id=?")?
-        .query_row([file], |r| Ok((r.get(0)?, r.get(1)?)))
+    type Row = (Option<String>, Option<String>, Option<String>);
+    let row: Option<Row> = con
+        .prepare_cached("SELECT trashed_at,trash_from,gone_at FROM files WHERE id=?")?
+        .query_row([file], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
-    let Some((trashed, extra)) = row else { return Ok(Vec::new()) };
-    let extra: Map<String, Value> =
-        extra.and_then(|e| serde_json::from_str::<Value>(&e).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    let gone = extra.get("gone").and_then(Value::as_str).map(str::to_owned);
+    let Some((trashed, lay, gone)) = row else { return Ok(Vec::new()) };
+    let lay: Map<String, Value> =
+        lay.and_then(|e| serde_json::from_str::<Value>(&e).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let volumes = volumes(con)?;
     let head = |vid: i64| volumes.iter().find(|v| v.0 == vid).map(|v| v.2.clone()).unwrap_or_default();
     let mut out = Vec::new();
@@ -139,7 +139,7 @@ pub fn places(con: &Connection, file: &str) -> Result<Vec<Item>> {
         .query_map([file], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (vid, rel) in main {
-        let from = extra.get("trash_from").and_then(|m| m.get(vid.to_string())).and_then(Value::as_str);
+        let from = lay.get(&vid.to_string()).and_then(Value::as_str);
         let lies = rel.starts_with(&format!("{TRASH}/"));
         out.push(Item {
             path: format!("{}/{}", head(vid), if lies { from.unwrap_or(&rel) } else { &rel }),

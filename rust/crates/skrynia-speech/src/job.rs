@@ -92,7 +92,7 @@ pub fn queue_all(writer: &Writer) -> Result<usize> {
         .submit(Priority::Background, |con| {
             let ids: Vec<(String, String)> = {
                 let mut st = con.prepare(&format!(
-                    "SELECT id, kind FROM files WHERE {} AND trashed_at IS NULL AND NOT EXISTS
+                    "SELECT id, kind FROM files WHERE {} AND here AND NOT EXISTS
                      (SELECT 1 FROM results r WHERE r.file_id=files.id AND r.step=? AND r.version>=?)",
                     readable()
                 ))?;

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
+use skrynia_store::answers::KEYS;
 use skrynia_store::Result;
 
 use crate::apply::{self, Work};
@@ -50,20 +51,27 @@ CREATE TEMP TRIGGER log_links_d AFTER DELETE ON main.label_links WHEN OLD.legacy
 CREATE TEMP TRIGGER log_his_i AFTER INSERT ON main.user_labels BEGIN INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); END;
 CREATE TEMP TRIGGER log_his_u AFTER UPDATE ON main.user_labels BEGIN INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); END;
 CREATE TEMP TRIGGER log_his_d AFTER DELETE ON main.user_labels BEGIN INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
-CREATE TEMP TRIGGER log_marks_i AFTER INSERT ON main.file_labels WHEN NEW.provenance='user' AND NEW.model='' BEGIN
-  INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); END;
-CREATE TEMP TRIGGER log_marks_u AFTER UPDATE OF label_id,file_id,value,source,attribution,properties ON main.file_labels
-  WHEN (NEW.provenance='user' AND NEW.model='') OR (OLD.provenance='user' AND OLD.model='') BEGIN
-  INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id);
-  INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
-CREATE TEMP TRIGGER log_marks_d AFTER DELETE ON main.file_labels WHEN OLD.provenance='user' AND OLD.model='' BEGIN
-  INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
+CREATE TEMP TRIGGER log_carried_i AFTER INSERT ON main.user_carried BEGIN INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); END;
+CREATE TEMP TRIGGER log_carried_u AFTER UPDATE ON main.user_carried BEGIN
+  INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
+CREATE TEMP TRIGGER log_carried_d AFTER DELETE ON main.user_carried BEGIN INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
+CREATE TEMP TRIGGER log_faces_i AFTER INSERT ON main.user_faces BEGIN INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); END;
+CREATE TEMP TRIGGER log_faces_u AFTER UPDATE ON main.user_faces BEGIN
+  INSERT INTO log_dirty VALUES('mark', NEW.label_id||'|'||NEW.file_id); INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
+CREATE TEMP TRIGGER log_faces_d AFTER DELETE ON main.user_faces BEGIN INSERT INTO log_dirty VALUES('mark', OLD.label_id||'|'||OLD.file_id); END;
+CREATE TEMP TRIGGER log_facts_i AFTER INSERT ON main.user_facts BEGIN INSERT INTO log_dirty VALUES('fact', NEW.file_id); END;
+CREATE TEMP TRIGGER log_facts_u AFTER UPDATE ON main.user_facts BEGIN
+  INSERT INTO log_dirty VALUES('fact', NEW.file_id); INSERT INTO log_dirty VALUES('fact', OLD.file_id); END;
+CREATE TEMP TRIGGER log_facts_d AFTER DELETE ON main.user_facts BEGIN INSERT INTO log_dirty VALUES('fact', OLD.file_id); END;
+CREATE TEMP TRIGGER log_is_i AFTER INSERT ON main.user_label_facts BEGIN INSERT INTO log_dirty VALUES('label', NEW.label_id); END;
+CREATE TEMP TRIGGER log_is_u AFTER UPDATE ON main.user_label_facts BEGIN
+  INSERT INTO log_dirty VALUES('label', NEW.label_id); INSERT INTO log_dirty VALUES('label', OLD.label_id); END;
+CREATE TEMP TRIGGER log_is_d AFTER DELETE ON main.user_label_facts BEGIN INSERT INTO log_dirty VALUES('label', OLD.label_id); END;
 CREATE TEMP TRIGGER log_files_i AFTER INSERT ON main.files BEGIN
-  INSERT INTO log_dirty VALUES('new', NEW.id); INSERT INTO log_dirty VALUES('fact', NEW.id);
+  INSERT INTO log_dirty VALUES('new', NEW.id); INSERT INTO log_dirty VALUES('place', NEW.id); END;
+CREATE TEMP TRIGGER log_files_u AFTER UPDATE OF trashed_at,trash_from,gone_at ON main.files
+  WHEN OLD.trashed_at IS NOT NEW.trashed_at OR OLD.trash_from IS NOT NEW.trash_from OR OLD.gone_at IS NOT NEW.gone_at BEGIN
   INSERT INTO log_dirty VALUES('place', NEW.id); END;
-CREATE TEMP TRIGGER log_files_u AFTER UPDATE OF extra,trashed_at ON main.files
-  WHEN OLD.extra IS NOT NEW.extra OR OLD.trashed_at IS NOT NEW.trashed_at BEGIN
-  INSERT INTO log_dirty VALUES('fact', NEW.id); INSERT INTO log_dirty VALUES('place', NEW.id); END;
 CREATE TEMP TRIGGER log_files_d AFTER DELETE ON main.files BEGIN INSERT INTO log_dirty VALUES('place', OLD.id); END;
 CREATE TEMP TRIGGER log_places_i AFTER INSERT ON main.locations BEGIN INSERT INTO log_dirty VALUES('place', NEW.file_id); END;
 CREATE TEMP TRIGGER log_places_u AFTER UPDATE OF file_id,volume_id,rel_path ON main.locations BEGIN
@@ -80,9 +88,21 @@ CREATE TEMP TRIGGER log_origins_d AFTER DELETE ON main.origins BEGIN INSERT INTO
 CREATE TEMP TRIGGER log_batches_i AFTER INSERT ON main.batches BEGIN INSERT INTO log_dirty VALUES('batch', NEW.id); END;
 CREATE TEMP TRIGGER log_batches_u AFTER UPDATE ON main.batches BEGIN INSERT INTO log_dirty VALUES('batch', NEW.id); END;
 CREATE TEMP TRIGGER log_batches_d AFTER DELETE ON main.batches BEGIN INSERT INTO log_dirty VALUES('batch', OLD.id); END;
-CREATE TEMP TRIGGER log_meta_i AFTER INSERT ON main.meta BEGIN INSERT INTO log_dirty VALUES('answer', NEW.key); END;
-CREATE TEMP TRIGGER log_meta_u AFTER UPDATE ON main.meta WHEN OLD.value IS NOT NEW.value BEGIN INSERT INTO log_dirty VALUES('answer', NEW.key); END;
-CREATE TEMP TRIGGER log_meta_d AFTER DELETE ON main.meta BEGIN INSERT INTO log_dirty VALUES('answer', OLD.key); END;
+CREATE TEMP TRIGGER log_answers_i AFTER INSERT ON main.user_answers BEGIN
+  INSERT INTO log_dirty SELECT CASE NEW.what WHEN 'dups_example' THEN 'example' ELSE 'answer' END,
+    CASE WHEN NEW.what='dups_example' THEN NEW.about WHEN NEW.what IN ('named_series','dismissed_finding')
+    THEN NEW.what||':'||NEW.about ELSE NEW.what END; END;
+CREATE TEMP TRIGGER log_answers_u AFTER UPDATE ON main.user_answers BEGIN
+  INSERT INTO log_dirty SELECT CASE NEW.what WHEN 'dups_example' THEN 'example' ELSE 'answer' END,
+    CASE WHEN NEW.what='dups_example' THEN NEW.about WHEN NEW.what IN ('named_series','dismissed_finding')
+    THEN NEW.what||':'||NEW.about ELSE NEW.what END;
+  INSERT INTO log_dirty SELECT CASE OLD.what WHEN 'dups_example' THEN 'example' ELSE 'answer' END,
+    CASE WHEN OLD.what='dups_example' THEN OLD.about WHEN OLD.what IN ('named_series','dismissed_finding')
+    THEN OLD.what||':'||OLD.about ELSE OLD.what END; END;
+CREATE TEMP TRIGGER log_answers_d AFTER DELETE ON main.user_answers BEGIN
+  INSERT INTO log_dirty SELECT CASE OLD.what WHEN 'dups_example' THEN 'example' ELSE 'answer' END,
+    CASE WHEN OLD.what='dups_example' THEN OLD.about WHEN OLD.what IN ('named_series','dismissed_finding')
+    THEN OLD.what||':'||OLD.about ELSE OLD.what END; END;
 CREATE TEMP TRIGGER log_decisions_i AFTER INSERT ON main.decisions BEGIN INSERT INTO log_dirty VALUES('decision', NEW.id); END;
 CREATE TEMP TRIGGER log_decisions_u AFTER UPDATE ON main.decisions BEGIN INSERT INTO log_dirty VALUES('decision', NEW.id); END;
 CREATE TEMP TRIGGER log_acts_i AFTER INSERT ON main.journal WHEN NEW.action NOT IN ('add','copy-seen') BEGIN INSERT INTO log_dirty VALUES('act', NEW.id); END;
@@ -241,13 +261,7 @@ pub fn write(pen: &mut Pen, touched: &BTreeMap<String, BTreeSet<String>>) -> Res
         ops.extend(items::changed(pen, f)?);
     }
     for f in of("fact") {
-        if let Some(want) = read::fact(con, f)? {
-            let have = pen.st.thing("fact", f)?.map(|t| t.fields()).unwrap_or_default();
-            let set = difference(&have, true, &want);
-            if !set.is_empty() {
-                ops.push(Op::Set("fact", f.clone(), set));
-            }
-        }
+        ops.extend(fact(pen, f)?);
     }
     for f in of("origin") {
         ops.extend(origins(pen, f)?);
@@ -270,15 +284,18 @@ pub fn write(pen: &mut Pen, touched: &BTreeMap<String, BTreeSet<String>>) -> Res
     }
     let mut keys: BTreeSet<&str> = of("answer").iter().map(String::as_str).collect();
     if merged {
-        keys.extend(read::ANSWERS.iter().map(|a| a.0));
+        keys.extend(KEYS.iter().map(|a| a.0));
     }
     for key in keys {
         ops.extend(answers(pen, key)?);
     }
+    for about in of("example") {
+        ops.extend(example(pen, about)?);
+    }
     pen.write(ops)?;
     if merged {
         // his answers about a label that went into another are about that one now
-        for (key, ..) in read::ANSWERS {
+        for (key, _) in KEYS {
             apply::answers(pen, key)?;
         }
     }
@@ -440,7 +457,7 @@ pub fn canon_in(st: &State, v: &Value) -> Result<Value> {
     })
 }
 
-/// The answers the journal says of one row of `meta`, as the labels stand now, oldest first:
+/// The answers the journal says of one key, as the labels stand now, oldest first:
 /// (what it is called, its value, the things that say it).
 pub fn answers_said(st: &State, key: &str, shape: Shape) -> Result<Vec<(String, Value, Vec<String>)>> {
     let mut all: Vec<((i64, String), String, Value, Vec<String>)> = Vec::new();
@@ -496,7 +513,7 @@ pub fn answers_said(st: &State, key: &str, shape: Shape) -> Result<Vec<(String, 
 }
 
 fn answers(pen: &Pen, touched: &str) -> Result<Vec<Op>> {
-    let Some((key, shape, cap)) = read::answer_key(touched) else { return Ok(Vec::new()) };
+    let (key, Some(shape)) = (touched, read::shape_of(touched)) else { return Ok(Vec::new()) };
     let st = &pen.st;
     let now = read::answers(st.con, key, shape, &|v| canon_in(st, v))?;
     let said = answers_said(st, key, shape)?;
@@ -522,20 +539,42 @@ fn answers(pen: &Pen, touched: &str) -> Result<Vec<Op>> {
             ops.push(set(id.clone(), v));
         }
     }
-    // a full list forgets its oldest: that is not a word of his
-    if now.len() < cap {
-        let there: BTreeSet<&str> = now.iter().map(|(id, _)| id.as_str()).collect();
-        for (n, _, ids) in &said {
-            if !there.contains(n.as_str()) {
-                for id in ids {
-                    if st.thing("answer", id)?.is_some_and(|t| t.here) {
-                        ops.push(Op::Del("answer", id.clone()));
-                    }
+    let there: BTreeSet<&str> = now.iter().map(|(id, _)| id.as_str()).collect();
+    for (n, _, ids) in &said {
+        if !there.contains(n.as_str()) {
+            for id in ids {
+                if st.thing("answer", id)?.is_some_and(|t| t.here) {
+                    ops.push(Op::Del("answer", id.clone()));
                 }
             }
         }
     }
     Ok(ops)
+}
+
+/// What he said of a file.
+fn fact(pen: &Pen, file: &str) -> Result<Option<Op>> {
+    let Some(want) = read::fact(pen.st.con, file)? else { return Ok(None) };
+    let have = pen.st.thing("fact", file)?.map(|t| t.fields()).unwrap_or_default();
+    if read::in_one_way(&have) == want {
+        return Ok(None);
+    }
+    let set = difference(&have, true, &want);
+    Ok((!set.is_empty()).then(|| Op::Set("fact", file.to_owned(), set)))
+}
+
+/// An answer the archive learns copies from: two files, and whether they are copies.
+fn example(pen: &Pen, about: &str) -> Result<Option<Op>> {
+    let (id, want) = read::example(pen.st.con, about, &pen.me)?;
+    let said = pen.st.thing("example", &id)?;
+    let alive = said.as_ref().is_some_and(|t| t.alive(&Seen::new()));
+    Ok(match want {
+        Some(w) => {
+            let same = said.is_some_and(|t| ["y", "x"].iter().all(|k| t.get(k) == w.get(*k)));
+            (!(alive && same)).then(|| Op::Set("example", id, w))
+        }
+        None => (alive && said.is_some_and(|t| t.here)).then(|| Op::Del("example", id)),
+    })
 }
 
 /// A row of an append-only table. The picture keeps only a mark of what it says, the row itself is in the
@@ -584,7 +623,7 @@ pub fn unwritten(con: &Connection, step: &mut dyn FnMut() -> bool) -> Result<Opt
     };
     let named: BTreeSet<String> = ids_of(
         con,
-        "SELECT label_id FROM user_labels UNION SELECT label_id FROM file_labels WHERE provenance='user' AND model=''
+        "SELECT label_id FROM user_labels UNION SELECT label_id FROM user_carried
          UNION SELECT label_id FROM previously_adopted_events
          UNION SELECT from_id FROM label_links WHERE legacy=0 AND source='user'
          UNION SELECT to_id FROM label_links WHERE legacy=0 AND source='user'
@@ -617,15 +656,12 @@ pub fn unwritten(con: &Connection, step: &mut dyn FnMut() -> bool) -> Result<Opt
     .is_some());
     let files = ids_of(con, "SELECT id FROM files")?;
     look!("place", &files, |f| !items::changed(&pen, f)?.is_empty());
-    look!("fact", &files, |f| {
-        let have = pen.st.thing("fact", f)?.map(|t| t.fields()).unwrap_or_default();
-        read::fact(con, f)?.is_some_and(|w| !difference(&have, true, &w).is_empty())
-    });
+    look!("fact", &files, |f| fact(&pen, f)?.is_some());
     look!("origin", &files, |f| !origins(&pen, f)?.is_empty());
     let mut marks = ids_of(
         con,
         "SELECT label_id||'|'||file_id FROM user_labels WHERE user_id=1 UNION
-         SELECT label_id||'|'||file_id FROM file_labels WHERE provenance='user' AND model='' AND coalesce(user_id,1)=1",
+         SELECT label_id||'|'||file_id FROM user_carried WHERE user_id=1",
     )?;
     for m in here("mark")? {
         let (l, f) = halves(&m);
@@ -641,9 +677,21 @@ pub fn unwritten(con: &Connection, step: &mut dyn FnMut() -> bool) -> Result<Opt
     let adopted = ids_of(con, "SELECT label_id||'|'||file_id FROM previously_adopted_events")?;
     let said = here("adopted")?;
     look!("adopted", adopted, |a| !said.contains(&a));
-    let mut keys = ids_of(con, "SELECT key FROM meta")?;
-    keys.extend(here("answer")?.iter().filter_map(|a| a.split_once('/')).map(|(k, _)| k.to_owned()));
+    let mut keys = ids_of(
+        con,
+        "SELECT DISTINCT CASE WHEN what IN ('named_series','dismissed_finding') THEN what||':'||about ELSE what END
+         FROM user_answers WHERE what<>'dups_example'",
+    )?;
+    keys.extend(here("answer")?.iter().map(|a| read::key_of(a).to_owned()));
     look!("answer", keys, |k| !answers(&pen, &k)?.is_empty());
+    let mut examples = ids_of(con, "SELECT about FROM user_answers WHERE what='dups_example'")?;
+    for i in here("example")? {
+        if let Some(t) = pen.st.thing("example", &i)? {
+            let of = |k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+            examples.insert(skrynia_import::dupmodel::about(&of("a"), &of("b")));
+        }
+    }
+    look!("example", examples, |e| example(&pen, &e)?.is_some());
     for (kind, table, _) in read::ROWS {
         let skip = if kind == "act" { " AND action NOT IN ('add','copy-seen')" } else { "" };
         let new = ids_of(

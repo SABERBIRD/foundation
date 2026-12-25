@@ -302,9 +302,9 @@ pub fn card(core: &Core, args: &Value) -> Res<Value> {
     let copies: Vec<String> = {
         let mut st = con
             .prepare(
-                "SELECT o.rel FROM files d JOIN origins o ON o.file_id=d.id
-                 WHERE d.trashed_at IS NOT NULL AND json_extract(d.extra,'$.gone') IS NULL
-                   AND json_extract(d.extra,'$.dedupe.лишено')=?",
+                "SELECT o.rel FROM files d JOIN origins o ON o.file_id=d.id JOIN user_facts u ON u.file_id=d.id
+                 WHERE d.trashed_at IS NOT NULL AND d.gone_at IS NULL
+                   AND json_extract(u.chose,'$.лишено')=?",
             )
             .map_err(err)?;
         let v = st
@@ -334,7 +334,7 @@ pub fn card(core: &Core, args: &Value) -> Res<Value> {
             "SELECT DISTINCT b.file_id FROM applied_statements a
              JOIN label_details l ON l.id=a.label_id AND l.type IN ({kinds})
              JOIN applied_statements b ON b.label_id=a.label_id AND b.sign=1 JOIN files f ON f.id=b.file_id
-             WHERE a.file_id=?1 AND a.sign=1 AND b.file_id<>?1 AND json_extract(f.extra,'$.gone') IS NULL ORDER BY f.taken_at LIMIT {n}"
+             WHERE a.file_id=?1 AND a.sign=1 AND b.file_id<>?1 AND f.gone_at IS NULL ORDER BY f.taken_at LIMIT {n}"
         )
     };
     let mut near = Vec::new();
@@ -371,7 +371,11 @@ pub fn card(core: &Core, args: &Value) -> Res<Value> {
         .optional()
         .map_err(err)?
         .is_some();
-    let dedupe = ex.get("dedupe").and_then(Value::as_object);
+    let said = skrynia_store::said::facts(&con, &fid).map_err(err)?;
+    let gone: bool = con
+        .query_row("SELECT gone_at IS NOT NULL FROM files WHERE id=?", [&fid], |r| r.get(0))
+        .map_err(err)?;
+    let chose = |k: &str| said.chose.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
     let meta = |k: &str| ex.get(k).cloned().unwrap_or(Value::Null);
     Ok(json!({
         "id": fid,
@@ -382,13 +386,13 @@ pub fn card(core: &Core, args: &Value) -> Res<Value> {
         "taken_at": taken_at,
         "date_source": date_source.as_deref().map(date_source_ua),
         "date_doubt": date_doubt,
-        "date_user": ex.contains_key("date_user"),
+        "date_user": said.date.is_some(),
         "date_options": date_options,
         "trashed_at": trashed_at,
         // erased from the bin, or missing from the folder
-        "gone": ex.contains_key("gone"),
-        "trash_why": dedupe.and_then(|d| d.get("чому")).cloned().unwrap_or(Value::Null),
-        "trash_kept": dedupe.and_then(|d| d.get("лишено")).cloned().unwrap_or(Value::Null),
+        "gone": gone,
+        "trash_why": chose("чому"),
+        "trash_kept": chose("лишено"),
         "near": near,
         "similar": similar,
         "gps": meta("gps"),
@@ -423,7 +427,7 @@ pub fn similar(core: &Core, args: &Value) -> Res<Value> {
     let mut st = con
         .prepare(
             "SELECT e.file_id, e.vec FROM embeddings e JOIN files f ON f.id=e.file_id
-             WHERE e.model=? AND f.trashed_at IS NULL AND e.file_id<>?",
+             WHERE e.model=? AND f.here AND e.file_id<>?",
         )
         .map_err(err)?;
     let mut scored: Vec<(f32, String)> = Vec::new();

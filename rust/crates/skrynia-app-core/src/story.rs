@@ -51,12 +51,12 @@ pub fn batches(core: &Core, limit: usize) -> Res<Value> {
         .prepare(
             "SELECT b.id, b.root, b.started_at, b.finished_at,
                (SELECT count(DISTINCT x.id) FROM (
-                  SELECT id FROM files WHERE batch_id=b.id AND trashed_at IS NULL
+                  SELECT id FROM files WHERE batch_id=b.id AND here
                   UNION SELECT o.file_id FROM origins o JOIN files f ON f.id=o.file_id
-                    WHERE o.batch_id=b.id AND f.trashed_at IS NULL) x),
+                    WHERE o.batch_id=b.id AND f.here) x),
                (SELECT count(*) FROM origins o JOIN files f ON f.id=o.file_id
-                  WHERE o.batch_id=b.id AND f.trashed_at IS NULL),
-               (SELECT count(*) FROM files WHERE batch_id=b.id AND trashed_at IS NULL)
+                  WHERE o.batch_id=b.id AND f.here),
+               (SELECT count(*) FROM files WHERE batch_id=b.id AND here)
              FROM batches b WHERE b.kind='import' AND b.undone_at IS NULL ORDER BY b.id DESC LIMIT ?",
         )
         .map_err(err)?;
@@ -188,7 +188,7 @@ pub fn read_waiting(
 fn files_of_batch(con: &Connection, batch: i64) -> Res<Vec<String>> {
     let mut st = con
         .prepare(
-            "SELECT f.id FROM files f WHERE f.trashed_at IS NULL AND f.kind IN ('image','video') AND
+            "SELECT f.id FROM files f WHERE f.here AND f.kind IN ('image','video') AND
              (f.batch_id=?1 OR EXISTS (SELECT 1 FROM origins o WHERE o.file_id=f.id AND o.batch_id=?1))
              ORDER BY f.taken_at, f.id",
         )
@@ -295,7 +295,7 @@ fn members(con: &Connection, label: &str) -> Res<Vec<String>> {
     let mut st = con
         .prepare(
             "SELECT DISTINCT a.file_id FROM applied_file_labels a JOIN files f ON f.id=a.file_id
-             WHERE a.label_id=? AND a.value>0 AND f.trashed_at IS NULL",
+             WHERE a.label_id=? AND a.value>0 AND f.here",
         )
         .map_err(err)?;
     let ids = st
@@ -313,7 +313,7 @@ fn nearby(con: &Connection, spans: &[(f64, f64)], skip: &BTreeSet<String>) -> Re
     }
     let mut st = con
         .prepare(
-            "SELECT id, taken_at FROM files WHERE trashed_at IS NULL AND kind IN ('image','video')
+            "SELECT id, taken_at FROM files WHERE here AND kind IN ('image','video')
              AND taken_at IS NOT NULL",
         )
         .map_err(err)?;

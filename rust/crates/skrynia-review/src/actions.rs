@@ -7,11 +7,12 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use skrynia_store::labels::{assign, label_id, Assign, Scope};
+use skrynia_store::{answers, said};
 
 use crate::decisions::Capture;
 use crate::{
     file_extra, file_ids, log, recheck_later, refuse, regroup_later, reindex,
-    set_label_extra, uncertain, visible_label, weight, Error, Result, SENSITIVE,
+    uncertain, visible_label, weight, Error, Result, SENSITIVE,
 };
 
 /// `[[Назва|Аліас]]` or a plain name → (name, alias) (`label_links_text.parse`).
@@ -196,12 +197,7 @@ pub fn mark(
             Some("membership"),
         )?;
         if sensitive {
-            let mut fx = file_extra(con, fid)?;
-            fx.insert("sensitive_user".into(), json!(sign == 1));
-            con.execute(
-                "UPDATE files SET sensitive=?, extra=? WHERE id=?",
-                params![sign == 1, skrynia_store::dumps(&Value::Object(fx)), fid],
-            )?;
+            said::change_facts(con, fid, |f| f.sensitive = Some(sign == 1))?;
         }
         assign(
             con,
@@ -292,7 +288,7 @@ pub fn unmark(con: &Connection, session: Option<&str>, files: &[String], lid: &s
             None,
         )?;
         con.execute(
-            "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source='user'",
+            "DELETE FROM label_statements WHERE file_id=? AND label_id=? AND source IN ('user','merge')",
             params![fid, lid],
         )?;
         log(con, "unmark", "file", fid, json!({"label": lid}))?;
@@ -347,7 +343,8 @@ pub fn drop(
         )?;
         let prev: Option<i64> = con
             .query_row(
-                "SELECT sign FROM applied_statements WHERE file_id=? AND label_id=? AND source='user'",
+                "SELECT sign FROM applied_statements WHERE file_id=? AND label_id=? AND source IN ('user','merge')
+                 ORDER BY source='user' DESC",
                 params![fid, lid],
                 |r| r.get(0),
             )
@@ -429,7 +426,7 @@ pub fn undrop(
                 .into_iter()
                 .flatten()
                 .flat_map(|item| item["before"].as_array().cloned().unwrap_or_default())
-                .find(|e| e["source"] == "user" && e["sign"] == 1);
+                .find(|e| (e["source"] == "user" || e["source"] == "merge") && e["sign"] == 1);
         }
     }
     let fid = fid.to_owned();
@@ -521,7 +518,7 @@ fn trash_moving(
     let mut gone = 0;
     for fid in &fids {
         let was: Option<(Option<String>, bool)> = con
-            .query_row("SELECT trashed_at, json_extract(extra,'$.gone') IS NOT NULL FROM files WHERE id=?", [fid], |r| {
+            .query_row("SELECT trashed_at, gone_at IS NOT NULL FROM files WHERE id=?", [fid], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
@@ -535,7 +532,7 @@ fn trash_moving(
             if was.is_some() {
                 skrynia_import::trash::take_out(con, fid, moved)?;
             }
-            con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [fid])?;
+            con.execute("UPDATE files SET trashed_at=NULL,trash_from=NULL WHERE id=?", [fid])?;
             skrynia_import::dups::keep_flag(con, fid)?;
             // its links come back with it (docs/decisions.md, «Links when the file itself goes to the bin»)
             if was.is_some() && !skrynia_import::places::links_of(con, fid)?.is_empty() {
@@ -591,17 +588,9 @@ fn in_group_by_choice(con: &Connection, fid: &str, now: &str) -> Result<()> {
         .optional()?
         .is_some();
     if grouped {
-        let mut ex = file_extra(con, fid)?;
-        if !ex.contains_key("dedupe") {
-            ex.insert(
-                "dedupe".into(),
-                json!({"чому": "ти обрав інший кадр", "коли": now}),
-            );
-            con.execute(
-                "UPDATE files SET extra=? WHERE id=?",
-                params![skrynia_store::dumps(&Value::Object(ex)), fid],
-            )?;
-        }
+        said::change_facts(con, fid, |f| {
+            f.chose.get_or_insert_with(|| json!({"чому": "ти обрав інший кадр", "коли": now}));
+        })?;
     }
     Ok(())
 }
@@ -612,12 +601,12 @@ pub fn set_date(con: &Connection, fid: &str, use_: &str, raw: &str) -> Result<Op
     if !crate::is_file_id(fid) {
         return refuse("Немає такого файлу.");
     }
-    let mut ex = file_extra(con, fid)?;
-    if use_ == "clear" {
-        ex.shift_remove("date_user");
+    let date = if use_ == "clear" {
+        None
     } else {
         let value = if use_ == "exif" || use_ == "filename" {
-            ex.get(&format!("date_{use_}"))
+            file_extra(con, fid)?
+                .get(&format!("date_{use_}"))
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned()
@@ -627,20 +616,9 @@ pub fn set_date(con: &Connection, fid: &str, use_: &str, raw: &str) -> Result<Op
         let Some(date) = iso_date(&value) else {
             return refuse("Дата має бути у вигляді 2024-05-31 або 2024-05-31T14:30.");
         };
-        ex.insert("date_user".into(), json!(date));
-        con.execute(
-            "UPDATE files SET taken_at=?, date_source='user' WHERE id=?",
-            params![date, fid],
-        )?;
-    }
-    let date = ex
-        .get("date_user")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    con.execute(
-        "UPDATE files SET extra=? WHERE id=?",
-        params![skrynia_store::dumps(&Value::Object(ex)), fid],
-    )?;
+        Some(date)
+    };
+    said::change_facts(con, fid, |f| f.date = date.clone())?;
     log(con, "set-date", "file", fid, json!({"date": date}))?;
     skrynia_store::queue::enqueue(con, "parse", fid, None, 5)?;
     Ok(date)
@@ -699,12 +677,7 @@ pub fn rename(con: &Connection, session: Option<&str>, lid: &str, text: &str) ->
     if lab.level == "shared" {
         skrynia_store::labels::set_personal_name(con, lid, 1, &name)?;
     } else {
-        let mut ex = lab.extra;
-        ex.insert("renamed".into(), json!(true));
-        con.execute(
-            "UPDATE label_details SET name=?, extra=? WHERE id=?",
-            params![name, skrynia_store::dumps(&Value::Object(ex)), lid],
-        )?;
+        said::name_label(con, lid, &name)?;
     }
     log(con, "rename", "label", lid, json!({"name": name}))?;
     Ok(())
@@ -715,14 +688,8 @@ pub fn toggle_hidden(con: &Connection, lid: &str) -> Result<bool> {
     let Some(lab) = visible_label(con, lid)? else {
         return refuse("Такої мітки вже немає.");
     };
-    let mut ex = lab.extra;
-    let hidden = ex.get("hidden").is_some_and(crate::actions::truthy);
-    if hidden {
-        ex.shift_remove("hidden");
-    } else {
-        ex.insert("hidden".into(), json!(1));
-    }
-    set_label_extra(con, lid, &ex)?;
+    let hidden = lab.extra.get("hidden").is_some_and(crate::actions::truthy);
+    said::say_label(con, lid, "hidden", (!hidden).then(|| json!(1)).as_ref())?;
     log(con, "hide-label", "label", lid, json!({"hidden": !hidden}))?;
     Ok(!hidden)
 }
@@ -732,16 +699,10 @@ pub fn set_flag(con: &Connection, lid: &str, flag: &str, on: bool) -> Result<boo
     if !["sensitive", "nsfw"].contains(&flag) {
         return refuse("Такого перемикача мітки немає.");
     }
-    let Some(lab) = visible_label(con, lid)? else {
+    if visible_label(con, lid)?.is_none() {
         return refuse("Такої мітки вже немає.");
-    };
-    let mut ex = lab.extra;
-    if on {
-        ex.insert(flag.into(), json!(1));
-    } else {
-        ex.shift_remove(flag);
     }
-    set_label_extra(con, lid, &ex)?;
+    said::say_label(con, lid, flag, on.then(|| json!(1)).as_ref())?;
     log(
         con,
         "label-flag",
@@ -835,29 +796,20 @@ pub fn project(con: &Connection, session: Option<&str>, lid: &str, yes: bool) ->
         json!({}),
         Some("project"),
     )?;
-    let mut ex = lab.extra;
     if yes {
-        ex.insert("sure".into(), json!(true));
-        set_label_extra(con, lid, &ex)?;
+        said::say_label(con, lid, "sure", Some(&json!(true)))?;
         con.execute(
             "UPDATE label_statements SET confidence=1.0 WHERE label_id=? AND model='project'",
             [lid],
         )?;
         log(con, "project", "label", lid, json!({"так": true}))?;
     } else {
-        let root = ex.get("project_root").cloned();
+        let root = lab.extra.get("project_root").cloned();
         if let Some(Value::String(r)) = &root {
-            let mut no: Vec<String> = crate::meta(con, "not_projects")?
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default();
-            if !no.contains(r) {
-                no.push(r.clone());
-            }
-            no.sort();
-            crate::set_meta(con, "not_projects", &json!(no))?;
+            answers::add(con, answers::NOT_PROJECTS, &json!(r))?;
             // its files were kept out of the grouping as a project's: they are read again as ordinary ones
             let files: Vec<String> = con
-                .prepare("SELECT id FROM files WHERE json_extract(extra,'$.project')=? AND trashed_at IS NULL")?
+                .prepare("SELECT id FROM files WHERE json_extract(extra,'$.project')=? AND here")?
                 .query_map([r], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             for f in files {
@@ -966,7 +918,7 @@ pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
         "trash" => {
             let trashed: Option<(Option<String>, bool)> = con
                 .query_row(
-                    "SELECT trashed_at, json_extract(extra,'$.gone') IS NOT NULL FROM files WHERE id=?",
+                    "SELECT trashed_at, gone_at IS NOT NULL FROM files WHERE id=?",
                     [&entity],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -1089,10 +1041,7 @@ pub fn name_finding(
         return refuse("Ця група вже має мітку.");
     }
     if !group.visits.is_empty() {
-        con.execute(
-            "INSERT OR REPLACE INTO meta VALUES(?,?)",
-            params![format!("named_series:{key}"), name],
-        )?;
+        answers::say(con, answers::NAMED_SERIES, key, &json!(name))?;
     }
     let members = group.members.clone();
     mark(con, session, &members, Target::Name(name), "tag", 1, false)
@@ -1173,7 +1122,7 @@ pub fn answer_finding(
             }
             // «Ні»: it stays, and these files are not asked about again
             (Kind::Extra, false) => {
-                labelcheck::remember(con, "label_checks_kept", &label, &chosen(group)?)?;
+                labelcheck::keep_on(con, &label, &chosen(group)?)?;
                 Ok(String::new())
             }
             // «Так»: one label; the larger one stays, under his name if he wrote one
@@ -1319,10 +1268,8 @@ pub fn dismiss_finding(con: &Connection, key: &str) -> Result<()> {
     if group.proposed_label.is_some() || group.label.is_some() {
         return refuse("Це пропозиція мітки: відповідай на неї «Ні».");
     }
-    con.execute(
-        "INSERT OR REPLACE INTO meta VALUES(?, datetime('now'))",
-        params![format!("dismissed_finding:{key}")],
-    )?;
+    let at: String = con.query_row("SELECT datetime('now')", [], |r| r.get(0))?;
+    answers::say(con, answers::NOT_FINDING, key, &json!(at))?;
     Ok(())
 }
 

@@ -637,51 +637,25 @@ pub fn taught_by(facts: &[crate::facts::Facts], answers: &[Answer]) -> bool {
     enough(&examples(facts, answers).1)
 }
 
-/// Answers kept (the newest win).
-const KEEP: usize = 5000;
+/// How many of his answers the votes are learned from: the newest.
+const LEARNED: usize = 5000;
 
-/// His answers so far about files belonging together (kept in the archive's meta table).
+/// His answers so far about files belonging together, the newest last.
 pub fn answers(con: &rusqlite::Connection) -> Vec<Answer> {
-    let raw: Option<String> = con
-        .query_row("SELECT value FROM meta WHERE key='pair_answers'", [], |r| {
-            r.get(0)
+    let rows = skrynia_store::answers::all(con, skrynia_store::answers::PAIRS).unwrap_or_default();
+    rows[rows.len().saturating_sub(LEARNED)..]
+        .iter()
+        .filter_map(|(_, v)| {
+            Some(Answer { a: v[0].as_str()?.to_owned(), b: v[1].as_str()?.to_owned(), yes: v[2].as_bool()? })
         })
-        .ok();
-    let Some(raw) = raw else { return Vec::new() };
-    let Ok(rows) = serde_json::from_str::<Vec<(String, String, bool)>>(&raw) else {
-        return Vec::new();
-    };
-    rows.into_iter()
-        .map(|(a, b, yes)| Answer { a, b, yes })
         .collect()
 }
 
 /// Keeps new answers (a newer answer about the same two files replaces the older one).
-pub fn remember(con: &rusqlite::Connection, new: &[Answer]) -> rusqlite::Result<()> {
-    if new.is_empty() {
-        return Ok(());
+pub fn remember(con: &rusqlite::Connection, new: &[Answer]) -> skrynia_store::Result<()> {
+    for x in new.iter().filter(|x| x.a != x.b) {
+        skrynia_store::answers::add(con, skrynia_store::answers::PAIRS, &serde_json::json!([x.a, x.b, x.yes]))?;
     }
-    let key = |x: &Answer| {
-        if x.a <= x.b {
-            (x.a.clone(), x.b.clone())
-        } else {
-            (x.b.clone(), x.a.clone())
-        }
-    };
-    let fresh: std::collections::HashSet<(String, String)> = new.iter().map(key).collect();
-    let mut all: Vec<Answer> = answers(con)
-        .into_iter()
-        .filter(|x| !fresh.contains(&key(x)))
-        .collect();
-    all.extend(new.iter().filter(|x| x.a != x.b).cloned());
-    if all.len() > KEEP {
-        all.drain(..all.len() - KEEP);
-    }
-    let rows: Vec<(String, String, bool)> = all.into_iter().map(|x| (x.a, x.b, x.yes)).collect();
-    con.execute(
-        "INSERT OR REPLACE INTO meta VALUES('pair_answers', ?)",
-        [serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into())],
-    )?;
     Ok(())
 }
 

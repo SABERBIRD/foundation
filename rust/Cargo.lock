@@ -4170,6 +4170,7 @@ dependencies = [
  "chrono",
  "rusqlite",
  "serde_json",
+ "sha2 0.10.9",
  "skrynia-labels",
  "tempfile",
  "thiserror 1.0.69",

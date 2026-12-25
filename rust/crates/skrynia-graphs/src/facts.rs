@@ -150,7 +150,7 @@ impl Default for LoadOptions {
 pub fn load(con: &Connection, options: &LoadOptions) -> Result<Vec<Facts>> {
     let mut sql = String::from(
         "SELECT f.id, f.size, f.ext, f.kind, f.width, f.height, f.taken_at, f.date_source, f.pixel_hash, \
-         f.dhash, f.extra FROM files f WHERE f.trashed_at IS NULL",
+         f.dhash, f.extra FROM files f WHERE f.here",
     );
     if !options.include_sensitive {
         sql.push_str(" AND f.sensitive=0");

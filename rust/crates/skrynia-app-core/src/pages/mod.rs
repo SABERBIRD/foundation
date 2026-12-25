@@ -68,9 +68,6 @@ pub fn hits(con: &Connection, ids: &[String]) -> Res<Vec<Value>> {
 }
 
 /// A user's change through the writer's user line: a refusal comes back as the user's message.
-/// One answer at a time reads and writes the duplicate model.
-static DUP_MODEL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn all_pairs(ids: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for i in 0..ids.len() {
@@ -107,10 +104,14 @@ fn learn_dups(core: &Core, pairs: &[(String, String)], y: f64) {
             ))
         })
         .collect();
-    let _lock = DUP_MODEL.lock().unwrap_or_else(|e| e.into_inner());
-    let mut m = Model::load(&core.data);
-    m.answer(&with, y);
-    let _ = m.save(&core.data);
+    let _ = core
+        .writer()
+        .submit(Priority::User, move |con| {
+            let mut m = Model::load(con)?;
+            m.answer(&with, y);
+            m.save(con)
+        })
+        .wait();
 }
 
 fn write<T: Send + 'static>(
@@ -531,7 +532,7 @@ fn notes_page(core: &Core) -> Res<Value> {
     let con = core.reader()?;
     let mut st = con
         .prepare(
-            "SELECT id, coalesce(added_at, taken_at, '') FROM files WHERE trashed_at IS NULL
+            "SELECT id, coalesce(added_at, taken_at, '') FROM files WHERE here
              AND lower(ext) IN ('.md','.txt','.markdown')",
         )
         .map_err(err)?;
@@ -729,17 +730,17 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 }
                 Ok(any)
             })?;
-            {
-                let _lock = DUP_MODEL.lock().unwrap_or_else(|e| e.into_inner());
-                let mut m = Model::load(&core.data);
+            write(core, move |con| {
+                let mut m = Model::load(con)?;
                 let mut forgot = false;
                 for f in &files {
                     forgot |= m.forget(f, Some(0.0));
                 }
                 if forgot {
-                    let _ = m.save(&core.data);
+                    m.save(con)?;
                 }
-            }
+                Ok(())
+            })?;
             if changed {
                 dups::refresh(core.writer()).map_err(err)?;
             }
@@ -1234,7 +1235,7 @@ pub(crate) mod tests {
     /// answer is kept for the model in the service folder.
     #[test]
     fn not_duplicates_and_learning() {
-        let (dir, core, ids) = archive(3);
+        let (_dir, core, ids) = archive(3);
         let ids2 = ids.clone();
         core.writer()
             .submit(Priority::User, move |con| {
@@ -1262,7 +1263,7 @@ pub(crate) mod tests {
         let d = page(&core, "dups", &json!({})).unwrap();
         assert_eq!((d["totals"]["proposed"].as_i64(), d["totals"]["agreed"].as_i64()), (Some(0), Some(0)), "{d}");
         assert_eq!(d["bytes"], 0, "not counted as room taken");
-        let m = Model::load(dir.path());
+        let m = Model::load(&core.reader().unwrap()).unwrap();
         assert_eq!((m.examples.len(), m.examples[0].y), (1, 0.0));
         assert_eq!(crate::browse::file(&core, &ids[1]).unwrap()["apart"], true);
         assert_eq!(crate::browse::file(&core, &ids[2]).unwrap()["apart"], false);
@@ -1298,13 +1299,13 @@ pub(crate) mod tests {
         assert_eq!(back["changed"], true);
         let d = page(&core, "dups", &json!({})).unwrap();
         assert_eq!(d["proposed"][0]["files"].as_array().unwrap().len(), 3, "{d}");
-        assert!(Model::load(dir.path()).examples.is_empty());
+        assert!(Model::load(&core.reader().unwrap()).unwrap().examples.is_empty());
 
         // «Зберегти дублікати» and a file put in the bin from a group both say "copies"
         let g = d["proposed"][0]["group"].as_str().unwrap().to_owned();
         act(&core, "trash", &json!({"files": [ids[2]], "dup_group": g})).unwrap();
         act(&core, "keep_all", &json!({"group": g})).unwrap();
-        let m = Model::load(dir.path());
+        let m = Model::load(&core.reader().unwrap()).unwrap();
         assert_eq!(m.answers(), 2);
         assert!(m.examples.iter().all(|e| e.y == 1.0));
     }

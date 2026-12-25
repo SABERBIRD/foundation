@@ -167,7 +167,7 @@ pub(crate) fn adopt(
         if let Some(bin) = &i.bin {
             let from = items::in_volume(&volumes, &i.path).map(|v| v.2).unwrap_or(rel);
             con.prepare_cached(
-                "UPDATE files SET trashed_at=?2,extra=json_set(coalesce(extra,'{}'),'$.trash_from',json(?3)) WHERE id=?1",
+                "UPDATE files SET trashed_at=?2,trash_from=?3 WHERE id=?1",
             )?
             .execute(params![i.file, bin, json!({vid.to_string(): from}).to_string()])?;
             // a file in the bin is read when it is taken out of it

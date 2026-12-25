@@ -127,7 +127,7 @@ fn ids_of(v: &Value) -> Vec<String> {
 /// When each file not in the trash was taken.
 fn taken(con: &Connection) -> Res<HashMap<String, String>> {
     let mut st = con
-        .prepare("SELECT id, COALESCE(taken_at,'') FROM files WHERE trashed_at IS NULL")
+        .prepare("SELECT id, COALESCE(taken_at,'') FROM files WHERE here")
         .map_err(err)?;
     let out = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))

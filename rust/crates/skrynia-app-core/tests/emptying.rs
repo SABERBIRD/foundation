@@ -1,6 +1,8 @@
 //! The bin empties itself (docs/decisions.md, "The trash empties itself"; scenarios S68–S70), on real files: what
 //! goes and when, and above all what must stay. The days pass here by telling each look what the clock says.
 
+mod common;
+
 use std::cell::Cell;
 use std::fs;
 use std::io;
@@ -170,6 +172,65 @@ fn a_file_goes_after_thirty_days_and_not_a_day_before() {
     s.whole("лист.txt");
     let card = pages::page(&s.core, "file_card", &json!({"id": id})).unwrap();
     assert!(card.to_string().contains("Папери") && card["gone"] == json!(false), "{card}");
+}
+
+/// A file that is not in the folder any more is not in the bin: it is not counted there, takes no room there and is
+/// never erased as one he deleted. The same in an archive of the version before, where one column said both, and there
+/// «Оновити архів» leaves the days of the bin as they were.
+#[test]
+fn a_missing_file_is_never_one_he_deleted() {
+    for updated in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = space(d.path(), &["лист.txt", "план.txt", "рахунок.txt"]);
+        s.trash("лист.txt");
+        s.deleted_at("лист.txt", "2026-11-02T03:04:05+02:00");
+        // he takes one file out of the folder himself
+        fs::rename(s.root.join("план.txt"), d.path().join("план.txt")).unwrap();
+        let ch = s.core.changes().unwrap();
+        let found = ch.look(s.core.writer(), &mut || true).unwrap();
+        assert_eq!(found.missing, 1, "{found:?}");
+        s.look();
+        s.days(12);
+        assert_eq!(s.on_page("лист.txt")["left"], 18);
+        if updated {
+            let Space { core, home, root, now } = s;
+            let (data, db) = (core.data.clone(), core.writer().path().to_path_buf());
+            drop(Arc::try_unwrap(core).ok().expect("nothing else has it open"));
+            common::as_schema(&db, 10);
+            assert!(Core::open_at(&data, &home, &mut |_, _| {}).err().unwrap().contains("«Оновити архів»"));
+            let up = Core::upgrade(&data, Some(&home)).unwrap();
+            assert!(up["backup"].is_string(), "{up}");
+            let core = Arc::new(Core::open_at(&data, &home, &mut |_, _| {}).unwrap());
+            s = Space { core, home, root, now };
+        }
+        let id = s.id("лист.txt");
+        let of = |sql: &str| -> Vec<(String, Option<String>)> {
+            let con = s.core.reader().unwrap();
+            let mut st = con.prepare(sql).unwrap();
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+            v
+        };
+        let bin = of("SELECT id,trashed_at FROM files WHERE trashed_at IS NOT NULL AND gone_at IS NULL");
+        assert_eq!(bin, [(id.clone(), Some("2026-11-02T03:04:05+02:00".into()))], "updated: {updated}");
+        assert_eq!(of("SELECT id,trashed_at FROM files WHERE gone_at IS NOT NULL AND trashed_at IS NULL"), [(s.id("план.txt"), None)]);
+        let page = pages::page(&s.core, "trash", &json!({})).unwrap();
+        assert_eq!(page["files"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(browse::overview(&s.core).unwrap()["trashed"], 1);
+        let state = pages::page(&s.core, "emptying", &json!({})).unwrap();
+        assert_eq!(state["bytes"], json!("лист.txt".len()), "{state}");
+        // the days it lay there before the update count
+        assert_eq!(s.on_page("лист.txt")["left"], 18, "updated: {updated}");
+        assert_eq!((s.days(17), s.days(1), s.days(400)), (0, 1, 0), "updated: {updated}");
+        s.whole("рахунок.txt");
+        // what he took away himself is where he put it
+        assert!(d.path().join("план.txt").is_file());
+        let left = of("SELECT id,gone_at FROM files WHERE gone_at IS NOT NULL ORDER BY id");
+        assert_eq!(left.len(), 2, "{left:?}");
+        // back in the folder it is an ordinary file again, not one taken out of the bin
+        fs::rename(d.path().join("план.txt"), s.root.join("план.txt")).unwrap();
+        s.core.changes().unwrap().look(s.core.writer(), &mut || true).unwrap();
+        s.whole("план.txt");
+    }
 }
 
 /// The first start after the update: whatever the archive says of when a file was deleted, its thirty days begin now.

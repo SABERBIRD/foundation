@@ -155,7 +155,7 @@ pub fn forget(con: &Connection, prefix: &str) -> Result<i64> {
     let mut trashed = Vec::new();
     for f in &s.only_here {
         let n = con.execute(
-            "UPDATE files SET trashed_at=? WHERE id=? AND trashed_at IS NULL",
+            "UPDATE files SET trashed_at=? WHERE id=? AND here",
             params![now, f],
         )?;
         if n > 0 {
@@ -224,7 +224,7 @@ pub fn unforget(con: &Connection, data: &Value) -> Result<i64> {
         .filter_map(Value::as_str)
     {
         con.execute(
-            "UPDATE files SET trashed_at=NULL WHERE id=? AND json_extract(extra,'$.gone') IS NULL",
+            "UPDATE files SET trashed_at=NULL WHERE id=? AND gone_at IS NULL",
             [f],
         )?;
     }
