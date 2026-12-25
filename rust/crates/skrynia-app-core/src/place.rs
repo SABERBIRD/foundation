@@ -141,10 +141,13 @@ const PAUSE: Duration = Duration::from_secs(20);
 const REST: u32 = 50;
 /// How long after a check that could not finish (a change came in between) it is tried again.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How often it is looked whether something has to leave the bin.
+const BIN: Duration = Duration::from_secs(300);
 
 /// Keeps a space's journal (docs/journal.md) on its own thread: writes everything down once, puts the lines
 /// into the space's folder, reads the journals of other devices, and looks at the folder for changes made
-/// outside Скриня. Until the journal is proven whole, the copy of what the user entered is kept as before.
+/// outside Скриня. Until the journal is proven whole, the copy of what the user entered is kept as before. The bin
+/// empties itself here too ([`crate::emptying`]).
 pub struct Keeper {
     stop: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<JoinHandle<()>>,
@@ -153,13 +156,9 @@ pub struct Keeper {
 type Signal = Arc<(Mutex<bool>, Condvar)>;
 
 impl Keeper {
-    /// Nothing to keep when the database itself is in the folder. `told` is called when files came, went or
-    /// moved outside Скриня, so the background work reads what is new.
+    /// `told` is called when files came, went or moved outside Скриня, so the background work reads what is new.
     pub fn start(core: Arc<Core>, home: Home, told: impl Fn() + Send + 'static) -> Keeper {
         let stop: Signal = Arc::new((Mutex::new(false), Condvar::new()));
-        if core.place.layout.id.is_none() {
-            return Keeper { stop, thread: None };
-        }
         let signal = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("skrynia-keeper".into())
@@ -197,11 +196,13 @@ struct Kept<'a> {
     /// The copy: the generation it was made at, and when the next may be written.
     copied: Option<u64>,
     copy_after: Option<Instant>,
+    /// When the bin is looked at next.
+    bin_after: Option<Instant>,
 }
 
 impl<'a> Kept<'a> {
     fn new(core: &'a Core, home: &'a Home) -> Kept<'a> {
-        Kept { core, home, checked: false, proven: false, after: None, copied: None, copy_after: None }
+        Kept { core, home, checked: false, proven: false, after: None, copied: None, copy_after: None, bin_after: None }
     }
 
     fn run(&mut self, signal: &Signal, told: &dyn Fn()) {
@@ -228,7 +229,13 @@ impl<'a> Kept<'a> {
     /// One look. `done`: the space closes, only what is quick and must not wait.
     fn step(&mut self, done: bool, go: &mut dyn FnMut() -> bool, told: &dyn Fn()) -> Res<()> {
         let Some(ch) = self.core.changes() else {
-            self.copy(done);
+            // nothing to copy when the database itself is in the folder
+            if self.core.place.layout.id.is_some() {
+                self.copy(done);
+            }
+            if !done {
+                self.bin(go);
+            }
             return Ok(());
         };
         let writer = self.core.writer();
@@ -264,6 +271,8 @@ impl<'a> Kept<'a> {
                 self.proven = ch.prove(writer).map_err(err)? == Some(true);
                 self.after = (!self.proven).then(|| Instant::now() + AGAIN);
             }
+            // only once every file is written down: what the journal has not seen is not erased
+            self.bin(go);
         }
         if self.proven {
             // the journal stands for the copy
@@ -273,6 +282,18 @@ impl<'a> Kept<'a> {
             self.copy(false);
         }
         Ok(())
+    }
+
+    /// Erase what has to leave the bin, when it is time to look.
+    fn bin(&mut self, go: &mut dyn FnMut() -> bool) {
+        if self.bin_after.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        self.bin_after = Some(Instant::now() + BIN);
+        if let Err(e) = crate::emptying::empty(self.core, go) {
+            // the journal and the rest go on; the next look tries again
+            eprintln!("кошик: {e}");
+        }
     }
 
     /// Bring the copy of what the user entered up to date, when it is time.

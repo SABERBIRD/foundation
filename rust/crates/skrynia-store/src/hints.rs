@@ -1,6 +1,6 @@
 //! What the database alone does not show, told to whoever keeps the journal of changes (`skrynia-changes`):
-//! which label another one went into, and which files in the space Скриня itself wrote. Without a journal
-//! these do nothing.
+//! which label another one went into, which files in the space Скриня itself wrote, and which changes it made with
+//! nobody asking. Without a journal these do nothing.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -16,16 +16,22 @@ pub const TOUCHED: &str = "log_dirty";
 /// The user merged label `gone` into `kept`: everything said about `gone`, also on another device, is about
 /// `kept` from now on.
 pub fn merged(con: &Connection, gone: &str, kept: &str) -> Result<()> {
+    say(con, "into", &format!("{gone}|{kept}"))
+}
+
+/// Скриня makes the changes of this transaction by itself (it empties the bin): nobody is their author.
+pub fn by_itself(con: &Connection) -> Result<()> {
+    say(con, "itself", "")
+}
+
+fn say(con: &Connection, kind: &str, id: &str) -> Result<()> {
     let on = con
         .prepare_cached("SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?")?
         .query_row([TOUCHED], |_| Ok(()))
         .optional()?
         .is_some();
     if on {
-        con.execute(
-            "INSERT INTO temp.log_dirty(kind,id) VALUES('into',?)",
-            params![format!("{gone}|{kept}")],
-        )?;
+        con.execute("INSERT INTO temp.log_dirty(kind,id) VALUES(?,?)", params![kind, id])?;
     }
     Ok(())
 }

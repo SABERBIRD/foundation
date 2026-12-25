@@ -852,9 +852,24 @@ function trashLine(f) {
   else if (o.kind === "folder") { short = `з папкою «${folderName(o.folder)}»`; long.push(`Разом із папкою «${folderName(o.folder)}», яку ти прибрав з архіву, ${at}`); }
   else if (o.kind === "old-dups") { short = "стара версія"; long.push(f.why && f.why !== "у кошику" ? `Стара версія Скрині: ${f.why}` : "Стара версія Скрині прибрала як копію"); }
   else if (at) { short = at; long.push(`У кошику з ${at}; хто поклав, не записано`); }
+  if (f.left != null) {
+    // how long it lies here yet, as on every photo in «Нещодавно видалені»
+    const left = f.left <= 1 ? "остання доба" : `ще ${f.left} ${plural(f.left, "доба", "доби", "діб")}`;
+    short += short ? ` · ${left}` : left;
+    long.push(f.left <= 1 ? "зникне назавжди за добу" : `зникне назавжди через ${f.left} ${plural(f.left, "добу", "доби", "діб")}`);
+  }
   if (f.was && o.kind !== "folder") long.push(`лежав у «${folderName(f.was.replace(/[\\/][^\\/]*$/, ""))}»`);
   if (o.restored) { short += short ? " · ↺" : "↺"; long.push(o.restored === 1 ? "ти вже раз його відновлював" : `ти вже відновлював його ${o.restored} рази`); }
   return [short, long.join(" · ")];
+}
+
+// when files leave the bin for good, in words
+function emptyingText({ days, gb }) {
+  const after = `через ${days} ${plural(days, "добу", "доби", "діб")}`;
+  if (days && gb) return `Файли зникають звідси назавжди ${after}, а якщо кошик більший за ${gb} ГБ, то найстаріші ще раніше.`;
+  if (days) return `Файли зникають звідси назавжди ${after}.`;
+  if (gb) return `Коли кошик більший за ${gb} ГБ, найстаріші файли зникають назавжди.`;
+  return "Файли лежать тут, доки ти їх не відновиш.";
 }
 
 async function loadTrash() {
@@ -870,7 +885,7 @@ async function loadTrash() {
   const count = el("p", { class: "muted" });
   const recount = () => {
     const n = body.querySelectorAll(".hit").length;
-    count.textContent = n ? "Файли лежать тут, доки ти їх не відновиш. Сама Скриня нічого сюди не кладе і кошик не очищає." : "";
+    fill(count, n ? [emptyingText(r.rule), " ", el("a", { text: "Змінити", onclick: () => { goTo("setup"); $("bin-head").scrollIntoView({ block: "start" }); } })] : null);
     for (const sec of body.querySelectorAll(".trash-group")) {
       const k = sec.querySelectorAll(".hit").length;
       sec.hidden = !k;
@@ -879,13 +894,18 @@ async function loadTrash() {
     if (!n) fill(body, el("div", { class: "empty" }, icon("trash-2"), el("p", { class: "empty-title", text: "Кошик порожній" })));
   };
   // restoring takes the files out of the page in place: no reload, so the list does not jump
-  const restore = (ids, clear) => change("restore", { files: ids }, line).then(() => {
+  const restore = (ids, clear) => change("restore", { files: ids }, line).then((done) => {
     clear();
     for (const c of [...body.querySelectorAll(".hit")]) if (ids.includes(c._hit?.id)) c.remove();
     recount();
     loadSideCounts();
-    toast(ids.length === 1 ? "Файл повернуто на місце" : `${filesText(ids.length)} повернуто на місце`);
-  }).catch(() => {});
+    const n = done.files ?? ids.length;
+    toast((n === 1 ? "Файл повернуто на місце" : `${filesText(n)} повернуто на місце`) + (n < ids.length ? `, а ${filesText(ids.length - n)} вже стерто` : ""));
+  }).catch((e) => {
+    // the bin was emptied while the page was open: what is not there any more leaves it
+    toast(plain(e));
+    keepPlace(box, loadTrash);
+  });
   const bar = selectionBar(body, (ids, clear) => [
     el("button", { text: "Відновити", onclick: () => restore(ids, clear) }),
   ], { labels: false });
@@ -898,11 +918,59 @@ async function loadTrash() {
       if (text) t.append(el("div", { class: "trash-why", text }));
       if (whole) t.title = whole;
     }
-    body.append(el("section", { class: "trash-group", "data-title": title }, el("h3", { text: `${title} (${files.length})` }), g));
+    // marked as deleted, and still in their own folders: these are not erased, and have no days to count
+    const stays = (r.rule.days || r.rule.gb) && files.some((f) => f.stays);
+    body.append(el("section", { class: "trash-group", "data-title": title }, el("h3", { text: `${title} (${files.length})` }),
+      stays ? el("p", { class: "muted small", text: files.every((f) => f.stays) ? "Ці файли лежать на своїх місцях у теці сховища, тому самі не зникають."
+        : "Деякі з цих файлів лежать на своїх місцях у теці сховища, тому самі не зникають." }) : null, g));
   }
   fill(box, el("h2", { text: "Кошик" }), count, line, bar, body);
   recount();
 }
+
+// «Параметри» → «Кошик»: when files leave it for good. Each space has its own bin, so with several of them the
+// heading names the one it is about (in «Усі сховища» the one he was in last, as on the page «Кошик»).
+async function loadEmptying() {
+  try {
+    const r = await page("emptying");
+    const s = several() ? spaceHere() || spaceByKey(spaces.last) : null;
+    $("bin-head").textContent = s ? `Кошик сховища «${s.name}»` : "Кошик";
+    fill($("bin-days"), r.all_days.map((n) => el("option", { value: n, text: !n ? "Ніколи"
+      : n < 30 ? `${n} ${plural(n, "день", "дні", "днів")}` : `${n} ${plural(n, "доба", "доби", "діб")}` })));
+    fill($("bin-gb"), r.all_gb.map((n) => el("option", { value: n, text: n ? `${n} ГБ` : "Без ліміту" })));
+    $("bin-days").value = r.days;
+    $("bin-gb").value = r.gb;
+    $("bin-holds").textContent = `Коли кошик більший, першими зникають найстаріші файли. Зараз у ньому ${bytesText(r.bytes)}.`;
+  } catch (e) {
+    console.error(e);
+  }
+}
+// a choice that would erase files at once asks first; «Скасувати» leaves the choice as it was
+function askEmptying({ files, bytes }) {
+  return new Promise((done) => {
+    let sure = false;
+    const d = sheet(`Стерти ${filesText(files)} з кошика?`,
+      el("p", { class: "muted", text: `За новим вибором ${files === 1 ? "він зникне" : "вони зникнуть"} зараз: ${bytesText(bytes)}. Повернути стерте не можна.` }),
+      [el("button", { class: "quiet danger", text: "Стерти", onclick: () => { sure = true; d.close(); } })], { cancel: "Скасувати" });
+    d.addEventListener("close", () => done(sure));
+  });
+}
+async function chooseEmptying() {
+  const want = { days: Number($("bin-days").value), gb: Number($("bin-gb").value) };
+  try {
+    const r = await act("emptying", want);
+    if (r.ask && (await askEmptying(r.ask))) {
+      const { erased: x } = await act("emptying", { ...want, sure: true });
+      toast((x.files ? `Стерто ${filesText(x.files)}, ${bytesText(x.bytes)}` : "Нічого не стерто")
+        + (x.failed ? `. ${filesText(x.failed)} зараз відкрито в іншій програмі, зітру пізніше` : ""));
+    }
+  } catch (e) {
+    toast(plain(e));
+  }
+  loadEmptying();
+}
+$("bin-days").addEventListener("change", chooseEmptying);
+$("bin-gb").addEventListener("change", chooseEmptying);
 
 // ---------------------------------------------------------------- one card for duplicates and similar files
 

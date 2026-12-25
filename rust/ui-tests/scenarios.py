@@ -1429,6 +1429,112 @@ def s67(w):
     call_async(w, "spaceEntered().then(()=>d(1),(e)=>d(String(e)))")
 
 
+def bin_place(name):
+    """Where a file lies on the disk while it is in the bin."""
+    return f"{ARCHIVE['dir']}/Оригінали/.trash/{name}"
+
+
+def in_bin(w, name):
+    """A new file, added and put in the bin; its id."""
+    add_files(w, src_file("кошик", name, f"Файл для кошика: {name}\n"))
+    fid = call_async(w, "invoke('folder_list',{dir:''}).then(r=>d((r.files.find(f=>f.disk_name===arguments[0])||{}).id||''),(e)=>d(String(e)))", name)
+    check(fid and " " not in fid, f"файл «{name}» не додався: {fid}")
+    call_async(w, "act('trash',{files:[arguments[0]],how:'button'}).then(()=>d(1),(e)=>d(String(e)))", fid)
+    check(os.path.isfile(bin_place(name)), f"«{name}» не в кошику")
+    return fid
+
+
+def lay_there(w, fid, days):
+    """The file has been in the bin for so many days more (nobody can wait for them here)."""
+    import contextlib, sqlite3
+    # a look at the bin, so that the file is counted: the largest size is no question, and erases nothing here
+    for gb in (256, 0):
+        call_async(w, "act('emptying',{days:Number(arguments[0]),gb:arguments[1]}).then(()=>d(1),(e)=>d(String(e)))", emptying(w)["days"], gb)
+    with contextlib.closing(sqlite3.connect(f"{space_store(ARCHIVE['dir'])}/skrynia.sqlite", timeout=30)) as con, con:
+        n = con.execute("UPDATE bin_stays SET begun=begun-? WHERE file_id=?", (days * 86400, fid)).rowcount
+    check(n == 1, "файл у кошику не порахований")
+
+
+def emptying(w):
+    return call_async(w, "page('emptying').then(d,(e)=>d(String(e)))")
+
+
+def choose(w, box, value):
+    w.js("const s=document.getElementById(arguments[0]);s.value=arguments[1];s.dispatchEvent(new Event('change'))", box, value)
+
+
+def bin_tiles(w):
+    return w.js("return [...document.querySelectorAll('#trash .hit')].map(h=>[h._hit.name,h.innerText])")
+
+
+def s68(w):
+    """«Параметри» → «Кошик»: 30 days and no limit at first, all of his choices, how much lies there; the page «Кошик»
+    says when files go, and leads to the setting."""
+    home_any(w)
+    in_bin(w, "старе.txt")
+    w.tab("setup")
+    days = w.wait("const s=document.getElementById('bin-days');return s.options.length&&[s.selectedOptions[0].textContent,[...s.options].map(o=>o.textContent)]", "немає вибору часу")
+    check(days == ["30 діб", ["Ніколи", "1 день", "3 дні", "7 днів", "14 днів", "21 день", "30 діб", "60 діб", "90 діб", "333 доби"]], f"час: {days}")
+    size = w.js("const s=document.getElementById('bin-gb');return [s.selectedOptions[0].textContent,[...s.options].map(o=>o.textContent)]")
+    check(size == ["Без ліміту", ["Без ліміту", "4 ГБ", "16 ГБ", "32 ГБ", "256 ГБ"]], f"розмір: {size}")
+    holds = w.js("return document.getElementById('bin-holds').textContent")
+    check(re.search(r"Зараз у ньому [1-9]", holds), f"не сказано, скільки лежить у кошику: {holds}")
+    w.tab("trash")
+    w.wait("return document.querySelectorAll('#trash .hit').length>0", "у кошику немає файлу")
+    said = w.js("return document.getElementById('trash').innerText")
+    check("Файли зникають звідси назавжди через 30 діб." in said, f"сторінка «Кошик» каже: {said[:300]}")
+    tile = [t for n, t in bin_tiles(w) if n == "старе.txt"]
+    check(tile and "ще 30 діб" in tile[0], f"на плитці не сказано, скільки лишилось: {tile}")
+    w.click(w.js("return [...document.querySelectorAll('#trash a')].find(a=>a.textContent==='Змінити')||null"))
+    w.wait("const h=document.getElementById('bin-head');const r=h.getBoundingClientRect();return h.offsetParent&&r.top>=0&&r.bottom<=innerHeight", "«Змінити» не веде до налаштування")
+
+
+def s69(w):
+    """A shorter time asks before it erases anything; «Скасувати» leaves everything, «Стерти» erases what is older."""
+    home_any(w)
+    old = in_bin(w, "десятиденне.txt")
+    lay_there(w, old, 10)
+    in_bin(w, "свіже.txt")
+    w.tab("setup")
+    ready = "const s=document.getElementById('bin-days');return !document.querySelector('dialog[open]')&&s.value===arguments[0]"
+    button = "return [...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent===arguments[0])||null"
+    w.wait(ready, "у «Параметрах» не 30 діб", 10, "30")
+    choose(w, "bin-days", "3")
+    w.wait("return document.querySelector('dialog[open]')?.innerText.includes('Стерти 1 файл з кошика?')", "немає питання про 1 файл")
+    w.click(w.js(button, "Скасувати"))
+    w.wait(ready, "після «Скасувати» вибір змінився", 10, "30")
+    check(emptying(w)["days"] == 30, "після «Скасувати» вибір збережено")
+    check(os.path.isfile(bin_place("десятиденне.txt")) and os.path.isfile(bin_place("свіже.txt")), "після «Скасувати» файл зник")
+    choose(w, "bin-days", "3")
+    w.click(w.wait(button, "немає «Стерти»", 10, "Стерти"))
+    w.wait(ready, "вибір «3 дні» не зберігся", 15, "3")
+    check(not os.path.exists(bin_place("десятиденне.txt")), "файл не стерто з диска")
+    check(os.path.isfile(bin_place("свіже.txt")), "стерто файл, який щойно видалили")
+    w.tab("trash")
+    w.wait("return [...document.querySelectorAll('#trash .hit')].some(h=>h._hit.name==='свіже.txt'&&h.innerText.includes('ще 3 доби'))", "на плитці немає «ще 3 доби»")
+    check("десятиденне.txt" not in [n for n, _ in bin_tiles(w)], "стертий файл лишився на сторінці")
+    said = json.dumps(call_async(w, "page('journal').then(d,(e)=>d(String(e)))"), ensure_ascii=False)
+    check("кошик очищено" in said and "десятиденне.txt" in said, "«Журнал змін» не каже про очищення")
+    call_async(w, "act('emptying',{days:30,gb:0}).then(()=>d(1),(e)=>d(String(e)))")
+
+
+def s70(w):
+    """A file erased while the page «Кошик» is open: «Відновити» says so, and the file leaves the page."""
+    home_any(w)
+    fid = in_bin(w, "запізно.txt")
+    lay_there(w, fid, 5)
+    w.tab("trash")
+    tile = "return [...document.querySelectorAll('#trash .hit')].find(h=>h._hit.name==='запізно.txt')||null"
+    w.wait(tile, "у кошику немає файлу")
+    r = call_async(w, "act('emptying',{days:3,gb:0,sure:true}).then(d,(e)=>d(String(e)))")
+    check(r["erased"]["files"] >= 1 and not os.path.exists(bin_place("запізно.txt")), f"файл не стерто: {r}")
+    w.click(w.js(tile), mods=[KEY["ctrl"]])
+    w.click(w.wait("return [...document.querySelectorAll('#trash button')].find(b=>b.textContent==='Відновити'&&b.offsetParent)||null", "немає «Відновити»"))
+    w.wait("return document.getElementById('toast').innerText.includes('Цього файлу вже немає')", "не сказано, що файл стерто")
+    w.wait("return ![...document.querySelectorAll('#trash .hit')].some(h=>h._hit.name==='запізно.txt')", "стертий файл лишився на сторінці")
+    call_async(w, "act('emptying',{days:30,gb:0}).then(()=>d(1),(e)=>d(String(e)))")
+
+
 HOME, ARCHIVE = {}, {}
 
 SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
@@ -1436,7 +1542,8 @@ SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": 
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
              "S48": s48, "S49": s49, "S50": s50,
-             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S65": s65, "S62": s62, "S66": s66, "S67": s67}
+             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S65": s65, "S62": s62, "S66": s66, "S67": s67,
+             "S68": s68, "S69": s69, "S70": s70}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

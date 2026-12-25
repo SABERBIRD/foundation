@@ -18,6 +18,7 @@ use skrynia_changes::{book, line, notes, Changes};
 use skrynia_faces::people::{self, FaceRef};
 use skrynia_home::Home;
 use skrynia_import::dupmodel::Model;
+use skrynia_import::emptying;
 use skrynia_review::labelops;
 use skrynia_store::Priority;
 
@@ -1072,6 +1073,64 @@ fn what_he_does_in_the_folder_is_seen_and_his_labels_go_along() {
     let b = a.from_the_folder(&dir.path().join("Б"));
     same(&places(&a), &places(&b), "from the folder");
     same(&picture(&a), &picture(&b), "from the folder");
+}
+
+/// Скриня erases a file from the bin by itself: the journal has it as nobody's doing, what he said of the file stays, and
+/// on another device nothing is erased.
+#[test]
+fn an_emptied_bin_is_nobodys_doing_and_takes_nothing_from_another_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b, f) = two(dir.path());
+    let letter = f["лист.txt"].clone();
+    let bin = |d: &Device| d.space.join("Оригінали/.trash/лист.txt");
+    a.mark("Листи", &[&letter], 1);
+    exchange(&[&a, &b]);
+    for d in [&a, &b] {
+        d.act("trash", json!({"files": [letter], "how": "key"}));
+        assert!(bin(d).is_file());
+    }
+    exchange(&[&a, &b]);
+    let empty = |d: &Device| emptying::run(d.core.writer(), &mut || true).unwrap().files;
+    assert_eq!((empty(&a), empty(&b)), (0, 0));
+    a.write(|con| Ok(con.execute("UPDATE bin_stays SET begun=begun-31*86400", [])?));
+    assert_eq!(empty(&a), 1);
+    assert!(!bin(&a).exists());
+    a.settle();
+    let shared = all_text(&a.journal(), "files");
+    let last: Value = serde_json::from_str(shared.lines().last().unwrap()).unwrap();
+    assert_eq!((&last["on"], &last["by"], &last["auto"]), (&json!("item"), &Value::Null, &json!(true)), "{last}");
+    let set = &last["set"];
+    assert!(set["gone"].is_string() && set.get("bin") == Some(&Value::Null) && set.get("lies") == Some(&Value::Null), "{last}");
+    // putting it there was his
+    let user = a.home.user().unwrap();
+    let his = shared.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|e| e["set"]["lies"].is_string()).unwrap();
+    assert_eq!((&his["by"], &his["set"]["bin"].is_string()), (&json!(user), &true), "{his}");
+    // the look at the folder has nothing to add, and the journal is whole
+    a.look();
+    assert_eq!(a.look(), Found::default());
+    a.settle();
+    assert_eq!(a.ch().prove(a.core.writer()).unwrap(), Some(true));
+
+    // on the other device it still lies in the bin, and he takes it out
+    exchange(&[&a, &b]);
+    assert!(bin(&b).is_file());
+    assert_eq!(empty(&b), 0);
+    b.act("restore", json!({"files": [letter]}));
+    assert!(b.space.join("Оригінали/лист.txt").is_file());
+    b.settle();
+    b.look();
+    assert_eq!(names_on(&b, &letter), ["Листи"]);
+    assert_eq!(browse::on_disk(&b.core, &letter).unwrap(), b.space.join("Оригінали/лист.txt"));
+
+    // a new computer with the folder of the first has everything but the file, and it comes back with its label
+    let c = a.from_the_folder(&dir.path().join("В"));
+    same(&picture(&a), &picture(&c), "from the folder after the bin was emptied");
+    for d in [&a, &c] {
+        put(&d.space.join("Оригінали/знов тут.txt"), "привіт, як справи");
+        d.look();
+        assert_eq!(names_on(d, &letter), ["Листи"]);
+        assert_eq!(browse::on_disk(&d.core, &letter).unwrap(), d.space.join("Оригінали/знов тут.txt"));
+    }
 }
 
 /// A file moved right after it was added is too fresh to be read: nothing is called missing meanwhile.

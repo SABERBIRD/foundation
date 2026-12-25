@@ -1,6 +1,6 @@
 //! The bin on disk: a file the user puts in the bin moves into the hidden `.trash` folder at the top of
-//! the space (like Obsidian's), and back to where it lay when he restores it. The bin is never emptied
-//! on its own. The tree at the left never shows `.trash`.
+//! the space (like Obsidian's), and back to where it lay when he restores it. The tree at the left never shows
+//! `.trash`. How files leave the bin for good is in [`crate::emptying`].
 //!
 //! These run inside the writer job of the action: the file moves first, then its path in the database
 //! changes, and where it lay is kept in the file's `extra` (`trash_from`, per volume). Every move is

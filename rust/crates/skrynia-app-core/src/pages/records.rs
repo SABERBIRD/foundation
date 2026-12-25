@@ -2,6 +2,8 @@
 
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
+use skrynia_import::emptying;
+use skrynia_import::trash::TRASH;
 use skrynia_labels::{UNCERTAIN, UNPARSED};
 use skrynia_review::{findings, folders};
 
@@ -124,6 +126,7 @@ fn action_ua(action: &str) -> &str {
         "missing" => "зникло з теки",
         "returned" => "повернулось у теку",
         "found" => "нове в теці",
+        "bin-emptied" => "кошик очищено",
         other => other,
     }
 }
@@ -142,6 +145,46 @@ fn count_of(v: &Value, key: &str) -> usize {
 
 fn num_of(v: &Value, key: &str) -> i64 {
     v[key].as_i64().unwrap_or(0)
+}
+
+/// A size as the window writes it: «1,2 ГБ».
+fn bytes_ua(n: i64) -> String {
+    let (x, unit) = match n {
+        n if n < 1 << 10 => return format!("{n} Б"),
+        n if n < 1 << 20 => return format!("{} КБ", (n as f64 / 1024.0).round()),
+        n if n < 1 << 30 => (n as f64 / f64::from(1 << 20), "МБ"),
+        n => (n as f64 / f64::from(1 << 30), "ГБ"),
+    };
+    let x = format!("{x:.1}").replace('.', ",");
+    format!("{} {unit}", x.strip_suffix(",0").unwrap_or(&x))
+}
+
+fn plural<'a>(n: i64, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    match (n % 10, n % 100) {
+        (1, h) if h != 11 => one,
+        (2..=4, h) if !(12..=14).contains(&h) => few,
+        _ => many,
+    }
+}
+
+/// «Скриня стерла 3 файли, 1,2 ГБ: минуло 30 діб — лист.txt, …»
+fn emptied(d: &Value) -> String {
+    let files = num_of(d, "files");
+    let why = if str_of(d, &["why"]) == "size" {
+        format!("кошик більший за {} ГБ", num_of(d, "gb"))
+    } else {
+        let days = num_of(d, "days");
+        format!("{} {days} {}", plural(days, "минула", "минули", "минуло"), plural(days, "доба", "доби", "діб"))
+    };
+    let names: Vec<&str> = d["names"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let more = files - names.len() as i64;
+    format!(
+        "Скриня стерла {files} {}, {}: {why} — {}{}",
+        plural(files, "файл", "файли", "файлів"),
+        bytes_ua(num_of(d, "bytes")),
+        names.join(", "),
+        if more > 0 { format!(" і ще {more}") } else { String::new() }
+    )
 }
 
 fn label_name(con: &rusqlite::Connection, id: &str) -> Option<String> {
@@ -164,6 +207,7 @@ fn what_of(con: &rusqlite::Connection, entity: &str, id: &str) -> String {
             .unwrap_or_else(short),
         "label" => label_name(con, id).map(|n| format!("мітка «{n}»")).unwrap_or_else(short),
         "batch" => "імпорт".into(),
+        "bin" => "кошик".into(),
         _ => short(),
     }
 }
@@ -227,6 +271,7 @@ pub fn journal(core: &Core) -> Res<Value> {
                 "changed" => format!("{}: інший вміст, мітки лишились", str_of(&d, &["path"])),
                 "missing" => format!("{}: мітки збережено, якщо файл повернеться", str_of(&d, &["path"])),
                 "returned" | "found" => str_of(&d, &["to"]).to_owned(),
+                "bin-emptied" => emptied(&d),
                 "copy-seen" => format!("уже є в архіві, звідки: {}", str_of(&d, &["from"])),
                 "import-end" => format!(
                     "нових {}, уже були {}, помилок {}",
@@ -361,8 +406,9 @@ fn trash_origin(con: &rusqlite::Connection, id: &str, old_dups: bool) -> Res<Val
     })
 }
 
-/// Files in the trash, newest first; `auto` keeps only the ones the archive put there as duplicates.
-/// The trash is never emptied by the archive.
+/// Files in the trash, newest first; `auto` keeps only the ones the archive put there as duplicates. Each says
+/// how many days it has `left` (nothing: it does not leave by time), and whether it `stays`: a file that is marked as
+/// deleted and lies in its own folder is not erased ([`skrynia_import::emptying`]). `rule` is his choice.
 pub fn trash(core: &Core, args: &Value) -> Res<Value> {
     let auto = s(args, "source") == "auto";
     let con = core.reader()?;
@@ -386,14 +432,19 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
         .map_err(err)?;
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let mut files = hits(&con, &ids)?;
+    let left = emptying::days_left(&con).map_err(err)?.unwrap_or_default();
+    let rule = emptying::Rule::read(&con).map_err(err)?;
     for (f, (id, extra)) in files.iter_mut().zip(rows) {
         f["why"] = json!(dedupe_why(extra));
         let (now, before) = skrynia_import::trash::whereabouts(&con, &id).map_err(err)?;
+        f["left"] = json!(left.get(&id));
+        f["stays"] = json!(!now.as_deref().is_some_and(|n| n.starts_with(&format!("{TRASH}/"))));
         f["lies"] = json!(now);
         f["was"] = json!(before);
         f["origin"] = trash_origin(&con, &id, f["why"].as_str() != Some("у кошику"))?;
     }
-    Ok(json!({"auto": auto, "total": files.len(), "files": files, "folder": skrynia_import::trash::TRASH}))
+    Ok(json!({"auto": auto, "total": files.len(), "files": files, "folder": TRASH,
+              "rule": {"days": rule.days, "gb": rule.gb}}))
 }
 
 const DUP_GROUPS: usize = 300;

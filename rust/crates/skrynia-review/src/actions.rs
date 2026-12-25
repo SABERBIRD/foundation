@@ -484,7 +484,8 @@ pub fn undrop(
     Ok(())
 }
 
-/// Files into the bin or back (`web.trash`). Nothing is deleted: the bin is never emptied on its own.
+/// Files into the bin or back (`web.trash`). Nothing is deleted here: the bin empties itself later
+/// (`skrynia_import::emptying`).
 /// A file in the bin moves into the hidden `.trash` folder of the space and back to where it lay when
 /// restored; if the action fails, every file that moved goes back. A file brought back is kept (no
 /// longer offered as a duplicate to remove). A file the user puts in the bin from a group of duplicates
@@ -492,6 +493,9 @@ pub fn undrop(
 pub fn trash(con: &Connection, files: &[String], restore: bool) -> Result<usize> {
     trash_how(con, files, restore, "")
 }
+
+/// What he is told when the bytes of a file are gone.
+const NOT_THERE: &str = "Цього файлу вже немає: його стерто з кошика або з теки.";
 
 /// [`trash`] that also writes in the journal how the user did it (`key` for the Delete key, `button`
 /// for «У кошик», `dups` from a group of duplicates), so the bin can tell him later who put a file
@@ -514,13 +518,19 @@ fn trash_moving(
 ) -> Result<usize> {
     let fids = file_ids(files);
     let now = skrynia_store::now();
+    let mut gone = 0;
     for fid in &fids {
-        let was: Option<Option<String>> = con
-            .query_row("SELECT trashed_at FROM files WHERE id=?", [fid], |r| {
-                r.get(0)
+        let was: Option<(Option<String>, bool)> = con
+            .query_row("SELECT trashed_at, json_extract(extra,'$.gone') IS NOT NULL FROM files WHERE id=?", [fid], |r| {
+                Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
-        let Some(was) = was else { continue };
+        let Some((was, lost)) = was else { continue };
+        if lost {
+            // erased from the bin, or missing from the folder: there is nothing to move
+            gone += 1;
+            continue;
+        }
         if restore {
             if was.is_some() {
                 skrynia_import::trash::take_out(con, fid, moved)?;
@@ -559,10 +569,13 @@ fn trash_moving(
             },
         )?;
     }
+    if gone > 0 && gone == fids.len() {
+        return refuse(NOT_THERE);
+    }
     if !fids.is_empty() {
         regroup_later(con)?;
     }
-    Ok(fids.len())
+    Ok(fids.len() - gone)
 }
 
 /// A member of a group of duplicates the user puts in the bin himself stays in the group, as one he
@@ -943,12 +956,17 @@ pub fn undo(con: &Connection, session: Option<&str>, jid: i64) -> Result<i64> {
             crate::labelops::unmerge(con, &entity, &Value::Object(d.clone()))?;
         }
         "trash" => {
-            let trashed: Option<Option<String>> = con
-                .query_row("SELECT trashed_at FROM files WHERE id=?", [&entity], |r| {
-                    r.get(0)
-                })
+            let trashed: Option<(Option<String>, bool)> = con
+                .query_row(
+                    "SELECT trashed_at, json_extract(extra,'$.gone') IS NOT NULL FROM files WHERE id=?",
+                    [&entity],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
                 .optional()?;
-            if trashed.flatten().is_some() {
+            if trashed.as_ref().is_some_and(|t| t.1) {
+                return refuse(NOT_THERE);
+            }
+            if trashed.is_some_and(|t| t.0.is_some()) {
                 let mut moved = skrynia_import::trash::Moved::new();
                 if let Err(e) = skrynia_import::trash::take_out(con, &entity, &mut moved) {
                     moved.undo();

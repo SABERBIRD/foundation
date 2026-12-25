@@ -1260,7 +1260,8 @@ pub fn check(con: &Connection, full: bool, mut progress: impl FnMut(usize)) -> R
     let mut known: HashSet<Vec<String>> = HashSet::new();
     let mut stmt = con.prepare(
         "SELECT f.id, f.size, v.path, l.rel_path FROM files f
-         JOIN locations l ON l.file_id=f.id JOIN volumes v ON v.id=l.volume_id",
+         JOIN locations l ON l.file_id=f.id JOIN volumes v ON v.id=l.volume_id
+         WHERE json_extract(f.extra,'$.gone') IS NULL",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((

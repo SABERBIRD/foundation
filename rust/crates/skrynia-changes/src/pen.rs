@@ -34,6 +34,8 @@ pub struct Pen<'c> {
     pub me: String,
     /// Who makes the changes; `None`: nobody in Скриня.
     pub by: Option<String>,
+    /// Скриня makes all of them by itself.
+    pub auto: bool,
     user: Option<String>,
     c: i64,
     lanes: Vec<Lane>,
@@ -67,7 +69,7 @@ impl<'c> Pen<'c> {
         }
         let c = st.meta("c")?.and_then(|c| c.parse().ok()).unwrap_or(0);
         let user = st.meta("user")?;
-        Ok(Some(Pen { st, me, by: user.clone(), user, c, lanes, t: now(), written: 0, only_look: false }))
+        Ok(Some(Pen { st, me, by: user.clone(), auto: false, user, c, lanes, t: now(), written: 0, only_look: false }))
     }
 
     /// Write changes, those that say the same of several things as one entry.
@@ -120,7 +122,7 @@ impl<'c> Pen<'c> {
             c: self.c,
             t: self.t.clone(),
             by: if carried { self.user.clone() } else { self.by.clone() },
-            auto: auto || carried,
+            auto: auto || self.auto || carried,
             seen: news,
             on: kind.to_owned(),
             ids,

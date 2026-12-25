@@ -223,7 +223,10 @@ pub fn unforget(con: &Connection, data: &Value) -> Result<i64> {
         .flatten()
         .filter_map(Value::as_str)
     {
-        con.execute("UPDATE files SET trashed_at=NULL WHERE id=?", [f])?;
+        con.execute(
+            "UPDATE files SET trashed_at=NULL WHERE id=? AND json_extract(extra,'$.gone') IS NULL",
+            [f],
+        )?;
     }
     enqueue(con, "regroup", "", None, 40)?;
     con.execute("DELETE FROM meta WHERE key='fusion_events'", [])?;

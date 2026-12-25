@@ -396,6 +396,7 @@ const NEWS = [
   ["2026-12-24-spaces", "Кілька сховищ в одному вікні. «Відкрити наявне…» і «Створити нове…» в «Параметрах» тепер додають сховище поруч, а не замінюють відкрите. Між сховищами — кнопки з емодзі внизу бічної панелі або свайп двома пальцями вліво-вправо по ній; «Усі сховища» шукає в усіх одразу."],
   ["2026-12-24-place", "Тека сховища лишається на своєму місці, і в ній тепер тільки твоє: файли, нотатки й мітки. Базу, прев'ю та моделі розпізнавання Скриня тримає окремо на цьому пристрої й перенесе їх туди сама. Моделі, встановлені один раз, працюють у кожному сховищі."],
   ["2026-12-24-journal", "Скриня тепер помічає, що ти робиш із файлами просто в теці сховища. Перейменований чи перенесений файл зберігає мітки, покладений у теку з'являється в Скрині сам, а видалений зникає зі списків. Усе це видно в «Параметрах», у «Журналі змін»."],
+  ["2026-12-25-emptying", "Кошик тепер чиститься сам: файл зникає з нього назавжди через 30 діб. Файли, які вже там лежать, рахують свої 30 діб від сьогодні. Інший час, «Ніколи» або найбільший розмір кошика вибирай у «Параметрах»."],
 ];
 function showNews() {
   const bar = $("news");
@@ -545,6 +546,7 @@ async function loadSettings() {
   drawSpaceRows();
   loadPlace();
   loadFeatures();
+  loadEmptying();
   showPower();
   showWork();
 }
@@ -1902,8 +1904,8 @@ function fileSide(f) {
     }));
     const outside = el("button", { class: "quiet", onclick: () => invoke("open_outside", { id }).catch((e) => toast(plain(e, "Не вдалося відкрити файл."))) }, icon("external-link"), "Відкрити в іншій програмі");
     const similar = c.similar ? el("button", { class: "quiet", onclick: () => { leaveViewer(); openView((v) => showSimilar(v, id), { tab: currentTab() }); } }, icon("images"), "Знайти схожі") : null;
-    const bin = c.trashed_at
-      ? el("button", { class: "quiet", onclick: () => act("restore", { files: [id] }).then(() => { toast("Файл повернуто на місце"); again(); afterTrash(); }).catch((e) => toast(plain(e))) }, icon("undo-2"), "Відновити")
+    const bin = c.gone ? el("span", { class: "muted small", text: "Цього файлу вже немає: його стерто з кошика або з теки." })
+      : c.trashed_at ? el("button", { class: "quiet", onclick: () => act("restore", { files: [id] }).then(() => { toast("Файл повернуто на місце"); again(); afterTrash(); }).catch((e) => toast(plain(e))) }, icon("undo-2"), "Відновити")
       : el("button", { class: "quiet danger", onclick: () => trashFromViewer(id) }, icon("trash-2"), "У кошик");
     const again2 = f.apart ? el("button", { class: "quiet", onclick: () => act("dups_again", { file: id })
       .then(() => { loadSideCounts(); toast("Готово. Якщо в цього файлу є дублі, вони вже в «Дублікатах»."); again(); })

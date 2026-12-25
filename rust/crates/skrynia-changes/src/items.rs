@@ -29,7 +29,7 @@ pub struct Item {
     pub bin: Option<String>,
     /// Where it lies while it is in the bin.
     pub lies: Option<String>,
-    /// When it was found missing from the folder.
+    /// When it was found missing from the folder, or erased from the bin.
     pub gone: Option<String>,
 }
 
@@ -145,7 +145,8 @@ pub fn places(con: &Connection, file: &str) -> Result<Vec<Item>> {
             path: format!("{}/{}", head(vid), if lies { from.unwrap_or(&rel) } else { &rel }),
             file: file.to_owned(),
             bin: if gone.is_some() { None } else { trashed.clone() },
-            lies: lies.then(|| format!("{}/{rel}", head(vid))),
+            // erased from the bin: it lies nowhere
+            lies: (lies && gone.is_none()).then(|| format!("{}/{rel}", head(vid))),
             gone: gone.clone(),
             ..Item::default()
         });

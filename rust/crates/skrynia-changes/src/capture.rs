@@ -23,7 +23,8 @@ use crate::{ids_of, items};
 
 /// What a transaction touched. A thing can be listed more than once: a rule against it would break the write
 /// that touched it twice (a trigger takes the conflict rule of the statement that fired it). `op` rows carry a
-/// change to write as it is; `outside`: nobody did it in Скриня; `quiet`: nothing of it is new to the journal.
+/// change to write as it is; `outside`: nobody did it in Скриня; `itself`: Скриня did it with nobody asking;
+/// `quiet`: nothing of it is new to the journal.
 const TOUCH: &str = "
 CREATE TEMP TABLE IF NOT EXISTS log_dirty(kind TEXT NOT NULL, id TEXT NOT NULL);
 CREATE TEMP TRIGGER log_labels_i AFTER INSERT ON main.labels BEGIN INSERT INTO log_dirty VALUES('label', NEW.id); END;
@@ -145,6 +146,9 @@ pub fn settle(con: &Connection) -> Result<()> {
     let Some(mut pen) = Pen::new(con)? else { return Ok(()) };
     if touched.contains_key("outside") {
         pen.by = None;
+    }
+    if touched.contains_key("itself") {
+        (pen.by, pen.auto) = (None, true);
     }
     // a file that came: what was said about it on another device, or before it was gone, is his base for it
     let new = touched.remove("new").unwrap_or_default();

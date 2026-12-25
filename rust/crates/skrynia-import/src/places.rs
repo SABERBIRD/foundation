@@ -295,8 +295,8 @@ pub fn add_link(con: &Connection, fid: &str, vid: i64, root: &Path, want: &str) 
     Ok(shown)
 }
 
-/// Take one extra place away; the file itself stays. A copy goes into the hidden bin folder on disk (never
-/// emptied by itself), a link file is only a pointer and is deleted.
+/// Take one extra place away; the file itself stays. A copy goes into the hidden bin folder on disk and leaves it
+/// by the bin's rule ([`crate::emptying`]), a link file is only a pointer and is deleted.
 pub fn remove(con: &Connection, vid: i64, root: &Path, rel: &str, moved: &mut Moved) -> Result<()> {
     let Some(Taken::Extra(p)) = taken(con, vid, root, rel)? else {
         return Ok(());
@@ -306,9 +306,11 @@ pub fn remove(con: &Connection, vid: i64, root: &Path, rel: &str, moved: &mut Mo
         if p.kind == "copy" {
             let name = p.rel_path.rsplit('/').next().unwrap_or(&p.rel_path);
             fs::create_dir_all(root.join(TRASH))?;
-            let to = root.join(free(con, vid, root, &format!("{TRASH}/{name}"))?);
+            let lies = free(con, vid, root, &format!("{TRASH}/{name}"))?;
+            let to = root.join(&lies);
             fs::rename(&disk, &to)?;
             moved.0.push((disk, to));
+            crate::emptying::remember(con, vid, root, &lies)?;
         } else {
             fs::remove_file(&disk)?;
         }
@@ -327,6 +329,25 @@ pub fn remove(con: &Connection, vid: i64, root: &Path, rel: &str, moved: &mut Mo
         &p.file_id,
         &p.rel_path,
     )
+}
+
+/// The file's main place is gone: a copy of it becomes its main place; `false` when it has none.
+pub fn take_copy(con: &Connection, fid: &str) -> Result<bool> {
+    let copy: Option<(i64, String)> = con
+        .query_row(
+            "SELECT volume_id,rel_path FROM extra_places WHERE file_id=? AND kind='copy' ORDER BY rel_path LIMIT 1",
+            [fid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((vid, rel)) = copy else { return Ok(false) };
+    con.execute("DELETE FROM extra_places WHERE volume_id=? AND rel_path=?", params![vid, rel])?;
+    con.execute("DELETE FROM locations WHERE file_id=?", [fid])?;
+    con.execute(
+        "INSERT INTO locations(file_id,volume_id,rel_path,verified_at) VALUES(?,?,?,?)",
+        params![fid, vid, rel, now()],
+    )?;
+    Ok(true)
 }
 
 /// The links of a file (docs/decisions.md, «Links when the file itself goes to the bin»).

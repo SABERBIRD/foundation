@@ -263,7 +263,8 @@ pub fn answer(core: &Core, q: &Value, choice: &str) -> Res<Value> {
                             &format!("{}/{name}", skrynia_import::trash::TRASH),
                         )
                         .map_err(err)?;
-                        std::fs::rename(&disk, root2.join(to)).map_err(err)
+                        std::fs::rename(&disk, root2.join(&to)).map_err(err)?;
+                        skrynia_import::emptying::remember(con, vid, &root2, &to).map_err(err)
                     }
                     None => Ok(()),
                 }

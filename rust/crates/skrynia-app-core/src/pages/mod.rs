@@ -446,9 +446,10 @@ pub fn setup_install(core: &Core, part: &str, values: &Value) -> Res<String> {
 // ---------------------------------------------------------------- the two commands
 
 /// Read one page. Pages read from the archive alone are kept until the archive changes
-/// ([`Core::memo`]), so opening one again, or the window preparing it while idle, costs nothing.
+/// ([`Core::memo`]), so opening one again, or the window preparing it while idle, costs nothing. In the bin the days
+/// go by though nothing changes.
 pub fn page(core: &Core, name: &str, args: &Value) -> Res<Value> {
-    if name == "setup" {
+    if matches!(name, "setup" | "trash" | "emptying") {
         return read_page(core, name, args);
     }
     core.memo(&format!("page:{name}:{args}"), || read_page(core, name, args))
@@ -471,6 +472,7 @@ fn read_page(core: &Core, name: &str, args: &Value) -> Res<Value> {
         "links_of" => crate::conflicts::links_of(core, &strings(args, "files")),
         "notes" => notes_page(core),
         "hide_adult" => Ok(json!({"on": crate::slices::hide_adult(&core.reader()?)})),
+        "emptying" => crate::emptying::state(core),
         "file_card" => file::card(core, args),
         "similar" => file::similar(core, args),
         "stats" => graphs::stats(core),
@@ -662,6 +664,12 @@ pub fn act(core: &Core, name: &str, args: &Value) -> Res<Value> {
                 .map_err(Into::into)
             })?;
             Ok(json!({"on": on}))
+        }
+        "emptying" => {
+            // when files leave the bin for good: his choice, asked about first when it would erase some at once
+            let n = |k: &str| a.get(k).and_then(Value::as_i64).unwrap_or(-1);
+            let rule = skrynia_import::emptying::Rule { days: n("days"), gb: n("gb") };
+            crate::emptying::choose(core, rule, a.get("sure").and_then(Value::as_bool).unwrap_or(false))
         }
         "kind" => {
             let lid = write(core, move |con| {

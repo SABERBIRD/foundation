@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use skrynia_import::import::{is_project_dir, sha256_file, REGEN_ANYWHERE, REGEN_DIRS, SKIP_NAMES};
-use skrynia_import::places::{read_link, LINK_EXT};
+use skrynia_import::places::{read_link, take_copy, LINK_EXT};
 use skrynia_store::{dumps, hints, journal, now, queue, Archive, Priority, Result, Writer};
 
 use crate::items::{self, Item};
@@ -640,25 +640,6 @@ fn lose(con: &Connection, volumes: &[(i64, PathBuf, String)], i: &Item) -> Resul
     )?;
     queue::enqueue(con, "regroup", "", None, 40)?;
     Ok(())
-}
-
-/// Make a copy of a file its main place; `false` when it has none.
-fn take_copy(con: &Connection, file: &str) -> Result<bool> {
-    let copy: Option<(i64, String)> = con
-        .query_row(
-            "SELECT volume_id,rel_path FROM extra_places WHERE file_id=? AND kind='copy' ORDER BY rel_path LIMIT 1",
-            [file],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((vid, rel)) = copy else { return Ok(false) };
-    con.execute("DELETE FROM extra_places WHERE volume_id=? AND rel_path=?", params![vid, rel])?;
-    con.execute("DELETE FROM locations WHERE file_id=?", [file])?;
-    con.execute(
-        "INSERT INTO locations(file_id,volume_id,rel_path,verified_at) VALUES(?,?,?,?)",
-        params![file, vid, rel, now()],
-    )?;
-    Ok(true)
 }
 
 /// Other content is at a place now: a new record of the content takes the place, and what he said of the
