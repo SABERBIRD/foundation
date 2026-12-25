@@ -12,7 +12,7 @@
 
 | Система | Тестів | Впало | Час тестів | Коли |
 |---|---|---|---|---|
-| Windows | 431 | жоден | 7,4 хв | 2026-12-25 |
+| Windows | 431 | жоден | 9,6 хв | 2026-12-25 |
 | Mac | 381 | жоден | 2,1 хв | 2026-12-25 |
 | Linux | 434 | жоден | 4,5 хв | 2026-12-25 |
 
@@ -60,12 +60,12 @@
 
 | Тест | Час |
 |---|---|
-| сценарій вікна S67 | 16,5 с |
-| random work on three devices ends the same (app-core) | 15,4 с |
-| a paused start writes nothing and progress never floods the window (app-core) | 15,4 с |
+| сценарій вікна S67 | 16,6 с |
+| a paused start writes nothing and progress never floods the window (app-core) | 16,1 с |
+| random work on three devices ends the same (app-core) | 15,6 с |
 | сценарій вікна S20 | 12,4 с |
 | сценарій вікна S28 | 12,3 с |
-| сценарій вікна S43 | 9,7 с |
+| сценарій вікна S43 | 9,8 с |
 | сценарій вікна S47 | 8,2 с |
 | what he does in the folder is seen and his labels go along (app-core) | 7,2 с |
 | сценарій вікна S63 | 7,0 с |
