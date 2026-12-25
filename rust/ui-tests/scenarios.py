@@ -1575,7 +1575,7 @@ def write_junit(path, results):
 
 def main():
     app, archive = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    only = sys.argv[3:] or list(SCENARIOS)
+    only = sys.argv[3:] or (lambda k: k[:k.index("S11") + 1] + ["S11"] * 25 + k[k.index("S11") + 1:])(list(SCENARIOS))
     ARCHIVE["dir"] = archive
     shots = os.environ.get("SHOTS")
     procs = []
@@ -1619,11 +1619,18 @@ def main():
             try:
                 SCENARIOS[name](w)
                 print(f"PASS {name}", flush=True)
+                print("ERRS", json.dumps(w.js("return (window._errs||[]).splice(0)"), ensure_ascii=False)[:3000], flush=True)
                 results.append((name, time.time() - began, None))
             except Exception as e:
                 failed += 1
                 why = str(e) if isinstance(e, Fail) else traceback.format_exc(limit=2).strip().splitlines()[-1]
                 print(f"FAIL {name}: {why}", flush=True)
+                try:
+                    print("ERRS", json.dumps(w.js("return (window._errs||[]).splice(0)"), ensure_ascii=False)[:6000], flush=True)
+                    print("STATE", json.dumps(w.js("return [knownGen,userChanges,spaces.now,document.querySelectorAll('#hits .hit').length,document.querySelector('.tab.on')?.innerText.slice(0,300),document.querySelector('.selbar')?.outerHTML.slice(0,900)]"), ensure_ascii=False), flush=True)
+                    show(w, "fail" + name + str(int(time.time())))
+                except Exception as x:
+                    print("ERRS none", x)
                 results.append((name, time.time() - began, why))
                 if shots:
                     try:
