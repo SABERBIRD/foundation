@@ -3,7 +3,7 @@
 "tests": {
 "skrynia-app-core browse::small_pictures::a_small_picture_shows_as_itself_not_its_jpeg_preview": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -14,8 +14,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.583
+"runs": 9,
+"seconds": 0.604
 },
 "windows": {
 "failed": 0,
@@ -27,7 +27,7 @@
 },
 "skrynia-app-core browse::wav_tests::a_wav_header_gives_its_length": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -38,8 +38,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.515
+"runs": 9,
+"seconds": 0.552
 },
 "windows": {
 "failed": 0,
@@ -51,7 +51,7 @@
 },
 "skrynia-app-core describe::tests::a_fresh_archive_lists_models_and_offers_one": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -62,8 +62,8 @@
 "mac": {
 "failed": 1,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.664
+"runs": 9,
+"seconds": 1.802
 },
 "windows": {
 "failed": 0,
@@ -75,7 +75,7 @@
 },
 "skrynia-app-core device::tests::check_proposes_and_only_accepting_changes_where_models_run": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -86,8 +86,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 10.748
+"runs": 9,
+"seconds": 12.093
 },
 "windows": {
 "failed": 0,
@@ -99,7 +99,7 @@
 },
 "skrynia-app-core dictate::tests::a_language_picked_while_speaking_is_told": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -110,8 +110,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 13.413
+"runs": 9,
+"seconds": 15.212
 },
 "windows": {
 "failed": 0,
@@ -123,7 +123,7 @@
 },
 "skrynia-app-core dictate::tests::downmix_and_wav": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -134,8 +134,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.155
+"runs": 9,
+"seconds": 0.17
 },
 "windows": {
 "failed": 0,
@@ -147,7 +147,7 @@
 },
 "skrynia-app-core dictate::tests::resampler_cuts_what_16khz_cannot_carry": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -158,8 +158,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.147
+"runs": 9,
+"seconds": 0.166
 },
 "windows": {
 "failed": 0,
@@ -171,7 +171,7 @@
 },
 "skrynia-app-core dictate::tests::resampler_keeps_time_and_level": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -182,8 +182,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.165
+"runs": 9,
+"seconds": 0.187
 },
 "windows": {
 "failed": 0,
@@ -195,7 +195,7 @@
 },
 "skrynia-app-core dictate::tests::text_breaks_at_long_pauses": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -206,8 +206,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.131
+"runs": 9,
+"seconds": 0.152
 },
 "windows": {
 "failed": 0,
@@ -219,7 +219,7 @@
 },
 "skrynia-app-core install::tests::a_broken_runtime_is_put_aside": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -230,8 +230,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.176
+"runs": 9,
+"seconds": 0.194
 },
 "windows": {
 "failed": 0,
@@ -243,7 +243,7 @@
 },
 "skrynia-app-core install::tests::features_are_listed_with_sizes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -254,8 +254,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.682
+"runs": 9,
+"seconds": 0.806
 },
 "windows": {
 "failed": 0,
@@ -267,7 +267,7 @@
 },
 "skrynia-app-core open_tests::interrupted_work_goes_back_to_the_queue": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -278,8 +278,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.671
+"runs": 9,
+"seconds": 0.725
 },
 "windows": {
 "failed": 0,
@@ -291,7 +291,7 @@
 },
 "skrynia-app-core pages::map::tests::edge_subset_prefers_strong_links": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -302,8 +302,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.175
+"runs": 9,
+"seconds": 0.192
 },
 "windows": {
 "failed": 0,
@@ -315,7 +315,7 @@
 },
 "skrynia-app-core pages::map::tests::layout_keeps_parts_apart_and_inside_the_square": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -326,8 +326,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.196
+"runs": 9,
+"seconds": 0.215
 },
 "windows": {
 "failed": 0,
@@ -339,7 +339,7 @@
 },
 "skrynia-app-core pages::tests::a_finding_is_answered_with_the_name_the_user_left": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -350,8 +350,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.517
+"runs": 9,
+"seconds": 1.677
 },
 "windows": {
 "failed": 0,
@@ -363,7 +363,7 @@
 },
 "skrynia-app-core pages::tests::duplicate_tabs": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -374,8 +374,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.818
+"runs": 9,
+"seconds": 0.907
 },
 "windows": {
 "failed": 0,
@@ -387,7 +387,7 @@
 },
 "skrynia-app-core pages::tests::file_card_drop_date_and_similar": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -398,8 +398,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.843
+"runs": 9,
+"seconds": 0.934
 },
 "windows": {
 "failed": 0,
@@ -411,7 +411,7 @@
 },
 "skrynia-app-core pages::tests::findings_review_and_grouping": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -422,8 +422,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.123
+"runs": 9,
+"seconds": 1.301
 },
 "windows": {
 "failed": 0,
@@ -435,7 +435,7 @@
 },
 "skrynia-app-core pages::tests::graph_map_view_focus_and_pair": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -446,8 +446,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.715
+"runs": 9,
+"seconds": 0.83
 },
 "windows": {
 "failed": 0,
@@ -459,7 +459,7 @@
 },
 "skrynia-app-core pages::tests::journal_undo_and_folders": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -470,8 +470,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.619
+"runs": 9,
+"seconds": 0.699
 },
 "windows": {
 "failed": 0,
@@ -483,7 +483,7 @@
 },
 "skrynia-app-core pages::tests::label_switches_and_notes_list": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -494,8 +494,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.002
+"runs": 9,
+"seconds": 1.125
 },
 "windows": {
 "failed": 0,
@@ -507,7 +507,7 @@
 },
 "skrynia-app-core pages::tests::labels_label_page_and_unsure": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -518,8 +518,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.879
+"runs": 9,
+"seconds": 0.984
 },
 "windows": {
 "failed": 0,
@@ -531,7 +531,7 @@
 },
 "skrynia-app-core pages::tests::merge_and_split_cards_show_before_and_after": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -542,8 +542,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.482
+"runs": 9,
+"seconds": 1.664
 },
 "windows": {
 "failed": 0,
@@ -555,7 +555,7 @@
 },
 "skrynia-app-core pages::tests::merge_can_be_undone": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -566,8 +566,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.857
+"runs": 9,
+"seconds": 0.966
 },
 "windows": {
 "failed": 0,
@@ -579,7 +579,7 @@
 },
 "skrynia-app-core pages::tests::not_duplicates_and_learning": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -590,8 +590,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.089
+"runs": 9,
+"seconds": 1.222
 },
 "windows": {
 "failed": 0,
@@ -603,7 +603,7 @@
 },
 "skrynia-app-core pages::tests::setup_page_and_install": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -614,8 +614,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.777
+"runs": 9,
+"seconds": 0.863
 },
 "windows": {
 "failed": 0,
@@ -627,7 +627,7 @@
 },
 "skrynia-app-core pages::tests::stats_and_graph_votes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -638,8 +638,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.05
+"runs": 9,
+"seconds": 1.201
 },
 "windows": {
 "failed": 0,
@@ -651,7 +651,7 @@
 },
 "skrynia-app-core pages::tests::trash_and_duplicates": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -662,8 +662,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.591
+"runs": 9,
+"seconds": 0.678
 },
 "windows": {
 "failed": 0,
@@ -675,7 +675,7 @@
 },
 "skrynia-app-core power::tests::heavy_work_waits_for_the_plug_unless_allowed": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -686,8 +686,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.135
+"runs": 9,
+"seconds": 0.149
 },
 "windows": {
 "failed": 0,
@@ -699,7 +699,7 @@
 },
 "skrynia-app-core power::tests::the_setting_is_off_until_turned_on": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -710,8 +710,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.128
+"runs": 9,
+"seconds": 0.148
 },
 "windows": {
 "failed": 0,
@@ -723,7 +723,7 @@
 },
 "skrynia-app-core slices::tests::filter_run_save_open": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -734,8 +734,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.066
+"runs": 9,
+"seconds": 1.205
 },
 "windows": {
 "failed": 0,
@@ -747,7 +747,7 @@
 },
 "skrynia-app-core slices::tests::same_name_labels_are_a_merge_the_user_confirms": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -758,8 +758,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.885
+"runs": 9,
+"seconds": 1.014
 },
 "windows": {
 "failed": 0,
@@ -771,7 +771,7 @@
 },
 "skrynia-app-core::app a_copy_of_the_real_archive_takes_no_imports": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -782,8 +782,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.395
+"runs": 9,
+"seconds": 1.566
 },
 "windows": {
 "failed": 0,
@@ -795,7 +795,7 @@
 },
 "skrynia-app-core::app a_paused_start_writes_nothing_and_progress_never_floods_the_window": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -806,8 +806,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 54.989
+"runs": 9,
+"seconds": 62.515
 },
 "windows": {
 "failed": 0,
@@ -819,7 +819,7 @@
 },
 "skrynia-app-core::app a_schema_8_archive_is_brought_up_and_its_old_folders_moved": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -830,8 +830,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.787
+"runs": 9,
+"seconds": 1.982
 },
 "windows": {
 "failed": 0,
@@ -843,7 +843,7 @@
 },
 "skrynia-app-core::app bin_is_a_hidden_folder_in_the_space": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -854,8 +854,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.375
+"runs": 9,
+"seconds": 1.548
 },
 "windows": {
 "failed": 0,
@@ -867,7 +867,7 @@
 },
 "skrynia-app-core::app dictation_session_is_saved": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -878,8 +878,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.633
+"runs": 9,
+"seconds": 6.226
 },
 "windows": {
 "failed": 0,
@@ -891,7 +891,7 @@
 },
 "skrynia-app-core::app dictation_text_rewrite_only_in_its_own_folder": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -902,8 +902,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.171
+"runs": 9,
+"seconds": 0.195
 },
 "windows": {
 "failed": 0,
@@ -915,7 +915,7 @@
 },
 "skrynia-app-core::app import_work_search_and_file": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -926,8 +926,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.682
+"runs": 9,
+"seconds": 4.145
 },
 "windows": {
 "failed": 0,
@@ -939,7 +939,7 @@
 },
 "skrynia-app-core::app new_files_go_where_chosen_by_their_names": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -950,8 +950,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.627
+"runs": 9,
+"seconds": 1.796
 },
 "windows": {
 "failed": 0,
@@ -963,7 +963,7 @@
 },
 "skrynia-app-core::app picked_files_and_folders_become_one_batch": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -974,8 +974,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.867
+"runs": 9,
+"seconds": 0.968
 },
 "windows": {
 "failed": 0,
@@ -987,7 +987,7 @@
 },
 "skrynia-app-core::app search_pages_through_the_whole_archive_read_or_not": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -998,8 +998,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.51
+"runs": 9,
+"seconds": 6.787
 },
 "windows": {
 "failed": 0,
@@ -1011,7 +1011,7 @@
 },
 "skrynia-app-core::app selected_files_say_which_labels_they_carry": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1022,8 +1022,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.128
+"runs": 9,
+"seconds": 1.273
 },
 "windows": {
 "failed": 0,
@@ -1035,7 +1035,7 @@
 },
 "skrynia-app-core::app typed_note_saved_and_rewritten": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1046,8 +1046,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.188
+"runs": 9,
+"seconds": 0.211
 },
 "windows": {
 "failed": 0,
@@ -1059,7 +1059,7 @@
 },
 "skrynia-app-core::changes a_change_made_without_the_journal_is_found": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1070,8 +1070,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.722
+"runs": 9,
+"seconds": 4.873
 },
 "windows": {
 "failed": 0,
@@ -1083,7 +1083,7 @@
 },
 "skrynia-app-core::changes a_copied_computer_becomes_a_device_of_its_own": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1094,8 +1094,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.375
+"runs": 9,
+"seconds": 3.956
 },
 "windows": {
 "failed": 0,
@@ -1107,7 +1107,7 @@
 },
 "skrynia-app-core::changes a_cut_or_damaged_end_is_written_again_and_others_wait_for_the_whole_line": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1118,8 +1118,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.84
+"runs": 9,
+"seconds": 5.838
 },
 "windows": {
 "failed": 0,
@@ -1131,7 +1131,7 @@
 },
 "skrynia-app-core::changes a_folder_that_is_not_there_loses_nothing": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1142,8 +1142,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.322
+"runs": 9,
+"seconds": 1.702
 },
 "windows": {
 "failed": 0,
@@ -1155,7 +1155,7 @@
 },
 "skrynia-app-core::changes a_fresh_file_that_moved_is_not_missing": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1166,8 +1166,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 35.134
+"runs": 9,
+"seconds": 39.522
 },
 "windows": {
 "failed": 0,
@@ -1179,7 +1179,7 @@
 },
 "skrynia-app-core::changes a_label_put_apart_from_its_removal_stays_and_the_newer_word_on_one_field_wins": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1190,8 +1190,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 6.451
+"runs": 9,
+"seconds": 7.426
 },
 "windows": {
 "failed": 0,
@@ -1203,7 +1203,7 @@
 },
 "skrynia-app-core::changes a_note_changed_on_two_devices_keeps_both_changes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1214,8 +1214,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.865
+"runs": 9,
+"seconds": 5.444
 },
 "windows": {
 "failed": 0,
@@ -1227,13 +1227,19 @@
 },
 "skrynia-app-core::changes an_answer_from_another_device_is_the_base_here_too": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 1.607
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.569
 },
 "windows": {
 "failed": 0,
@@ -1245,7 +1251,7 @@
 },
 "skrynia-app-core::changes an_archive_from_before_goes_into_the_journal_and_can_stop_at_any_point": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1256,8 +1262,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.758
+"runs": 9,
+"seconds": 5.281
 },
 "windows": {
 "failed": 0,
@@ -1269,7 +1275,7 @@
 },
 "skrynia-app-core::changes an_older_database_catches_up_with_its_own_journal": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1280,8 +1286,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.984
+"runs": 9,
+"seconds": 3.295
 },
 "windows": {
 "failed": 0,
@@ -1293,7 +1299,7 @@
 },
 "skrynia-app-core::changes everything_he_entered_comes_back_from_the_journal_alone": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1304,8 +1310,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.636
+"runs": 9,
+"seconds": 6.238
 },
 "windows": {
 "failed": 0,
@@ -1317,7 +1323,7 @@
 },
 "skrynia-app-core::changes one_word_typed_on_two_devices_is_one_label_and_merges_take_later_files_along": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1328,8 +1334,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 11.486
+"runs": 9,
+"seconds": 12.864
 },
 "windows": {
 "failed": 0,
@@ -1341,7 +1347,7 @@
 },
 "skrynia-app-core::changes random_work_on_three_devices_ends_the_same": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1352,8 +1358,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 75.086
+"runs": 9,
+"seconds": 84.444
 },
 "windows": {
 "failed": 0,
@@ -1365,7 +1371,7 @@
 },
 "skrynia-app-core::changes the_bin_copies_and_links_are_known_places": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1376,8 +1382,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.621
+"runs": 9,
+"seconds": 2.875
 },
 "windows": {
 "failed": 0,
@@ -1389,7 +1395,7 @@
 },
 "skrynia-app-core::changes the_files_are_plain_lines": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1400,8 +1406,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.663
+"runs": 9,
+"seconds": 1.835
 },
 "windows": {
 "failed": 0,
@@ -1413,7 +1419,7 @@
 },
 "skrynia-app-core::changes two_devices_change_apart_and_end_with_the_same": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1424,8 +1430,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.829
+"runs": 9,
+"seconds": 6.625
 },
 "windows": {
 "failed": 0,
@@ -1437,7 +1443,7 @@
 },
 "skrynia-app-core::changes what_he_does_in_the_folder_is_seen_and_his_labels_go_along": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1448,8 +1454,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 53.521
+"runs": 9,
+"seconds": 60.095
 },
 "windows": {
 "failed": 0,
@@ -1461,7 +1467,7 @@
 },
 "skrynia-app-core::conflicts a_linked_file_goes_to_the_bin_with_its_links_and_comes_back_with_them": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1472,8 +1478,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.733
+"runs": 9,
+"seconds": 1.974
 },
 "windows": {
 "failed": 0,
@@ -1485,7 +1491,7 @@
 },
 "skrynia-app-core::conflicts content_elsewhere_copy_or_skip": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1496,8 +1502,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.806
+"runs": 9,
+"seconds": 0.898
 },
 "windows": {
 "failed": 0,
@@ -1509,7 +1515,7 @@
 },
 "skrynia-app-core::conflicts content_in_another_folder_asks_and_a_link_shows_as_the_file": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1520,8 +1526,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.155
+"runs": 9,
+"seconds": 1.268
 },
 "windows": {
 "failed": 0,
@@ -1533,7 +1539,7 @@
 },
 "skrynia-app-core::conflicts content_in_the_bin_comes_back_here": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1544,8 +1550,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.767
+"runs": 9,
+"seconds": 0.855
 },
 "windows": {
 "failed": 0,
@@ -1557,7 +1563,7 @@
 },
 "skrynia-app-core::conflicts replace_puts_the_old_file_in_the_bin": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1568,8 +1574,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.758
+"runs": 9,
+"seconds": 0.836
 },
 "windows": {
 "failed": 0,
@@ -1581,7 +1587,7 @@
 },
 "skrynia-app-core::conflicts same_name_other_content_asks_and_keep_both_adds_2": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1592,8 +1598,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.833
+"runs": 9,
+"seconds": 0.937
 },
 "windows": {
 "failed": 0,
@@ -1605,7 +1611,7 @@
 },
 "skrynia-app-core::conflicts the_same_file_in_its_folder_offers_skip_or_both": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1616,8 +1622,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.741
+"runs": 9,
+"seconds": 0.827
 },
 "windows": {
 "failed": 0,
@@ -1629,7 +1635,7 @@
 },
 "skrynia-app-core::kept_pages a_page_is_kept_until_the_archive_changes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1640,8 +1646,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.642
+"runs": 9,
+"seconds": 2.907
 },
 "windows": {
 "failed": 0,
@@ -1653,13 +1659,19 @@
 },
 "skrynia-app-core::layers a_folder_he_called_a_project_stays_one": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.767
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.532
 },
 "windows": {
 "failed": 0,
@@ -1671,13 +1683,19 @@
 },
 "skrynia-app-core::layers a_folder_he_called_just_a_folder_is_not_made_a_project_again": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.692
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.384
 },
 "windows": {
 "failed": 0,
@@ -1689,13 +1707,19 @@
 },
 "skrynia-app-core::layers a_named_face_stays_when_the_label_is_put_on_the_file_too": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.231
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.088
 },
 "windows": {
 "failed": 0,
@@ -1707,13 +1731,19 @@
 },
 "skrynia-app-core::layers an_answer_counts_the_same_before_and_after_the_archives_work": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 1.138
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.5
 },
 "windows": {
 "failed": 0,
@@ -1725,13 +1755,19 @@
 },
 "skrynia-app-core::layers his_date_is_the_base_and_the_archives_own_comes_back_without_it": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.97
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.411
 },
 "windows": {
 "failed": 0,
@@ -1743,13 +1779,19 @@
 },
 "skrynia-app-core::layers his_word_on_sensitive_stands_over_what_is_found_in_the_text": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.761
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.475
 },
 "windows": {
 "failed": 0,
@@ -1761,13 +1803,19 @@
 },
 "skrynia-app-core::layers named_faces_go_with_the_label_into_the_one_it_is_merged_with": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.285
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.216
 },
 "windows": {
 "failed": 0,
@@ -1779,13 +1827,19 @@
 },
 "skrynia-app-core::layers proposals_are_built_on_his_labels_and_follow_a_later_answer": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 3.733
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 2.564
 },
 "windows": {
 "failed": 0,
@@ -1797,13 +1851,19 @@
 },
 "skrynia-app-core::layers the_archive_works_with_no_answer_at_all": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.627
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.407
 },
 "windows": {
 "failed": 0,
@@ -1815,13 +1875,19 @@
 },
 "skrynia-app-core::layers the_archives_work_never_changes_what_he_said": {
 "first": "2026-12-25T12:20:43Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
 "flaky": 0,
 "runs": 1,
 "seconds": 0.819
+},
+"mac": {
+"failed": 0,
+"flaky": 0,
+"runs": 1,
+"seconds": 0.542
 },
 "windows": {
 "failed": 0,
@@ -1833,7 +1899,7 @@
 },
 "skrynia-app-core::many all_spaces_put_together": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1844,8 +1910,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.856
+"runs": 9,
+"seconds": 3.145
 },
 "windows": {
 "failed": 0,
@@ -1857,7 +1923,7 @@
 },
 "skrynia-app-core::many tags_go_on_and_off": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1868,8 +1934,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.14
+"runs": 9,
+"seconds": 0.152
 },
 "windows": {
 "failed": 0,
@@ -1881,7 +1947,7 @@
 },
 "skrynia-app-core::many the_emoji_lives_in_the_space": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1892,8 +1958,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.544
+"runs": 9,
+"seconds": 0.599
 },
 "windows": {
 "failed": 0,
@@ -1905,7 +1971,7 @@
 },
 "skrynia-app-core::place an_old_archive_moves_while_it_is_open": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1916,8 +1982,8 @@
 "mac": {
 "failed": 2,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.678
+"runs": 9,
+"seconds": 3.066
 },
 "windows": {
 "failed": 0,
@@ -1929,7 +1995,7 @@
 },
 "skrynia-app-core::place his_labels_go_with_the_folder": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1940,8 +2006,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.052
+"runs": 9,
+"seconds": 3.389
 },
 "windows": {
 "failed": 0,
@@ -1953,7 +2019,7 @@
 },
 "skrynia-app-core::place the_journal_takes_the_place_of_the_copy": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1964,8 +2030,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.538
+"runs": 9,
+"seconds": 3.939
 },
 "windows": {
 "failed": 0,
@@ -1977,7 +2043,7 @@
 },
 "skrynia-app-core::place with_no_room_everything_works_from_the_folder_and_the_window_says_so": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -1988,8 +2054,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.911
+"runs": 9,
+"seconds": 0.997
 },
 "windows": {
 "failed": 0,
@@ -2001,7 +2067,7 @@
 },
 "skrynia-app-core::story a_new_event_needs_a_name_and_only_the_chosen_photos": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2012,8 +2078,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.08
+"runs": 9,
+"seconds": 2.389
 },
 "windows": {
 "failed": 0,
@@ -2025,7 +2091,7 @@
 },
 "skrynia-app-core::story a_story_proposes_and_only_a_yes_changes_the_archive": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2036,8 +2102,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.979
+"runs": 9,
+"seconds": 1.1
 },
 "windows": {
 "failed": 0,
@@ -2049,7 +2115,7 @@
 },
 "skrynia-app-core::story a_waiting_story_is_read_and_voice_notes_go_first": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2060,8 +2126,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.154
+"runs": 9,
+"seconds": 4.82
 },
 "windows": {
 "failed": 0,
@@ -2073,7 +2139,7 @@
 },
 "skrynia-app-core::story an_imported_voice_note_is_read_before_other_files": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2084,8 +2150,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.818
+"runs": 9,
+"seconds": 0.938
 },
 "windows": {
 "failed": 0,
@@ -2097,7 +2163,7 @@
 },
 "skrynia-app::nav_history back_and_forward_keep_every_step": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2108,8 +2174,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.837
+"runs": 9,
+"seconds": 4.291
 },
 "windows": {
 "failed": 0,
@@ -2121,7 +2187,7 @@
 },
 "skrynia-app::ui_names no_global_name_is_defined_twice": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2132,8 +2198,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.288
+"runs": 9,
+"seconds": 0.311
 },
 "windows": {
 "failed": 0,
@@ -2145,7 +2211,7 @@
 },
 "skrynia-changes line::tests::a_header_reads_back": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2156,8 +2222,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.178
+"runs": 9,
+"seconds": 0.202
 },
 "windows": {
 "failed": 0,
@@ -2169,7 +2235,7 @@
 },
 "skrynia-changes line::tests::a_line_reads_back_and_shows_any_damage": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2180,8 +2246,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.12
+"runs": 9,
+"seconds": 0.138
 },
 "windows": {
 "failed": 0,
@@ -2193,7 +2259,7 @@
 },
 "skrynia-changes line::tests::only_named_kinds_leave_his_part": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2204,8 +2270,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.109
+"runs": 9,
+"seconds": 0.131
 },
 "windows": {
 "failed": 0,
@@ -2217,7 +2283,7 @@
 },
 "skrynia-changes notes::tests::a_journal_names_only_notes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2228,8 +2294,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.102
+"runs": 9,
+"seconds": 0.124
 },
 "windows": {
 "failed": 0,
@@ -2241,7 +2307,7 @@
 },
 "skrynia-changes notes::tests::a_note_reads_back_as_it_was_written": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2252,8 +2318,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.124
+"runs": 9,
+"seconds": 0.147
 },
 "windows": {
 "failed": 0,
@@ -2265,7 +2331,7 @@
 },
 "skrynia-changes state::tests::a_deletion_covers_only_what_it_had_seen": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2276,8 +2342,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.472
+"runs": 9,
+"seconds": 0.526
 },
 "windows": {
 "failed": 0,
@@ -2289,7 +2355,7 @@
 },
 "skrynia-changes state::tests::a_merged_label_takes_later_marks_along": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2300,8 +2366,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.376
+"runs": 9,
+"seconds": 0.428
 },
 "windows": {
 "failed": 0,
@@ -2313,7 +2379,7 @@
 },
 "skrynia-changes state::tests::different_fields_stay_and_the_newer_value_of_one_field_wins": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2324,8 +2390,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.169
+"runs": 9,
+"seconds": 0.202
 },
 "windows": {
 "failed": 0,
@@ -2337,7 +2403,7 @@
 },
 "skrynia-cli::cli a_copy_of_an_archive_is_never_imported_into": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2348,8 +2414,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.464
+"runs": 9,
+"seconds": 5.015
 },
 "windows": {
 "failed": 0,
@@ -2361,7 +2427,7 @@
 },
 "skrynia-cli::cli an_unknown_command_shows_the_help": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2372,8 +2438,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.197
+"runs": 9,
+"seconds": 0.221
 },
 "windows": {
 "failed": 0,
@@ -2385,7 +2451,7 @@
 },
 "skrynia-cli::cli import_status_search_and_text": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2396,8 +2462,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.009
+"runs": 9,
+"seconds": 4.508
 },
 "windows": {
 "failed": 0,
@@ -2409,7 +2475,7 @@
 },
 "skrynia-describe job::tests::a_russian_answer_is_asked_again": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2420,8 +2486,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.228
+"runs": 9,
+"seconds": 0.246
 },
 "windows": {
 "failed": 0,
@@ -2433,7 +2499,7 @@
 },
 "skrynia-describe job::tests::answers_are_read_as_json_or_text": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2444,8 +2510,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.098
+"runs": 9,
+"seconds": 0.113
 },
 "windows": {
 "failed": 0,
@@ -2457,7 +2523,7 @@
 },
 "skrynia-describe job::tests::language_is_checked": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2468,8 +2534,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.107
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -2481,7 +2547,7 @@
 },
 "skrynia-describe server::tests::args_put_the_model_where_it_fits": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2492,8 +2558,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.113
+"runs": 9,
+"seconds": 0.129
 },
 "windows": {
 "failed": 0,
@@ -2505,7 +2571,7 @@
 },
 "skrynia-describe server::tests::base64_matches_the_standard": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2516,8 +2582,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.106
+"runs": 9,
+"seconds": 0.119
 },
 "windows": {
 "failed": 0,
@@ -2529,7 +2595,7 @@
 },
 "skrynia-describe server::tests::the_request_carries_the_picture": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2540,8 +2606,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.111
+"runs": 9,
+"seconds": 0.128
 },
 "windows": {
 "failed": 0,
@@ -2553,7 +2619,7 @@
 },
 "skrynia-describe tests::a_big_card_gets_the_best_ukrainian": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2564,8 +2630,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.105
+"runs": 9,
+"seconds": 0.12
 },
 "windows": {
 "failed": 0,
@@ -2577,7 +2643,7 @@
 },
 "skrynia-describe tests::gtx_1070_gets_the_8b_model_and_12b_is_slow": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2588,8 +2654,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.1
+"runs": 9,
+"seconds": 0.113
 },
 "windows": {
 "failed": 0,
@@ -2601,7 +2667,7 @@
 },
 "skrynia-describe tests::names_are_read_from_what_the_user_types": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2612,8 +2678,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.091
+"runs": 9,
+"seconds": 0.102
 },
 "windows": {
 "failed": 0,
@@ -2625,7 +2691,7 @@
 },
 "skrynia-describe tests::own_models_are_kept_and_chosen": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2636,8 +2702,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.151
+"runs": 9,
+"seconds": 0.17
 },
 "windows": {
 "failed": 0,
@@ -2649,7 +2715,7 @@
 },
 "skrynia-describe tests::runtime_address_is_the_pinned_build": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2660,8 +2726,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.099
+"runs": 9,
+"seconds": 0.114
 },
 "windows": {
 "failed": 0,
@@ -2673,7 +2739,7 @@
 },
 "skrynia-describe tests::the_catalog_reads": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2684,8 +2750,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.106
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -2697,7 +2763,7 @@
 },
 "skrynia-describe tests::the_right_files_are_picked_from_a_repository": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2708,8 +2774,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.119
+"runs": 9,
+"seconds": 0.132
 },
 "windows": {
 "failed": 0,
@@ -2721,7 +2787,7 @@
 },
 "skrynia-describe tests::there_is_always_a_choice_on_a_weak_computer": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2732,8 +2798,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.108
+"runs": 9,
+"seconds": 0.126
 },
 "windows": {
 "failed": 0,
@@ -2745,7 +2811,7 @@
 },
 "skrynia-describe::job photos_are_described_once_and_found_by_the_description": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2756,8 +2822,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.562
+"runs": 9,
+"seconds": 2.816
 },
 "windows": {
 "failed": 0,
@@ -2769,7 +2835,7 @@
 },
 "skrynia-device bench::tests::best_gpu_compares_with_the_processor": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2780,8 +2846,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.152
+"runs": 9,
+"seconds": 0.166
 },
 "windows": {
 "failed": 0,
@@ -2793,7 +2859,7 @@
 },
 "skrynia-device bench::tests::the_quick_parts_measure_something": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2804,8 +2870,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.937
+"runs": 9,
+"seconds": 1.049
 },
 "windows": {
 "failed": 0,
@@ -2817,7 +2883,7 @@
 },
 "skrynia-device probe::tests::display_adapters_from_the_registry": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2828,8 +2894,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.144
+"runs": 9,
+"seconds": 0.161
 },
 "windows": {
 "failed": 0,
@@ -2841,7 +2907,7 @@
 },
 "skrynia-device probe::tests::fingerprint_follows_hardware_not_name_or_free_memory": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2852,8 +2918,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.382
+"runs": 9,
+"seconds": 0.454
 },
 "windows": {
 "failed": 0,
@@ -2865,7 +2931,7 @@
 },
 "skrynia-device probe::tests::meminfo_in_mib": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2876,8 +2942,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.1
+"runs": 9,
+"seconds": 0.113
 },
 "windows": {
 "failed": 0,
@@ -2889,7 +2955,7 @@
 },
 "skrynia-device probe::tests::nvidia_smi_lines_and_merge": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2900,8 +2966,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.14
+"runs": 9,
+"seconds": 0.155
 },
 "windows": {
 "failed": 0,
@@ -2913,7 +2979,7 @@
 },
 "skrynia-device probe::tests::this_device_says_how_much_memory_it_has": {
 "first": "2026-12-25T06:09:24Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2924,8 +2990,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 7,
-"seconds": 0.309
+"runs": 8,
+"seconds": 0.382
 },
 "windows": {
 "failed": 0,
@@ -2937,7 +3003,7 @@
 },
 "skrynia-device probe::tests::vm_stat_of_a_mac_in_mib": {
 "first": "2026-12-25T06:09:24Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2948,8 +3014,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 7,
-"seconds": 0.107
+"runs": 8,
+"seconds": 0.125
 },
 "windows": {
 "failed": 0,
@@ -2961,7 +3027,7 @@
 },
 "skrynia-device profile::tests::a_card_that_is_not_faster_is_not_used": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2972,8 +3038,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.136
+"runs": 9,
+"seconds": 0.15
 },
 "windows": {
 "failed": 0,
@@ -2985,7 +3051,7 @@
 },
 "skrynia-device profile::tests::a_slow_small_laptop_gets_light_models_and_fewer_frames": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -2996,8 +3062,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.123
+"runs": 9,
+"seconds": 0.139
 },
 "windows": {
 "failed": 0,
@@ -3009,7 +3075,7 @@
 },
 "skrynia-device profile::tests::gtx1070_takes_cuda_when_the_test_finds_it_faster": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3020,8 +3086,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.112
+"runs": 9,
+"seconds": 0.127
 },
 "windows": {
 "failed": 0,
@@ -3033,7 +3099,7 @@
 },
 "skrynia-device profile::tests::gtx1070_without_a_runtime_yet_gets_the_big_model_on_directml": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3044,8 +3110,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.122
+"runs": 9,
+"seconds": 0.135
 },
 "windows": {
 "failed": 0,
@@ -3057,7 +3123,7 @@
 },
 "skrynia-device profile::tests::linux_with_nvidia_uses_cuda_and_mac_uses_the_processor": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3068,8 +3134,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.108
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -3081,7 +3147,7 @@
 },
 "skrynia-device profile::tests::little_free_disk_means_a_smaller_model": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3092,8 +3158,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.1
+"runs": 9,
+"seconds": 0.115
 },
 "windows": {
 "failed": 0,
@@ -3105,7 +3171,7 @@
 },
 "skrynia-device profile::tests::options_hold_the_proposal_and_no_int8_on_the_card": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3116,8 +3182,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.104
+"runs": 9,
+"seconds": 0.119
 },
 "windows": {
 "failed": 0,
@@ -3129,7 +3195,7 @@
 },
 "skrynia-device profile::tests::picks_survive_json": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3140,8 +3206,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.104
+"runs": 9,
+"seconds": 0.12
 },
 "windows": {
 "failed": 0,
@@ -3153,7 +3219,7 @@
 },
 "skrynia-device profile::tests::zenbook_runs_on_the_processor_until_the_test_says_otherwise": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3164,8 +3230,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.104
+"runs": 9,
+"seconds": 0.118
 },
 "windows": {
 "failed": 0,
@@ -3177,7 +3243,7 @@
 },
 "skrynia-device state::tests::a_new_check_only_proposes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3188,8 +3254,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.107
+"runs": 9,
+"seconds": 0.124
 },
 "windows": {
 "failed": 0,
@@ -3201,7 +3267,7 @@
 },
 "skrynia-device state::tests::new_hardware_is_noticed_and_the_old_choice_stays": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3212,8 +3278,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.136
+"runs": 9,
+"seconds": 0.158
 },
 "windows": {
 "failed": 0,
@@ -3225,7 +3291,7 @@
 },
 "skrynia-device state::tests::nothing_is_confirmed_until_the_user_says_so": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3236,8 +3302,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.138
+"runs": 9,
+"seconds": 0.155
 },
 "windows": {
 "failed": 0,
@@ -3249,7 +3315,7 @@
 },
 "skrynia-device state::tests::the_user_overrides_any_pick": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3260,8 +3326,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.115
+"runs": 9,
+"seconds": 0.137
 },
 "windows": {
 "failed": 0,
@@ -3273,7 +3339,7 @@
 },
 "skrynia-device::onnx the_tiny_model_runs_on_the_processor_and_other_places_say_why_not": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3284,8 +3350,8 @@
 "mac": {
 "failed": 1,
 "flaky": 0,
-"runs": 8,
-"seconds": 11.178
+"runs": 9,
+"seconds": 12.544
 },
 "windows": {
 "failed": 0,
@@ -3297,7 +3363,7 @@
 },
 "skrynia-faces align::tests::crop_puts_the_points_on_the_template": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3308,8 +3374,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.163
+"runs": 9,
+"seconds": 0.19
 },
 "windows": {
 "failed": 0,
@@ -3321,7 +3387,7 @@
 },
 "skrynia-faces align::tests::similarity_recovers_a_turn_and_scale": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3332,8 +3398,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.102
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -3345,7 +3411,7 @@
 },
 "skrynia-faces align::tests::turn_and_sharpness": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3356,8 +3422,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.124
+"runs": 9,
+"seconds": 0.143
 },
 "windows": {
 "failed": 0,
@@ -3369,7 +3435,7 @@
 },
 "skrynia-faces detect::tests::heads_become_faces_in_picture_pixels": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3380,8 +3446,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.121
+"runs": 9,
+"seconds": 0.138
 },
 "windows": {
 "failed": 0,
@@ -3393,7 +3459,7 @@
 },
 "skrynia-faces detect::tests::input_is_bgr_and_padded": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3404,8 +3470,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.145
+"runs": 9,
+"seconds": 0.159
 },
 "windows": {
 "failed": 0,
@@ -3417,7 +3483,7 @@
 },
 "skrynia-faces detect::tests::wrong_head_size_is_an_error": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3428,8 +3494,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.111
+"runs": 9,
+"seconds": 0.127
 },
 "windows": {
 "failed": 0,
@@ -3441,7 +3507,7 @@
 },
 "skrynia-faces onnx::tests::missing_models_are_named_and_levels_read": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3452,8 +3518,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.121
+"runs": 9,
+"seconds": 0.138
 },
 "windows": {
 "failed": 0,
@@ -3465,7 +3531,7 @@
 },
 "skrynia-faces people::tests::groups_need_average_likeness_not_a_chain": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3476,8 +3542,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.13
 },
 "windows": {
 "failed": 0,
@@ -3489,7 +3555,7 @@
 },
 "skrynia-faces people::tests::statements_hold": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3500,8 +3566,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.125
+"runs": 9,
+"seconds": 0.138
 },
 "windows": {
 "failed": 0,
@@ -3513,7 +3579,7 @@
 },
 "skrynia-faces people::tests::two_faces_of_one_picture_are_two_people": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3524,8 +3590,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.136
+"runs": 9,
+"seconds": 0.151
 },
 "windows": {
 "failed": 0,
@@ -3537,7 +3603,7 @@
 },
 "skrynia-faces::faces a_person_in_a_video_is_one_face_followed_through_it": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3548,8 +3614,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.992
+"runs": 9,
+"seconds": 6.916
 },
 "windows": {
 "failed": 0,
@@ -3561,7 +3627,7 @@
 },
 "skrynia-faces::faces faces_are_found_grouped_and_named_only_by_the_user": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3572,8 +3638,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.822
+"runs": 9,
+"seconds": 4.622
 },
 "windows": {
 "failed": 0,
@@ -3585,7 +3651,7 @@
 },
 "skrynia-faces::faces one_person_on_most_faces_is_still_one_group": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3596,8 +3662,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 28.619
+"runs": 9,
+"seconds": 31.748
 },
 "windows": {
 "failed": 0,
@@ -3609,7 +3675,7 @@
 },
 "skrynia-graphs facts::tests::camera_names_give_their_sequence": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3620,8 +3686,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.143
+"runs": 9,
+"seconds": 0.162
 },
 "windows": {
 "failed": 0,
@@ -3633,7 +3699,7 @@
 },
 "skrynia-graphs fields::tests::a_label_votes_only_where_it_is": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3644,8 +3710,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.133
+"runs": 9,
+"seconds": 0.147
 },
 "windows": {
 "failed": 0,
@@ -3657,7 +3723,7 @@
 },
 "skrynia-graphs fields::tests::every_scale_says_its_own": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3668,8 +3734,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.121
+"runs": 9,
+"seconds": 0.136
 },
 "windows": {
 "failed": 0,
@@ -3681,7 +3747,7 @@
 },
 "skrynia-graphs fields::tests::fields_compare_by_type": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3692,8 +3758,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.121
+"runs": 9,
+"seconds": 0.137
 },
 "windows": {
 "failed": 0,
@@ -3705,7 +3771,7 @@
 },
 "skrynia-graphs fusion::tests::average_linkage_cuts_without_chains": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3716,8 +3782,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.118
+"runs": 9,
+"seconds": 0.135
 },
 "windows": {
 "failed": 0,
@@ -3729,7 +3795,7 @@
 },
 "skrynia-graphs fusion::tests::erfc_matches_known_values": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3740,8 +3806,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.118
+"runs": 9,
+"seconds": 0.135
 },
 "windows": {
 "failed": 0,
@@ -3753,7 +3819,7 @@
 },
 "skrynia-graphs fusion::tests::pool_adjacent_violators_keeps_order": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3764,8 +3830,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.114
+"runs": 9,
+"seconds": 0.131
 },
 "windows": {
 "failed": 0,
@@ -3777,7 +3843,7 @@
 },
 "skrynia-graphs graphs::tests::hashes_differ_by_their_bits": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3788,8 +3854,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.118
+"runs": 9,
+"seconds": 0.134
 },
 "windows": {
 "failed": 0,
@@ -3801,7 +3867,7 @@
 },
 "skrynia-graphs graphs::tests::separation_cut_picks_the_widest_gap": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3812,8 +3878,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.105
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -3825,7 +3891,7 @@
 },
 "skrynia-graphs labelcheck::tests::extra_merge_split_and_the_colour_rule": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3836,8 +3902,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.371
+"runs": 9,
+"seconds": 0.425
 },
 "windows": {
 "failed": 0,
@@ -3849,7 +3915,7 @@
 },
 "skrynia-graphs labelcheck::tests::finds_a_missing_label_and_not_from_the_background": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3860,8 +3926,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.175
+"runs": 9,
+"seconds": 0.2
 },
 "windows": {
 "failed": 0,
@@ -3873,7 +3939,7 @@
 },
 "skrynia-graphs labelcheck::tests::names_compare_across_alphabets": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3884,8 +3950,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.108
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -3897,7 +3963,7 @@
 },
 "skrynia-graphs rng::tests::numpy_rng_matches_known_values": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3908,8 +3974,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.13
 },
 "windows": {
 "failed": 0,
@@ -3921,7 +3987,7 @@
 },
 "skrynia-graphs rng::tests::python_random_matches_known_values": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3932,8 +3998,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.136
+"runs": 9,
+"seconds": 0.153
 },
 "windows": {
 "failed": 0,
@@ -3945,7 +4011,7 @@
 },
 "skrynia-graphs series::tests::a_series_is_a_clique_of_alike_visits": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3956,8 +4022,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.117
+"runs": 9,
+"seconds": 0.131
 },
 "windows": {
 "failed": 0,
@@ -3969,7 +4035,7 @@
 },
 "skrynia-graphs series::tests::hours_wrap_around_midnight": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -3980,8 +4046,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.117
+"runs": 9,
+"seconds": 0.134
 },
 "windows": {
 "failed": 0,
@@ -3993,7 +4059,7 @@
 },
 "skrynia-graphs suggest::tests::a_suggestion_names_every_anchor_that_reached_it": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4004,8 +4070,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.12
+"runs": 9,
+"seconds": 0.137
 },
 "windows": {
 "failed": 0,
@@ -4017,7 +4083,7 @@
 },
 "skrynia-graphs suggest::tests::an_existing_label_is_not_proposed_again": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4028,8 +4094,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.118
+"runs": 9,
+"seconds": 0.136
 },
 "windows": {
 "failed": 0,
@@ -4041,7 +4107,7 @@
 },
 "skrynia-graphs suggest::tests::influence_keeps_the_strongest_path_and_skips_anchors": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4052,8 +4118,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.137
+"runs": 9,
+"seconds": 0.153
 },
 "windows": {
 "failed": 0,
@@ -4065,7 +4131,7 @@
 },
 "skrynia-graphs suggest::tests::trust_starts_at_nine_in_ten_and_learns": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4076,8 +4142,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.133
+"runs": 9,
+"seconds": 0.147
 },
 "windows": {
 "failed": 0,
@@ -4089,7 +4155,7 @@
 },
 "skrynia-graphs weigh::tests::answers_move_the_shares": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4100,8 +4166,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.155
+"runs": 9,
+"seconds": 0.182
 },
 "windows": {
 "failed": 0,
@@ -4113,7 +4179,7 @@
 },
 "skrynia-graphs weigh::tests::copies_of_one_witness_share_one_vote": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4124,8 +4190,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.146
+"runs": 9,
+"seconds": 0.169
 },
 "windows": {
 "failed": 0,
@@ -4137,7 +4203,7 @@
 },
 "skrynia-graphs weigh::tests::his_own_labels_teach_with_no_button_pressed": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4148,8 +4214,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.108
+"runs": 9,
+"seconds": 0.125
 },
 "windows": {
 "failed": 0,
@@ -4161,7 +4227,7 @@
 },
 "skrynia-graphs::python_reference rust_and_python_agree_on_graphs_events_things_suggestions_and_series": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4172,8 +4238,8 @@
 "mac": {
 "failed": 1,
 "flaky": 0,
-"runs": 8,
-"seconds": 32.424
+"runs": 9,
+"seconds": 36.141
 },
 "windows": {
 "failed": 0,
@@ -4185,7 +4251,7 @@
 },
 "skrynia-home::home a_copy_of_the_folder_gets_its_own_database_with_his_labels": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4196,8 +4262,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.9
+"runs": 9,
+"seconds": 2.096
 },
 "windows": {
 "failed": 0,
@@ -4209,7 +4275,7 @@
 },
 "skrynia-home::home a_database_another_window_holds_is_left_alone": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4220,8 +4286,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.81
+"runs": 9,
+"seconds": 0.913
 },
 "windows": {
 "failed": 0,
@@ -4233,7 +4299,7 @@
 },
 "skrynia-home::home a_folder_that_lost_its_service_folder_is_known_by_its_files": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4244,8 +4310,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.979
+"runs": 9,
+"seconds": 1.102
 },
 "windows": {
 "failed": 0,
@@ -4257,7 +4323,7 @@
 },
 "skrynia-home::home a_move_cut_off_anywhere_finishes_at_the_next_start": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4268,8 +4334,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.942
+"runs": 9,
+"seconds": 6.572
 },
 "windows": {
 "failed": 0,
@@ -4281,7 +4347,7 @@
 },
 "skrynia-home::home a_moved_folder_written_another_way_keeps_its_files": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4292,8 +4358,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.942
+"runs": 9,
+"seconds": 1.032
 },
 "windows": {
 "failed": 0,
@@ -4305,7 +4371,7 @@
 },
 "skrynia-home::home a_moved_or_renamed_folder_keeps_its_database": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4316,8 +4382,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.881
+"runs": 9,
+"seconds": 0.97
 },
 "windows": {
 "failed": 0,
@@ -4329,7 +4395,7 @@
 },
 "skrynia-home::home an_old_space_moves_and_keeps_everything": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4340,8 +4406,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.861
+"runs": 9,
+"seconds": 0.929
 },
 "windows": {
 "failed": 0,
@@ -4353,7 +4419,7 @@
 },
 "skrynia-home::home another_name_of_the_same_folder_is_the_same_space": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4364,8 +4430,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.972
+"runs": 9,
+"seconds": 1.039
 }
 }
 },
@@ -4383,7 +4449,7 @@
 },
 "skrynia-home::home models_become_one_set_for_every_space": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4394,8 +4460,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.5
+"runs": 9,
+"seconds": 1.647
 },
 "windows": {
 "failed": 0,
@@ -4407,7 +4473,7 @@
 },
 "skrynia-home::home on_another_computer_his_labels_are_there_and_files_are_read_again": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4418,8 +4484,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.145
+"runs": 9,
+"seconds": 2.33
 },
 "windows": {
 "failed": 0,
@@ -4431,7 +4497,7 @@
 },
 "skrynia-home::home previews_move_and_nothing_moves_without_room": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4442,8 +4508,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.929
+"runs": 9,
+"seconds": 1.004
 },
 "windows": {
 "failed": 0,
@@ -4455,7 +4521,7 @@
 },
 "skrynia-home::home unwritten_changes_come_along": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4466,8 +4532,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.121
+"runs": 9,
+"seconds": 1.202
 },
 "windows": {
 "failed": 0,
@@ -4479,7 +4545,7 @@
 },
 "skrynia-home::home with_no_room_the_database_stays_and_works": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4490,8 +4556,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.888
+"runs": 9,
+"seconds": 0.997
 },
 "windows": {
 "failed": 0,
@@ -4503,7 +4569,7 @@
 },
 "skrynia-import dates::tests::exif_text_forms": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4514,8 +4580,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.258
+"runs": 9,
+"seconds": 0.283
 },
 "windows": {
 "failed": 0,
@@ -4527,7 +4593,7 @@
 },
 "skrynia-import dupmodel::tests::a_newer_answer_replaces_the_older_one_and_the_file_round_trips": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4538,8 +4604,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.138
+"runs": 9,
+"seconds": 0.158
 },
 "windows": {
 "failed": 0,
@@ -4551,7 +4617,7 @@
 },
 "skrynia-import dupmodel::tests::answers_teach_the_model_after_enough_of_them": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4562,8 +4628,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.162
+"runs": 9,
+"seconds": 2.378
 },
 "windows": {
 "failed": 0,
@@ -4575,7 +4641,7 @@
 },
 "skrynia-import dupmodel::tests::defaults_keep_what_the_detector_finds": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4586,8 +4652,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.124
+"runs": 9,
+"seconds": 0.145
 },
 "windows": {
 "failed": 0,
@@ -4599,7 +4665,7 @@
 },
 "skrynia-import media::tests::tells_h264_from_hevc": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4610,8 +4676,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.147
+"runs": 9,
+"seconds": 0.166
 },
 "windows": {
 "failed": 0,
@@ -4623,7 +4689,7 @@
 },
 "skrynia-import names::tests::extensions": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4634,8 +4700,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.126
+"runs": 9,
+"seconds": 0.145
 },
 "windows": {
 "failed": 0,
@@ -4647,7 +4713,7 @@
 },
 "skrynia-import names::tests::python_examples": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4658,8 +4724,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.237
+"runs": 9,
+"seconds": 0.269
 },
 "windows": {
 "failed": 0,
@@ -4671,7 +4737,7 @@
 },
 "skrynia-import names::tests::words_split_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4682,8 +4748,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.208
+"runs": 9,
+"seconds": 0.24
 },
 "windows": {
 "failed": 0,
@@ -4695,7 +4761,7 @@
 },
 "skrynia-import pytime::tests::rounding_carries_into_the_next_second": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4706,8 +4772,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.111
+"runs": 9,
+"seconds": 0.127
 },
 "windows": {
 "failed": 0,
@@ -4719,7 +4785,7 @@
 },
 "skrynia-import::arrange a_held_file_is_left_for_next_time_and_the_rest_move": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4730,14 +4796,14 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 14.657
+"runs": 9,
+"seconds": 16.376
 }
 }
 },
 "skrynia-import::arrange a_run_cut_off_by_the_earlier_version_is_finished": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4748,8 +4814,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.762
+"runs": 9,
+"seconds": 0.882
 },
 "windows": {
 "failed": 0,
@@ -4761,7 +4827,7 @@
 },
 "skrynia-import::arrange a_run_cut_off_midway_goes_on_with_its_own_names": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4772,8 +4838,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.806
+"runs": 9,
+"seconds": 0.92
 },
 "windows": {
 "failed": 0,
@@ -4785,7 +4851,7 @@
 },
 "skrynia-import::arrange an_archive_moved_to_another_folder_finds_its_originals": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4796,8 +4862,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.805
+"runs": 9,
+"seconds": 0.902
 },
 "windows": {
 "failed": 0,
@@ -4809,7 +4875,7 @@
 },
 "skrynia-import::arrange backslashes_in_the_database_are_no_trouble": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4820,8 +4886,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.752
+"runs": 9,
+"seconds": 0.857
 },
 "windows": {
 "failed": 0,
@@ -4833,7 +4899,7 @@
 },
 "skrynia-import::arrange old_folders_move_to_the_top_by_own_names": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4844,8 +4910,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.796
+"runs": 9,
+"seconds": 0.894
 },
 "windows": {
 "failed": 0,
@@ -4857,7 +4923,7 @@
 },
 "skrynia-import::arrange originals_that_are_still_where_recorded_are_left_alone": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4868,8 +4934,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.771
+"runs": 9,
+"seconds": 0.866
 },
 "windows": {
 "failed": 0,
@@ -4881,7 +4947,7 @@
 },
 "skrynia-import::arrange own_names_come_first_and_numbers_are_nobodys_own": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4892,8 +4958,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.646
+"runs": 9,
+"seconds": 0.729
 },
 "windows": {
 "failed": 0,
@@ -4905,7 +4971,7 @@
 },
 "skrynia-import::arrange the_systems_small_files_do_not_keep_a_folder_but_the_users_do": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4916,8 +4982,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.68
+"runs": 9,
+"seconds": 0.77
 },
 "windows": {
 "failed": 0,
@@ -4929,7 +4995,7 @@
 },
 "skrynia-import::import a_folder_of_only_copies_keeps_its_place": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4940,8 +5006,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.68
+"runs": 9,
+"seconds": 0.763
 },
 "windows": {
 "failed": 0,
@@ -4953,7 +5019,7 @@
 },
 "skrynia-import::import a_project_folder_is_kept_whole_without_generated_folders": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4964,8 +5030,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.621
+"runs": 9,
+"seconds": 0.698
 },
 "windows": {
 "failed": 0,
@@ -4977,7 +5043,7 @@
 },
 "skrynia-import::import a_second_import_reads_nothing_again": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -4988,8 +5054,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.708
+"runs": 9,
+"seconds": 0.784
 },
 "windows": {
 "failed": 0,
@@ -5001,7 +5067,7 @@
 },
 "skrynia-import::import adding_copies_loses_no_file": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5012,8 +5078,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.71
+"runs": 9,
+"seconds": 1.924
 },
 "windows": {
 "failed": 0,
@@ -5025,7 +5091,7 @@
 },
 "skrynia-import::import an_import_stopped_before_recording_reuses_the_copied_file": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5036,8 +5102,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.856
+"runs": 9,
+"seconds": 0.966
 },
 "windows": {
 "failed": 0,
@@ -5049,7 +5115,7 @@
 },
 "skrynia-import::import bytes_from_memory_are_stored_with_their_parent": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5060,8 +5126,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.642
+"runs": 9,
+"seconds": 0.717
 },
 "windows": {
 "failed": 0,
@@ -5073,7 +5139,7 @@
 },
 "skrynia-import::import check_finds_missing_changed_and_unknown_files": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5084,8 +5150,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.75
+"runs": 9,
+"seconds": 0.831
 },
 "windows": {
 "failed": 0,
@@ -5097,7 +5163,7 @@
 },
 "skrynia-import::import exact_copy_is_stored_once_with_both_origins": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5108,8 +5174,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.805
+"runs": 9,
+"seconds": 0.89
 },
 "windows": {
 "failed": 0,
@@ -5121,7 +5187,7 @@
 },
 "skrynia-import::import originals_are_filed_by_date": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5132,8 +5198,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.868
+"runs": 9,
+"seconds": 0.966
 },
 "windows": {
 "failed": 0,
@@ -5145,7 +5211,7 @@
 },
 "skrynia-import::import the_users_write_is_not_held_up_by_an_import": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5156,8 +5222,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 19.045
+"runs": 9,
+"seconds": 21.99
 },
 "windows": {
 "failed": 0,
@@ -5169,7 +5235,7 @@
 },
 "skrynia-import::python_interop python_and_rust_import_and_find_duplicates_alike": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5180,8 +5246,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 21.15
+"runs": 9,
+"seconds": 24.785
 },
 "windows": {
 "failed": 0,
@@ -5193,7 +5259,7 @@
 },
 "skrynia-import::python_reference duplicate_groups_match_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5204,8 +5270,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.69
+"runs": 9,
+"seconds": 0.755
 },
 "windows": {
 "failed": 0,
@@ -5217,7 +5283,7 @@
 },
 "skrynia-import::python_reference exif_dates_match_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5228,8 +5294,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.344
+"runs": 9,
+"seconds": 0.379
 },
 "windows": {
 "failed": 0,
@@ -5241,7 +5307,7 @@
 },
 "skrynia-import::python_reference file_name_signals_match_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5252,8 +5318,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.348
+"runs": 9,
+"seconds": 0.389
 },
 "windows": {
 "failed": 0,
@@ -5265,7 +5331,7 @@
 },
 "skrynia-import::python_reference import_rules_match_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5276,8 +5342,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.2
+"runs": 9,
+"seconds": 0.224
 },
 "windows": {
 "failed": 0,
@@ -5289,7 +5355,7 @@
 },
 "skrynia-import::python_reference sniff_matches_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5300,8 +5366,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.442
+"runs": 9,
+"seconds": 0.507
 },
 "windows": {
 "failed": 0,
@@ -5313,7 +5379,7 @@
 },
 "skrynia-labels name_key::tests::colour_variant_keeps_its_own_name": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5324,8 +5390,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.239
+"runs": 9,
+"seconds": 0.316
 },
 "windows": {
 "failed": 0,
@@ -5337,7 +5403,7 @@
 },
 "skrynia-labels name_key::tests::long_i_needs_consonants_and_final_e": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5348,8 +5414,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.129
 },
 "windows": {
 "failed": 0,
@@ -5361,7 +5427,7 @@
 },
 "skrynia-labels name_key::tests::shrike_in_both_alphabets_is_one_name": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5372,8 +5438,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.167
+"runs": 9,
+"seconds": 0.185
 },
 "windows": {
 "failed": 0,
@@ -5385,7 +5451,7 @@
 },
 "skrynia-labels source::tests::archive_guesses_are_proposals": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5396,8 +5462,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.107
+"runs": 9,
+"seconds": 0.119
 },
 "windows": {
 "failed": 0,
@@ -5409,7 +5475,7 @@
 },
 "skrynia-labels source::tests::the_user_sets_unless_he_confirmed": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5420,8 +5486,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.099
+"runs": 9,
+"seconds": 0.115
 },
 "windows": {
 "failed": 0,
@@ -5433,7 +5499,7 @@
 },
 "skrynia-labels tree::tests::known_kinds_go_to_their_branch": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5444,8 +5510,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.135
+"runs": 9,
+"seconds": 0.155
 },
 "windows": {
 "failed": 0,
@@ -5457,7 +5523,7 @@
 },
 "skrynia-labels tree::tests::unknown_kind_names_its_own_slice": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5468,8 +5534,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.134
+"runs": 9,
+"seconds": 0.148
 },
 "windows": {
 "failed": 0,
@@ -5481,7 +5547,7 @@
 },
 "skrynia-labels::python_reference branch_tables_match_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5492,8 +5558,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.319
+"runs": 9,
+"seconds": 0.356
 },
 "windows": {
 "failed": 0,
@@ -5505,7 +5571,7 @@
 },
 "skrynia-labels::python_reference membership_source_matches_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5516,8 +5582,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.291
+"runs": 9,
+"seconds": 0.327
 },
 "windows": {
 "failed": 0,
@@ -5529,7 +5595,7 @@
 },
 "skrynia-labels::python_reference name_key_matches_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5540,8 +5606,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.487
+"runs": 9,
+"seconds": 0.563
 },
 "windows": {
 "failed": 0,
@@ -5553,7 +5619,7 @@
 },
 "skrynia-labels::python_reference slice_name_matches_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5564,8 +5630,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.284
+"runs": 9,
+"seconds": 0.318
 },
 "windows": {
 "failed": 0,
@@ -5577,7 +5643,7 @@
 },
 "skrynia-media frames::tests::bmps_are_split_whole": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5588,8 +5654,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.128
+"runs": 9,
+"seconds": 0.147
 },
 "windows": {
 "failed": 0,
@@ -5601,7 +5667,7 @@
 },
 "skrynia-media frames::tests::spread_over_the_video": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5612,8 +5678,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.124
+"runs": 9,
+"seconds": 0.138
 },
 "windows": {
 "failed": 0,
@@ -5625,7 +5691,7 @@
 },
 "skrynia-media frames::tests::times_from_showinfo": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5636,8 +5702,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.13
+"runs": 9,
+"seconds": 0.145
 },
 "windows": {
 "failed": 0,
@@ -5649,7 +5715,7 @@
 },
 "skrynia-media playback::tests::copies_never_enlarge_and_keep_sides_even": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5660,8 +5726,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.109
+"runs": 9,
+"seconds": 0.124
 },
 "windows": {
 "failed": 0,
@@ -5673,7 +5739,7 @@
 },
 "skrynia-media playback::tests::decides_what_each_video_needs": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5684,8 +5750,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.153
+"runs": 9,
+"seconds": 0.17
 },
 "windows": {
 "failed": 0,
@@ -5697,7 +5763,7 @@
 },
 "skrynia-media::frames frames_are_spread_upright_and_small_enough": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5708,8 +5774,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 28.555
+"runs": 9,
+"seconds": 32.484
 },
 "windows": {
 "failed": 0,
@@ -5721,7 +5787,7 @@
 },
 "skrynia-media::frames sound_comes_as_16_khz_mono_and_a_silent_video_has_none": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5732,8 +5798,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.012
+"runs": 9,
+"seconds": 4.51
 },
 "windows": {
 "failed": 0,
@@ -5745,7 +5811,7 @@
 },
 "skrynia-media::playback a_broken_video_is_reported_not_retried_for_ever": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5756,8 +5822,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 5.686
+"runs": 9,
+"seconds": 6.244
 },
 "windows": {
 "failed": 0,
@@ -5769,7 +5835,7 @@
 },
 "skrynia-media::playback videos_that_do_not_play_get_copies_that_do": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5780,8 +5846,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 16.292
+"runs": 9,
+"seconds": 18.031
 },
 "windows": {
 "failed": 0,
@@ -5793,7 +5859,7 @@
 },
 "skrynia-ocr det::tests::a_map_with_two_lines_gives_two_boxes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5804,8 +5870,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.196
+"runs": 9,
+"seconds": 0.211
 },
 "windows": {
 "failed": 0,
@@ -5817,7 +5883,7 @@
 },
 "skrynia-ocr det::tests::sizes_are_multiples_of_32": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5828,8 +5894,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.149
+"runs": 9,
+"seconds": 0.168
 },
 "windows": {
 "failed": 0,
@@ -5841,7 +5907,7 @@
 },
 "skrynia-ocr documents::tests::affine_order": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5852,8 +5918,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.136
+"runs": 9,
+"seconds": 0.152
 },
 "windows": {
 "failed": 0,
@@ -5865,7 +5931,7 @@
 },
 "skrynia-ocr documents::tests::inline_images_removed": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5876,8 +5942,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.148
+"runs": 9,
+"seconds": 0.166
 },
 "windows": {
 "failed": 0,
@@ -5889,7 +5955,7 @@
 },
 "skrynia-ocr documents::tests::turns_round_trip": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5900,8 +5966,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.132
+"runs": 9,
+"seconds": 0.148
 },
 "windows": {
 "failed": 0,
@@ -5913,7 +5979,7 @@
 },
 "skrynia-ocr documents::tests::upright_turn": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5924,8 +5990,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.136
+"runs": 9,
+"seconds": 0.154
 },
 "windows": {
 "failed": 0,
@@ -5937,7 +6003,7 @@
 },
 "skrynia-ocr geometry::tests::a_square_is_its_own_rectangle": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5948,8 +6014,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.132
+"runs": 9,
+"seconds": 0.151
 },
 "windows": {
 "failed": 0,
@@ -5961,7 +6027,7 @@
 },
 "skrynia-ocr geometry::tests::finds_a_tilted_rectangle": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5972,8 +6038,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.157
+"runs": 9,
+"seconds": 0.172
 },
 "windows": {
 "failed": 0,
@@ -5985,7 +6051,7 @@
 },
 "skrynia-ocr onnx::tests::alphabet_gets_blank_and_space": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -5996,8 +6062,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.163
+"runs": 9,
+"seconds": 0.178
 },
 "windows": {
 "failed": 0,
@@ -6009,7 +6075,7 @@
 },
 "skrynia-ocr onnx::tests::missing_models_are_named": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6020,8 +6086,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.143
+"runs": 9,
+"seconds": 0.162
 },
 "windows": {
 "failed": 0,
@@ -6033,7 +6099,7 @@
 },
 "skrynia-ocr pipeline::tests::lines_read_left_to_right_then_down": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6044,8 +6110,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.139
+"runs": 9,
+"seconds": 0.153
 },
 "windows": {
 "failed": 0,
@@ -6057,7 +6123,7 @@
 },
 "skrynia-ocr place::tests::keys_go_both_ways_and_unknown_jobs_are_auto": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6068,8 +6134,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.121
+"runs": 9,
+"seconds": 0.134
 },
 "windows": {
 "failed": 0,
@@ -6081,7 +6147,7 @@
 },
 "skrynia-ocr rec::tests::a_tall_line_is_read_top_to_bottom": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6092,8 +6158,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.173
+"runs": 9,
+"seconds": 0.196
 },
 "windows": {
 "failed": 0,
@@ -6105,7 +6171,7 @@
 },
 "skrynia-ocr rec::tests::ctc_drops_repeats_and_blanks": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6116,8 +6182,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.132
+"runs": 9,
+"seconds": 0.147
 },
 "windows": {
 "failed": 0,
@@ -6129,7 +6195,7 @@
 },
 "skrynia-ocr rec::tests::pixels_are_sampled_from_the_line": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6140,8 +6206,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.178
+"runs": 9,
+"seconds": 0.199
 },
 "windows": {
 "failed": 0,
@@ -6153,7 +6219,7 @@
 },
 "skrynia-ocr rec::tests::words_get_their_part_of_the_line": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6164,8 +6230,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.186
+"runs": 9,
+"seconds": 0.207
 },
 "windows": {
 "failed": 0,
@@ -6177,7 +6243,7 @@
 },
 "skrynia-ocr::documents scanned_pages_and_pictures_in_documents_are_read_with_boxes_on_the_page": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6188,8 +6254,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.694
+"runs": 9,
+"seconds": 5.264
 },
 "windows": {
 "failed": 0,
@@ -6201,7 +6267,7 @@
 },
 "skrynia-ocr::job a_broken_model_stops_the_run_and_keeps_the_pictures_queued": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6212,8 +6278,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.103
+"runs": 9,
+"seconds": 3.416
 },
 "windows": {
 "failed": 0,
@@ -6225,7 +6291,7 @@
 },
 "skrynia-ocr::job text_in_a_video_is_read_from_its_frames": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6236,8 +6302,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 6.012
+"runs": 9,
+"seconds": 6.765
 },
 "windows": {
 "failed": 0,
@@ -6249,7 +6315,7 @@
 },
 "skrynia-ocr::job text_on_a_picture_is_found_searched_and_checked": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6260,8 +6326,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.944
+"runs": 9,
+"seconds": 5.532
 },
 "windows": {
 "failed": 0,
@@ -6273,7 +6339,7 @@
 },
 "skrynia-parse entities::tests::finds_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6284,8 +6350,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.789
+"runs": 9,
+"seconds": 0.884
 },
 "windows": {
 "failed": 0,
@@ -6297,7 +6363,7 @@
 },
 "skrynia-parse entities::tests::secrets_strong_and_weak": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6308,8 +6374,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.566
+"runs": 9,
+"seconds": 0.643
 },
 "windows": {
 "failed": 0,
@@ -6321,7 +6387,7 @@
 },
 "skrynia-parse exif::tests::camera_and_date": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6332,8 +6398,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.183
+"runs": 9,
+"seconds": 0.21
 },
 "windows": {
 "failed": 0,
@@ -6345,7 +6411,7 @@
 },
 "skrynia-parse exif::tests::camera_settings": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6356,8 +6422,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.115
+"runs": 9,
+"seconds": 0.13
 },
 "windows": {
 "failed": 0,
@@ -6369,7 +6435,7 @@
 },
 "skrynia-parse image::tests::hsv_wraps_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6380,8 +6446,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.126
+"runs": 9,
+"seconds": 0.145
 },
 "windows": {
 "failed": 0,
@@ -6393,7 +6459,7 @@
 },
 "skrynia-parse image::tests::rounding_is_pythons": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6404,8 +6470,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.134
 },
 "windows": {
 "failed": 0,
@@ -6417,7 +6483,7 @@
 },
 "skrynia-parse office::tests::element_tree_text_and_tail": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6428,8 +6494,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.117
+"runs": 9,
+"seconds": 0.131
 },
 "windows": {
 "failed": 0,
@@ -6441,7 +6507,7 @@
 },
 "skrynia-parse pillow::tests::division_is_pillows": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6452,8 +6518,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.107
+"runs": 9,
+"seconds": 0.124
 },
 "windows": {
 "failed": 0,
@@ -6465,7 +6531,7 @@
 },
 "skrynia-parse pillow::tests::int_div_rounds_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6476,8 +6542,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.114
+"runs": 9,
+"seconds": 0.127
 },
 "windows": {
 "failed": 0,
@@ -6489,7 +6555,7 @@
 },
 "skrynia-parse pillow::tests::transpose_round_trip": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6500,8 +6566,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.125
+"runs": 9,
+"seconds": 0.14
 },
 "windows": {
 "failed": 0,
@@ -6513,7 +6579,7 @@
 },
 "skrynia-parse text::tests::bytes_decode_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6524,8 +6590,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.12
+"runs": 9,
+"seconds": 0.133
 },
 "windows": {
 "failed": 0,
@@ -6537,7 +6603,7 @@
 },
 "skrynia-parse text::tests::document_dates": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6548,8 +6614,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.152
+"runs": 9,
+"seconds": 0.17
 },
 "windows": {
 "failed": 0,
@@ -6561,7 +6627,7 @@
 },
 "skrynia-parse text::tests::html_text_and_title": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6572,8 +6638,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.333
+"runs": 9,
+"seconds": 0.371
 },
 "windows": {
 "failed": 0,
@@ -6585,7 +6651,7 @@
 },
 "skrynia-parse text::tests::rtf_codepage_and_unicode": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6596,8 +6662,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.19
+"runs": 9,
+"seconds": 0.213
 },
 "windows": {
 "failed": 0,
@@ -6609,7 +6675,7 @@
 },
 "skrynia-parse text::tests::unescape_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6620,8 +6686,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.138
+"runs": 9,
+"seconds": 0.16
 },
 "windows": {
 "failed": 0,
@@ -6633,7 +6699,7 @@
 },
 "skrynia-parse::python_reference parsing_matches_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6644,8 +6710,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 18.915
+"runs": 9,
+"seconds": 21.075
 },
 "windows": {
 "failed": 0,
@@ -6657,7 +6723,7 @@
 },
 "skrynia-review actions::tests::a_batch_by_name_answers_the_question_on_those_files": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6668,8 +6734,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.93
+"runs": 9,
+"seconds": 1.055
 },
 "windows": {
 "failed": 0,
@@ -6681,7 +6747,7 @@
 },
 "skrynia-review actions::tests::mark_drop_undrop_and_undo": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6692,8 +6758,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.912
+"runs": 9,
+"seconds": 1.044
 },
 "windows": {
 "failed": 0,
@@ -6705,7 +6771,7 @@
 },
 "skrynia-review actions::tests::names_and_links": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6716,8 +6782,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.117
+"runs": 9,
+"seconds": 0.133
 },
 "windows": {
 "failed": 0,
@@ -6729,7 +6795,7 @@
 },
 "skrynia-review actions::tests::rename_hide_and_dates": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6740,8 +6806,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.503
+"runs": 9,
+"seconds": 0.564
 },
 "windows": {
 "failed": 0,
@@ -6753,7 +6819,7 @@
 },
 "skrynia-review background::tests::runs_every_step_and_clears_the_ask": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6764,8 +6830,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.877
+"runs": 9,
+"seconds": 0.983
 },
 "windows": {
 "failed": 0,
@@ -6777,7 +6843,7 @@
 },
 "skrynia-review events::tests::dates_in_words": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6788,8 +6854,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.129
+"runs": 9,
+"seconds": 0.15
 },
 "windows": {
 "failed": 0,
@@ -6801,7 +6867,7 @@
 },
 "skrynia-review events::tests::dismissal": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6812,8 +6878,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.124
+"runs": 9,
+"seconds": 0.144
 },
 "windows": {
 "failed": 0,
@@ -6825,7 +6891,7 @@
 },
 "skrynia-review events::tests::regroup_writes_proposals_only": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6836,8 +6902,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.633
+"runs": 9,
+"seconds": 0.698
 },
 "windows": {
 "failed": 0,
@@ -6849,7 +6915,7 @@
 },
 "skrynia-review findings::tests::a_dismissed_same_thing_stays_away": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6860,8 +6926,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.592
+"runs": 9,
+"seconds": 0.66
 },
 "windows": {
 "failed": 0,
@@ -6873,7 +6939,7 @@
 },
 "skrynia-review findings::tests::a_group_he_named_asks_only_for_the_files_left": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6884,8 +6950,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.934
+"runs": 9,
+"seconds": 1.093
 },
 "windows": {
 "failed": 0,
@@ -6897,7 +6963,7 @@
 },
 "skrynia-review findings::tests::a_series_is_separate_days_he_has_not_named": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6908,8 +6974,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.526
+"runs": 9,
+"seconds": 0.598
 },
 "windows": {
 "failed": 0,
@@ -6921,7 +6987,7 @@
 },
 "skrynia-review findings::tests::keys_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6932,8 +6998,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.143
+"runs": 9,
+"seconds": 0.161
 },
 "windows": {
 "failed": 0,
@@ -6945,7 +7011,7 @@
 },
 "skrynia-review findings::tests::labels_and_proposals": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6956,8 +7022,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.563
+"runs": 9,
+"seconds": 0.634
 },
 "windows": {
 "failed": 0,
@@ -6969,7 +7035,7 @@
 },
 "skrynia-review findings::tests::nothing_is_proposed_before_he_has_taught_the_graphs": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -6980,8 +7046,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.499
+"runs": 9,
+"seconds": 0.554
 },
 "windows": {
 "failed": 0,
@@ -6993,7 +7059,7 @@
 },
 "skrynia-review findings::tests::short_event_names": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7004,8 +7070,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.38
+"runs": 9,
+"seconds": 0.431
 },
 "windows": {
 "failed": 0,
@@ -7017,7 +7083,7 @@
 },
 "skrynia-review folders::tests::forget_and_back": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7028,8 +7094,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.41
+"runs": 9,
+"seconds": 0.46
 },
 "windows": {
 "failed": 0,
@@ -7041,7 +7107,7 @@
 },
 "skrynia-review labelops::tests::common_names": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7052,8 +7118,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.134
+"runs": 9,
+"seconds": 0.151
 },
 "windows": {
 "failed": 0,
@@ -7065,7 +7131,7 @@
 },
 "skrynia-review labelops::tests::merge_into_never_makes_a_new_label": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7076,8 +7142,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.644
+"runs": 9,
+"seconds": 0.709
 },
 "windows": {
 "failed": 0,
@@ -7089,7 +7155,7 @@
 },
 "skrynia-review labelops::tests::merge_pairs_and_kinds": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7100,8 +7166,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.721
+"runs": 9,
+"seconds": 0.813
 },
 "windows": {
 "failed": 0,
@@ -7113,7 +7179,7 @@
 },
 "skrynia-review matching::tests::competing_groups_do_not_steal": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7124,8 +7190,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.125
+"runs": 9,
+"seconds": 0.141
 },
 "windows": {
 "failed": 0,
@@ -7137,7 +7203,7 @@
 },
 "skrynia-review matching::tests::hungarian_small": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7148,8 +7214,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.12
+"runs": 9,
+"seconds": 0.133
 },
 "windows": {
 "failed": 0,
@@ -7161,7 +7227,7 @@
 },
 "skrynia-review unsure::tests::doubts_grouped_by_what_they_are_about": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7172,8 +7238,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.472
+"runs": 9,
+"seconds": 0.532
 },
 "windows": {
 "failed": 0,
@@ -7185,7 +7251,7 @@
 },
 "skrynia-setup fetch::tests::every_part_has_a_plan_here": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7196,8 +7262,8 @@
 "mac": {
 "failed": 1,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.57
+"runs": 9,
+"seconds": 0.627
 },
 "windows": {
 "failed": 0,
@@ -7209,7 +7275,7 @@
 },
 "skrynia-setup fetch::tests::members_are_matched_by_their_end": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7220,8 +7286,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.12
+"runs": 9,
+"seconds": 0.135
 },
 "windows": {
 "failed": 0,
@@ -7233,7 +7299,7 @@
 },
 "skrynia-setup fetch::tests::unpacks_a_zip_and_a_tgz": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7244,8 +7310,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.182
+"runs": 9,
+"seconds": 0.202
 },
 "windows": {
 "failed": 0,
@@ -7257,7 +7323,7 @@
 },
 "skrynia-setup tests::installs_what_the_user_points_at": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7268,8 +7334,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.357
+"runs": 9,
+"seconds": 0.418
 },
 "windows": {
 "failed": 0,
@@ -7281,7 +7347,7 @@
 },
 "skrynia-slices filter::tests::distance": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7292,8 +7358,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.126
+"runs": 9,
+"seconds": 0.141
 },
 "windows": {
 "failed": 0,
@@ -7305,7 +7371,7 @@
 },
 "skrynia-slices filter::tests::reads_nested_conditions_and_several_keys_as_all": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7316,8 +7382,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.214
+"runs": 9,
+"seconds": 0.232
 },
 "windows": {
 "failed": 0,
@@ -7329,7 +7395,7 @@
 },
 "skrynia-slices filter::tests::refuses_what_it_does_not_know": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7340,8 +7406,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.164
+"runs": 9,
+"seconds": 0.182
 },
 "windows": {
 "failed": 0,
@@ -7353,7 +7419,7 @@
 },
 "skrynia-slices find::tests::alias_is_a_step_behind": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7364,8 +7430,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.292
+"runs": 9,
+"seconds": 0.309
 },
 "windows": {
 "failed": 0,
@@ -7377,7 +7443,7 @@
 },
 "skrynia-slices find::tests::other_alphabet_and_accents": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7388,8 +7454,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.318
+"runs": 9,
+"seconds": 0.337
 },
 "windows": {
 "failed": 0,
@@ -7401,7 +7467,7 @@
 },
 "skrynia-slices find::tests::signs_and_joined_words": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7412,8 +7478,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.167
+"runs": 9,
+"seconds": 0.182
 },
 "windows": {
 "failed": 0,
@@ -7425,7 +7491,7 @@
 },
 "skrynia-slices find::tests::spread_letters_are_not_a_hit": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7436,8 +7502,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.163
+"runs": 9,
+"seconds": 0.182
 },
 "windows": {
 "failed": 0,
@@ -7449,7 +7515,7 @@
 },
 "skrynia-slices find::tests::tiers": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7460,8 +7526,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.168
+"runs": 9,
+"seconds": 0.183
 },
 "windows": {
 "failed": 0,
@@ -7473,7 +7539,7 @@
 },
 "skrynia-slices front::tests::file_names_are_safe": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7484,8 +7550,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.134
+"runs": 9,
+"seconds": 0.144
 },
 "windows": {
 "failed": 0,
@@ -7497,7 +7563,7 @@
 },
 "skrynia-slices front::tests::links_are_written_quoted_and_read_back": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7508,8 +7574,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.13
+"runs": 9,
+"seconds": 0.143
 },
 "windows": {
 "failed": 0,
@@ -7521,7 +7587,7 @@
 },
 "skrynia-slices front::tests::no_frontmatter_crlf_and_bom": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7532,8 +7598,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.134
+"runs": 9,
+"seconds": 0.145
 },
 "windows": {
 "failed": 0,
@@ -7545,7 +7611,7 @@
 },
 "skrynia-slices front::tests::round_trip_keeps_order_unknown_fields_and_body": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7556,8 +7622,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.11
+"runs": 9,
+"seconds": 0.122
 },
 "windows": {
 "failed": 0,
@@ -7569,7 +7635,7 @@
 },
 "skrynia-slices::filter a_deleted_slice_comes_back_and_a_save_can_be_taken_back": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7580,8 +7646,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.893
+"runs": 9,
+"seconds": 0.969
 },
 "windows": {
 "failed": 0,
@@ -7593,7 +7659,7 @@
 },
 "skrynia-slices::filter a_slice_is_renamed_and_its_file_follows": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7604,8 +7670,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.818
+"runs": 9,
+"seconds": 0.893
 },
 "windows": {
 "failed": 0,
@@ -7617,7 +7683,7 @@
 },
 "skrynia-slices::filter aliases_live_in_the_label_note": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7628,8 +7694,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.781
+"runs": 9,
+"seconds": 0.866
 },
 "windows": {
 "failed": 0,
@@ -7641,7 +7707,7 @@
 },
 "skrynia-slices::filter and_or_not": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7652,8 +7718,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.676
+"runs": 9,
+"seconds": 0.77
 },
 "windows": {
 "failed": 0,
@@ -7665,7 +7731,7 @@
 },
 "skrynia-slices::filter hand_written_notes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7676,8 +7742,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.518
+"runs": 9,
+"seconds": 0.588
 },
 "windows": {
 "failed": 0,
@@ -7689,7 +7755,7 @@
 },
 "skrynia-slices::filter kind_date_place": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7700,8 +7766,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.253
+"runs": 9,
+"seconds": 1.335
 },
 "windows": {
 "failed": 0,
@@ -7713,7 +7779,7 @@
 },
 "skrynia-slices::filter labels_are_found_by_any_word_a_part_or_a_slip": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7724,8 +7790,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.868
+"runs": 9,
+"seconds": 0.939
 },
 "windows": {
 "failed": 0,
@@ -7737,7 +7803,7 @@
 },
 "skrynia-slices::filter months_and_dates_follow_the_order": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7748,8 +7814,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.856
+"runs": 9,
+"seconds": 0.927
 },
 "windows": {
 "failed": 0,
@@ -7761,7 +7827,7 @@
 },
 "skrynia-slices::filter people_and_places_look_in_their_branch_and_nothing_is_guessed": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7772,8 +7838,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.73
+"runs": 9,
+"seconds": 0.798
 },
 "windows": {
 "failed": 0,
@@ -7785,7 +7851,7 @@
 },
 "skrynia-slices::filter proposals_count_only_when_asked": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7796,8 +7862,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.573
+"runs": 9,
+"seconds": 0.656
 },
 "windows": {
 "failed": 0,
@@ -7809,7 +7875,7 @@
 },
 "skrynia-slices::filter slices_are_saved_reopened_and_follow_a_rename": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7820,8 +7886,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.643
+"runs": 9,
+"seconds": 0.728
 },
 "windows": {
 "failed": 0,
@@ -7833,7 +7899,7 @@
 },
 "skrynia-slices::filter words_inside_files_and_labels_kept_as_typed": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7844,8 +7910,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.718
+"runs": 9,
+"seconds": 0.801
 },
 "windows": {
 "failed": 0,
@@ -7857,7 +7923,7 @@
 },
 "skrynia-speech decode::tests::a_window_stuck_repeating_is_read_again_with_a_little_chance": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7868,8 +7934,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 12.143
+"runs": 9,
+"seconds": 13.555
 },
 "windows": {
 "failed": 0,
@@ -7881,7 +7947,7 @@
 },
 "skrynia-speech decode::tests::an_unfinished_phrase_is_read_again_from_its_start": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7892,8 +7958,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 8.371
+"runs": 9,
+"seconds": 9.289
 },
 "windows": {
 "failed": 0,
@@ -7905,7 +7971,7 @@
 },
 "skrynia-speech decode::tests::paragraphs_also_end_after_a_long_one_at_a_sentence": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7916,8 +7982,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.123
+"runs": 9,
+"seconds": 0.14
 },
 "windows": {
 "failed": 0,
@@ -7929,7 +7995,7 @@
 },
 "skrynia-speech decode::tests::phrases_get_times_and_a_long_pause_starts_a_paragraph": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7940,8 +8006,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 7.799
+"runs": 9,
+"seconds": 8.848
 },
 "windows": {
 "failed": 0,
@@ -7953,7 +8019,7 @@
 },
 "skrynia-speech decode::tests::silence_is_skipped_and_a_given_language_is_not_looked_for": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7964,8 +8030,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 7.476
+"runs": 9,
+"seconds": 8.422
 },
 "windows": {
 "failed": 0,
@@ -7977,7 +8043,7 @@
 },
 "skrynia-speech decode::tests::whispers_timestamp_rules": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -7988,8 +8054,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.212
+"runs": 9,
+"seconds": 0.237
 },
 "windows": {
 "failed": 0,
@@ -8001,7 +8067,7 @@
 },
 "skrynia-speech dictation::tests::a_language_given_at_the_start_is_told_with_the_first_words": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8012,8 +8078,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 17.776
+"runs": 9,
+"seconds": 20.179
 },
 "windows": {
 "failed": 0,
@@ -8025,7 +8091,7 @@
 },
 "skrynia-speech dictation::tests::a_language_picked_while_speaking_reads_the_phrase_again": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8036,8 +8102,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 20.509
+"runs": 9,
+"seconds": 23.397
 },
 "windows": {
 "failed": 0,
@@ -8049,7 +8115,7 @@
 },
 "skrynia-speech dictation::tests::drafts_while_speaking_finals_after_a_pause": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8060,8 +8126,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 20.404
+"runs": 9,
+"seconds": 23.329
 },
 "windows": {
 "failed": 0,
@@ -8073,7 +8139,7 @@
 },
 "skrynia-speech dictation::tests::each_phrase_finds_its_own_language": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8084,8 +8150,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 20.648
+"runs": 9,
+"seconds": 23.651
 },
 "windows": {
 "failed": 0,
@@ -8097,7 +8163,7 @@
 },
 "skrynia-speech dictation::tests::long_speech_is_finished_in_pieces": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8108,8 +8174,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 10.412
+"runs": 9,
+"seconds": 11.922
 },
 "windows": {
 "failed": 0,
@@ -8121,7 +8187,7 @@
 },
 "skrynia-speech dictation::tests::on_its_own_thread": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8132,8 +8198,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 6.877
+"runs": 9,
+"seconds": 7.826
 },
 "windows": {
 "failed": 0,
@@ -8145,7 +8211,7 @@
 },
 "skrynia-speech dictation::tests::silence_alone_says_nothing_and_is_not_kept": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8156,8 +8222,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.141
+"runs": 9,
+"seconds": 0.165
 },
 "windows": {
 "failed": 0,
@@ -8169,7 +8235,7 @@
 },
 "skrynia-speech fbank::tests::frames_bands_and_a_tone": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8180,8 +8246,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.39
+"runs": 9,
+"seconds": 0.443
 },
 "windows": {
 "failed": 0,
@@ -8193,7 +8259,7 @@
 },
 "skrynia-speech job::tests::timed_text_names_the_voice_where_it_changes": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8204,8 +8270,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.129
+"runs": 9,
+"seconds": 0.149
 },
 "windows": {
 "failed": 0,
@@ -8217,7 +8283,7 @@
 },
 "skrynia-speech mel::tests::a_tone_lights_its_own_band": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8228,8 +8294,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 3.263
+"runs": 9,
+"seconds": 3.744
 },
 "windows": {
 "failed": 0,
@@ -8241,7 +8307,7 @@
 },
 "skrynia-speech mel::tests::slaney_scale_like_librosa": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8252,8 +8318,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.131
 },
 "windows": {
 "failed": 0,
@@ -8265,7 +8331,7 @@
 },
 "skrynia-speech onnx::tests::missing_files_are_named_and_model_json_read": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8276,8 +8342,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.177
+"runs": 9,
+"seconds": 0.196
 },
 "windows": {
 "failed": 0,
@@ -8289,7 +8355,7 @@
 },
 "skrynia-speech onnx::tests::the_model_can_move_to_the_dictation_thread": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8300,8 +8366,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.104
+"runs": 9,
+"seconds": 0.119
 },
 "windows": {
 "failed": 0,
@@ -8313,7 +8379,7 @@
 },
 "skrynia-speech speakers::tests::grouping_cuts_where_asked": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8324,8 +8390,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.118
+"runs": 9,
+"seconds": 0.14
 },
 "windows": {
 "failed": 0,
@@ -8337,7 +8403,7 @@
 },
 "skrynia-speech speakers::tests::long_phrases_are_judged_in_pieces": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8348,8 +8414,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 2.256
+"runs": 9,
+"seconds": 2.651
 },
 "windows": {
 "failed": 0,
@@ -8361,7 +8427,7 @@
 },
 "skrynia-speech speakers::tests::nothing_long_enough_leaves_it_as_it_was": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8372,8 +8438,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.143
+"runs": 9,
+"seconds": 0.159
 },
 "windows": {
 "failed": 0,
@@ -8385,7 +8451,7 @@
 },
 "skrynia-speech speakers::tests::two_voices_a_moment_and_short_phrases": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8396,8 +8462,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 1.077
+"runs": 9,
+"seconds": 1.226
 },
 "windows": {
 "failed": 0,
@@ -8409,7 +8475,7 @@
 },
 "skrynia-speech tokens::tests::specials_languages_and_text": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8420,8 +8486,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.139
 },
 "windows": {
 "failed": 0,
@@ -8433,7 +8499,7 @@
 },
 "skrynia-speech voices::tests::the_model_file_and_its_settings": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8444,8 +8510,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.127
+"runs": 9,
+"seconds": 0.143
 },
 "windows": {
 "failed": 0,
@@ -8457,7 +8523,7 @@
 },
 "skrynia-speech::job voice_and_video_sound_become_searchable_text_with_times": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8468,8 +8534,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 12.713
+"runs": 9,
+"seconds": 14.651
 },
 "windows": {
 "failed": 0,
@@ -8481,7 +8547,7 @@
 },
 "skrynia-store::labels a_new_archive_has_the_schema_and_the_tree": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8492,8 +8558,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.575
+"runs": 9,
+"seconds": 0.638
 },
 "windows": {
 "failed": 0,
@@ -8505,7 +8571,7 @@
 },
 "skrynia-store::labels another_schema_version_is_refused_and_left_alone": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8516,8 +8582,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.168
+"runs": 9,
+"seconds": 0.194
 },
 "windows": {
 "failed": 0,
@@ -8529,7 +8595,7 @@
 },
 "skrynia-store::labels assign_records_source_vote_and_confirmations_like_python": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8540,8 +8606,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.525
+"runs": 9,
+"seconds": 0.604
 },
 "windows": {
 "failed": 0,
@@ -8553,7 +8619,7 @@
 },
 "skrynia-store::labels journal_keeps_old_and_new_label_references": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8564,8 +8630,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.44
+"runs": 9,
+"seconds": 0.506
 },
 "windows": {
 "failed": 0,
@@ -8577,7 +8643,7 @@
 },
 "skrynia-store::labels kind_and_part_of_become_links_through_the_shared_triggers": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8588,8 +8654,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.42
+"runs": 9,
+"seconds": 0.483
 },
 "windows": {
 "failed": 0,
@@ -8601,7 +8667,7 @@
 },
 "skrynia-store::labels queue_and_results": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8612,8 +8678,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.428
+"runs": 9,
+"seconds": 0.49
 },
 "windows": {
 "failed": 0,
@@ -8625,7 +8691,7 @@
 },
 "skrynia-store::labels search_folds_spelling_and_forgives_one_typo": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8636,8 +8702,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.407
+"runs": 9,
+"seconds": 0.468
 },
 "windows": {
 "failed": 0,
@@ -8649,7 +8715,7 @@
 },
 "skrynia-store::labels shared_uuid_has_independent_names_and_private_labels_have_independent_ids": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8660,8 +8726,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.444
+"runs": 9,
+"seconds": 0.51
 },
 "windows": {
 "failed": 0,
@@ -8673,7 +8739,7 @@
 },
 "skrynia-store::labels the_archive_never_overwrites_the_users_statement": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8684,8 +8750,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.408
+"runs": 9,
+"seconds": 0.462
 },
 "windows": {
 "failed": 0,
@@ -8697,7 +8763,7 @@
 },
 "skrynia-store::labels uncertain_mark_carries_its_reason_and_can_be_cleared": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8708,8 +8774,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.409
+"runs": 9,
+"seconds": 0.476
 },
 "windows": {
 "failed": 0,
@@ -8721,7 +8787,7 @@
 },
 "skrynia-store::labels writes_outside_a_transaction_are_refused": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8732,8 +8798,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.371
+"runs": 9,
+"seconds": 0.444
 },
 "windows": {
 "failed": 0,
@@ -8745,7 +8811,7 @@
 },
 "skrynia-store::python_interop python_and_rust_share_one_archive": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8756,8 +8822,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 4.099
+"runs": 9,
+"seconds": 4.85
 },
 "windows": {
 "failed": 0,
@@ -8769,7 +8835,7 @@
 },
 "skrynia-store::upgrade other_versions_are_refused": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8780,8 +8846,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.203
+"runs": 9,
+"seconds": 0.227
 },
 "windows": {
 "failed": 0,
@@ -8793,7 +8859,7 @@
 },
 "skrynia-store::upgrade schema_8_is_copied_then_upgraded_once": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8804,8 +8870,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.614
+"runs": 9,
+"seconds": 0.701
 },
 "windows": {
 "failed": 0,
@@ -8817,7 +8883,7 @@
 },
 "skrynia-store::upgrade schema_9_keeps_every_label_of_his_in_his_own_store": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8828,8 +8894,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.532
+"runs": 9,
+"seconds": 0.616
 },
 "windows": {
 "failed": 0,
@@ -8841,7 +8907,7 @@
 },
 "skrynia-store::writer a_failed_or_panicking_job_rolls_back_and_the_writer_goes_on": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8852,8 +8918,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.484
+"runs": 9,
+"seconds": 0.537
 },
 "windows": {
 "failed": 0,
@@ -8865,7 +8931,7 @@
 },
 "skrynia-store::writer a_user_write_succeeds_quickly_while_background_work_runs": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8876,8 +8942,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 27.97
+"runs": 9,
+"seconds": 30.706
 },
 "windows": {
 "failed": 0,
@@ -8889,7 +8955,7 @@
 },
 "skrynia-store::writer readers_do_not_wait_for_an_open_write": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8900,8 +8966,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.325
+"runs": 9,
+"seconds": 0.375
 },
 "windows": {
 "failed": 0,
@@ -8913,7 +8979,7 @@
 },
 "skrynia-store::writer the_users_write_runs_before_queued_background_work": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8924,8 +8990,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.327
+"runs": 9,
+"seconds": 0.372
 },
 "windows": {
 "failed": 0,
@@ -8937,7 +9003,7 @@
 },
 "skrynia-story clean::tests::his_own_words": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8948,8 +9014,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.215
+"runs": 9,
+"seconds": 0.234
 },
 "windows": {
 "failed": 0,
@@ -8961,7 +9027,7 @@
 },
 "skrynia-story clean::tests::keeps_what_means_something": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8972,8 +9038,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.097
+"runs": 9,
+"seconds": 0.112
 },
 "windows": {
 "failed": 0,
@@ -8985,7 +9051,7 @@
 },
 "skrynia-story clean::tests::never_adds_or_moves_a_word": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -8996,8 +9062,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.131
 },
 "windows": {
 "failed": 0,
@@ -9009,7 +9075,7 @@
 },
 "skrynia-story clean::tests::repeats_of_two_words_and_paragraphs": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9020,8 +9086,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.09
+"runs": 9,
+"seconds": 0.105
 },
 "windows": {
 "failed": 0,
@@ -9033,7 +9099,7 @@
 },
 "skrynia-story cues::tests::finds_people_places_labels_and_aliases": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9044,8 +9110,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.298
+"runs": 9,
+"seconds": 0.325
 },
 "windows": {
 "failed": 0,
@@ -9057,7 +9123,7 @@
 },
 "skrynia-story cues::tests::longest_phrase_wins_and_two_labels_are_not_guessed_between": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9068,8 +9134,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.211
+"runs": 9,
+"seconds": 0.24
 },
 "windows": {
 "failed": 0,
@@ -9081,7 +9147,7 @@
 },
 "skrynia-story cues::tests::stems_and_roles": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9092,8 +9158,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.156
+"runs": 9,
+"seconds": 0.181
 },
 "windows": {
 "failed": 0,
@@ -9105,7 +9171,7 @@
 },
 "skrynia-story cues::tests::stop_words_name_nothing": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9116,8 +9182,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.149
+"runs": 9,
+"seconds": 0.174
 },
 "windows": {
 "failed": 0,
@@ -9129,7 +9195,7 @@
 },
 "skrynia-story dates::tests::days_as_said": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9140,8 +9206,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.107
+"runs": 9,
+"seconds": 0.124
 },
 "windows": {
 "failed": 0,
@@ -9153,7 +9219,7 @@
 },
 "skrynia-story dates::tests::months_seasons_years": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9164,8 +9230,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.105
+"runs": 9,
+"seconds": 0.121
 },
 "windows": {
 "failed": 0,
@@ -9177,7 +9243,7 @@
 },
 "skrynia-story dates::tests::nothing_where_nothing_is_said": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9188,8 +9254,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.116
+"runs": 9,
+"seconds": 0.139
 },
 "windows": {
 "failed": 0,
@@ -9201,7 +9267,7 @@
 },
 "skrynia-story dates::tests::relative_days": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9212,8 +9278,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.123
+"runs": 9,
+"seconds": 0.136
 },
 "windows": {
 "failed": 0,
@@ -9225,7 +9291,7 @@
 },
 "skrynia-story note::tests::a_story_with_its_recording": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9236,8 +9302,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.178
+"runs": 9,
+"seconds": 0.195
 },
 "windows": {
 "failed": 0,
@@ -9249,7 +9315,7 @@
 },
 "skrynia-story note::tests::a_typed_story_and_two_in_one_minute": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9260,8 +9326,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.127
+"runs": 9,
+"seconds": 0.142
 },
 "windows": {
 "failed": 0,
@@ -9273,7 +9339,7 @@
 },
 "skrynia-story propose::tests::a_no_is_remembered_and_nothing_is_said_without_a_reason": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9284,8 +9350,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.106
+"runs": 9,
+"seconds": 0.119
 },
 "windows": {
 "failed": 0,
@@ -9297,7 +9363,7 @@
 },
 "skrynia-story propose::tests::photos_join_an_older_event_by_time_by_name_or_by_the_day_said": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9308,8 +9374,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.098
+"runs": 9,
+"seconds": 0.114
 },
 "windows": {
 "failed": 0,
@@ -9321,7 +9387,7 @@
 },
 "skrynia-story propose::tests::the_day_said_picks_the_photos": {
 "first": "2026-12-25T05:57:42Z",
-"last": "2026-12-25T12:20:43Z",
+"last": "2026-12-25T12:29:18Z",
 "systems": {
 "linux": {
 "failed": 0,
@@ -9332,8 +9398,8 @@
 "mac": {
 "failed": 0,
 "flaky": 0,
-"runs": 8,
-"seconds": 0.1
+"runs": 9,
+"seconds": 0.114
 },
 "windows": {
 "failed": 0,
