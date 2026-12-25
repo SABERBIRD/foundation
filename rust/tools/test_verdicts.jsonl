@@ -8,3 +8,5 @@
 {"test": "window S36", "failed": "ee62414", "verdict": "test", "why": "the click landed on the message that covered the file for a few seconds"}
 {"test": "window S11", "failed": "7c06ff1", "verdict": "test", "why": "the scenario looked at the labels in the bar before they came"}
 {"test": "window S68", "failed": "26a1166", "verdict": "test", "why": "the scenario read the list of a folder the window still kept from before the file was added"}
+{"test": "window S57", "failed": "26a1166", "verdict": "bug", "why": "after files were added the window could draw the grid from what it had kept before them, so the new files did not show"}
+{"test": "window S11", "failed": "5d7184c", "verdict": "test", "why": "the scenario knew the bar only without labels: it failed when a file still had one from the scenario before"}
