@@ -37,7 +37,7 @@
 | a copy of the real archive takes no imports (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
 | a paused start writes nothing and progress never floods the window (app-core) | 21 | 0 | 0 | 0 | 0 | 15,4 с |
 | a schema 8 archive is brought up and its old folders moved (app-core) | 21 | 0 | 0 | 0 | 0 | 0,6 с |
-| bin is a hidden folder in the space (app-core) | 21 | 0 | 0 | 0 | 0 | 0,4 с |
+| bin is a hidden folder in the space (app-core) | 21 | 0 | 0 | 1 | 1 | 0,4 с |
 | dictation session is saved (app-core) | 21 | 0 | 0 | 0 | 0 | 0,5 с |
 | dictation text rewrite only in its own folder (app-core) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | import work search and file (app-core) | 21 | 0 | 0 | 0 | 0 | 0,7 с |
@@ -46,22 +46,22 @@
 | search pages through the whole archive read or not (app-core) | 21 | 0 | 0 | 0 | 0 | 3,2 с |
 | selected files say which labels they carry (app-core) | 21 | 0 | 0 | 0 | 0 | 0,4 с |
 | typed note saved and rewritten (app-core) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a change made without the journal is found (app-core) | 21 | 0 | 0 | 0 | 0 | 1,2 с |
-| a copied computer becomes a device of its own (app-core) | 21 | 0 | 0 | 0 | 0 | 1,4 с |
-| a cut or damaged end is written again and others wait for the whole line (app-core) | 21 | 0 | 0 | 0 | 0 | 1,3 с |
+| a change made without the journal is found (app-core) | 21 | 0 | 0 | 1 | 0 | 1,2 с |
+| a copied computer becomes a device of its own (app-core) | 21 | 0 | 0 | 1 | 0 | 1,4 с |
+| a cut or damaged end is written again and others wait for the whole line (app-core) | 21 | 0 | 0 | 1 | 0 | 1,3 с |
 | a folder that is not there loses nothing (app-core) | 21 | 0 | 0 | 0 | 0 | 0,5 с |
 | a fresh file that moved is not missing (app-core) | 21 | 0 | 0 | 0 | 0 | 4,8 с |
-| a label put apart from its removal stays and the newer word on one field wins (app-core) | 21 | 0 | 0 | 0 | 0 | 1,6 с |
-| a note changed on two devices keeps both changes (app-core) | 21 | 0 | 0 | 0 | 0 | 1,1 с |
-| an archive from before goes into the journal and can stop at any point (app-core) | 21 | 0 | 0 | 0 | 0 | 1,4 с |
-| an older database catches up with its own journal (app-core) | 21 | 0 | 0 | 0 | 0 | 1,0 с |
-| everything he entered comes back from the journal alone (app-core) | 21 | 0 | 0 | 0 | 0 | 1,5 с |
-| one word typed on two devices is one label and merges take later files along (app-core) | 21 | 0 | 0 | 0 | 0 | 2,4 с |
-| random work on three devices ends the same (app-core) | 21 | 0 | 0 | 0 | 0 | 15,4 с |
+| a label put apart from its removal stays and the newer word on one field wins (app-core) | 21 | 0 | 0 | 1 | 0 | 1,6 с |
+| a note changed on two devices keeps both changes (app-core) | 21 | 0 | 0 | 1 | 0 | 1,1 с |
+| an archive from before goes into the journal and can stop at any point (app-core) | 21 | 0 | 0 | 2 | 0 | 1,4 с |
+| an older database catches up with its own journal (app-core) | 21 | 0 | 0 | 1 | 0 | 1,0 с |
+| everything he entered comes back from the journal alone (app-core) | 21 | 0 | 0 | 1 | 0 | 1,5 с |
+| one word typed on two devices is one label and merges take later files along (app-core) | 21 | 0 | 0 | 1 | 0 | 2,4 с |
+| random work on three devices ends the same (app-core) | 21 | 0 | 0 | 1 | 0 | 15,4 с |
 | the bin copies and links are known places (app-core) | 21 | 0 | 0 | 0 | 0 | 0,6 с |
 | the files are plain lines (app-core) | 21 | 0 | 0 | 0 | 0 | 0,5 с |
-| two devices change apart and end with the same (app-core) | 21 | 0 | 0 | 0 | 0 | 1,5 с |
-| what he does in the folder is seen and his labels go along (app-core) | 21 | 0 | 0 | 0 | 0 | 7,2 с |
+| two devices change apart and end with the same (app-core) | 21 | 0 | 0 | 1 | 0 | 1,5 с |
+| what he does in the folder is seen and his labels go along (app-core) | 21 | 0 | 0 | 2 | 1 | 7,2 с |
 | a linked file goes to the bin with its links and comes back with them (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
 | content elsewhere copy or skip (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
 | content in another folder asks and a link shows as the file (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
@@ -73,9 +73,9 @@
 | all spaces put together (app-core) | 21 | 0 | 0 | 0 | 0 | 0,6 с |
 | tags go on and off (app-core) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | the emoji lives in the space (app-core) | 21 | 0 | 0 | 0 | 0 | 0,1 с |
-| an old archive moves while it is open (app-core) | 21 | 2 | 1 | 0 | 0 | 0,8 с |
-| his labels go with the folder (app-core) | 21 | 0 | 0 | 0 | 0 | 0,9 с |
-| the journal takes the place of the copy (app-core) | 21 | 0 | 0 | 0 | 0 | 0,8 с |
+| an old archive moves while it is open (app-core) | 21 | 2 | 1 | 1 | 0 | 0,8 с |
+| his labels go with the folder (app-core) | 21 | 0 | 0 | 1 | 0 | 0,9 с |
+| the journal takes the place of the copy (app-core) | 21 | 0 | 0 | 2 | 0 | 0,8 с |
 | with no room everything works from the folder and the window says so (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
 | a new event needs a name and only the chosen photos (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
 | a story proposes and only a yes changes the archive (app-core) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
@@ -168,20 +168,20 @@
 | copies of one witness share one vote (graphs) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | his own labels teach with no button pressed (graphs) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | rust and python agree on graphs events things suggestions and series (graphs) | 21 | 1 | 0 | 0 | 0 | 5,0 с |
-| a copy of the folder gets its own database with his labels (home) | 21 | 0 | 0 | 0 | 0 | 0,6 с |
-| a database another window holds is left alone (home) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
-| a folder that lost its service folder is known by its files (home) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
-| a move cut off anywhere finishes at the next start (home) | 21 | 0 | 0 | 0 | 0 | 1,3 с |
-| a moved folder written another way keeps its files (home) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
-| a moved or renamed folder keeps its database (home) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
-| an old space moves and keeps everything (home) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
+| a copy of the folder gets its own database with his labels (home) | 21 | 0 | 0 | 1 | 0 | 0,6 с |
+| a database another window holds is left alone (home) | 21 | 0 | 0 | 1 | 0 | 0,2 с |
+| a folder that lost its service folder is known by its files (home) | 21 | 0 | 0 | 2 | 1 | 0,2 с |
+| a move cut off anywhere finishes at the next start (home) | 21 | 0 | 0 | 1 | 0 | 1,3 с |
+| a moved folder written another way keeps its files (home) | 21 | 0 | 0 | 1 | 0 | 0,3 с |
+| a moved or renamed folder keeps its database (home) | 21 | 0 | 0 | 1 | 0 | 0,3 с |
+| an old space moves and keeps everything (home) | 21 | 0 | 0 | 1 | 0 | 0,2 с |
 | another name of the same folder is the same space (home) | 14 | 0 | 0 | 0 | 0 | 0,1 с |
-| between two disks files are copied (home) | 7 | 0 | 0 | 0 | 0 | 0,1 с |
-| models become one set for every space (home) | 21 | 0 | 0 | 0 | 0 | 0,7 с |
-| on another computer his labels are there and files are read again (home) | 21 | 0 | 0 | 0 | 0 | 1,3 с |
-| previews move and nothing moves without room (home) | 21 | 0 | 0 | 0 | 0 | 0,5 с |
+| between two disks files are copied (home) | 7 | 0 | 0 | 1 | 0 | 0,1 с |
+| models become one set for every space (home) | 21 | 0 | 0 | 1 | 0 | 0,7 с |
+| on another computer his labels are there and files are read again (home) | 21 | 0 | 0 | 1 | 0 | 1,3 с |
+| previews move and nothing moves without room (home) | 21 | 0 | 0 | 1 | 0 | 0,5 с |
 | unwritten changes come along (home) | 21 | 0 | 0 | 0 | 0 | 0,6 с |
-| with no room the database stays and works (home) | 21 | 0 | 0 | 0 | 0 | 0,3 с |
+| with no room the database stays and works (home) | 21 | 0 | 0 | 1 | 0 | 0,3 с |
 | exif text forms (import) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | a newer answer replaces the older one and the file round trips (import) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | answers teach the model after enough of them (import) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
@@ -215,7 +215,7 @@
 | exif dates match python (import) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | file name signals match python (import) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | import rules match python (import) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| sniff matches python (import) | 21 | 0 | 0 | 0 | 0 | 0,1 с |
+| sniff matches python (import) | 21 | 0 | 0 | 1 | 1 | 0,1 с |
 | colour variant keeps its own name (labels) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | long i needs consonants and final e (labels) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | shrike in both alphabets is one name (labels) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -291,8 +291,8 @@
 | common names (review) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | merge into never makes a new label (review) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
 | merge pairs and kinds (review) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
-| competing groups do not steal (review) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| hungarian small (review) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
+| competing groups do not steal (review) | 21 | 0 | 0 | 1 | 0 | менше 0,1 с |
+| hungarian small (review) | 21 | 0 | 0 | 1 | 0 | менше 0,1 с |
 | doubts grouped by what they are about (review) | 21 | 0 | 0 | 0 | 0 | 0,2 с |
 | every part has a plan here (setup) | 21 | 1 | 1 | 0 | 0 | 0,1 с |
 | members are matched by their end (setup) | 21 | 0 | 0 | 0 | 0 | менше 0,1 с |
