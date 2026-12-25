@@ -1,5 +1,9 @@
 # Fusion of many graphs — design proposal (2026-12-08, for discussion)
 
+> **His answers are the base, not a layer over the graphs (2026-12-14, repeated by him 2026-12-24).** Where this document
+> still says that a statement of his is weighed, is one more vote or can be outvoted, it is history: such places are marked
+> below. The rule and where each kind of data stands: [layers.md](layers.md); decisions.md, «His labels first».
+
 Status: **research + proposal, not implemented.** Written after the first real run of the v4 experiment
 (4617 photos). The user decided that the experiment is not tuned further; the product moves to the
 architecture already recorded in `docs/decisions.md` ("Fusion of separate graphs; nothing is absolute",
@@ -19,11 +23,11 @@ make it sharper"). This document says *how* to build it.
   only on the files this graph points to.
 - No graph is trusted on its own — only the fused graph. The system learns from its own guesses (tries,
   checks, corrects), because nobody can check thousands of files by hand.
-- The user's corrections are **not** a separate graph but a layer over the existing graphs: he can say
-  something about a date, a place, a colour, anything. Such a statement is weighed, not obeyed (he can
-  select one file too many or forget one); the system estimates how much to trust it (90 %? 20 %?), and
-  different people of the family may get different trust. **Renaming is the exception: a name given by
-  the user is final.** *(Later undecided — decisions.md, "Is a name given by the user final?")*
+- The user's corrections are **not** a separate graph: he can say something about a date, a place, a colour,
+  anything. **What he said is the base the graphs are built on**: it stands as he said it, and the graphs start from it.
+  With nothing said the graphs work by themselves; something said later becomes their base from then on.
+  *(Turned round by him 2026-12-14 and 2026-12-24. The first wording, 2026-12-08: a layer over the existing graphs,
+  "weighed, not obeyed", with a learned trust and only names final.)*
 - Groups do not jump. Import places new files (into an existing group, a new one, or as a link that joins
   two groups); it never rebuilds everything. A rebuild is rare (a big change of one part of the archive, or
   on request) and remembers the old groups.
@@ -72,7 +76,8 @@ handles "don't know" and gives probabilities).
 **5. The user as a voter with a learned reliability: Dawid–Skene.** The classic crowd-sourcing model
 (1979) estimates, by EM, how reliable each annotator is and the true label at the same time, without a
 gold standard; later work estimates reliability per instance (an annotator reliable in one domain may
-be unreliable in another). → A user statement ("these are 5 September") is one more vote **on the graph
+be unreliable in another). → *(Superseded 2026-12-14: a statement of his is the base and is never outvoted. The learned
+number is used for one thing only: how far an answer spreads to other, similar files.)* First idea: a user statement ("these are 5 September") is one more vote **on the graph
 it is about** (time), with a weight learned from how often this user's statements agree with the
 strong consensus of the other graphs. Per user and per kind of statement (dates vs. people). Starts high
 (≈ 90 %), moves with evidence. When outvoted, the file shows «?» with the reason — never a silent
@@ -133,8 +138,9 @@ m, u clamped (no 100 %). Stored per candidate pair, not as an n × n matrix.
 **Learning.** EM per question and archive; u anchored by random pairs; bounded rounds. Re-learned in the
 background after big imports, versioned (a change of weights is visible in the journal).
 
-**User layer.** Statements are votes on the graph they concern, with learned per-user trust
-(Dawid–Skene); names are final.
+**His answers come first.** They are kept apart from everything computed here and are its input: the graphs read his date
+instead of the file's, his labels are examples to learn from and the anchors proposals start from, and a pair or group he
+answered about is not decided again. *(2026-12-14; before: "statements are votes with learned trust".)*
 
 **Groups.** Built from pair probabilities without chains (point 6); stable ids by overlap matching;
 new files placed incrementally; touched groups re-checked for merge / split / move; full rebuild only on
@@ -193,7 +199,7 @@ Next: the user's run with «вигляд»; research the inverted votes if they 
 3. Fusion with EM for the question "same session"; compare with today's events on the user's archive.
 4. Groups with stable ids and incremental placement; the page «Зйомки».
 5. AI graphs (look, background, thing, person present), the questions "same thing / place".
-6. The user layer; then people (who exactly) on the files the person graph points to.
+6. His answers as the base of all of it ([layers.md](layers.md)); then people (who exactly) on the files the person graph points to.
 
 ## Idea: a JEPA model as one more voter and as a judge on doubtful cases (user, 2026-12-08)
 
@@ -380,6 +386,8 @@ The map reads existing facts and requires no schema change or file reprocessing.
   new answer to the saved pre-answer membership probability. Confirmed linked labels share observations
   in proportion to link strength. A separate add-one acceptance estimate for each proposal direction scales
   the combined score. Proposal confidence has a ceiling one percentage point below estimated user trust.
+  This number belongs to the archive: it says how far an answer spreads to other files, never whether the answer
+  holds on its own file ([layers.md](layers.md)).
 - «Невпевнено» shows a batch of at most three learned membership questions per browser session. The worker
   ranks candidates by uncertainty and the weight of further connections to unresolved files. A proposal whose
   confidence rounds to zero on the 99-point scale is skipped. The batch stays fixed when an answer is recorded.

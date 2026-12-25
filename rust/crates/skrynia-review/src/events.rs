@@ -366,7 +366,8 @@ fn versions(
         .collect())
 }
 
-/// Combine the graph odds with the strongest applicable «це не подія».
+/// Combine the graph odds with the strongest applicable «це не подія». About the very files he said it of
+/// his word stands, whatever the graphs say; about other files that share some with them it is one voice.
 pub fn dismissal_outweighs(
     members: &[String],
     dismissed: &[BTreeSet<String>],
@@ -385,6 +386,9 @@ pub fn dismissal_outweighs(
         .fold(0.0, f64::max);
     if overlap == 0.0 {
         return false;
+    }
+    if overlap >= 1.0 {
+        return true;
     }
     let p = (group
         .iter()
@@ -876,6 +880,9 @@ mod tests {
         let d = vec![BTreeSet::from(["a".to_string(), "b".to_string()])];
         assert!(dismissal_outweighs(&m, &d, &BTreeMap::new(), 0.8));
         assert!(!dismissal_outweighs(&m, &[], &BTreeMap::new(), 0.8));
+        // however sure the graphs are, and however often he disagreed with them before
+        let sure = BTreeMap::from([("a".to_string(), 0.99), ("b".to_string(), 0.99)]);
+        assert!(dismissal_outweighs(&m, &d, &sure, 0.2));
     }
 
     #[test]

@@ -369,7 +369,7 @@ whether a person is in the picture), so this is new work, not a port.
 - **What the user says.** Naming faces (`people::name_faces`) is an ordinary user statement on the file:
   the person label (role `tag`, `{"kind":"людина"}`, found by name or made) with `solid=1` and `sign=1`, and
   the face boxes in the statement's properties (`faces: [{file, index, box}]`, matched to faces again by box,
-  so a re-run of the model keeps them). "Not this person" (`not_person`) takes the face out of that statement
+  so a re-run of the model keeps them; putting the label on again by hand or merging it into another keeps them too). "Not this person" (`not_person`) takes the face out of that statement
   (the statement goes when no face is left) and keeps the decision in meta `face_decisions` (`not`); "two
   different people" (`apart`) keeps the pair there too. Every one of these goes to the journal. Naming a face
   again drops an old "not" for it.
@@ -801,6 +801,8 @@ there first; triggers keep its copy in `file_labels` (provenance `user`, model `
 echo and refuse any other write that would create, flip or re-attribute it; deleting the copy (unmark, a deleted
 label or file) takes it out of his store too. Readers keep reading `file_labels` and the views. Python makes
 schema 9; the interop tests bring its archive up to 10 before Rust opens it.
+
+His dates, people and answers follow the same rule but are not all stored apart yet: [layers.md](layers.md).
 
 ### Planned: reading notes (decided on the call of 2026-12-12)
 

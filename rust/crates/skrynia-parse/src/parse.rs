@@ -346,6 +346,14 @@ fn batch_stats(con: &Connection, origins: &[OriginRow]) -> Result<Vec<Map<String
     Ok(out)
 }
 
+/// The folders he said are no projects (meta `not_projects`, written by `skrynia-review`).
+fn not_projects(con: &Connection) -> Result<Vec<String>> {
+    let raw: Option<String> = con
+        .query_row("SELECT value FROM meta WHERE key='not_projects'", [], |r| r.get(0))
+        .optional()?;
+    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default())
+}
+
 fn facts(con: &Connection, fid: &str) -> Result<Facts> {
     let file = con.query_row(
         "SELECT kind, sniffed, ext, extra, added_at FROM files WHERE id=?",
@@ -382,6 +390,10 @@ fn facts(con: &Connection, fid: &str) -> Result<Facts> {
         if let Some(Value::Array(u)) = stats.get("mtime_unreliable") {
             unreliable.extend(u.iter().filter_map(|v| v.as_str().map(str::to_string)));
         }
+    }
+    // his «Це просто папка» comes before what the import took for a project
+    for root in not_projects(con)? {
+        projects.shift_remove(&root);
     }
     Ok(Facts {
         file,

@@ -855,6 +855,14 @@ pub fn project(con: &Connection, session: Option<&str>, lid: &str, yes: bool) ->
             }
             no.sort();
             crate::set_meta(con, "not_projects", &json!(no))?;
+            // its files were kept out of the grouping as a project's: they are read again as ordinary ones
+            let files: Vec<String> = con
+                .prepare("SELECT id FROM files WHERE json_extract(extra,'$.project')=? AND trashed_at IS NULL")?
+                .query_map([r], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for f in files {
+                skrynia_store::queue::enqueue(con, "parse", &f, None, 40)?;
+            }
         }
         con.execute("DELETE FROM label_statements WHERE label_id=?", [lid])?;
         con.execute("DELETE FROM label_details WHERE id=?", [lid])?;

@@ -1,5 +1,8 @@
 # Plan: many graphs judge the data, then key labels are placed
 
+> **His answers are the base, not a layer over the graphs (2026-12-14, repeated by him 2026-12-24)**: [layers.md](layers.md).
+> The places below that said the opposite are corrected and marked.
+
 Status: **draft, 2026-12-11, written for the agent that will implement it. Every stage starts only after the
 user's explicit "yes" to that stage.** Written from `docs/decisions.md` (especially "Answers to the documentation
 review (2026-12-09 evening)" and every entry after it), `docs/fusion-graph.md`, the code at commit `d15cd14`, and the
@@ -17,7 +20,8 @@ How to work with the user (from HANDOFF, binding):
 - **No hand-set threshold without a stated reason.** Every number either is learned from his archive, or is a
   stated choice with its reason written next to it (like `Picture.unseen`) and listed in the stage report.
 - **Every decision of his goes into `docs/decisions.md` at once** (English). Reports to him in Ukrainian.
-- **Nothing absolute**: no vote is ±1 (graphs −0.99 … +0.99); his statements weigh most but are weighed too;
+- **No graph is absolute**: no vote is ±1 (−0.99 … +0.99). **What he said is**: «так» or «точно ні», the base the
+  graphs start from *(2026-12-14; before: "his statements weigh most but are weighed too")*;
   algorithms never act in his name; merge / split of labels only as questions (2–3 per session).
 - After each pushed change give him the update command from HANDOFF with the full SHA, and say whether
   `process --all --queue-only` is needed.
@@ -28,13 +32,15 @@ How to work with the user (from HANDOFF, binding):
 ## 1. The target picture (what exists at the end)
 
 ```
+what he said: labels, dates, people, answers                     the base; kept apart, may be empty
+   ↓ comes before anything the archive finds
 facts (3 tiers: metadata · computed without AI · AI)            facts.py
    → graphs: each says a LEVEL for a pair of files, or "don't know"  graphs.py
    → questions, each with its own learned weights:                    fusion.py
         "one outing" (exists) · "the same thing" · "a series"
    → groups without chains, stable ids                               fusion.groups + new matching
    → labels: one kind of label; the archive proposes (low weight),
-     the user says yes / no (weighed, learned trust), every answer
+     the user says yes / no (this goes into the base), every answer
      moves the same label on neighbouring files                       new labels core
    → links between labels: strength + optional direction              new table
    → display: a few wide slices, main labels on the card              tree.py → slices
@@ -48,8 +54,10 @@ Principles the code must keep:
 3. A question decides which graphs take part: the calendar graphs vote only in "series"; time weighs a lot in
    "one outing" and almost nothing in "the same thing".
 4. Time is one vote among many — never a first cut (the body camera has no pauses).
-5. The user's statements are a layer over the graphs (Dawid–Skene trust per area), not a graph of their own and
-   not absolute.
+5. The user's statements are the base under the graphs: kept apart, never changed or outvoted by them, and read by
+   them as given. With none the graphs work alone; one added later is their base from then on. *(2026-12-14 and
+   2026-12-24; before: "a layer over the graphs, not absolute".)* The trust learned per area (Dawid–Skene) only says how
+   far an answer spreads to other files.
 
 ## 2. Stages
 
@@ -94,7 +102,8 @@ ask him before migrating his archive.**
    Migrated from `parent_id` (facets, sub-events) and `extra.part_of` (his sub-labels, direction child → parent,
    source user). `tree.py` reads only links + sizes + his use.
 3. `file_labels`: + user id; `source` ∈ set / confirmed / proposal / derived / service; `value` −0.99 … +0.99
-   instead of `sign` + `solid` (his × = a negative statement, not absolute); `confidence` of a proposal kept after
+   instead of `sign` + `solid` (his × = a negative statement; since schema 10 his «так» / «точно ні» are kept apart in `user_labels`
+   and are absolute); `confidence` of a proposal kept after
    his answer (in `decisions`).
 4. Indexes for search (decisions.md, "Fast label search"): normalised name key (lower case, transliterated by
    sound) and FTS5 trigram; links indexed on both ends.
@@ -161,12 +170,12 @@ per-file explanations. See [Interactive graph map](fusion-graph.md#interactive-g
 
 ### Stage 5 — key labels: proposals, his answers, spreading to neighbours
 
-Goal: the archive places labels by itself as low-weight proposals; his yes / no is weighed and moves the same
+Goal: the archive places labels by itself as low-weight proposals; his yes / no stands on its file and moves the same
 label on neighbouring files; key labels end up on the files with few questions.
 1. Score of label L on file f = propagation over the "same thing" graph from his statements on L (+ set /
    confirmed, − rejected), e.g. the harmonic function / label propagation (Zhu, Ghahramani & Lafferty 2003) or
    personalised PageRank; his examples stay the anchor (unconfirmed proposals weigh little).
-2. Trust in him per area: Dawid–Skene, starting as pseudo-counts (~10 statements, 9 held — decided), area = the
+2. How far his answers spread, per area (not whether they hold: on the file he answered about they always do): Dawid–Skene, starting as pseudo-counts (~10 statements, 9 held — decided), area = the
    label and its strongly linked labels (pool when data is thin). The archive's confidence on L is capped below
    his learned trust there ("he is at 90 → the archive at most 89").
 3. Learning from his answers on its proposals, per area: acceptance rate moves how bold the archive is.

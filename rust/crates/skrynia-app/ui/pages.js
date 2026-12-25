@@ -3,6 +3,8 @@
 // Every change is the user's: the window shows it at once and the core writes it behind.
 
 const page = (name, args = {}) => invoke("page", { name, args });
+// a page read anew each time: in the bin the days go by though nothing changes
+const pageNow = (name, args = {}) => coreRouted("page", { name, args });
 // Putting files in the bin asks first about the ones that have links (askLinks); what went is in `trashed`.
 const act = async (name, args = {}) => {
   if (name !== "trash") return invoke("act", { name, args });
@@ -876,7 +878,7 @@ async function loadTrash() {
   const box = $("trash");
   let r;
   try {
-    r = await page("trash", { source: "" });
+    r = await pageNow("trash", { source: "" });
   } catch (e) {
     return note(box, plain(e), "error");
   }
@@ -932,7 +934,7 @@ async function loadTrash() {
 // heading names the one it is about (in «Усі сховища» the one he was in last, as on the page «Кошик»).
 async function loadEmptying() {
   try {
-    const r = await page("emptying");
+    const r = await pageNow("emptying");
     const s = several() ? spaceHere() || spaceByKey(spaces.last) : null;
     $("bin-head").textContent = s ? `Кошик сховища «${s.name}»` : "Кошик";
     fill($("bin-days"), r.all_days.map((n) => el("option", { value: n, text: !n ? "Ніколи"

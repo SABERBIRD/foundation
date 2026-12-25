@@ -113,7 +113,7 @@ device's changes wait until Скриня here is updated.
 | `doc` | a small file of the service folder: a label's note, a slice, a story's answers | each field of its head and the text, each by itself |
 
 - **By hand is the base, automatic is built on it** (the user, 2026-12-24: «ручні дії, вони являються базовим рівнем,
-  а автоматичні надбудовою»; the same as decisions.md, "His labels first"). The journal holds what people did, and
+  а автоматичні надбудовою»; the same as decisions.md, "His labels first"; [layers.md](layers.md)). The journal holds what people did, and
   nothing the archive worked out. So a database made again, or two journals merged, get his answers first; the
   automatic results are then worked out over them. They work with no answer at all, and are worked out again
   when an answer comes later, from this device or another.

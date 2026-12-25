@@ -811,5 +811,28 @@ pub fn answers(pen: &mut Pen, touched: &str) -> Result<()> {
     if read::has_answers(con, key, text.as_deref())? {
         return Ok(());
     }
-    read::write_answers(con, key, text)
+    read::write_answers(con, key, text)?;
+    if key == "not_projects" {
+        no_project(con)?;
+    }
+    // what the archive works out is built on his answers: it looks again
+    queue::enqueue(con, "regroup", "", None, 40)?;
+    Ok(())
+}
+
+/// «Це просто папка» said on another device: what the archive made of the folder here goes, as it went
+/// there, and the files are read again as ordinary ones.
+fn no_project(con: &Connection) -> Result<()> {
+    let said = "(SELECT value FROM json_each((SELECT value FROM meta WHERE key='not_projects')))";
+    let ids = |sql: &str| -> Result<Vec<String>> {
+        Ok(con.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    };
+    for l in ids(&format!("SELECT id FROM labels WHERE json_extract(properties,'$.project_root') IN {said}"))? {
+        con.execute("DELETE FROM file_labels WHERE label_id=?", [&l])?;
+        con.execute("DELETE FROM labels WHERE id=?", [&l])?;
+    }
+    for f in ids(&format!("SELECT id FROM files WHERE json_extract(extra,'$.project') IN {said}"))? {
+        queue::enqueue(con, "parse", &f, None, 40)?;
+    }
+    Ok(())
 }

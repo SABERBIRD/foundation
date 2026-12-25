@@ -1436,9 +1436,11 @@ def bin_place(name):
 
 def in_bin(w, name):
     """A new file, added and put in the bin; its id."""
-    add_files(w, src_file("кошик", name, f"Файл для кошика: {name}\n"))
-    fid = call_async(w, "invoke('folder_list',{dir:''}).then(r=>d((r.files.find(f=>f.disk_name===arguments[0])||{}).id||''),(e)=>d(String(e)))", name)
-    check(fid and " " not in fid, f"файл «{name}» не додався: {fid}")
+    got = add_files(w, src_file("кошик", name, f"Файл для кошика: {name}\n"))
+    check((got.get("finished") or {}).get("new") == 1, f"файл «{name}» не додався: {got}")
+    # asked past what the window keeps: it was not told of the new file yet
+    fid = call_async(w, "coreRouted('folder_list',{dir:''}).then(r=>d((r.files.find(f=>f.disk_name===arguments[0])||{}).id||''),(e)=>d(String(e)))", name)
+    check(fid and " " not in fid, f"файлу «{name}» немає в папці: {fid}")
     call_async(w, "act('trash',{files:[arguments[0]],how:'button'}).then(()=>d(1),(e)=>d(String(e)))", fid)
     check(os.path.isfile(bin_place(name)), f"«{name}» не в кошику")
     return fid
@@ -1456,7 +1458,7 @@ def lay_there(w, fid, days):
 
 
 def emptying(w):
-    return call_async(w, "page('emptying').then(d,(e)=>d(String(e)))")
+    return call_async(w, "pageNow('emptying').then(d,(e)=>d(String(e)))")
 
 
 def choose(w, box, value):
