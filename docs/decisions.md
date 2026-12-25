@@ -23,7 +23,7 @@
 - Механізм автоматичного прибирання — відкладено.
 - Квоти — відкладено; обсяг кожного показується.
 - Формати v1: JPG, PNG, PDF, звичайне відео.
-- Стиснення документів — по кожному файлу, за згодою, 30 днів на роздуми.
+- Стиснення документів — по кожному файлу, за згодою, 30 днів на роздуми. *(2026-12-25: мовчання — не згода, див. processing.md.)*
 - Дельта-стиснення серій — відхилено; JPEG XL без втрат — так.
 - Ручна еталонна розмітка — ні; розбирач розмічає сам, навчання на виправленнях.
 - Синхронізація: скринька / дзеркало / двостороння; Syncthing як перший транспорт. *(Superseded 2026-12-11 for transport: device-to-device transfer is built into Скриня; Syncthing stays optional for the user — see "Spaces and devices (2026-12-11)". The folder types are an open question in docs/spaces-and-devices.md, section 4.)*
@@ -234,15 +234,16 @@ differ from older entries, these items hold; the older entries are marked "Super
    «Таня фотограф» → on the folder's other files «Таня» drops and «Таня фотограф» rises. Proposals are
    asked about a few files more until the boundary is clear, then no more. Confidence near 0 → no longer
    proposed; very high → shown without ✓ / ✗ (still removable). Removing a label from a file by the
-   archive: for now only a question (highlighted when the archive is sure); silent removal only later,
-   once the system has proven itself. One mechanism for every proposal: add, remove, merge, split.
+   archive: for now only a question (highlighted when the archive is sure); ~~silent removal only later,
+   once the system has proven itself~~ *(withdrawn: the base rule of 2026-12-25)*. One mechanism for every proposal: add, remove, merge, split.
 9. **"Not this" stays as a negative link** (−) hidden in service; whether to show such links — open.
 10. **No automatic merge or split for now — only questions**, even for the same name in other letter case.
     At most 2–3 such proposals per session; an answered one is not replaced by the next. A folder named
     like a label gives only a low-weight proposal. Merge naming: a small label entirely inside a big one →
-    merged quietly, the big one's name; otherwise ask, with the big one's name preselected (he may type
+    ~~merged quietly~~ *(asked too, since 2026-12-12)*, the big one's name; otherwise ask, with the big one's name preselected (he may type
     his own). Overlap alone never merges: two Shrike variants can share files (two bags on one photo).
-    Later, when the system has proven itself, it may do sure merges / splits by itself.
+    ~~Later, when the system has proven itself, it may do sure merges / splits by itself.~~ *(Withdrawn: nothing merges by
+    itself, 2026-12-12, and the base rule of 2026-12-25.)*
 11. **Shape of a label on the graphs.** A label whose files are scattered over the archive with no pattern
     may hold junk — or the archive looks from the wrong side (another view may show the clump); two
     separate clumps → maybe a split (or kept together on purpose). How to build such views — research.
@@ -580,7 +581,8 @@ where search and models run and on losing a keeper: 2.10, 2.11.
 - **Paid processing on our servers is a subscription.** After unsubscribing, processing stops and what was
   processed stays. Buying a month now and then is accepted as a way round (tentative).
 - **Voice notes**: text on the phone at once; later improved by a stronger own device or by our server with a
-  subscription and consent; a «покращено» mark with a way back (tentative).
+  subscription and consent; ~~a «покращено» mark with a way back (tentative)~~ *(since 2026-12-25 the better text is only
+  offered and he takes it, see "The base rule")*.
 - **Plan point: show only the settings that work on the user's current devices and subscriptions.**
 
 ## New files, device roles and a lost keeper (2026-12-11, evening)
@@ -932,6 +934,8 @@ and the fixes he asked for after testing the window that day. Where it differs f
 
 ### Standing rules
 
+- **Over all of these stands the base rule:** Скриня never changes his data by itself ([architecture.md](architecture.md),
+  "Базове правило", 2026-12-25).
 - **No paths, commands or installs shown to the user.** The user: «я дурний користувач, які нахрен шляхи і
   команди?» Either one press installs a thing, or the window says plainly that it is not available. This replaces
   «Setup installs from files the user downloaded» (2026-12-12): the setup step downloads what it needs with one
@@ -2440,6 +2444,9 @@ complex system is needed, the recognition model and a dictionary of his words be
 - *What he touched is his, and nothing is offered beside the text (2026-12-13).* A replacement is made before the phrase
   is confirmed, so confirmed text still never changes; words he typed are never corrected. A replaced word has no
   mark and no button: he edits it like any other word.
+- *The base rule ([architecture.md](architecture.md)): Скриня never changes his data by itself.* His spelling is put in only while
+  a recording is being read. When the dictionary grows, texts that are there already stay as they are: his notes, dictation
+  and stories, and the recognised text of old voice messages and videos.
 - *What he said is the base (2026-12-24, [layers.md](layers.md)).* His corrections are his data and are kept with his other
   answers. The dictionary and all that is learned from the corrections are the archive's: they can be thrown away and
   made again.
@@ -2449,7 +2456,7 @@ complex system is needed, the recognition model and a dictionary of his words be
   differs by device, so a small one on a phone will hear worse.
 - *Label notes and aliases are private (2026-12-12, 2026-12-15).* The dictionary is made on each of his own devices from what
   has come there. It never goes to other people's spaces, to a server or to a connector, and neither does the hint. When
-  a stronger model outside his devices improves a text (spaces-and-devices.md, 1.16), his spelling is put in after the
+  a stronger model outside his devices reads a recording (spaces-and-devices.md, 1.16), his spelling is put in after the
   text is back on his device.
 
 **To be tried on his own recordings, before anything is promised.** English words inside a Ukrainian sentence are the weak
@@ -2463,8 +2470,6 @@ right, words changed that should not have been, words nobody said, English words
 - **A word already written in one of his ways stays so.** With a label «Shrike» that has the other name «Шрайк», a heard
   «Шрайк» stays; once he corrects it to «Shrike», it is written «Shrike».
 - **An edit that puts in a different word** is not a correction of spelling and teaches nothing.
-- **Notes, dictation and stories already saved are not gone over again** when the dictionary grows. The recognised text of
-  voice messages and videos is the archive's own, so there his spelling may be put in again later.
 
 **Open until it is built:** how a Latin name takes a Ukrainian ending («у беглінгу»), and whether several spaces on one
 device share one dictionary. To be decided on examples from his recordings.
@@ -2484,3 +2489,20 @@ to «Рознести решту?» (dates, «Чутливе», names on faces, 
 - **A project he renamed stays one label.** It used to come back under the old name of its folder as a second one.
 - **Answers are not forgotten by number any more.** The lists had limits (500, 2000, 5000); an answer now stays until he takes it
   back. For learning, still only the newest are used.
+
+## The base rule: Скриня never changes his data by itself (the user, 2026-12-25 21:22, in the chat)
+
+He was told, as a detail of the dictionary, that saved text is not rewritten when the dictionary grows. His words: «Це не
+повинно бути "рішенням". Це повинно бути "базою". Бо ніхто не хоче, аби програми самостійно шось міняли в даних
+користувача. Одна справа під час розпізнавання мови, а інша - полізти в старі записи і шось там замінити».
+
+- **The rule stands in full in [architecture.md](architecture.md)**, before the principles, as the base of the whole program. Every
+  entry here, older or newer, is read with it.
+- **Changed because of it, all of it not built:** a better reading by a stronger device or a server no longer takes the
+  place of a saved text and is only offered (spaces-and-devices.md, 1.16); documents are not compressed because he did not
+  answer, and JPEG files are not repacked without his word (processing.md, storage-growth.md); a phone's wrong clock leads to a
+  proposal and not to corrected dates (processing.md); "sure merges, splits and removals by itself, later" is withdrawn
+  (items 8 and 10 of the review of 2026-12-09).
+- **Found in the code, to be fixed** (rust-core.md, "The voice story of an import batch"): a story he typed loses words and
+  line breaks when it is saved, because it is tidied like a spoken one; and the text of a story that waited for
+  recognition takes the place of what was added to its note in another program meanwhile.

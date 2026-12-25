@@ -19,6 +19,8 @@ everything and not only for labels.)
 4. **The archive's work never changes an answer**, however often it runs. Only he does.
 5. **The two are kept apart**: the archive's layer can be thrown away and made again, and nothing of his is lost.
 
+Point 4 is part of the base rule of the whole program, "Скриня сама не змінює даних користувача" ([architecture.md](architecture.md)).
+
 **What this replaces.** Until 2026-12-14 the design said the opposite: his statements lay over the graphs as one more
 weighed vote, which the graphs could outvote. What is left of that is one number, and it is the archive's own: how
 far an answer about one file spreads to *other*, similar files (`suggest::learn_trust`). On the file he answered

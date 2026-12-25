@@ -571,9 +571,11 @@ today `decode` gives the model only its start, the language and the task.
   correction, and so is a replacement he changed back. Pairs are his data: the journal's `own` part, beside the
   examples for duplicates, never the `files` part that goes to other people. How near is near enough is learned from
   them on each device and is not written down.
-- **Kept.** The `speech` result keeps, for each replaced word, what was heard, so his spelling can be put in again when
-  the dictionary grows, without reading the sound. Nothing of this is written into his notes. Search gets the text in his
-  spelling, so a voice message is found by the name of a label.
+- **Kept.** The `speech` result keeps, for each replaced word, what was heard. Nothing of this is written into his notes.
+  Search gets the text in his spelling, so a voice message is found by the name of a label.
+- **Only while a recording is being read.** A text that is there already is not gone over when the dictionary grows, neither his
+  notes nor the `speech` results: the base rule in [architecture.md](architecture.md). A recording is read anew only when he asks.
+  So when this step is built, `job::VERSION` is not raised for it: a higher number sends every old recording to be read again.
 - **To measure first**, on his recordings of Ukrainian mixed with English, with every size of model that the device check
   offers: with the hint and without it, his words right, words changed wrongly, words nobody said, English words right.
   Whether English words that are not his need something more is decided after that.
@@ -887,6 +889,12 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
   the batches with their stories, a big microphone button with the drafts and phrases as they are said,
   a field to type the story instead, the note, and the cards. Speaking uses the dictation core; with no
   speech model the recording is saved and the note waits for its text.
+- **To fix: two places against the base rule** ([architecture.md](architecture.md)), both tried on 2026-12-25 on a made-up story:
+  - *A story he typed is tidied like a spoken one* (`story::write`): «ну», words said twice, line breaks and the hyphens of a list
+    are gone after saving. What he typed has to be saved letter for letter; the tidy pass is for recognised speech only.
+  - *The text of a waiting story takes the place of everything in its note* (`note::set_text`). The window does not let him
+    edit a story that waits for its text, but the note is an ordinary file: words added to it meanwhile in another
+    program are lost when the text comes. They have to stay, with the text put in beside them.
 - **Voice notes go first** (his words: «нотатки легкі … нафіга користувачу чекати, поки пройде там ціле
   відео»). The background work runs the light steps before every heavy one: stories waiting for their text,
   then voice notes in the parse and speech queues. Audio files are queued at priority 5 (other files 10 for

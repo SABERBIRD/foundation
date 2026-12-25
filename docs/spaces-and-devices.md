@@ -243,10 +243,12 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
 ### 1.16 Voice input and settings (evening call, 2026-12-11)
 
 - **Voice notes turn into text on the phone at once**, as Telegram now does, without a server.
-- **Later the text is improved** by a stronger device of the user (a computer with a good graphics card, when it
+- **Later the text can be improved** by a stronger device of the user (a computer with a good graphics card, when it
   is online) or by our server for those with a subscription and consent (less private, but better).
-- *Tentative:* an improved text carries a small mark «покращено», and the person can return his own edit (the
-  assistant's proposal; the user: «мгм»).
+- *(2026-12-25, the base rule in [architecture.md](architecture.md); it replaces the tentative «покращено» mark with a way
+  back.)* **A better text is only offered.** The text that is already there stays until he takes the new one, and one press
+  may take many at once. A recording that has no text yet gets the better one straight away. How the offer looks is
+  open until this is built.
 - *(2026-12-25, planned.)* **Names he uses are written the way he writes them**, from a dictionary made of his labels, their
   aliases, people and notes (decisions.md, "Voice recognition learns his own words"). It is private like the aliases
   (1.21): it stays on his own devices and is not sent to our server with a recording.
