@@ -214,6 +214,7 @@ fn move_files(con: &Connection, from: &str, to: &str) -> Result<Vec<String>> {
         };
         assign(con, &fid, to, "user", &opt)?;
     }
+    skrynia_store::labels::carry_faces(con, from, to)?;
     Ok(fids)
 }
 

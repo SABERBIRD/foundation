@@ -1214,3 +1214,49 @@ fn large_archive() {
     eprintln!("a database made from the journal: {:?}", t.elapsed());
     drop(b);
 }
+
+/// Read every file of the queue, as the background work does.
+fn read_files(d: &Device) {
+    let opt = skrynia_app_core::work::parse_options(&d.core.store, &d.core.tools());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    skrynia_parse::parse::run_queue(d.core.writer(), &d.core.reader().unwrap(), &opt, None, &stop, |_, _| {}).unwrap();
+}
+
+#[test]
+fn an_answer_from_another_device_is_the_base_here_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("з ноута/код");
+    put(&src.join("Cargo.toml"), "[package]\nname = \"міст\"");
+    put(&src.join("опис.txt"), "що робить міст");
+    let a = open(&dir.path().join("А/Архів"), &dir.path().join("А/home"));
+    a.core.add_paths(&[src], "", |_, _| {}).unwrap();
+    old_tree(&a.space.join("Оригінали"));
+    a.settle();
+    let b = a.from_the_folder(&dir.path().join("Б"));
+    let projects = |d: &Device| -> (i64, i64) {
+        let con = d.core.reader().unwrap();
+        con.query_row(
+            "SELECT (SELECT count(*) FROM labels WHERE json_extract(properties,'$.project_root') IS NOT NULL),
+             (SELECT count(*) FROM files WHERE json_extract(extra,'$.project') IS NOT NULL)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    read_files(&a);
+    read_files(&b);
+    assert_eq!((projects(&a), projects(&b)), ((1, 2), (1, 2)), "each found the project by itself");
+    let label: String = a
+        .core
+        .reader()
+        .unwrap()
+        .query_row("SELECT id FROM labels WHERE json_extract(properties,'$.project_root') IS NOT NULL", [], |r| r.get(0))
+        .unwrap();
+    a.act("project", json!({"id": label, "yes": false}));
+    exchange(&[&a, &b]);
+    read_files(&a);
+    read_files(&b);
+    assert_eq!((projects(&a), projects(&b)), ((0, 0), (0, 0)));
+    exchange(&[&a, &b]);
+    assert_eq!((projects(&a), projects(&b)), ((0, 0), (0, 0)), "and it does not come back");
+}

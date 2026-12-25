@@ -148,6 +148,7 @@ fn move_files(con: &Connection, src: &str, tgt: &str) -> Result<Vec<String>> {
             },
         )?;
     }
+    skrynia_store::labels::carry_faces(con, src, tgt)?;
     Ok(fids.into_iter().collect())
 }
 
@@ -747,7 +748,7 @@ pub fn period_from_files(con: &Connection, lid: &str) -> Result<Option<(String, 
         .filter(|r| {
             matches!(
                 r.1.as_deref(),
-                Some("exif" | "video" | "filename" | "email" | "document")
+                Some("user" | "exif" | "video" | "filename" | "email" | "document")
             )
         })
         .map(|r| &r.0)

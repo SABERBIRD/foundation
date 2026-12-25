@@ -273,7 +273,16 @@ pub fn assign(
     )
     .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))?;
     let value = vote(opt.sign, opt.confidence);
-    let properties = opt.value.as_ref().map(dumps);
+    let properties = match row {
+        // what he said with the label before (the faces it is about, the story) stays with it: putting the
+        // label on again, or taking it off, says nothing about that
+        Some((rowid, _, _)) if source == "user" && opt.model.is_empty() => {
+            let old: Option<String> =
+                con.query_row("SELECT properties FROM file_labels WHERE rowid=?", [rowid], |r| r.get(0))?;
+            with_said(old, opt.value.as_ref())
+        }
+        _ => opt.value.as_ref().map(dumps),
+    };
     match row {
         Some((rowid, _, _)) => {
             con.execute(
@@ -313,6 +322,57 @@ pub fn assign(
                 ],
             )?;
         }
+    }
+    Ok(())
+}
+
+fn object(text: Option<&str>) -> Option<Map<String, Value>> {
+    match serde_json::from_str(text?) {
+        Ok(Value::Object(m)) => Some(m),
+        _ => None,
+    }
+}
+
+/// The properties of his statement with the new ones over them.
+fn with_said(old: Option<String>, new: Option<&Value>) -> Option<String> {
+    match (object(old.as_deref()), new) {
+        (_, None) => old,
+        (Some(mut m), Some(Value::Object(new))) => {
+            m.extend(new.clone());
+            Some(dumps(&Value::Object(m)))
+        }
+        (_, Some(new)) => Some(dumps(new)),
+    }
+}
+
+/// The part of a merge of two labels that [`assign`] does not see: the faces he named with the label that
+/// goes (`from`) are named with the one that stays (`to`). Call it when the memberships have moved.
+pub fn carry_faces(con: &Connection, from: &str, to: &str) -> Result<()> {
+    require_write(con)?;
+    let rows: Vec<(i64, Option<String>, String)> = con
+        .prepare(
+            "SELECT t.rowid,t.properties,f.properties FROM file_labels f JOIN file_labels t
+             ON t.file_id=f.file_id AND t.label_id=?2 AND coalesce(t.user_id,1)=coalesce(f.user_id,1)
+             AND t.provenance='user' AND t.model='' AND t.value>0
+             WHERE f.label_id=?1 AND f.provenance='user' AND f.model='' AND f.value>0
+             AND json_type(f.properties,'$.faces')='array'",
+        )?
+        .query_map([from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (rowid, kept, gone) in rows {
+        let mut said = object(kept.as_deref()).unwrap_or_default();
+        let list = |m: &Map<String, Value>| m.get("faces").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut faces = list(&said);
+        for f in list(&object(Some(&gone)).unwrap_or_default()) {
+            if !faces.contains(&f) {
+                faces.push(f);
+            }
+        }
+        said.insert("faces".into(), Value::Array(faces));
+        con.execute(
+            "UPDATE file_labels SET properties=? WHERE rowid=?",
+            params![dumps(&Value::Object(said)), rowid],
+        )?;
     }
     Ok(())
 }
