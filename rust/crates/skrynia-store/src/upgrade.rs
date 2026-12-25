@@ -225,7 +225,9 @@ const HIS_ROWS: &str = "SELECT file_id,label_id,coalesce(user_id,1),value>0,
 /// Step 10: the user's own labels get their own store, filled from his rows, then the triggers that keep
 /// the rows an echo of it.
 fn to_10(con: &Connection) -> Result<()> {
-    let (table, triggers) = SCHEMA_10_SQL
+    // the same text on every system, as in `Archive::create`
+    let sql = SCHEMA_10_SQL.replace("\r\n", "\n");
+    let (table, triggers) = sql
         .split_once("-- his statement written")
         .expect("schema/v10.sql: the table, then its triggers");
     con.execute_batch(table)?;

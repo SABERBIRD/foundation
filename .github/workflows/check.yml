@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev ffmpeg webkit2gtk-driver xvfb
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev ffmpeg webkitgtk-webdriver xvfb
       - name: ffmpeg (Mac)
         if: runner.os == 'macOS'
         run: brew install -q ffmpeg
@@ -81,6 +81,7 @@ jobs:
           print(f"SKRYNIA_ONNXRUNTIME={found[0].as_posix()}")
           END
       - name: Build
+        id: build
         run: cargo build --workspace --all-targets --locked
       - name: Tests
         env:
@@ -92,7 +93,7 @@ jobs:
         run: cargo nextest run --workspace --locked --profile ci
       - name: The window, as a person uses it
         # Mac has no way to drive the window from outside
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
         env:
           PYTHON: python
           PYTHONUTF8: 1
@@ -118,6 +119,33 @@ jobs:
           path: rust/target/nextest/ci/*.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  program:
+    name: Програма (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: Mac, os: macos-latest }
+          - { name: Linux, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the window needs to build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - name: Build it as it is given to a person
+        working-directory: rust
+        run: cargo build --release --locked -p skrynia-app
 
   statistics:
     name: Статистика тестів

@@ -12,3 +12,12 @@ failure-output = "immediate-final"
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# the code is broken on purpose (.github/workflows/break.yml): every test says whether it noticed, once
+[profile.broken]
+fail-fast = false
+retries = 0
+slow-timeout = { period = "30s", terminate-after = 3 }
+failure-output = "never"
+status-level = "fail"
+final-status-level = "none"

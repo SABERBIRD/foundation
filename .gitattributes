@@ -1,1 +1,5 @@
 *.cmd text eol=crlf
+# the schema goes into archives and the fixtures are compared: the same bytes on every system
+rust/schema/* text eol=lf
+rust/fixtures/* text eol=lf
+*.sh text eol=lf

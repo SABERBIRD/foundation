@@ -13,6 +13,6 @@ with con:
     db.label_id(con, "tag", "Озеро", author=1)
     asked = db.label_id(con, "entity", "Озеро", author=1)
     for name in ["місто-00.jpg", "місто-01.jpg", "місто-02.jpg"]:
-        fid = con.execute("SELECT file_id FROM origins WHERE path LIKE ?", (f"%/{name}",)).fetchone()[0]
+        fid = con.execute("SELECT file_id FROM origins WHERE path LIKE ?", (f"%{name}",)).fetchone()[0]
         db.assign(con, fid, asked, "model", model="clip", confidence=0.6)
         db.mark_uncertain(con, fid, f"clip:{asked}", "схоже на воду", 0.6, about=asked)

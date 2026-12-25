@@ -108,8 +108,9 @@ impl Archive {
         let con = Connection::open(&path)?;
         prepare(&con)?;
         in_transaction(&con, |con| {
-            con.execute_batch(SCHEMA_SQL)?;
-            con.execute_batch(SCHEMA_10_SQL)?;
+            // git on Windows may give the files Windows line ends; an archive is the same on every system
+            con.execute_batch(&SCHEMA_SQL.replace("\r\n", "\n"))?;
+            con.execute_batch(&SCHEMA_10_SQL.replace("\r\n", "\n"))?;
             seed_slices(con)?;
             con.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",

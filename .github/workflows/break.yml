@@ -1,0 +1,150 @@
+# From time to time breaks the code on purpose, one small place at a time, and writes down which tests notice
+# (docs/checks.md). It starts with an update of the main line when a week has passed since the last time; a commit
+# with [break] in its message starts it at once.
+name: Навмисні поломки
+
+on:
+  push:
+    branches: [docs/initial-design, main, "claude/**"]
+    paths: ["rust/**", ".github/workflows/break.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: break
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: 0
+  MUTANTS_VERSION: 27.1.0
+  NEXTEST_VERSION: 0.9.154
+  DAYS_BETWEEN: 7
+  JOBS: 10
+  PER_JOB: 40
+
+jobs:
+  plan:
+    name: Що зіпсувати
+    if: ${{ !startsWith(github.ref, 'refs/heads/claude/') || contains(github.event.head_commit.message, '[break]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is it time
+        id: time
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          mkdir data
+          if git fetch -q --depth 1 origin test-stats; then
+            git archive FETCH_HEAD | tar x -C data
+          fi
+          last=$(tail -n 1 data/broken.jsonl 2>/dev/null | jq -r .when || true)
+          now=yes
+          if [ -n "$last" ] && [ $(( $(date +%s) - $(date -d "$last" +%s) )) -lt $((DAYS_BETWEEN * 86400)) ]; then now=no; fi
+          case "$MESSAGE" in *"[break]"*) now=yes ;; esac
+          echo "Last time: ${last:-never}. Now: $now"
+          echo "now=$now" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.time.outputs.now == 'yes'
+        with:
+          workspaces: rust
+      - name: Choose the places
+        id: plan
+        if: steps.time.outputs.now == 'yes'
+        working-directory: rust
+        run: |
+          cargo install -q cargo-mutants --version "$MUTANTS_VERSION" --locked
+          cargo mutants --workspace --exclude 'crates/skrynia-app/**' --list --json > ../list.json
+          jobs=$(python3 tools/test_stats.py plan --data ../data --list ../list.json --out ../plan --jobs "$JOBS" --per-job "$PER_JOB")
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+          jq -c . ../plan/possible.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.time.outputs.now == 'yes'
+        with:
+          name: broken-plan
+          path: plan
+          retention-days: 14
+
+  break:
+    name: Поломки ${{ matrix.job }}
+    needs: plan
+    if: ${{ needs.plan.outputs.jobs }}
+    strategy:
+      fail-fast: false
+      # leaves machines free for the checks of new code
+      max-parallel: 10
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: broken-plan
+          path: plan
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev ffmpeg
+          python -m pip install -q pillow numpy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: break
+          save-if: ${{ matrix.job == 0 }}
+      - name: Break, one place at a time
+        working-directory: rust
+        env:
+          SKRYNIA_REQUIRE_PYTHON: 1
+          SKRYNIA_REQUIRE_FFMPEG: 1
+          SKRYNIA_PYTHON: python
+          JOB: ${{ matrix.job }}
+        run: |
+          curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C ~/.cargo/bin
+          cargo install -q cargo-mutants --version "$MUTANTS_VERSION" --locked
+          code=0
+          # what is not reached in three hours stays for the next time
+          timeout -s INT 170m cargo mutants --in-place --workspace --test-workspace=true --test-tool nextest \
+            --config "../plan/$JOB.toml" --output .. --no-shuffle --colors never -- --profile broken || code=$?
+          # 2 and 3: some breakages went unnoticed or hung, which is what we came to learn; 124: out of time
+          case "$code" in 0|2|3|124|130) ;; *) exit "$code" ;; esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: broken-${{ matrix.job }}
+          path: |
+            mutants.out/outcomes.json
+            mutants.out/log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  statistics:
+    name: Хто помітив
+    needs: break
+    if: ${{ !cancelled() && needs.break.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # only to add to the branch test-stats
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: results
+          pattern: broken-*
+      - run: rust/tools/save_stats.sh broken --results "$PWD/results" --sha "$GITHUB_SHA"
