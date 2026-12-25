@@ -1429,12 +1429,6 @@ def s67(w):
     call_async(w, "spaceEntered().then(()=>d(1),(e)=>d(String(e)))")
 
 
-def show(w, name):
-    data = w.call("GET", "/screenshot")
-    for i in range(0, len(data), 3000):
-        print(f"PIC {name} {data[i:i + 3000]}")
-
-
 def bin_place(name):
     """Where a file lies on the disk while it is in the bin."""
     return f"{ARCHIVE['dir']}/Оригінали/.trash/{name}"
@@ -1486,12 +1480,9 @@ def s68(w):
     size = w.js("const s=document.getElementById('bin-gb');return [s.selectedOptions[0].textContent,[...s.options].map(o=>o.textContent)]")
     check(size == ["Без ліміту", ["Без ліміту", "4 ГБ", "16 ГБ", "32 ГБ", "256 ГБ"]], f"розмір: {size}")
     holds = w.js("return document.getElementById('bin-holds').textContent")
-    w.js("document.getElementById('bin-head').scrollIntoView({block:'start'})")
-    show(w, "settings")
     check(re.search(r"Зараз у ньому [1-9]", holds), f"не сказано, скільки лежить у кошику: {holds}")
     w.tab("trash")
     w.wait("return document.querySelectorAll('#trash .hit').length>0", "у кошику немає файлу")
-    show(w, "trash")
     said = w.js("return document.getElementById('trash').innerText")
     check("Файли зникають звідси назавжди через 30 діб." in said, f"сторінка «Кошик» каже: {said[:300]}")
     tile = [t for n, t in bin_tiles(w) if n == "старе.txt"]
@@ -1512,7 +1503,6 @@ def s69(w):
     w.wait(ready, "у «Параметрах» не 30 діб", 10, "30")
     choose(w, "bin-days", "3")
     w.wait("return document.querySelector('dialog[open]')?.innerText.includes('Стерти 1 файл з кошика?')", "немає питання про 1 файл")
-    show(w, "question")
     w.click(w.js(button, "Скасувати"))
     w.wait(ready, "після «Скасувати» вибір змінився", 10, "30")
     check(emptying(w)["days"] == 30, "після «Скасувати» вибір збережено")
@@ -1575,7 +1565,7 @@ def write_junit(path, results):
 
 def main():
     app, archive = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    only = sys.argv[3:] or (lambda k: k[:k.index("S11") + 1] + ["S11"] * 25 + k[k.index("S11") + 1:])(list(SCENARIOS))
+    only = sys.argv[3:] or list(SCENARIOS)
     ARCHIVE["dir"] = archive
     shots = os.environ.get("SHOTS")
     procs = []
@@ -1619,18 +1609,11 @@ def main():
             try:
                 SCENARIOS[name](w)
                 print(f"PASS {name}", flush=True)
-                print("ERRS", json.dumps(w.js("return (window._errs||[]).splice(0)"), ensure_ascii=False)[:3000], flush=True)
                 results.append((name, time.time() - began, None))
             except Exception as e:
                 failed += 1
                 why = str(e) if isinstance(e, Fail) else traceback.format_exc(limit=2).strip().splitlines()[-1]
                 print(f"FAIL {name}: {why}", flush=True)
-                try:
-                    print("ERRS", json.dumps(w.js("return (window._errs||[]).splice(0)"), ensure_ascii=False)[:6000], flush=True)
-                    print("STATE", json.dumps(w.js("return [knownGen,userChanges,spaces.now,document.querySelectorAll('#hits .hit').length,document.querySelector('.tab.on')?.innerText.slice(0,300),document.querySelector('.selbar')?.outerHTML.slice(0,900)]"), ensure_ascii=False), flush=True)
-                    show(w, "fail" + name + str(int(time.time())))
-                except Exception as x:
-                    print("ERRS none", x)
                 results.append((name, time.time() - began, why))
                 if shots:
                     try:

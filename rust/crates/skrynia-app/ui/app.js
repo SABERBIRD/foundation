@@ -1,13 +1,5 @@
 // The Скриня window. All data comes from the Rust core through commands; nothing here writes by itself.
-const { invoke: coreInvoke0, convertFileSrc } = window.__TAURI__.core;
-window._errs = [];
-const coreInvoke = (cmd, args) => {
-  const t = Date.now();
-  const say = (what) => window._errs.push([new Date().toISOString().slice(11, 23), cmd, (args && (args.name || args.dir)) || "", what, Date.now() - t]);
-  const slow = setTimeout(() => say("WAITS"), 1500);
-  return coreInvoke0(cmd, args).then((v) => { clearTimeout(slow); if (Date.now() - t > 1500) say("slow"); return v; },
-    (e) => { clearTimeout(slow); say("ERROR " + e); throw e; });
-};
+const { invoke: coreInvoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
@@ -642,8 +634,7 @@ $("work-on").addEventListener("change", async (e) => {
 
 listen("import", async ({ payload: p }) => {
   // the pages the window kept are from before the files came: without this the grid would show no new file
-  const before = knownGen;
-  if (p.error || p.finished) { await refreshGen({ fresh: true }); window._errs.push(["import", before, knownGen]); }
+  if (p.error || p.finished) await refreshGen({ fresh: true });
   if (p.error) {
     toast(plain(p.error, "Не вдалося додати файли."));
   } else if (p.finished) {
@@ -986,7 +977,7 @@ function selectionBar(scope, build, opts = {}) {
     clearTimeout(timer);
     timer = setTimeout(() => invoke("page", { name: "selection_labels", args: { files: ids } })
       .then((r) => { if (n === seq) drawLabels(r, ids); })
-      .catch((e) => { window._errs.push(["bar", String(e && e.stack || e)]); if (n === seq) chips.replaceChildren(); }), scope._marquee ? 120 : 0);
+      .catch(() => { if (n === seq) chips.replaceChildren(); }), scope._marquee ? 120 : 0);
   }
   function changed() { dirty = true; draw(); }
   // take a label off the selected files; the toast puts it back
