@@ -10,3 +10,4 @@
 {"test": "window S68", "failed": "26a1166", "verdict": "test", "why": "the scenario read the list of a folder the window still kept from before the file was added"}
 {"test": "window S57", "failed": "26a1166", "verdict": "bug", "why": "after files were added the window could draw the grid from what it had kept before them, so the new files did not show"}
 {"test": "window S11", "failed": "5d7184c", "verdict": "test", "why": "the scenario knew the bar only without labels: it failed when a file still had one from the scenario before"}
+{"test": "skrynia-app-core::emptying every_space_empties_its_own_bin", "failed": "687b43a", "verdict": "test", "why": "the test counted the days from a moment before the bin was looked at, so on a slow machine three days were a second short"}

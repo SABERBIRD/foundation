@@ -520,6 +520,9 @@ fn every_space_empties_its_own_bin() {
     a.trash("лист.txt");
     b.trash("лист.txt");
     a.act("emptying", json!({"days": 3, "gb": 0}));
+    // the choice looked at the bin by the real clock, which went on while the spaces were made
+    a.now.set(clock_now());
+    b.now.set(clock_now());
     a.look();
     b.look();
     for _ in 0..3 {
