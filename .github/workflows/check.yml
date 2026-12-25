@@ -11,9 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
   # on a working branch only the newest code matters; on the main line every update is checked and counted
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/claude/') }}
+  group: check-${{ startsWith(github.ref, 'refs/heads/claude/') && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: never

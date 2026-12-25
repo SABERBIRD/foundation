@@ -21,6 +21,8 @@ env:
   MUTANTS_VERSION: 27.1.0
   NEXTEST_VERSION: 0.9.154
   DAYS_BETWEEN: 7
+  # the window itself is not broken: its scenarios would take hours each round
+  NOT: crates/skrynia-app/**
   JOBS: 2
   # about as many as fit in three hours; what does not fit goes first the next time
   PER_JOB: 5
@@ -62,7 +64,7 @@ jobs:
         working-directory: rust
         run: |
           cargo install -q cargo-mutants --version "$MUTANTS_VERSION" --locked
-          cargo mutants --workspace --exclude 'crates/skrynia-app/**' --list --json > ../list.json
+          cargo mutants --workspace --exclude "$NOT" --list --json > ../list.json
           jobs=$(python3 tools/test_stats.py plan --data ../data --list ../list.json --out ../plan --jobs "$JOBS" --per-job "$PER_JOB")
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
           jq -c . ../plan/possible.json
@@ -122,7 +124,7 @@ jobs:
           cp "../plan/skip-$JOB.txt" ../mutants.out/caught.txt
           code=0
           # what is not reached in three hours stays for the next time
-          timeout -s INT 170m cargo mutants --in-place --workspace --test-workspace=true --test-tool nextest --timeout 300 \
+          timeout -s INT 170m cargo mutants --in-place --workspace --exclude "$NOT" --test-workspace=true --test-tool nextest --timeout 300 \
             --iterate --output .. --no-shuffle --colors never -- --profile broken || code=$?
           # 2 and 3: some breakages went unnoticed or hung, which is what we came to learn; 124: out of time
           case "$code" in 0|2|3|124|130) ;; *) exit "$code" ;; esac
