@@ -514,7 +514,7 @@ def s11(w):
     for want in ["Вибрано 2", "Додати мітку", "У кошик"]:
         check(want in text, f"у панелі вибраних немає «{want}»: «{text.strip()[:120]}»")
     # the labels are asked of the core, so they come a moment after the bar
-    w.wait("return /Міток немає/.test(arguments[0].textContent)||!!arguments[0].querySelector('.label, .chip')", "панель мовчить про мітки вибраних файлів", 5, bar)
+    w.wait("return /Міток немає/.test(arguments[0].textContent)||!!arguments[0].querySelector('.selchip')", "панель мовчить про мітки вибраних файлів", 5, bar)
 
 
 def s13(w):
