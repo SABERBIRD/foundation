@@ -627,8 +627,14 @@ the Rust side is a thin layer of commands over `skrynia-app-core`, which holds a
   (`trash_from`). Restoring moves it back there (`name (2)` if that name is taken now); undo from the
   journal does the same. If the action fails, every file that moved goes back. A file not on disk is only
   marked, and files trashed before this stay where they are. The tree at the left never shows `.trash`
-  (nor any dot-folder). The bin is never emptied on its own. «Налаштування» has a part «Кошик» that leads to
-  the bin's tab, which says where each file was.
+  (nor any dot-folder). The bin's tab says where each file was.
+- **The bin empties itself (the user, 2026-12-25; decisions.md, "The trash empties itself").** `skrynia_import::emptying`.
+  A *look* reads what lies in `.trash`, counts time (`Clock`, kept in `meta`), keeps for each file when its stay began
+  (table `bin_stays`, made when first needed) and says what has to go. Files are then erased in short writer jobs at background
+  priority, so his own actions go first; each job checks the setting and each file once more just before. A file leaves the disk
+  and the pages in one job: the record is changed first, the bytes go last, and only a failed commit can part the
+  two, which the next looks settle. `skrynia_app_core::emptying` gives the window the setting and asks before a choice that
+  would erase something at once; the keeper's thread (`place.rs`) runs a look when the space opens and every five minutes.
 - **Duplicates in three tabs (agreed with the user 2026-12-12: «давай зробиш так, як ти пропонуєш»).** He
   must know duplicates take room, but nothing nags: no popups, warnings or "new" badges. One group per set
   of copies or similar shots, newest first, each file with its picture, size, resolution, where it lies
@@ -667,7 +673,7 @@ woken). Every change shows at once; nothing about labels changes without the use
   tree; a label's page with its files, renaming, hiding, its period and kind, merging and deleting, each
   the user's own act),
   «Невпевнено», «Вміст не розібрано», «Журнал» (with undo), «Папки» (the folder tree with each folder's
-  files), «Кошик» (restore; never emptied on its own) and the duplicate groups.
+  files), «Кошик» (restore; empties itself since 2026-12-25) and the duplicate groups.
 - **One file.** Beside what the search tab already showed: the labels by branch with ✓/✗/× (a removed label
   can be put back from the message that follows), the date with its source and the user's own date, the
   folders it was imported from, the trash, a label added by hand, the files near it (copies, similar, the

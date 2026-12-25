@@ -70,8 +70,8 @@ Checked 2026-12-24.
 | `del` | The thing is gone. (A label merged into another is not gone: its field `into` names the other.) |
 | `x` | The start of the SHA-256 of the previous line's `x` and this line. |
 
-- `auto: true` marks what Скриня did by itself to join two journals, or to take his words along with a file that was
-  changed by hand. In `seen` devices are named by the eight characters of their folder's name.
+- `auto: true` marks what Скриня did by itself: to join two journals, to take his words along with a file that was
+  changed by hand, or to empty the trash. With `by: null` nobody asked for it at that moment. In `seen` devices are named by the eight characters of their folder's name.
 - The header's `from` is the `x` of the last entry of the part before, so parts are chained too; the first entry of a
   journal follows its writer's id.
 - The chain of `x` shows a line that is cut off, damaged, missing or changed. It is also the place where a
@@ -91,7 +91,7 @@ device's changes wait until Скриня here is updated.
 
 | `on` | One of them is | Fields |
 |---|---|---|
-| `item` | a file in the space, by its lasting id | `path` in the space, `file` (SHA-256 of the content), `size`, `was` (the content before an edit), `as` (`copy`, `link` for Скриня's own link, or `loose` for a note or a recording, which is not in the archive), `batch`, `added`, `bin` (when it went to the bin), `lies` (where it lies in the bin), `gone` (when it was found missing from the folder) |
+| `item` | a file in the space, by its lasting id | `path` in the space, `file` (SHA-256 of the content), `size`, `was` (the content before an edit), `as` (`copy`, `link` for Скриня's own link, or `loose` for a note or a recording, which is not in the archive), `batch`, `added`, `bin` (when it went to the bin), `lies` (where it lies in the bin), `gone` (when it was found missing from the folder, or erased from the bin) |
 | `space` | the space | the emoji |
 
 `own`:
@@ -122,6 +122,14 @@ device's changes wait until Скриня here is updated.
 - **Not written down:** what is read from files again (text, faces, descriptions, previews), the settings of a device
   (models, theme, battery, «Ховати 18+», which is on by default), how often a label was opened.
 - `Нотатки`, `Диктування` and `Розповіді` are ordinary files of the space and are `item`s too.
+
+### The trash empties itself
+
+Since 2026-12-25 (decisions.md, "The trash empties itself"). An erased file's `item` gets `gone`, and `bin` and `lies` are
+taken off it, in one entry with `by: null` and `auto: true`. So a deletion of his and an erase by Скриня are never mixed up: the first has
+him as its author and says `bin`, the second has no author. What he said of the file stays, as for a missing one.
+On another device the entry erases nothing; a file that leaves its `.trash` (some program copied the folder) is
+noticed there by its own look, and the setting is each device's own.
 
 ### Changes made outside Скриня
 

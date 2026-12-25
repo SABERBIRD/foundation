@@ -111,3 +111,8 @@ S66 A copy of a space's folder opened beside it is a space of its own with the s
 
 ## The journal and changes made in the folder (2026-12-24)
 S67 A file renamed in the space's folder by hand keeps its labels under the new name; a file put there shows in «Усі файли»; one deleted there leaves the pages and is not in «Кошик»; «Журнал змін» has a line for each.
+
+## The trash empties itself (2026-12-25)
+S68 «Параметри» → «Кошик»: «Стирати файли через» is «30 діб» and «Найбільший розмір» is «Без ліміту» at first, with all of his choices; the note says how much lies in the trash now. «Кошик» says at the top that files go after 30 days, with a link to the setting, and each tile how many days it has left.
+S69 A file that has been in the trash for 10 days and one put there now: choosing «3 дні» asks first, naming 1 file; «Скасувати» leaves «30 діб» and both files; choosing it again and «Стерти» erases the first from the disk, the second stays and says «ще 3 доби». «Журнал змін» has a line «кошик очищено».
+S70 A page «Кошик» left open while a file on it was erased: «Відновити» says the file is erased already, and the file leaves the page.

@@ -535,6 +535,8 @@ the trash and Google sign-in lines).
 Agreed on the evening voice call. Details: [spaces-and-devices.md](spaces-and-devices.md), 1.4, 1.8, 1.10–1.14;
 places where this meets older entries: section 4, items 7, 9, 10.
 
+- *(The first two sentences of the next point were replaced 2026-12-25: the trash empties itself after 30 days unless he
+  chooses otherwise, see "The trash empties itself".)*
 - **Trash**: deleted files go to the trash of the space, which is never emptied by itself. A timer that empties
   it is only a setting the user turns on. Without a timer, files stay while there is enough space; when space
   runs out, the oldest go first. Old versions on keepers follow the same rule.
@@ -750,7 +752,8 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
   the program starts (the old app checked Hugging Face on every start). Downloading inside the setup step is
   left for later.
 - **Same rules as before.** Every label change in these pages is the user's own act or a proposal he
-  confirms; the trash is never emptied on its own; the user's writes go first in the writer's line.
+  confirms; the trash is never emptied on its own *(replaced 2026-12-25, see "The trash empties itself")*; the user's
+  writes go first in the writer's line.
 
 ## Device check and the choice of models (2026-12-12)
 
@@ -1950,8 +1953,8 @@ The assistant asked whether the journal should record the author of every change
 
 - A file with no author (put into the folder outside Скриня) that **every member** of the space has hidden for
   himself is moved to the space's trash by Скриня itself.
-- The trash then follows the usual rules (`docs/spaces-and-devices.md` 1.4): never emptied by itself unless the
-  timer is switched on; when space runs out, the oldest go first.
+- The trash then follows the usual rules (`docs/spaces-and-devices.md` 1.4): *(since 2026-12-25)* files leave it after the
+  time or over the size chosen on the device, 30 days unless chosen otherwise.
 - A file that has an author keeps the rules of the entry «Deleting in a shared space: like a group chat»: others
   only hide it, and it stays.
 
@@ -2315,3 +2318,74 @@ update of the code, so that a mistake on Windows shows before he updates; and «
   a test that has never failed may be the only one that protects files from being lost.
 - **Candidates for deletion are a list; he decides.** Nothing deletes a test by itself.
 - A failing test is not switched off to get a green check without telling him.
+
+## The trash empties itself (the user, 2026-12-25 03:25 and 13:53, typed)
+
+His words: «І треба таймер автовидалення з кошика поставити стандартно на 30діб. Але дати варіанти налаштування за часом:
+ніколи, день, 3 дні, 7 днів, 14 днів, 21 день, 30 діб, 60 діб, 90 діб, 333 доби. За розміром кошику: 4гб, 16гб, 32гб,
+256гб. Я тіки хз чи ці два налаштування робити як "і", чи як "або"». The assistant proposed "or", with the size off at
+first and no switch between "and" and "or"; he answered «Так».
+
+- **This replaces the rule of 2026-12-11** ("the trash is never emptied by itself, a timer is a setting the user turns
+  on"). The timer is on from the start.
+- **By time:** never, 1, 3, 7, 14, 21, **30**, 60, 90, 333 days.
+- **By size:** **no limit**, 4, 16, 32, 256 GB (counted as everywhere in the window: 1 GB = 1024³ bytes).
+- **Either is enough:** a file is erased as soon as one of the two says so. When the trash is over its size, the oldest
+  go first, until it fits.
+- **Files in the trash before the update** count their days from the day of the update, not from the day they were deleted.
+- **An erase cannot be undone.** Whenever something is not certain, the file stays.
+
+The rest is settled here as defaults, each open to his word. **Built.**
+
+**Where the choice is.** «Параметри» → «Кошик»: two rows, «Стирати файли через» and «Найбільший розмір». A setting of
+the device (2026-12-16), kept for each space by itself, like «Ховати 18+»: every space has its own trash. With several
+spaces the heading names the one it is about.
+
+**Choosing less than there is.** If a new choice would erase files right away, one question comes first: how many files and
+how much. «Скасувати» leaves the old choice. Nothing is asked when nothing would go. A choice that keeps files longer works
+at once, also in the middle of an emptying.
+
+**What the «Кошик» page says.** One line at the top says when files leave, with a link to the setting; each file says how
+many days it has left.
+
+**What is erased, and what never is**
+- Only a file that lies in the hidden `.trash` folder of the space, that the database says is in the trash, and whose size is
+  the one it had. Everything else is left alone: a file put back, a file in any other folder, a file in `.trash` that Скриня
+  did not put there (another program may use a folder of that name).
+- *A file marked as deleted that still lies in its own folder* (the duplicates the old version put away by itself, files of a
+  folder he took out of the archive, files deleted before `.trash` was made): it is not in the trash folder, so it is
+  not erased and has no countdown. The page says so.
+- A copy he took away from a folder, and an unknown file he replaced while adding, go to `.trash` without being on the page.
+  From this version on they are remembered and leave by the same rules.
+- A copy of an archive whose originals lie elsewhere erases nothing.
+- While the disk of the space is not connected nothing is concluded and nothing is erased.
+
+**A file just deleted** stays at least ten minutes whatever the size is, so «Повернути» works.
+
+**Days are counted, not compared with the clock,** because a wrong clock would erase files too early:
+- Скриня adds up the time that went by between its looks (every five minutes while the space is open, and once
+  when it opens). A file's days are the time added since it went to the trash.
+- One step ahead of more than a week (Скриня was closed for long, or the date was changed) counts as a week. So in a
+  space opened less than once a week files stay longer than the days chosen.
+- A clock set back adds nothing, and neither do the next two long steps after it: they are the clock being set right, or
+  jumping once more. So a clock that starts every time from an old date never adds the years between, and a date
+  moved ahead and back takes a week off a file's days at most, however often it is done. A new count begins with
+  the same doubt.
+- A database made again (a new computer) starts counting from that day.
+
+**What happens to an erased file.** Its bytes are gone from the disk. What he said about it (labels, date) stays in the
+database, as for a file that went missing from the folder: a few bytes each, and all of it comes back if he adds the same file again.
+If the same content still lies somewhere as a copy he made, the copy becomes the file and shows again.
+
+**In the journal** (journal.md) an erase has no author and is marked as done by Скриня itself. «Журнал змін» gets
+one line for each part of an emptying: how many files, how much, why, and their names. It has no «Повернути».
+
+**If it is cut off** (the window closed, no power, a file held by another program), files not reached yet stay in the trash
+until the next look; a file whose bytes went but whose record did not is noticed at the next two looks.
+
+**Several devices.** The trash is a folder of the space. If some other program copies the space between two devices, the device
+with the shorter time erases for both.
+
+**Not built, as before:** erasing the oldest files when the disk is full (2026-12-11), the reminders about a large trash
+(2026-12-11), the rule for old versions on keepers. Whether "never" also holds when the disk is full is to be asked when that
+is built. Previews and read text of an erased file stay on the device, as those of a missing one do.

@@ -64,14 +64,16 @@ the rest through Скриня. In code the traveller may be called a thin client
 - "Free space on this device" and "delete from the collection" are two separate, explicit actions. The user
   must never have to clean the same files twice (his experience with Google Photos after deleting in the phone
   gallery).
-- **Deleted files go to the trash** («кошик») of the space. The trash is never emptied by itself. A timer that
-  empties it is only a setting the user turns on. With no timer, deleted files stay in the trash while there is
-  enough space; when space runs out, the oldest go first. (Evening call, 2026-12-11.)
-- **The trash timer has no minimum**: the user may set any number of days. To keep a device that was offline
-  from bringing back a file the timer already removed, Скриня keeps the record of the deletion (a few bytes)
+- **Deleted files go to the trash** («кошик») of the space. *(2026-12-25, the user; replaces "never emptied by
+  itself":)* **a file is erased 30 days after it went there.** The time can be changed (never, 1, 3, 7, 14, 21, 30, 60,
+  90, 333 days), and a size can be set as well (4, 16, 32, 256 GB; no limit at first): over it the oldest go first. Either
+  is enough. How it is built: decisions.md, "The trash empties itself". Erasing the oldest when the disk is full
+  (evening call, 2026-12-11) is not built.
+- **To keep a device that was offline
+  from bringing back a file the timer already removed**, Скриня keeps the record of the deletion (a few bytes)
   longer than the file itself. (Evening call, 2026-12-11.)
 - **Скриня watches the size of the trash** compared with the main data of the space. When the trash has grown too
-  large, Скриня shows the user a message suggesting to turn on the trash timer or to empty it by hand, so that
+  large, Скриня shows the user a message suggesting a shorter time or a smaller size for it, so that
   after years of use the device does not fill up with files nobody sees. (Evening call, 2026-12-11.)
   A soft reminder comes when the trash reaches a large part of the archive (proposed: half of it), and a stronger
   one when the trash becomes bigger than the archive itself.
@@ -127,8 +129,9 @@ the rest through Скриня. In code the traveller may be called a thin client
   versions the user turned on to keep. (The user: he keeps versions precisely so that they exist.)
 - The archive syncs **append-only**: a deletion in it never travels to another keeper.
 - *(Corrected after the evening call, 2026-12-11: earlier this said each keeper removes old versions on its own
-  timer.)* Old versions follow the trash rule of 1.4: nothing is removed by itself; a timer is only a setting the
-  user turns on; without it, the oldest go first when space runs out, and the size watch of 1.4 counts them too.
+  timer.)* Nothing is removed by itself; a timer is only a setting the user turns on; without it, the oldest go first when
+  space runs out, and the size watch of 1.4 counts them too. *(2026-12-25: the 30 days of the trash were said of deleted
+  files. Whether old versions get them too is open until versions are built.)*
 - A user who wants another backup tool on top of Скриня uses it separately; it makes its own copy elsewhere.
 - *(2026-12-19, voice call.)* These old versions are the space's **history**. There is no separate
   versioning feature for single files: a version of a file appears only when two devices or people changed it,
@@ -664,7 +667,7 @@ family-and-access.md.
 9. **Trash and versions** (2026-12-07: «Кошик, поки є місце; мінімум 30 днів»; 2026-12-08: final deletion only
    when space runs out). 1.4 and 1.8 agree with "while there is space" and add a timer the user may turn on.
    *(Resolved on the evening call, 2026-12-11: the timer has no minimum; the 30-day line in decisions.md is
-   marked, and family-and-access.md is updated.)*
+   marked, and family-and-access.md is updated.)* *(2026-12-25: the timer is on from the start, 30 days, 1.4.)*
 10. **Links for outsiders** (open question in decisions.md: «Посилання для сторонніх: формат, терміни, захист»).
     1.10 settles only that someone who opens a shared document by link is a viewer. *(Evening call: 1.20, a link
     shows plain files with download and copy-link buttons; an invited guest is a separate reader role. Terms and
