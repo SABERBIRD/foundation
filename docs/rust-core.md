@@ -544,6 +544,40 @@ structured, not a heap of words without punctuation or speakers ("таке мі�
   (both engines are already separate, the setup step installs one model today); measuring the device and
   waiting with the accurate pass until the speaker stops when the computer cannot keep up.
 
+### Planned: his own words in what is said
+
+Decided 2026-12-25 (decisions.md, "Voice recognition learns his own words"): names the model cannot know are written the
+way he writes them. The same for dictation, voice notes, stories, voice messages and the sound of videos. Not built:
+today `decode` gives the model only its start, the language and the task.
+
+- **Dictionary.** Worked out on the device from his own labels (not the archive's), `label_aliases`, his names for shared
+  labels, names of people, unusual words of the notes he typed and his corrections. Made with no model, renewed when one
+  of these changes; it can be thrown away and made again. Which words are ordinary, and so never replaced, has to come from a
+  list of common words of each language; which list is chosen when this is built.
+- **Hint (`decode`).** Words of the dictionary go before the start token, after `start_of_prev`. A Whisper-type model
+  takes 224 tokens there at most, a few dozen names, and of a long list only some come out right. So the words are
+  picked: those near what was already said in this recording, then the labels of the file, its folder or its batch,
+  then labels used lately. The text of the window before is still not given. A window that reads badly is read again
+  without the hint. A model that takes no hint works without one.
+- **Spelling.** Fixed rules after a phrase is read accurately and before it is shown as final or saved: one to three
+  heard words are compared by sound with the dictionary, across both alphabets. `name_key` is too strict for this (it
+  makes «беглінг» `behlinh` and «bagLING» `bagling`), so a looser comparison is needed: like sounds count as near,
+  not only equal letters. Two of his words equally near, or an ordinary word: left as heard. An ending said in the same
+  alphabet stays («Шрайка»). Times, speakers, order and paragraphs are not touched.
+- **The tidy pass** of a story (`clean::tidy`) stays as it is and runs after this step; its tests, which allow no word to
+  be replaced, stay too. This step gets tests of its own: outside the words of the dictionary the text is the same, letter for
+  letter.
+- **Learning.** Where he can edit the text, what was shown is compared with what he wrote. A pair that sounds alike is a
+  correction, and so is a replacement he changed back. Pairs are his data: the journal's `own` part, beside the
+  examples for duplicates, never the `files` part that goes to other people. How near is near enough is learned from
+  them on each device and is not written down.
+- **Kept.** The `speech` result keeps, for each replaced word, what was heard, so his spelling can be put in again when
+  the dictionary grows, without reading the sound. Nothing of this is written into his notes. Search gets the text in his
+  spelling, so a voice message is found by the name of a label.
+- **To measure first**, on his recordings of Ukrainian mixed with English, with every size of model that the device check
+  offers: with the hint and without it, his words right, words changed wrongly, words nobody said, English words right.
+  Whether English words that are not his need something more is decided after that.
+
 ## Milestone 7 (this branch): the window (`skrynia-app`, `skrynia-app-core`)
 
 A first window over the Rust core, so everything built so far can be tried with a mouse rather than the
@@ -923,6 +957,7 @@ The user's queue of 2026-12-12, after milestone 3, in the order that is easiest 
 6a. Speech to text with times, punctuation and paragraphs: built, see above.
 6b. Speakers («Мовець 1», «Мовець 2»): built, see above.
 6c. The dictation window's core (drafts while speaking, the accurate text after a pause): built, see above.
+6d. His own words in what is said (a dictionary of them, a hint before reading, his spelling after): planned, see above.
 7. The Tauri shell: a first window built, see above. Next: the rest of the current HTML pages, so the Python
    web server is no longer needed.
 8. Learning from the user's statements; migrations move to Rust and the schema snapshot is retired.

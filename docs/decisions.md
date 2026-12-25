@@ -693,7 +693,8 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
 - **Tidying is punctuation and readability only**: commas and full stops, sounds of thinking («е», «ну») and
   words said twice go. Meaning, words, word order and paragraphs never change, and there is no rewriting for
   style («нам не треба стилістично текст прикрашати»). It is done by fixed rules, and tests check that the
-  words stay in their order.
+  words stay in their order. *(Spelling of his own names, a step of its own before the tidying: planned
+  2026-12-25, see "Voice recognition learns his own words".)*
 - **What was said only proposes.** Dates, places, people, events and aliases heard in the story make cards
   ("these photos are one event", "these fit event X"); nothing is joined until the user says yes, and only the
   photos he ticks. A no and the unticked photos are remembered.
@@ -838,6 +839,7 @@ The user looked at how Claude, Telegram, ChatGPT, Apple, Gboard and Wispr Flow d
   typed into the tail, are his and never rewritten; nothing is offered beside them, no buttons. New words always
   go at the end, never into the middle of his text.
 - **Cleanup** stays punctuation and readability only (decided 2026-12-12); no automatic removal of filler words.
+  *(Spelling of his own names: planned 2026-12-25, see "Voice recognition learns his own words".)*
 - **Only he stops.** Silence never ends the recording; paragraphs are made once, after stop.
 - **Language.** Shown and changeable during recording, kept for the next time; with «сама» each phrase finds its
   own language (not locked after the first phrase). A pick while speaking reads the current phrase again.
@@ -2408,3 +2410,60 @@ with the shorter time erases for both.
 **Not built, as before:** erasing the oldest files when the disk is full (2026-12-11), the reminders about a large trash
 (2026-12-11), the rule for old versions on keepers. Whether "never" also holds when the disk is full is to be asked when that
 is built. Previews and read text of an erased file stay on the device, as those of a missing one do.
+
+## Voice recognition learns his own words (the user, 2026-12-25 16:08 and 16:34, in the chat)
+
+His words: «продукти, навіть котрі ми з тобою створюємо, і про них в інтернеті ніде не згадано… той же беглінг. На
+початку, ти там погано його дуже розшифровував, бо це нове незнайоме слово було. А потім за якийсь час раз-два, і ти
+вже розумієш, як його писати кирилицею, латиницею… голосову розшифровку ми ж додаємо, щоб воно так же класно працювало.
+Це можна, чи для такої розшифровки потрібно прям дуже складну систему якусь побудувати». The assistant's answer: no
+complex system is needed, the recognition model and a dictionary of his words beside it are enough. He answered «Так,
+запиши».
+
+**Planned, not built.** Today the model works alone: it is told the language and nothing about his words. The build:
+[rust-core.md](rust-core.md), "Planned: his own words in what is said".
+
+- **The dictionary makes itself** from what is already in Скриня: his labels, their other names (aliases), names of people,
+  unusual words of the notes he typed, and his corrections. There is nothing to fill in, no page and no button for it.
+  Words from recognised text do not go into it unless he corrected them, or the model's mistakes would come back as his.
+- **Before reading, a hint.** The model is given the words of the dictionary nearest to the subject. Only a few dozen
+  fit, and the model does not always follow them, so the hint is a help and not what the result rests on.
+- **After reading, his spelling.** A heard word that sounds like a word of the dictionary is written as he writes it:
+  «беглінг» becomes «bagLING». A name heard as two words becomes one again («бай леус» → «byLEUS»).
+- **It learns from his corrections.** When he corrects how a word is written, the next time it comes out his way. When he
+  changes one of its replacements back, that is remembered as well.
+
+**How this agrees with what was decided before**
+- *Words, meaning, order and paragraphs never change (2026-12-12).* Only the spelling of a word he already has changes.
+  An alias is never replaced by the name it belongs to, and nothing is rewritten for style. The recording is kept.
+- *What he touched is his, and nothing is offered beside the text (2026-12-13).* A replacement is made before the phrase
+  is confirmed, so confirmed text still never changes; words he typed are never corrected. A replaced word has no
+  mark and no button: he edits it like any other word.
+- *What he said is the base (2026-12-24, [layers.md](layers.md)).* His corrections are his data and are kept with his other
+  answers. The dictionary and all that is learned from the corrections are the archive's: they can be thrown away and
+  made again.
+- *The core works with no AI (2026-12-14).* The dictionary and the correction are fixed rules, with no model. Only the
+  hearing itself needs one, and nothing in the core waits for it.
+- *The same on every system (2026-12-15).* The dictionary and the correction are one code everywhere. The recognition model
+  differs by device, so a small one on a phone will hear worse.
+- *Label notes and aliases are private (2026-12-12, 2026-12-15).* The dictionary is made on each of his own devices from what
+  has come there. It never goes to other people's spaces, to a server or to a connector, and neither does the hint. When
+  a stronger model outside his devices improves a text (spaces-and-devices.md, 1.16), his spelling is put in after the
+  text is back on his device.
+
+**To be tried on his own recordings, before anything is promised.** English words inside a Ukrainian sentence are the weak
+spot: the language is found for a whole phrase, and the dictionary helps only with his own words. No published measurement
+of this mix was found (2026-12-25). To count, with the hint and without it, and for each size of model: his words written
+right, words changed that should not have been, words nobody said, English words written right.
+
+**Settled here as defaults, each open to his word**
+- **In doubt the word stays as it was heard**: when it fits two of his words, or is an ordinary word that only
+  sounds alike («воді» and a label «Вуді»).
+- **A word already written in one of his ways stays so.** With a label «Shrike» that has the other name «Шрайк», a heard
+  «Шрайк» stays; once he corrects it to «Shrike», it is written «Shrike».
+- **An edit that puts in a different word** is not a correction of spelling and teaches nothing.
+- **Notes, dictation and stories already saved are not gone over again** when the dictionary grows. The recognised text of
+  voice messages and videos is the archive's own, so there his spelling may be put in again later.
+
+**Open until it is built:** how a Latin name takes a Ukrainian ending («у беглінгу»), and whether several spaces on one
+device share one dictionary. To be decided on examples from his recordings.

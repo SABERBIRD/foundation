@@ -247,6 +247,9 @@ What the user said. Items marked *tentative* got only «ну окей, прип�
   is online) or by our server for those with a subscription and consent (less private, but better).
 - *Tentative:* an improved text carries a small mark «покращено», and the person can return his own edit (the
   assistant's proposal; the user: «мгм»).
+- *(2026-12-25, planned.)* **Names he uses are written the way he writes them**, from a dictionary made of his labels, their
+  aliases, people and notes (decisions.md, "Voice recognition learns his own words"). It is private like the aliases
+  (1.21): it stays on his own devices and is not sent to our server with a recording.
 - **A separate point of the plan: do not show every setting at once.** Show only the settings that work on the
   user's current devices and subscriptions. Someone with one device and no subscription could not use half of
   them anyway (the user: «не завалювати користувача зразу всіма налаштуваннями, іначе він… офігіє»). Settings
