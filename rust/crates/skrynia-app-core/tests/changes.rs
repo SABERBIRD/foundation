@@ -1133,6 +1133,37 @@ fn an_emptied_bin_is_nobodys_doing_and_takes_nothing_from_another_device() {
     }
 }
 
+/// He moves files out of the bin's folder by hand, one back to its place and one to another folder: they are his files
+/// again, with their labels, and nothing erases them.
+#[test]
+fn files_he_takes_out_of_the_bins_folder_by_hand_are_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, f) = first(dir.path());
+    let (letter, list) = (f["лист.txt"].clone(), f["список.txt"].clone());
+    a.mark("Папери", &[&letter, &list], 1);
+    a.act("trash", json!({"files": [letter, list], "how": "key"}));
+    a.settle();
+    a.look();
+    let empty = || emptying::run(a.core.writer(), &mut || true).unwrap();
+    assert_eq!(empty().files, 0);
+    a.write(|con| Ok(con.execute("UPDATE bin_stays SET begun=begun-31*86400", [])?));
+    let root = a.space.join("Оригінали");
+    fs::rename(root.join(".trash/лист.txt"), root.join("лист.txt")).unwrap();
+    fs::rename(root.join(".trash/список.txt"), root.join("Море/мій список.txt")).unwrap();
+    // whatever comes first, the look at the folder or the look at the bin
+    for _ in 0..3 {
+        assert_eq!(empty().files, 0);
+        a.look();
+    }
+    for (id, place) in [(&letter, "лист.txt"), (&list, "Море/мій список.txt")] {
+        assert_eq!(browse::on_disk(&a.core, id).unwrap(), root.join(place));
+        assert_eq!(names_on(&a, id), ["Папери"]);
+    }
+    assert_eq!(browse::overview(&a.core).unwrap()["trashed"], 0);
+    a.settle();
+    assert_eq!(a.look(), Found::default());
+}
+
 /// A file moved right after it was added is too fresh to be read: nothing is called missing meanwhile.
 #[test]
 fn a_fresh_file_that_moved_is_not_missing() {
