@@ -12,14 +12,17 @@
 
 | Система | Тестів | Впало | Час тестів | Коли |
 |---|---|---|---|---|
-| Windows | 379 | жоден | 4,4 хв | 2026-12-25 |
-| Mac | 381 | жоден | 2,5 хв | 2026-12-25 |
-| Linux | 434 | жоден | 5,4 хв | 2026-12-25 |
+| Windows | 431 | 3 | 7,6 хв | 2026-12-25 |
+| Mac | 381 | жоден | 1,7 хв | 2026-12-25 |
+| Linux | 434 | жоден | 5,1 хв | 2026-12-25 |
 
 ## Коли тести падали
 
 | Тест | Де | Коли | Що це було |
 |---|---|---|---|
+| сценарій вікна S36 | Windows | 2026-12-25 | ще не виправлено |
+| сценарій вікна S58 | Windows | 2026-12-25 | ще не виправлено |
+| сценарій вікна S67 | Windows | 2026-12-25 | ще не виправлено |
 | a fresh archive lists models and offers one (app-core) | Mac | 2026-12-25 | справжній баг |
 | an old archive moves while it is open (app-core) | Mac | 2026-12-25 | справжній баг |
 | the tiny model runs on the processor and other places say why not (device) | Mac | 2026-12-25 | помилка в самому тесті |
@@ -34,15 +37,15 @@
 
 | Тест | Час |
 |---|---|
-| сценарій вікна S67 | 16,7 с |
-| random work on three devices ends the same (app-core) | 16,5 с |
-| a paused start writes nothing and progress never floods the window (app-core) | 15,6 с |
-| сценарій вікна S20 | 12,1 с |
-| сценарій вікна S28 | 12,0 с |
+| сценарій вікна S67 | 16,0 с |
+| random work on three devices ends the same (app-core) | 15,4 с |
+| a paused start writes nothing and progress never floods the window (app-core) | 15,0 с |
+| сценарій вікна S20 | 12,2 с |
+| сценарій вікна S28 | 12,2 с |
 | сценарій вікна S43 | 9,7 с |
-| сценарій вікна S47 | 8,3 с |
+| сценарій вікна S47 | 8,2 с |
 | what he does in the folder is seen and his labels go along (app-core) | 7,2 с |
-| сценарій вікна S63 | 6,9 с |
-| сценарій вікна S49 | 6,4 с |
+| сценарій вікна S63 | 7,0 с |
+| сценарій вікна S49 | 6,5 с |
 
 Усі тести: [all-tests.md](all-tests.md).
