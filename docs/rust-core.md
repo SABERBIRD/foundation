@@ -72,12 +72,12 @@ Milestone 1 already has the writer thread with two priorities ([`skrynia-store`]
 
 ## How Python and Rust share one database
 
-- **The schema is 10, and an upgrade is always asked for.** The Rust core opens only a database at schema 10 and
+- **The schema is 11, and an upgrade is always asked for.** The Rust core opens only a database at schema 11 and
   refuses any other version, so it never upgrades or downgrades an archive behind the user's back. An archive at
-  schema 8 or 9 is upgraded only when the user asks: `skrynia-rs --data FOLDER upgrade`, or the «Оновити архів»
+  schema 8, 9 or 10 is upgraded only when the user asks: `skrynia-rs --data FOLDER upgrade`, or the «Оновити архів»
   button that the window shows when it refuses such an archive. The upgrade first copies the database next to it
-  (`skrynia-before-schema-10-YYYYMMDD-HHMMSS.sqlite`, made with SQLite's `VACUUM INTO`), then, in one transaction,
-  does the same steps as Codex's Python migration to 9 when needed and adds the user's own store of schema 10
+  (`skrynia-before-schema-11-YYYYMMDD-HHMMSS.sqlite`, made with SQLite's `VACUUM INTO`), then, in one transaction,
+  does the same steps as Codex's Python migration to 9 when needed, adds the user's own store of schema 10 and moves the rest of his words apart in schema 11
   (`skrynia-store/src/upgrade.rs`). Older archives still need the Python `migrate-labels` first.
 - **The schema snapshot.** `rust/schema/v9.sql` is the exact schema that the Python code creates for a new
   archive, dumped by `rust/tools/dump_schema.py`. The Rust core uses it to create a new, empty archive (tests
@@ -836,7 +836,13 @@ echo and refuse any other write that would create, flip or re-attribute it; dele
 label or file) takes it out of his store too. Readers keep reading `file_labels` and the views. Python makes
 schema 9; the interop tests bring its archive up to 10 before Rust opens it.
 
-His dates, people and answers follow the same rule but are not all stored apart yet: [layers.md](layers.md).
+### Schema 11: everything he says apart (2026-12-25)
+
+`rust/schema/v11.sql`: `user_facts`, `user_faces`, `user_label_facts`, `user_answers`, `user_carried`, and `gone_at` beside
+`trashed_at`. The rule, the tables and what the upgrade does: [layers.md](layers.md). In code: `skrynia_store::said` (facts of
+files and labels, faces) and `skrynia_store::answers`. To ask whether a file is there, use the generated column `files.here`
+(neither in the bin nor missing). The Python code does not know these places: it can read such an archive, but what he says
+there would not be his. An archive is changed by one of the two only.
 
 ### Planned: reading notes (decided on the call of 2026-12-12)
 

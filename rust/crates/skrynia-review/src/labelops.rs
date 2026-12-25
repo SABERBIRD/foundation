@@ -1180,4 +1180,76 @@ mod tests {
         })
         .unwrap();
     }
+
+    /// All that is kept of labels and what is said with them, without the times the rows changed.
+    fn all_of_labels(con: &Connection) -> Vec<String> {
+        let mut out = Vec::new();
+        for sql in [
+            "SELECT 'label',id,name,role,sensitive,json(properties) FROM labels",
+            "SELECT 'fact',label_id,what,value FROM user_label_facts",
+            "SELECT 'his',label_id,file_id,yes,how,said FROM user_labels",
+            "SELECT 'face',label_id,file_id,face FROM user_faces",
+            "SELECT 'carried',label_id,file_id,who,yes FROM user_carried",
+            "SELECT 'row',label_id,file_id,source,model,provenance,attribution,value>0,solid FROM file_labels",
+        ] {
+            let mut st = con.prepare(sql).unwrap();
+            let n = st.column_count();
+            let rows = st
+                .query_map([], |r| {
+                    (0..n)
+                        .map(|i| Ok(format!("{:?}", r.get::<_, rusqlite::types::Value>(i)?)))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap();
+            out.extend(rows.map(|r| r.unwrap().join(" ")));
+        }
+        out.sort();
+        out
+    }
+
+    /// A merge made before schema 11 has its «before» in the rows of that time; it can still be taken back.
+    #[test]
+    fn a_merge_of_an_older_version_is_taken_back() {
+        let (_d, mut a, ids) = archive(4);
+        a.write(|con| {
+            let olha = mark(con, None, &ids[..2], Target::Name("Ольга"), "tag", 1, false).unwrap();
+            mark(con, None, &ids[3..], Target::Id(&olha), "tag", -1, false).unwrap();
+            said::set_faces(con, &ids[0], &olha, &[json!({"file": ids[0], "index": 0, "box": [1, 2, 3, 4]})])?;
+            said::name_label(con, &olha, "Оля")?;
+            said::say_label(con, &olha, "hidden", Some(&json!(1)))?;
+            let trip = label_id(con, "event", "Субота", None, None, None, Scope::Own)?;
+            for f in &ids {
+                assign(con, f, &trip, "model", &Assign { model: "events-v1", ..Default::default() })?;
+            }
+            let before = all_of_labels(con);
+            let (kept, _) = merge(con, &trip, &olha, None).unwrap();
+            assert_ne!(before, all_of_labels(con));
+
+            // the journal's row as schema 10 wrote it: no tables of his but user_labels, the faces in the row's properties
+            let (jid, data): (i64, String) =
+                con.query_row("SELECT id,data FROM journal WHERE action='merge'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut d: Value = serde_json::from_str(&data).unwrap();
+            let faces = d["до"]["user_faces"].as_array().unwrap().clone();
+            assert_eq!(faces.len(), 1);
+            let snap = d["до"].as_object_mut().unwrap();
+            for t in ["user_carried", "user_faces", "user_label_facts", "label_guesses"] {
+                snap.shift_remove(t);
+            }
+            for r in snap["user_labels"].as_array_mut().unwrap() {
+                r.as_object_mut().unwrap().shift_remove("said");
+            }
+            for r in snap["file_labels"].as_array_mut().unwrap() {
+                if r["provenance"] == "user" && r["file_id"] == faces[0]["file_id"] {
+                    let f: Value = serde_json::from_str(faces[0]["face"].as_str().unwrap()).unwrap();
+                    r["properties"] = json!(json!({"faces": [f]}).to_string());
+                }
+            }
+            con.execute("UPDATE journal SET data=? WHERE id=?", params![d.to_string(), jid])?;
+
+            undo_merge(con, &[kept]).unwrap();
+            assert_eq!(before, all_of_labels(con));
+            Ok(())
+        })
+        .unwrap();
+    }
 }

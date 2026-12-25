@@ -590,6 +590,46 @@ fn a_change_made_without_the_journal_is_found() {
     assert_eq!(names_on(&b, &f["Море/хвилі.txt"]), ["Озеро"]);
 }
 
+/// Before schema 11 the list of «Це не подія» kept the last 500 and forgot the older ones, though the journal has them.
+/// They come back once, in their places, and are not taken for answers he took back.
+#[test]
+fn answers_an_older_version_forgot_come_back_from_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, _) = first(dir.path());
+    let answer = |n: usize| json!([format!("{n:064x}"), format!("{:064x}", n + 1000)]);
+    a.write(move |con| {
+        for n in 0..507 {
+            answers::add(con, answers::NOT_EVENTS, &answer(n))?;
+        }
+        Ok(())
+    });
+    a.settle();
+    let all = |d: &Device| -> Vec<Value> {
+        let v = answers::value(&d.core.reader().unwrap(), answers::NOT_EVENTS).unwrap();
+        v.as_array().unwrap().clone()
+    };
+    let before = all(&a);
+    let db = a.core.writer().path().to_path_buf();
+    let (space, home) = (a.space.clone(), a.home.dir().to_path_buf());
+    drop(a);
+    let con = Connection::open(&db).unwrap();
+    con.execute("DELETE FROM user_answers WHERE rowid IN (SELECT rowid FROM user_answers WHERE what='dismissed_events' ORDER BY rowid LIMIT 7)", [])
+        .unwrap();
+    con.execute("DELETE FROM log_meta WHERE key='answers whole'", []).unwrap();
+    drop(con);
+    let a = open(&space, &home);
+    let now = all(&a);
+    assert_eq!(now.len(), 507);
+    assert_eq!(now[7..], before[7..], "the newer ones stay last");
+    assert_eq!(a.settle(), 0, "nothing new to say");
+    // from now on a missing answer is one he took back
+    let (about, _) = answers::element(answers::Shape::Sets, &answer(3));
+    a.write(move |con| answers::take_back(con, answers::NOT_EVENTS, &about));
+    a.settle();
+    let b = a.from_the_folder(&dir.path().join("Б"));
+    assert_eq!(all(&b).len(), 506);
+}
+
 // ---------------------------------------------------------------- two devices
 
 /// Two devices with the same space, both settled.

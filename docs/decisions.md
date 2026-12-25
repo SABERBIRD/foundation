@@ -825,8 +825,9 @@ that resets the learning («Не треба скидати навчання, і�
   putting a file of a group in the bin teach "copies", «Це не дублікати» teaches "different"; it trains again
   after every answer, on this user's answers only. Until 20 answers the hand-set default weights are used, which
   keep every group the search finds. Only groups the model is sure enough about (≥ 0.5) are proposed, the surest
-  first. Answers and weights live in the hidden service folder, `.skrynia/dups/learning.json`. Nothing is ever
-  deleted or merged by itself.
+  first. Answers and weights live in the hidden service folder, `.skrynia/dups/learning.json` (since 2026-12-25 in the
+  database: the answers with his other answers, the weights apart, [layers.md](layers.md)). Nothing is ever deleted or
+  merged by itself.
 
 ## Dictation works like Telegram's (2026-12-13)
 
@@ -2467,3 +2468,19 @@ right, words changed that should not have been, words nobody said, English words
 
 **Open until it is built:** how a Latin name takes a Ukrainian ending («у беглінгу»), and whether several spaces on one
 device share one dictionary. To be decided on examples from his recordings.
+
+## Everything he says is stored apart from what the archive works out (the user, 2026-12-25 16:02, in the chat)
+
+The rule is his, of 2026-12-24: «зберігаються автоматичні відповіді, дії, всякі там дані графіку, це все окремо, автоматичні і
+ручні. Але ручні дії, вони являються базовим рівнем, а автоматичні надбудовою». Labels on files were apart since schema 10;
+to «Рознести решту?» (dates, «Чутливе», names on faces, names and kinds of labels, «Так / Ні» answers) he answered «Так».
+
+**Built: schema 11.** Where each thing lies, how it is held so and how it is proved: [layers.md](layers.md).
+
+- **Nothing changes in the window.** He presses «Оновити архів» once; a full copy of the database is made first, by itself.
+- **"Not in the folder" is not "in the bin".** One column said both. A file found missing is not in «Кошик», takes no
+  room there and is never erased by its rule ("The trash empties itself"); the days of the files that are there go on.
+- **The archive's own waits under his word.** When he takes back a date or a label's name, the archive's is there again.
+- **A project he renamed stays one label.** It used to come back under the old name of its folder as a second one.
+- **Answers are not forgotten by number any more.** The lists had limits (500, 2000, 5000); an answer now stays until he takes it
+  back. For learning, still only the newest are used.

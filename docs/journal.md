@@ -191,7 +191,7 @@ lay before, or not yet in the bin, says nothing new and undoes nobody's change.
 
 ## 6. The database
 
-- In the space's database on the device, beside schema 10 and without changing it: `log_own` (every line this device
+- In the space's database on the device, beside the archive's own schema and without changing it: `log_own` (every line this device
   wrote), `log_state` (each thing: for each field the last value of every device that wrote it, and what its
   deletions had seen), `log_into` (labels that went into others), `log_lanes` (whose journals, how far read),
   `log_items` (the places of files as this device has them), `log_disk` (sizes and times the last look saw),
