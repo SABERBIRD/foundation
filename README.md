@@ -12,14 +12,15 @@
 
 | Система | Тестів | Впало | Час тестів | Коли |
 |---|---|---|---|---|
-| Windows | 442 | жоден | 8,4 хв | 2026-12-25 |
-| Mac | 392 | жоден | 2,0 хв | 2026-12-25 |
-| Linux | 445 | жоден | 5,8 хв | 2026-12-25 |
+| Windows | 474 | 1 | 8,9 хв | 2026-12-25 |
+| Mac | 423 | жоден | 1,8 хв | 2026-12-25 |
+| Linux | 479 | жоден | 5,7 хв | 2026-12-25 |
 
 ## Коли тести падали
 
 | Тест | Де | Коли | Що це було |
 |---|---|---|---|
+| сценарій вікна S11 | Windows | 2026-12-25 | ще не виправлено |
 | сценарій вікна S11 | Windows | 2026-12-25 | помилка в самому тесті |
 | сценарій вікна S36 | Windows | 2026-12-25 | помилка в самому тесті |
 | сценарій вікна S58 | Windows | 2026-12-25 | помилка в самому тесті |
@@ -61,14 +62,14 @@
 | Тест | Час |
 |---|---|
 | сценарій вікна S67 | 16,7 с |
-| a paused start writes nothing and progress never floods the window (app-core) | 16,0 с |
-| random work on three devices ends the same (app-core) | 15,5 с |
+| a paused start writes nothing and progress never floods the window (app-core) | 15,7 с |
+| random work on three devices ends the same (app-core) | 15,3 с |
 | сценарій вікна S20 | 12,4 с |
 | сценарій вікна S28 | 12,4 с |
 | сценарій вікна S43 | 9,8 с |
 | сценарій вікна S47 | 8,3 с |
 | what he does in the folder is seen and his labels go along (app-core) | 7,2 с |
-| сценарій вікна S63 | 7,0 с |
-| сценарій вікна S49 | 6,7 с |
+| сценарій вікна S63 | 7,1 с |
+| сценарій вікна S36 | 6,7 с |
 
 Усі тести: [all-tests.md](all-tests.md).
