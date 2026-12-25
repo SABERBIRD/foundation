@@ -21,8 +21,8 @@ env:
   MUTANTS_VERSION: 27.1.0
   NEXTEST_VERSION: 0.9.154
   DAYS_BETWEEN: 7
-  JOBS: 10
-  PER_JOB: 40
+  JOBS: 2
+  PER_JOB: 12
 
 jobs:
   plan:

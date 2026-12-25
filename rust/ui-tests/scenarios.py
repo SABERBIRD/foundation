@@ -11,6 +11,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, traceback, urllib.
 
 ELEM = "element-6066-11e4-a52e-4f735466cecf"
 PORT = 4444
+VIEW = "127.0.0.1:9222"  # the web view on Windows
 
 
 class Fail(Exception):
@@ -26,7 +27,24 @@ class Window:
     """A tiny W3C WebDriver client: enough to click, double-click, type and read the page."""
 
     def __init__(self, app):
-        caps = {"capabilities": {"alwaysMatch": {"browserName": "wry", "tauri:options": {"application": app}}}}
+        ask = {"browserName": "wry", "tauri:options": {"application": app}}
+        self.app = None
+        if os.name == "nt":
+            # The web view takes no orders from the driver when the program runs with an administrator's rights, as
+            # everything does on GitHub's machines. So the program is opened first, with the port the machine's
+            # settings give the web view (.github/workflows/check.yml), and the driver joins it there.
+            self.app = subprocess.Popen([app])
+            end = time.time() + 60
+            while True:
+                try:
+                    urllib.request.urlopen(f"http://{VIEW}/json/version", timeout=5).read()
+                    break
+                except OSError:
+                    if time.time() > end or self.app.poll() is not None:
+                        raise Fail(f"вікно не відкрилось (програма {'закрилась' if self.app.poll() is not None else 'працює'})")
+                    time.sleep(0.5)
+            ask = {"browserName": "webview2", "ms:edgeOptions": {"debuggerAddress": VIEW}}
+        caps = {"capabilities": {"alwaysMatch": ask}}
         self.sid = self.call("POST", "/session", caps)["sessionId"]
 
     def call(self, method, path, body=None, sid=True):
@@ -122,6 +140,8 @@ class Window:
             self.call("DELETE", "")
         except Exception:
             pass
+        if self.app:
+            self.app.kill()
 
 
 KEY = {"esc": "\ue00c", "enter": "\ue007", "backspace": "\ue003", "left": "\ue012", "right": "\ue014",
@@ -1430,7 +1450,7 @@ def main():
         if os.environ.get("GITHUB_ACTIONS") != "true":
             sys.exit("On Windows the scenarios use the real settings folder of Скриня: run them only in the check on GitHub.")
         config, HOME["dir"] = os.path.join(os.environ["APPDATA"], "ua.skrynia.app"), os.path.join(os.environ["LOCALAPPDATA"], "ua.skrynia.app")
-        driver += ["--native-driver", os.path.join(os.environ["EDGEWEBDRIVER"], "msedgedriver.exe")]
+        driver = [os.path.join(os.environ["EDGEWEBDRIVER"], "msedgedriver.exe"), f"--port={PORT}"]
     else:
         config = f"{conf}/ua.skrynia.app"
         # the device's own data folder: the archive's database, previews and models move there on opening

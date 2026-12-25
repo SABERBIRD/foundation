@@ -92,11 +92,12 @@ jobs:
           SKRYNIA_PYTHON: python
         run: cargo nextest run --workspace --locked --profile ci
       - name: What drives the window (Windows)
-        # it has to be of the same version as the system's web view, or it waits for the window for ever
+        # the driver has to be of the same version as the system's web view; the web view opens a port for it
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $view = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v skrynia.exe /t REG_SZ /d '--remote-debugging-port=9222' /f
           Write-Host "Web view $view; driver on the machine: $(& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version)"
           if (-not (& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version).Contains($view)) {
             Invoke-WebRequest "https://msedgedriver.microsoft.com/$view/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\driver.zip"
@@ -112,7 +113,7 @@ jobs:
           JUNIT: target/nextest/ci/window.xml
         run: |
           mkdir -p target/nextest/ci
-          cargo install -q tauri-driver --version 2.2.0 --locked
+          if [ "$RUNNER_OS" = Linux ]; then cargo install -q tauri-driver --version 2.2.0 --locked; fi
           ui-tests/run.sh
       - name: Pictures of the window scenarios that failed
         if: ${{ failure() && runner.os != 'macOS' }}

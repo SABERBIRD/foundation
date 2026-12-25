@@ -52,14 +52,16 @@ fn an_old_archive_moves_while_it_is_open() {
     assert_ne!(core.store, core.data);
     let con = core.reader().unwrap();
     // before anything moved: the preview and the tool are found where they are
-    assert_eq!(Path::new(&browse::thumb(&con, &id).unwrap()), space.join(&preview));
+    // (the way to it may go through a link, as to the folder for temporary files on a Mac: compared as real paths)
+    let shown = |con: &_| fs::canonicalize(browse::thumb(con, &id).unwrap()).unwrap();
+    assert_eq!(shown(&con), space.join(&preview).canonicalize().unwrap());
     assert_eq!(core.tools(), space);
     assert!(install::ready(&core.tools(), "video"));
 
     assert_eq!(go(&core, &home), 1);
     assert_eq!(core.tools(), home.dir());
     assert!(install::ready(&core.tools(), "video"));
-    assert_eq!(Path::new(&browse::thumb(&con, &id).unwrap()), core.store.join(&preview));
+    assert_eq!(shown(&con), core.store.join(&preview).canonicalize().unwrap());
     assert!(!space.join("кеш").exists() && !space.join("інструменти").exists());
     assert_eq!(core.place.shown()["step"], json!(null));
     // new previews are written beside the database, never into the folder
