@@ -857,7 +857,7 @@ function trashLine(f) {
   if (f.left != null) {
     // how long it lies here yet, as on every photo in «Нещодавно видалені»
     const left = f.left <= 1 ? "остання доба" : `ще ${f.left} ${plural(f.left, "доба", "доби", "діб")}`;
-    short += short ? ` · ${left}` : left;
+    short += short ? `\u00a0· ${left}` : left; // the dot stays on its line when the days go to the next
     long.push(f.left <= 1 ? "зникне назавжди за добу" : `зникне назавжди через ${f.left} ${plural(f.left, "добу", "доби", "діб")}`);
   }
   if (f.was && o.kind !== "folder") long.push(`лежав у «${folderName(f.was.replace(/[\\/][^\\/]*$/, ""))}»`);

@@ -7,3 +7,4 @@
 {"test": "window S67", "failed": "ee62414", "verdict": "test", "why": "the scenario deleted a write-protected file, which Windows does not allow at once"}
 {"test": "window S36", "failed": "ee62414", "verdict": "test", "why": "the click landed on the message that covered the file for a few seconds"}
 {"test": "window S11", "failed": "7c06ff1", "verdict": "test", "why": "the scenario looked at the labels in the bar before they came"}
+{"test": "window S68", "failed": "26a1166", "verdict": "test", "why": "the scenario read the list of a folder the window still kept from before the file was added"}

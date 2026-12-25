@@ -632,7 +632,9 @@ $("work-on").addEventListener("change", async (e) => {
   showWork();
 });
 
-listen("import", ({ payload: p }) => {
+listen("import", async ({ payload: p }) => {
+  // the pages the window kept are from before the files came: without this the grid would show no new file
+  if (p.error || p.finished) await refreshGen({ fresh: true });
   if (p.error) {
     toast(plain(p.error, "Не вдалося додати файли."));
   } else if (p.finished) {
