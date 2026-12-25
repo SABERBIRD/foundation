@@ -35,3 +35,5 @@
 {"branch": "docs/initial-design", "failed": 0, "seconds": 597.1, "sha": "f9529115d53fae9576d211a93b47783a30c0df47", "system": "windows", "tests": 474, "when": "2026-12-25T13:07:33Z"}
 {"branch": "docs/initial-design", "failed": 0, "seconds": 145.6, "sha": "f9529115d53fae9576d211a93b47783a30c0df47", "system": "mac", "tests": 423, "when": "2026-12-25T13:07:33Z"}
 {"branch": "docs/initial-design", "failed": 0, "seconds": 364.8, "sha": "f9529115d53fae9576d211a93b47783a30c0df47", "system": "linux", "tests": 479, "when": "2026-12-25T13:07:33Z"}
+{"branch": "claude/project-thread-7g928j", "failed": 0, "seconds": 517.1, "sha": "23b68ab65ae702fd59f96ff2ca02e8cfd4d7acb1", "system": "windows", "tests": 482, "when": "2026-12-25T17:23:57Z"}
+{"branch": "claude/project-thread-7g928j", "failed": 0, "seconds": 338.1, "sha": "23b68ab65ae702fd59f96ff2ca02e8cfd4d7acb1", "system": "linux", "tests": 487, "when": "2026-12-25T17:23:57Z"}

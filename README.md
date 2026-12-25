@@ -12,9 +12,9 @@
 
 | Система | Тестів | Впало | Час тестів | Коли |
 |---|---|---|---|---|
-| Windows | 474 | жоден | 10,0 хв | 2026-12-25 |
+| Windows | 482 | жоден | 8,6 хв | 2026-12-25 |
 | Mac | 423 | жоден | 2,4 хв | 2026-12-25 |
-| Linux | 479 | жоден | 6,1 хв | 2026-12-25 |
+| Linux | 487 | жоден | 5,6 хв | 2026-12-25 |
 
 ## Коли тести падали
 
@@ -61,15 +61,15 @@
 
 | Тест | Час |
 |---|---|
-| сценарій вікна S67 | 16,7 с |
+| сценарій вікна S67 | 16,8 с |
 | a paused start writes nothing and progress never floods the window (app-core) | 16,0 с |
-| random work on three devices ends the same (app-core) | 15,9 с |
+| random work on three devices ends the same (app-core) | 15,8 с |
+| a missing file is never one he deleted (app-core) | 15,3 с |
 | сценарій вікна S20 | 12,5 с |
 | сценарій вікна S28 | 12,4 с |
 | сценарій вікна S43 | 9,8 с |
 | сценарій вікна S47 | 8,3 с |
 | what he does in the folder is seen and his labels go along (app-core) | 7,2 с |
 | сценарій вікна S63 | 7,1 с |
-| сценарій вікна S36 | 6,8 с |
 
 Усі тести: [all-tests.md](all-tests.md).
