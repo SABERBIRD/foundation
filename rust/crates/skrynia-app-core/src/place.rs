@@ -16,12 +16,20 @@ use crate::{err, Core, Res};
 /// One set of models for the device: whatever changes it goes one at a time.
 static MODELS: Mutex<()> = Mutex::new(());
 
-/// Stores whose previews are still (partly) in the space's folder: (store, space).
-static OLD_CACHE: RwLock<Vec<(PathBuf, PathBuf)>> = RwLock::new(Vec::new());
+/// A store whose previews are still (partly) in the space's folder.
+struct OldCache {
+    store: PathBuf,
+    /// The store with every link on the way followed, as SQLite names an open database (on a Mac the folder for
+    /// temporary files is such a link; a home folder on another disk often is one too).
+    real: PathBuf,
+    space: PathBuf,
+}
+
+static OLD_CACHE: RwLock<Vec<OldCache>> = RwLock::new(Vec::new());
 
 /// The folder where a store's previews were before, while some are still there.
 pub(crate) fn old_cache_of(store: &Path) -> Option<PathBuf> {
-    OLD_CACHE.read().unwrap().iter().find(|(s, _)| s == store).map(|(_, old)| old.clone())
+    OLD_CACHE.read().unwrap().iter().find(|o| o.store == store || o.real == store).map(|o| o.space.clone())
 }
 
 #[derive(Debug, Default, Clone)]
@@ -47,8 +55,12 @@ impl Place {
     pub(crate) fn new(layout: Layout) -> Place {
         if rest::has_old_cache(&layout.space, &layout.store) {
             let mut old = OLD_CACHE.write().unwrap();
-            old.retain(|(s, _)| *s != layout.store);
-            old.push((layout.store.clone(), layout.space.clone()));
+            old.retain(|o| o.store != layout.store);
+            old.push(OldCache {
+                store: layout.store.clone(),
+                real: layout.store.canonicalize().unwrap_or_else(|_| layout.store.clone()),
+                space: layout.space.clone(),
+            });
         }
         let room = match layout.stayed {
             Some(Why::NoRoom(n)) => Some(n),
@@ -112,7 +124,7 @@ pub fn move_rest(core: &Core, home: &Home, stop: &AtomicBool, told: &dyn Fn(), m
         }
     }
     match rest::take_cache(space, &core.store, home, stop, &mut |d, t| tell("cache", d as u64, t as u64)) {
-        Ok(()) => OLD_CACHE.write().unwrap().retain(|(s, _)| *s != core.store),
+        Ok(()) => OLD_CACHE.write().unwrap().retain(|o| o.store != core.store),
         Err(why) => stayed("прев'ю", why),
     }
     place.set(|n| n.step = None);

@@ -91,6 +91,18 @@ jobs:
           SKRYNIA_REQUIRE_ONNXRUNTIME: 1
           SKRYNIA_PYTHON: python
         run: cargo nextest run --workspace --locked --profile ci
+      - name: What drives the window (Windows)
+        # it has to be of the same version as the system's web view, or it waits for the window for ever
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $view = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          Write-Host "Web view $view; driver on the machine: $(& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version)"
+          if (-not (& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version).Contains($view)) {
+            Invoke-WebRequest "https://msedgedriver.microsoft.com/$view/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\driver.zip"
+            Expand-Archive "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"
+            "EDGEWEBDRIVER=$env:RUNNER_TEMP\driver" >> $env:GITHUB_ENV
+          }
       - name: The window, as a person uses it
         # Mac has no way to drive the window from outside
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
@@ -98,7 +110,6 @@ jobs:
           PYTHON: python
           PYTHONUTF8: 1
           JUNIT: target/nextest/ci/window.xml
-          UI_DEBUG: ""
         run: |
           mkdir -p target/nextest/ci
           cargo install -q tauri-driver --version 2.2.0 --locked

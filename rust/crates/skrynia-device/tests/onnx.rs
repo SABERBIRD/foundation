@@ -39,9 +39,10 @@ fn the_tiny_model_runs_on_the_processor_and_other_places_say_why_not() {
     assert_eq!(steps, bench::STEPS);
     let cpu = b.ms(Place::Cpu).expect("the processor runs the tiny model");
     assert!(cpu > 0.0 && cpu < 2000.0, "{cpu} ms");
-    // the CPU-only runtime has no CUDA: that place has a reason, not a time
-    let cuda = b.onnx.iter().find(|r| r.place == Place::Cuda).unwrap();
-    assert!(cuda.ms.is_none() && cuda.error.is_some(), "{cuda:?}");
+    // the CPU-only runtime has no CUDA: that place has a reason, not a time; a Mac is never asked about CUDA
+    let cuda = b.onnx.iter().find(|r| r.place == Place::Cuda);
+    assert_eq!(cuda.is_none(), cfg!(target_os = "macos"));
+    assert!(cuda.is_none_or(|c| c.ms.is_none() && c.error.is_some()), "{cuda:?}");
     assert!(b.onnx_note.is_none());
     assert!(!scratch.join("bench.onnx").exists());
     let p = choose(&Probe::detect(data), Some(&b));

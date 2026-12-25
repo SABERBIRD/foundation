@@ -594,11 +594,80 @@ mod imp {
     }
 }
 
+/// Free space for this user on the disk of `data`, MiB.
 #[cfg(unix)]
-mod imp {
-    use std::path::Path;
+fn unix_disk_free(data: &Path) -> Option<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let mut dir = data.to_path_buf();
+    while !dir.exists() {
+        dir = dir.parent()?.to_path_buf();
+    }
+    let c = CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a NUL-ended path and a zeroed statvfs that lives through the call.
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
+            return None;
+        }
+        Some((s.f_bavail as u64).saturating_mul(s.f_frsize as u64) / (1024 * 1024))
+    }
+}
 
+/// Memory a program can still get, MiB, from what `vm_stat` prints on a Mac: free pages, and pages the system gives
+/// back at once.
+#[cfg(any(target_os = "macos", test))]
+fn parse_vm_stat(text: &str) -> u64 {
+    let page = text
+        .split_once("page size of ")
+        .and_then(|(_, r)| r.split_whitespace().next())
+        .and_then(|n| n.parse::<u64>().ok())
+        .unwrap_or(4096);
+    let pages: u64 = text
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(name, _)| ["Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"].contains(name))
+        .filter_map(|(_, n)| n.trim().trim_end_matches('.').parse::<u64>().ok())
+        .sum();
+    pages * page / (1024 * 1024)
+}
+
+/// A Mac has no `/proc` and no `/sys`: the programs that come with it answer instead.
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{parse_vm_stat, run_quiet, Gpu};
+
+    pub(super) use super::unix_disk_free as disk_free;
+
+    fn sysctl(name: &str) -> Option<String> {
+        run_quiet("/usr/sbin/sysctl", &["-n", name]).map(|s| s.trim().to_string())
+    }
+
+    pub fn memory() -> (u64, u64) {
+        let total = sysctl("hw.memsize").and_then(|s| s.parse::<u64>().ok()).map_or(0, |b| b / (1024 * 1024));
+        let free = run_quiet("/usr/bin/vm_stat", &[]).map_or(0, |t| parse_vm_stat(&t));
+        (total, free.min(total))
+    }
+
+    pub fn has_battery() -> bool {
+        run_quiet("/usr/bin/pmset", &["-g", "batt"]).is_some_and(|t| t.contains("InternalBattery"))
+    }
+
+    pub fn cpu_name() -> Option<String> {
+        sysctl("machdep.cpu.brand_string")
+    }
+
+    /// The models run on the processor on a Mac so far, so its graphics part is not asked about.
+    pub fn gpus() -> Vec<Gpu> {
+        Vec::new()
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod imp {
     use super::{parse_meminfo, Gpu, Vendor};
+
+    pub(super) use super::unix_disk_free as disk_free;
 
     pub fn memory() -> (u64, u64) {
         std::fs::read_to_string("/proc/meminfo")
@@ -614,24 +683,6 @@ mod imp {
                 })
             })
             .unwrap_or(false)
-    }
-
-    pub fn disk_free(data: &Path) -> Option<u64> {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        let mut dir = data.to_path_buf();
-        while !dir.exists() {
-            dir = dir.parent()?.to_path_buf();
-        }
-        let c = CString::new(dir.as_os_str().as_bytes()).ok()?;
-        // SAFETY: a NUL-ended path and a zeroed statvfs that lives through the call.
-        unsafe {
-            let mut s: libc::statvfs = std::mem::zeroed();
-            if libc::statvfs(c.as_ptr(), &mut s) != 0 {
-                return None;
-            }
-            Some((s.f_bavail as u64).saturating_mul(s.f_frsize as u64) / (1024 * 1024))
-        }
     }
 
     pub fn cpu_name() -> Option<String> {
@@ -751,6 +802,21 @@ HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bf
         assert_eq!(gpus.len(), 2);
         assert_eq!(gpus.iter().filter(|g| g.vendor == Vendor::Nvidia).count(), 1);
         assert!(gpus.iter().any(|g| g.compute == Some((6, 1))));
+    }
+
+    #[test]
+    fn vm_stat_of_a_mac_in_mib() {
+        let text = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      6400.\nPages active:   99999.\n\
+                    Pages inactive:      6400.\nPages speculative:   64.\nPages wired down:  5.\nPages purgeable:   0.\n";
+        assert_eq!(parse_vm_stat(text), 201);
+    }
+
+    #[test]
+    fn this_device_says_how_much_memory_it_has() {
+        let p = Probe::detect(&std::env::temp_dir());
+        assert!(p.ram_mb >= 512 && p.ram_free_mb > 0 && p.ram_free_mb <= p.ram_mb, "{} of {}", p.ram_free_mb, p.ram_mb);
+        assert!(p.disk_free_mb.is_some_and(|m| m > 0));
+        assert!(!p.cpu.is_empty());
     }
 
     #[test]

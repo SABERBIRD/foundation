@@ -123,6 +123,29 @@ def _install_scipy_stand_ins():
 
 STAND_INS = _install_scipy_stand_ins()
 
+
+class _Look(np.ndarray):
+    """A picture vector whose products numpy adds up itself. numpy leaves np.dot, @ and the norm of such vectors to the
+    maths library of the computer, whose last digit differs from one to another: on a Mac a pair right at a threshold
+    fell on the other side of it. Скриня adds them up the same way everywhere."""
+
+    def __matmul__(self, other):
+        if self.ndim == 1 and np.ndim(other) == 1:
+            return (np.asarray(self) * np.asarray(other)).sum()
+        return np.asarray(self) @ np.asarray(other)
+
+
+def _same_sums_everywhere():
+    frombuffer, dot, norm = np.frombuffer, np.dot, np.linalg.norm
+    ours = lambda *a: all(isinstance(x, _Look) for x in a)  # noqa: E731
+    np.frombuffer = lambda b, dtype=float, **k: (
+        frombuffer(b, dtype=dtype, **k).view(_Look) if dtype == "float32" else frombuffer(b, dtype=dtype, **k))
+    np.dot = lambda a, b, **k: a @ b if ours(a, b) else dot(a, b, **k)
+    np.linalg.norm = lambda x, *a, **k: np.sqrt((np.asarray(x, dtype="float64") ** 2).sum()) if ours(x) and not a and not k else norm(x, *a, **k)
+
+
+_same_sums_everywhere()
+
 from skrynia import checks, clip, db, facts, fusion, graphs, series  # noqa: E402
 from skrynia.config import Config  # noqa: E402
 
