@@ -11,7 +11,8 @@ DIR of --data is a checkout of the branch `test-stats`. It keeps:
   failures.jsonl  every failure of a test on one system
   cases.jsonl     failures put together: from the first failure to the pass that ended it, and what it was
   runs.jsonl      every check on one system
-  broken.jsonl    every deliberate breakage: where, what was changed, which tests noticed
+  broken.jsonl    every deliberate breakage: where, what was changed, which tests noticed (their numbers in
+                  broken-tests.txt, from 0)
   README.md       the page for the user, with the tests that might be deleted
 
 Nothing here deletes a test: the page proposes, the user decides."""
@@ -51,6 +52,28 @@ def read_tests(data):
 def write_tests(data, tests):
     text = json.dumps({"shape": SHAPE, "tests": tests}, ensure_ascii=False, indent=0, sort_keys=True)
     (pathlib.Path(data) / "tests.json").write_text(text + "\n", "utf-8")
+
+
+def read_broken(data):
+    """broken.jsonl with the tests by name: the file has their numbers in broken-tests.txt, or it would be huge."""
+    names = pathlib.Path(data) / "broken-tests.txt"
+    names = names.read_text("utf-8").splitlines() if names.exists() else []
+    rows = read_lines(pathlib.Path(data) / "broken.jsonl")
+    for r in rows:
+        r["noticed"] = [names[t] if isinstance(t, int) else t for t in r["noticed"]]
+    return rows
+
+
+def write_broken(data, rows):
+    """Each breakage as it went the last time, the newest at the end."""
+    last = {}
+    for r in rows:
+        last.pop(r["name"], None)
+        last[r["name"]] = r
+    names = sorted({t for r in last.values() for t in r["noticed"]})
+    number = {t: i for i, t in enumerate(names)}
+    (pathlib.Path(data) / "broken-tests.txt").write_text("".join(t + "\n" for t in names), "utf-8")
+    write_lines(pathlib.Path(data) / "broken.jsonl", [{**r, "noticed": [number[t] for t in r["noticed"]]} for r in last.values()])
 
 
 def now():
@@ -250,7 +273,7 @@ NOTICED = re.compile(r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+|LEAK-FAIL)(?: \+ \w+)
 
 def broken(args):
     data = pathlib.Path(args.data)
-    rows, when = read_lines(data / "broken.jsonl"), args.when or now()
+    rows, when = read_broken(data), args.when or now()
     known = {(b["name"], b["sha"]) for b in rows}
     names = {}
     for file in pathlib.Path(args.results).glob("**/names.json"):
@@ -269,7 +292,7 @@ def broken(args):
             who = sorted({f"{a} {b}" for a, b in NOTICED.findall(text)})
             rows.append({"when": when, "sha": args.sha, "crate": m["package"], "file": m["file"], "name": name,
                          "result": result, "noticed": who})
-    write_lines(data / "broken.jsonl", rows)
+    write_broken(data, rows)
     for file in list(pathlib.Path(args.results).glob("**/possible.json"))[:1]:
         (data / "possible.json").write_text(json.dumps(json.loads(file.read_text("utf-8")), sort_keys=True) + "\n", "utf-8")
     page(data)
@@ -288,9 +311,7 @@ def summary(data):
     said = read_lines(VERDICTS)
     newest = max((r["when"] for r in runs), default="")
     current = {r["system"]: r for r in runs}  # the last row of a system wins
-    last = {}
-    for b in read_lines(data / "broken.jsonl"):
-        last[b["name"]] = b  # a breakage tried again counts once, as it went last
+    last = {b["name"]: b for b in read_broken(data)}
     possible = json.loads((data / "possible.json").read_text("utf-8")) if (data / "possible.json").exists() else {}
     tried = collections.Counter(b["crate"] for b in last.values())
     verdicts = collections.defaultdict(collections.Counter)

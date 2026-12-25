@@ -23,9 +23,9 @@ env:
   DAYS_BETWEEN: 7
   # the window itself is not broken: its scenarios would take hours each round
   NOT: crates/skrynia-app/**
-  JOBS: 2
+  JOBS: 10
   # about as many as fit in three hours; what does not fit goes first the next time
-  PER_JOB: 5
+  PER_JOB: 250
 
 jobs:
   plan:

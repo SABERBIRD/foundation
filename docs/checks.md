@@ -48,8 +48,8 @@ and that wins: `{"test": "skrynia-home::home NAME", "failed": "COMMIT", "verdict
 **A test that never fails is not useless:** it may be the only one that stands between a mistake and lost files. So once
 a week, with the first update of the code after that, the code is broken on purpose: one small change at a time (a
 condition turned round, a result replaced), and it is written down which tests notice. The changes are made on GitHub's
-machine only and never reach the repository. The crates that can lose files or labels go first, then the places not
-tried yet. A commit with `[break]` in its message starts it at once. A breakage nobody notices is shown too: a test is
+machine only and never reach the repository. There are about 18 000 such places; some 2 500 go in one round, in about
+two and a half hours. The crates that can lose files or labels go first, then the places not tried yet. A commit with `[break]` in its message starts it at once. A breakage nobody notices is shown too: a test is
 missing there.
 
 **The list of tests that might be deleted.** A test gets there only when all of this holds:
@@ -61,5 +61,5 @@ missing there.
 **Nothing deletes a test by itself. The list is a proposal; the user decides.** When two tests noticed only the same
 things, both may be on the list: after one is deleted, the other is judged again.
 
-The window scenarios are counted like the tests, but are not broken on purpose (each round would take hours), so they
-never reach the list.
+The window scenarios are counted like the tests, but they do not run on broken code (each round would take days), so
+neither they nor the tests of the window's own crate ever reach the list.

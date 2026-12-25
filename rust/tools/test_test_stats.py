@@ -88,7 +88,7 @@ class Stats(unittest.TestCase):
         self.assertEqual(self.verdicts(self.check(self.commit(body="3"), windows="ok", mac="ok")), ["bug"])
 
     def broken(self, rows, possible):
-        ts.write_lines(self.data / "broken.jsonl", [{"when": "w", "sha": "s", "crate": "skrynia-home", "file": "f", "name": str(i),
+        ts.write_broken(self.data, [{"when": "w", "sha": "s", "crate": "skrynia-home", "file": "f", "name": str(i),
                        "result": "noticed" if who else "missed", "noticed": who} for i, who in enumerate(rows)])
         (self.data / "possible.json").write_text(json.dumps({"skrynia-home": possible}))
         return ts.summary(self.data)["rows"][0]["candidate"]
@@ -117,14 +117,14 @@ class Stats(unittest.TestCase):
             {"scenario": {"Mutant": mutant}, "summary": "CaughtMutant", "log_path": "log/a.log"},
             {"scenario": {"Mutant": {**mutant, "name": "z"}}, "summary": "Unviable", "log_path": "log/a.log"}]}))
         ts.broken(argparse.Namespace(data=str(self.data), results=str(self.found), sha="s", when="w"))
-        rows = ts.read_lines(self.data / "broken.jsonl")
+        rows = ts.read_broken(self.data)
         self.assertEqual([r["noticed"] for r in rows], [[TEST, "skrynia-store::labels slow one"]])
         self.assertEqual(rows[0]["name"], SRC + ": replace go -> u8 with 0")
 
     def test_what_was_never_tried_goes_first(self):
         every = [{"name": f"f.rs:{i}:1: change {i}", "package": p, "file": "f.rs"} for i, p in enumerate(["skrynia-ocr", "skrynia-home", "skrynia-home"])]
         (self.found / "list.json").write_text(json.dumps(every))
-        ts.write_lines(self.data / "broken.jsonl", [{"name": "f.rs: change 1", "when": "2026"}])
+        ts.write_lines(self.data / "broken.jsonl", [{"name": "f.rs: change 1", "when": "2026", "noticed": []}])
         ts.plan(argparse.Namespace(data=str(self.data), list=str(self.found / "list.json"), out=str(self.found), jobs=2, per_job=1, seed=""))
         left_out = [(self.found / f"skip-{i}.txt").read_text().splitlines() for i in range(2)]
         self.assertEqual([len(x) for x in left_out], [2, 2], "one place a job")
