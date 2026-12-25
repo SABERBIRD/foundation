@@ -7,7 +7,7 @@
 Needs tauri-driver (cargo install tauri-driver) and WebKitWebDriver (package webkit2gtk-driver); without a
 screen it starts Xvfb. The user's own settings are never touched: the window gets its own config folder.
 Each scenario prints PASS or FAIL with the reason; the exit code is the number of failures."""
-import json, os, shutil, subprocess, sys, tempfile, time, traceback, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, traceback, urllib.request
 
 ELEM = "element-6066-11e4-a52e-4f735466cecf"
 PORT = 4444
@@ -1261,6 +1261,11 @@ def s62(w):
     w.wait("return document.querySelectorAll('#hits .hit').length>3", "сітка порожня після прибирання")
 
 
+def one_way(path):
+    """A path written one way, to compare: Windows takes both slashes and does not mind case."""
+    return os.path.normcase(os.path.normpath(path))
+
+
 def space_store(folder):
     return os.path.join(HOME["dir"], "spaces", json.load(open(f"{folder}/.skrynia/space.json"))["id"])
 
@@ -1280,7 +1285,7 @@ def s64(w):
     check(os.path.isdir(f"{store}/кеш/прев'ю"), "прев'ю немає на пристрої")
     shown = w.wait("const p=[...document.querySelectorAll('#hits .hit img')].filter(i=>{const r=i.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight});return p.length&&p.every(i=>i.complete&&i.naturalWidth>0)&&p.length", "прев'ю не показались", 20)
     check(shown > 3, f"картинок на сторінці {shown}")
-    check(any("/spaces/" in x or "%2Fspaces%2F" in x for x in w.js("return [...document.querySelectorAll('#hits .hit img')].map(i=>i.src)")),
+    check(any(re.search(r"(/|%2F|%5C)spaces(/|%2F|%5C)", x) for x in w.js("return [...document.querySelectorAll('#hits .hit img')].map(i=>i.src)")),
           "жодна картинка не береться з пристрою")
 
 
@@ -1289,13 +1294,14 @@ def s65(w):
     home_any(w)
     tools = f"{HOME['dir']}/інструменти"
     os.makedirs(tools, exist_ok=True)
-    shutil.copy(shutil.which("true"), f"{tools}/ffmpeg")
+    ffmpeg = f"{tools}/ffmpeg" + (".exe" if os.name == "nt" else "")
+    shutil.copy(shutil.which("true"), ffmpeg)
     for s in w.js("return spaces.list.map(x=>x.key)"):
         f = call_async(w, "invoke('features',{space:arguments[0]}).then(d,(e)=>d(String(e)))", s)
         video = next(x for x in f if x["key"] == "video")
         check(video["state"] == "installed", f"у «{os.path.basename(s)}» «Відео й звук»: {video['state']}")
         check(not os.path.exists(f"{s}/інструменти"), "інструменти з'явились у теці сховища")
-    os.remove(f"{tools}/ffmpeg")
+    os.remove(ffmpeg)
 
 
 def journal_whole(folder):
@@ -1324,7 +1330,7 @@ def s66(w):
     check(isinstance(now, int) and now > 0, f"у копії мітка «Море»: {now}")
     check(call_async(w, sea, base) == before, "мітки першого сховища змінились")
     where = call_async(w, "invoke('filter_run',{query:{filter:{all:[{label:'Море'}]}},limit:5,offset:0,space:arguments[0]}).then(async r=>d([(await invoke('file',{id:r.files[0].id,space:arguments[0]})).path]),(e)=>d(String(e)))", copy)
-    check(any(p and p.startswith(copy) for p in where), f"копія показує не свої файли: {where}")
+    check(any(p and one_way(p).startswith(one_way(copy)) for p in where), f"копія показує не свої файли: {where}")
     call_async(w, "invoke('space_remove',{key:arguments[0]}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", copy)
     call_async(w, "spaceEntered().then(()=>d(1),(e)=>d(String(e)))")
 
@@ -1344,7 +1350,8 @@ def s67(w):
     sea, everything = ask % "[{label:'Море'}]", ask % "[]"
     check(call_async(w, opened, copy) is True, "тека не відкрилась")
     w.js("document.querySelectorAll('dialog[open]').forEach(d=>d.querySelector('button.quiet')?.click())")
-    his = call_async(w, sea, copy)
+    paths = lambda ask, folder: [one_way(p) for p in call_async(w, ask, folder)]  # noqa: E731
+    his = paths(sea, copy)
     check(isinstance(his, list) and len(his) > 0, f"файли з міткою «Море»: {his}")
     # let the first look at the folder pass, then close the space
     end = time.time() + 40
@@ -1354,23 +1361,23 @@ def s67(w):
     call_async(w, "invoke('space_remove',{key:arguments[0]}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", copy)
     was, folder = his[0], os.path.dirname(his[0])
     ext = os.path.splitext(was)[1]
-    now = f"{folder}/перейменовано руками{ext}"
+    now = one_way(f"{folder}/перейменовано руками{ext}")
     os.rename(was, now)
-    rest = [p for p in call_async(w, everything, base) if p.replace(base, copy) not in his]
-    lost = rest[0].replace(base, copy)
+    rest = [p.replace(one_way(base), one_way(copy)) for p in paths(everything, base)]
+    lost = next(p for p in rest if p not in his)
     os.remove(lost)
-    new = f"{copy}/Оригінали/покладено руками.txt"
+    new = one_way(f"{copy}/Оригінали/покладено руками.txt")
     open(new, "w", encoding="utf-8").write("покладено в теку руками")
     os.utime(new, (time.time() - 60, time.time() - 60))
     check(call_async(w, opened, copy) is True, "тека не відкрилась удруге")
     end, seen = time.time() + 40, []
     while time.time() < end and not (now in seen and new in seen and lost not in seen):
         time.sleep(0.5)
-        seen = call_async(w, everything, copy)
+        seen = paths(everything, copy)
     check(now in seen and was not in seen, "перейменований файл не під новою назвою")
     check(new in seen, "нового файлу не видно")
     check(lost not in seen, "видалений файл ще видно")
-    check(now in call_async(w, sea, copy), "мітка не лишилась на перейменованому файлі")
+    check(now in paths(sea, copy), "мітка не лишилась на перейменованому файлі")
     said = json.dumps(call_async(w, "invoke('page',{name:'journal',args:{},space:arguments[0]}).then(d,(e)=>d(String(e)))", copy), ensure_ascii=False)
     for word in ("перенесено в теці", "нове в теці", "зникло з теки"):
         check(word in said, f"«Журнал змін» не каже «{word}»")
@@ -1410,6 +1417,8 @@ def main():
     shots = os.environ.get("SHOTS")
     procs = []
     windows = os.name == "nt"
+    # the real name of the folder for temporary files: Windows may give it in the short form (RUNNER~1)
+    tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
     if not windows and not os.environ.get("DISPLAY"):
         procs.append(subprocess.Popen(["Xvfb", ":98", "-screen", "0", "1280x820x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         os.environ["DISPLAY"] = ":98"
