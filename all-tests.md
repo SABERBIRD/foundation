@@ -4,8 +4,8 @@
 |---|---|---|---|---|---|---|
 | a small picture shows as itself not its jpeg preview (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | a wav header gives its length (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a fresh archive lists models and offers one (app-core) | 26 | 1 | 1 | 0 | 0 | 0,5 с |
-| check proposes and only accepting changes where models run (app-core) | 26 | 0 | 0 | 0 | 0 | 1,9 с |
+| a fresh archive lists models and offers one (app-core) | 26 | 1 | 1 | 7 | 0 | 0,5 с |
+| check proposes and only accepting changes where models run (app-core) | 26 | 0 | 0 | 7 | 0 | 1,9 с |
 | a language picked while speaking is told (app-core) | 26 | 0 | 0 | 0 | 0 | 1,1 с |
 | downmix and wav (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | resampler cuts what 16khz cannot carry (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -13,87 +13,87 @@
 | text breaks at long pauses (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | a broken runtime is put aside (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | features are listed with sizes (app-core) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| interrupted work goes back to the queue (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
+| interrupted work goes back to the queue (app-core) | 26 | 0 | 0 | 9 | 1 | 0,5 с |
 | edge subset prefers strong links (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | layout keeps parts apart and inside the square (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a finding is answered with the name the user left (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| duplicate tabs (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| file card drop date and similar (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| findings review and grouping (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| graph map view focus and pair (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| journal undo and folders (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| label switches and notes list (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| labels label page and unsure (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| merge and split cards show before and after (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| merge can be undone (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| not duplicates and learning (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| setup page and install (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| stats and graph votes (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| trash and duplicates (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
+| a finding is answered with the name the user left (app-core) | 26 | 0 | 0 | 47 | 2 | 0,5 с |
+| duplicate tabs (app-core) | 26 | 0 | 0 | 32 | 0 | 0,4 с |
+| file card drop date and similar (app-core) | 26 | 0 | 0 | 51 | 2 | 0,5 с |
+| findings review and grouping (app-core) | 26 | 0 | 0 | 35 | 0 | 0,5 с |
+| graph map view focus and pair (app-core) | 26 | 0 | 0 | 12 | 0 | 0,4 с |
+| journal undo and folders (app-core) | 26 | 0 | 0 | 37 | 0 | 0,3 с |
+| label switches and notes list (app-core) | 26 | 0 | 0 | 42 | 1 | 0,4 с |
+| labels label page and unsure (app-core) | 26 | 0 | 0 | 56 | 3 | 0,4 с |
+| merge and split cards show before and after (app-core) | 26 | 0 | 0 | 83 | 15 | 0,5 с |
+| merge can be undone (app-core) | 26 | 0 | 0 | 77 | 6 | 0,4 с |
+| not duplicates and learning (app-core) | 26 | 0 | 0 | 96 | 18 | 0,4 с |
+| setup page and install (app-core) | 26 | 0 | 0 | 11 | 0 | 0,3 с |
+| stats and graph votes (app-core) | 26 | 0 | 0 | 20 | 0 | 0,4 с |
+| trash and duplicates (app-core) | 26 | 0 | 0 | 22 | 0 | 0,3 с |
 | heavy work waits for the plug unless allowed (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | the setting is off until turned on (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| filter run save open (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| same name labels are a merge the user confirms (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a copy of the real archive takes no imports (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a paused start writes nothing and progress never floods the window (app-core) | 26 | 0 | 0 | 0 | 0 | 16,0 с |
-| a schema 8 archive is brought up and its old folders moved (app-core) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
-| bin is a hidden folder in the space (app-core) | 26 | 0 | 0 | 1 | 1 | 0,4 с |
+| filter run save open (app-core) | 26 | 0 | 0 | 18 | 1 | 0,4 с |
+| same name labels are a merge the user confirms (app-core) | 26 | 0 | 0 | 19 | 0 | 0,3 с |
+| a copy of the real archive takes no imports (app-core) | 26 | 0 | 0 | 9 | 0 | 0,3 с |
+| a paused start writes nothing and progress never floods the window (app-core) | 26 | 0 | 0 | 33 | 0 | 16,0 с |
+| a schema 8 archive is brought up and its old folders moved (app-core) | 26 | 0 | 0 | 63 | 1 | 0,6 с |
+| bin is a hidden folder in the space (app-core) | 26 | 0 | 0 | 71 | 8 | 0,4 с |
 | dictation session is saved (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
 | dictation text rewrite only in its own folder (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| import work search and file (app-core) | 26 | 0 | 0 | 0 | 0 | 0,8 с |
-| new files go where chosen by their names (app-core) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
-| picked files and folders become one batch (app-core) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| search pages through the whole archive read or not (app-core) | 26 | 0 | 0 | 0 | 0 | 3,5 с |
-| selected files say which labels they carry (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
+| import work search and file (app-core) | 26 | 0 | 0 | 42 | 0 | 0,8 с |
+| new files go where chosen by their names (app-core) | 26 | 0 | 0 | 79 | 4 | 0,6 с |
+| picked files and folders become one batch (app-core) | 26 | 0 | 0 | 33 | 0 | 0,4 с |
+| search pages through the whole archive read or not (app-core) | 26 | 0 | 0 | 31 | 0 | 3,5 с |
+| selected files say which labels they carry (app-core) | 26 | 0 | 0 | 59 | 0 | 0,5 с |
 | typed note saved and rewritten (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a change made without the journal is found (app-core) | 26 | 0 | 0 | 1 | 0 | 1,3 с |
-| a copied computer becomes a device of its own (app-core) | 26 | 0 | 0 | 1 | 0 | 1,4 с |
-| a cut or damaged end is written again and others wait for the whole line (app-core) | 26 | 0 | 0 | 1 | 0 | 1,4 с |
-| a folder that is not there loses nothing (app-core) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
-| a fresh file that moved is not missing (app-core) | 26 | 0 | 0 | 0 | 0 | 4,8 с |
-| a label put apart from its removal stays and the newer word on one field wins (app-core) | 26 | 0 | 0 | 1 | 0 | 1,6 с |
-| a note changed on two devices keeps both changes (app-core) | 26 | 0 | 0 | 1 | 0 | 1,1 с |
-| an archive from before goes into the journal and can stop at any point (app-core) | 26 | 0 | 0 | 2 | 0 | 1,4 с |
-| an older database catches up with its own journal (app-core) | 26 | 0 | 0 | 1 | 0 | 1,0 с |
-| everything he entered comes back from the journal alone (app-core) | 26 | 0 | 0 | 1 | 0 | 1,5 с |
-| one word typed on two devices is one label and merges take later files along (app-core) | 26 | 0 | 0 | 1 | 0 | 2,4 с |
-| random work on three devices ends the same (app-core) | 26 | 0 | 0 | 1 | 0 | 15,5 с |
-| the bin copies and links are known places (app-core) | 26 | 0 | 0 | 0 | 0 | 0,7 с |
-| the files are plain lines (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| two devices change apart and end with the same (app-core) | 26 | 0 | 0 | 1 | 0 | 1,5 с |
-| what he does in the folder is seen and his labels go along (app-core) | 26 | 0 | 0 | 2 | 1 | 7,2 с |
-| a linked file goes to the bin with its links and comes back with them (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| content elsewhere copy or skip (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| content in another folder asks and a link shows as the file (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| content in the bin comes back here (app-core) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| replace puts the old file in the bin (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| same name other content asks and keep both adds 2 (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| the same file in its folder offers skip or both (app-core) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| a page is kept until the archive changes (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| all spaces put together (app-core) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
+| a change made without the journal is found (app-core) | 26 | 0 | 0 | 248 | 0 | 1,3 с |
+| a copied computer becomes a device of its own (app-core) | 26 | 0 | 0 | 259 | 8 | 1,4 с |
+| a cut or damaged end is written again and others wait for the whole line (app-core) | 26 | 0 | 0 | 277 | 2 | 1,4 с |
+| a folder that is not there loses nothing (app-core) | 26 | 0 | 0 | 132 | 0 | 0,6 с |
+| a fresh file that moved is not missing (app-core) | 26 | 0 | 0 | 151 | 6 | 4,8 с |
+| a label put apart from its removal stays and the newer word on one field wins (app-core) | 26 | 0 | 0 | 300 | 0 | 1,6 с |
+| a note changed on two devices keeps both changes (app-core) | 26 | 0 | 0 | 311 | 3 | 1,1 с |
+| an archive from before goes into the journal and can stop at any point (app-core) | 26 | 0 | 0 | 355 | 2 | 1,4 с |
+| an older database catches up with its own journal (app-core) | 26 | 0 | 0 | 242 | 6 | 1,0 с |
+| everything he entered comes back from the journal alone (app-core) | 26 | 0 | 0 | 384 | 1 | 1,5 с |
+| one word typed on two devices is one label and merges take later files along (app-core) | 26 | 0 | 0 | 317 | 0 | 2,4 с |
+| random work on three devices ends the same (app-core) | 26 | 0 | 0 | 347 | 17 | 15,5 с |
+| the bin copies and links are known places (app-core) | 26 | 0 | 0 | 198 | 2 | 0,7 с |
+| the files are plain lines (app-core) | 26 | 0 | 0 | 173 | 3 | 0,5 с |
+| two devices change apart and end with the same (app-core) | 26 | 0 | 0 | 379 | 5 | 1,5 с |
+| what he does in the folder is seen and his labels go along (app-core) | 26 | 0 | 0 | 356 | 35 | 7,2 с |
+| a linked file goes to the bin with its links and comes back with them (app-core) | 26 | 0 | 0 | 70 | 6 | 0,3 с |
+| content elsewhere copy or skip (app-core) | 26 | 0 | 0 | 43 | 1 | 0,3 с |
+| content in another folder asks and a link shows as the file (app-core) | 26 | 0 | 0 | 52 | 0 | 0,3 с |
+| content in the bin comes back here (app-core) | 26 | 0 | 0 | 45 | 0 | 0,2 с |
+| replace puts the old file in the bin (app-core) | 26 | 0 | 0 | 55 | 0 | 0,3 с |
+| same name other content asks and keep both adds 2 (app-core) | 26 | 0 | 0 | 45 | 0 | 0,3 с |
+| the same file in its folder offers skip or both (app-core) | 26 | 0 | 0 | 56 | 2 | 0,2 с |
+| a page is kept until the archive changes (app-core) | 26 | 0 | 0 | 39 | 0 | 0,3 с |
+| all spaces put together (app-core) | 26 | 0 | 0 | 52 | 0 | 0,6 с |
 | tags go on and off (app-core) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| the emoji lives in the space (app-core) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| an old archive moves while it is open (app-core) | 26 | 2 | 1 | 1 | 0 | 0,9 с |
-| his labels go with the folder (app-core) | 26 | 0 | 0 | 1 | 0 | 0,9 с |
-| the journal takes the place of the copy (app-core) | 26 | 0 | 0 | 2 | 0 | 0,8 с |
-| with no room everything works from the folder and the window says so (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a new event needs a name and only the chosen photos (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a story proposes and only a yes changes the archive (app-core) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a waiting story is read and voice notes go first (app-core) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| an imported voice note is read before other files (app-core) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
+| the emoji lives in the space (app-core) | 26 | 0 | 0 | 7 | 0 | 0,2 с |
+| an old archive moves while it is open (app-core) | 26 | 2 | 1 | 66 | 6 | 0,9 с |
+| his labels go with the folder (app-core) | 26 | 0 | 0 | 105 | 2 | 0,9 с |
+| the journal takes the place of the copy (app-core) | 26 | 0 | 0 | 264 | 3 | 0,8 с |
+| with no room everything works from the folder and the window says so (app-core) | 26 | 0 | 0 | 37 | 1 | 0,3 с |
+| a new event needs a name and only the chosen photos (app-core) | 26 | 0 | 0 | 16 | 0 | 0,3 с |
+| a story proposes and only a yes changes the archive (app-core) | 26 | 0 | 0 | 16 | 0 | 0,3 с |
+| a waiting story is read and voice notes go first (app-core) | 26 | 0 | 0 | 14 | 0 | 0,5 с |
+| an imported voice note is read before other files (app-core) | 26 | 0 | 0 | 32 | 0 | 0,2 с |
 | back and forward keep every step (app) | 26 | 0 | 0 | 0 | 0 | 5,5 с |
 | no global name is defined twice (app) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a header reads back (changes) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a line reads back and shows any damage (changes) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| only named kinds leave his part (changes) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a journal names only notes (changes) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a note reads back as it was written (changes) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a deletion covers only what it had seen (changes) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| a merged label takes later marks along (changes) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| different fields stay and the newer value of one field wins (changes) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a copy of an archive is never imported into (cli) | 26 | 0 | 0 | 0 | 0 | 0,8 с |
+| a header reads back (changes) | 26 | 0 | 0 | 16 | 0 | менше 0,1 с |
+| a line reads back and shows any damage (changes) | 26 | 0 | 0 | 22 | 0 | менше 0,1 с |
+| only named kinds leave his part (changes) | 26 | 0 | 0 | 2 | 0 | менше 0,1 с |
+| a journal names only notes (changes) | 26 | 0 | 0 | 6 | 3 | менше 0,1 с |
+| a note reads back as it was written (changes) | 26 | 0 | 0 | 5 | 0 | менше 0,1 с |
+| a deletion covers only what it had seen (changes) | 26 | 0 | 0 | 30 | 0 | 0,1 с |
+| a merged label takes later marks along (changes) | 26 | 0 | 0 | 32 | 0 | 0,1 с |
+| different fields stay and the newer value of one field wins (changes) | 26 | 0 | 0 | 15 | 1 | менше 0,1 с |
+| a copy of an archive is never imported into (cli) | 26 | 0 | 0 | 28 | 0 | 0,8 с |
 | an unknown command shows the help (cli) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| import status search and text (cli) | 26 | 0 | 0 | 0 | 0 | 0,8 с |
+| import status search and text (cli) | 26 | 0 | 0 | 39 | 0 | 0,8 с |
 | a russian answer is asked again (describe) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | answers are read as json or text (describe) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | language is checked (describe) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -108,7 +108,7 @@
 | the catalog reads (describe) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | the right files are picked from a repository (describe) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | there is always a choice on a weak computer (describe) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| photos are described once and found by the description (describe) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
+| photos are described once and found by the description (describe) | 26 | 0 | 0 | 33 | 0 | 0,4 с |
 | best gpu compares with the processor (device) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | the quick parts measure something (device) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
 | display adapters from the registry (device) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -141,9 +141,9 @@
 | groups need average likeness not a chain (faces) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | statements hold (faces) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | two faces of one picture are two people (faces) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a person in a video is one face followed through it (faces) | 26 | 0 | 0 | 0 | 0 | 1,0 с |
-| faces are found grouped and named only by the user (faces) | 26 | 0 | 0 | 0 | 0 | 0,8 с |
-| one person on most faces is still one group (faces) | 26 | 0 | 0 | 0 | 0 | 4,7 с |
+| a person in a video is one face followed through it (faces) | 26 | 0 | 0 | 44 | 0 | 1,0 с |
+| faces are found grouped and named only by the user (faces) | 26 | 0 | 0 | 37 | 0 | 0,8 с |
+| one person on most faces is still one group (faces) | 26 | 0 | 0 | 35 | 0 | 4,7 с |
 | camera names give their sequence (graphs) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | a label votes only where it is (graphs) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | every scale says its own (graphs) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -167,55 +167,55 @@
 | answers move the shares (graphs) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | copies of one witness share one vote (graphs) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | his own labels teach with no button pressed (graphs) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| rust and python agree on graphs events things suggestions and series (graphs) | 26 | 1 | 0 | 0 | 0 | 4,9 с |
-| a copy of the folder gets its own database with his labels (home) | 26 | 0 | 0 | 1 | 0 | 0,6 с |
-| a database another window holds is left alone (home) | 26 | 0 | 0 | 1 | 0 | 0,2 с |
-| a folder that lost its service folder is known by its files (home) | 26 | 0 | 0 | 2 | 1 | 0,3 с |
-| a move cut off anywhere finishes at the next start (home) | 26 | 0 | 0 | 1 | 0 | 1,3 с |
-| a moved folder written another way keeps its files (home) | 26 | 0 | 0 | 1 | 0 | 0,3 с |
-| a moved or renamed folder keeps its database (home) | 26 | 0 | 0 | 1 | 0 | 0,3 с |
-| an old space moves and keeps everything (home) | 26 | 0 | 0 | 1 | 0 | 0,2 с |
-| another name of the same folder is the same space (home) | 17 | 0 | 0 | 0 | 0 | 0,1 с |
-| between two disks files are copied (home) | 9 | 0 | 0 | 1 | 0 | 0,1 с |
-| models become one set for every space (home) | 26 | 0 | 0 | 1 | 0 | 0,7 с |
-| on another computer his labels are there and files are read again (home) | 26 | 0 | 0 | 1 | 0 | 1,2 с |
-| previews move and nothing moves without room (home) | 26 | 0 | 0 | 1 | 0 | 0,5 с |
-| unwritten changes come along (home) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
-| with no room the database stays and works (home) | 26 | 0 | 0 | 1 | 0 | 0,3 с |
-| exif text forms (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a newer answer replaces the older one and the file round trips (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| answers teach the model after enough of them (import) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| defaults keep what the detector finds (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| tells h264 from hevc (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| extensions (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| python examples (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| words split like python (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| rounding carries into the next second (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a held file is left for next time and the rest move (import) | 17 | 0 | 0 | 0 | 0 | 1,7 с |
-| a run cut off by the earlier version is finished (import) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| a run cut off midway goes on with its own names (import) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| an archive moved to another folder finds its originals (import) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
-| backslashes in the database are no trouble (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| old folders move to the top by own names (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| originals that are still where recorded are left alone (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| own names come first and numbers are nobodys own (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| the systems small files do not keep a folder but the users do (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a folder of only copies keeps its place (import) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| a project folder is kept whole without generated folders (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a second import reads nothing again (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| adding copies loses no file (import) | 26 | 0 | 0 | 0 | 0 | 0,9 с |
-| an import stopped before recording reuses the copied file (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| bytes from memory are stored with their parent (import) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| check finds missing changed and unknown files (import) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| exact copy is stored once with both origins (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| originals are filed by date (import) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| the users write is not held up by an import (import) | 26 | 0 | 0 | 0 | 0 | 6,1 с |
-| python and rust import and find duplicates alike (import) | 26 | 0 | 0 | 0 | 0 | 4,0 с |
-| duplicate groups match python (import) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| exif dates match python (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| file name signals match python (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| import rules match python (import) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| sniff matches python (import) | 26 | 0 | 0 | 1 | 1 | 0,1 с |
+| rust and python agree on graphs events things suggestions and series (graphs) | 26 | 1 | 0 | 10 | 0 | 4,9 с |
+| a copy of the folder gets its own database with his labels (home) | 26 | 0 | 0 | 57 | 3 | 0,6 с |
+| a database another window holds is left alone (home) | 26 | 0 | 0 | 26 | 4 | 0,2 с |
+| a folder that lost its service folder is known by its files (home) | 26 | 0 | 0 | 36 | 8 | 0,3 с |
+| a move cut off anywhere finishes at the next start (home) | 26 | 0 | 0 | 32 | 4 | 1,3 с |
+| a moved folder written another way keeps its files (home) | 26 | 0 | 0 | 35 | 1 | 0,3 с |
+| a moved or renamed folder keeps its database (home) | 26 | 0 | 0 | 38 | 1 | 0,3 с |
+| an old space moves and keeps everything (home) | 26 | 0 | 0 | 31 | 2 | 0,2 с |
+| another name of the same folder is the same space (home) | 17 | 0 | 0 | 17 | 2 | 0,1 с |
+| between two disks files are copied (home) | 9 | 0 | 0 | 62 | 7 | 0,1 с |
+| models become one set for every space (home) | 26 | 0 | 0 | 39 | 4 | 0,7 с |
+| on another computer his labels are there and files are read again (home) | 26 | 0 | 0 | 46 | 0 | 1,2 с |
+| previews move and nothing moves without room (home) | 26 | 0 | 0 | 34 | 1 | 0,5 с |
+| unwritten changes come along (home) | 26 | 0 | 0 | 19 | 0 | 0,6 с |
+| with no room the database stays and works (home) | 26 | 0 | 0 | 28 | 0 | 0,3 с |
+| exif text forms (import) | 26 | 0 | 0 | 8 | 0 | менше 0,1 с |
+| a newer answer replaces the older one and the file round trips (import) | 26 | 0 | 0 | 18 | 2 | менше 0,1 с |
+| answers teach the model after enough of them (import) | 26 | 0 | 0 | 42 | 17 | 0,2 с |
+| defaults keep what the detector finds (import) | 26 | 0 | 0 | 10 | 0 | менше 0,1 с |
+| tells h264 from hevc (import) | 26 | 0 | 0 | 22 | 0 | менше 0,1 с |
+| extensions (import) | 26 | 0 | 0 | 8 | 0 | менше 0,1 с |
+| python examples (import) | 26 | 0 | 0 | 9 | 0 | менше 0,1 с |
+| words split like python (import) | 26 | 0 | 0 | 5 | 1 | менше 0,1 с |
+| rounding carries into the next second (import) | 26 | 0 | 0 | 10 | 5 | менше 0,1 с |
+| a held file is left for next time and the rest move (import) | 17 | 0 | 0 | 78 | 0 | 1,7 с |
+| a run cut off by the earlier version is finished (import) | 26 | 0 | 0 | 60 | 4 | 0,5 с |
+| a run cut off midway goes on with its own names (import) | 26 | 0 | 0 | 60 | 1 | 0,5 с |
+| an archive moved to another folder finds its originals (import) | 26 | 0 | 0 | 61 | 3 | 0,6 с |
+| backslashes in the database are no trouble (import) | 26 | 0 | 0 | 54 | 0 | 0,3 с |
+| old folders move to the top by own names (import) | 26 | 0 | 0 | 71 | 2 | 0,3 с |
+| originals that are still where recorded are left alone (import) | 26 | 0 | 0 | 8 | 0 | 0,3 с |
+| own names come first and numbers are nobodys own (import) | 26 | 0 | 0 | 57 | 1 | 0,3 с |
+| the systems small files do not keep a folder but the users do (import) | 26 | 0 | 0 | 67 | 0 | 0,3 с |
+| a folder of only copies keeps its place (import) | 26 | 0 | 0 | 27 | 0 | 0,2 с |
+| a project folder is kept whole without generated folders (import) | 26 | 0 | 0 | 36 | 1 | 0,3 с |
+| a second import reads nothing again (import) | 26 | 0 | 0 | 33 | 0 | 0,3 с |
+| adding copies loses no file (import) | 26 | 0 | 0 | 31 | 0 | 0,9 с |
+| an import stopped before recording reuses the copied file (import) | 26 | 0 | 0 | 23 | 1 | 0,3 с |
+| bytes from memory are stored with their parent (import) | 26 | 0 | 0 | 24 | 0 | 0,2 с |
+| check finds missing changed and unknown files (import) | 26 | 0 | 0 | 32 | 0 | 0,2 с |
+| exact copy is stored once with both origins (import) | 26 | 0 | 0 | 47 | 0 | 0,3 с |
+| originals are filed by date (import) | 26 | 0 | 0 | 69 | 0 | 0,3 с |
+| the users write is not held up by an import (import) | 26 | 0 | 0 | 29 | 0 | 6,1 с |
+| python and rust import and find duplicates alike (import) | 26 | 0 | 0 | 197 | 19 | 4,0 с |
+| duplicate groups match python (import) | 26 | 0 | 0 | 64 | 27 | 0,1 с |
+| exif dates match python (import) | 26 | 0 | 0 | 10 | 2 | менше 0,1 с |
+| file name signals match python (import) | 26 | 0 | 0 | 22 | 4 | менше 0,1 с |
+| import rules match python (import) | 26 | 0 | 0 | 15 | 7 | менше 0,1 с |
+| sniff matches python (import) | 26 | 0 | 0 | 30 | 14 | 0,1 с |
 | colour variant keeps its own name (labels) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | long i needs consonants and final e (labels) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | shrike in both alphabets is one name (labels) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -234,8 +234,8 @@
 | decides what each video needs (media) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | frames are spread upright and small enough (media) | 26 | 0 | 0 | 0 | 0 | 3,6 с |
 | sound comes as 16 khz mono and a silent video has none (media) | 26 | 0 | 0 | 0 | 0 | 0,8 с |
-| a broken video is reported not retried for ever (media) | 26 | 0 | 0 | 0 | 0 | 1,6 с |
-| videos that do not play get copies that do (media) | 26 | 0 | 0 | 0 | 0 | 3,0 с |
+| a broken video is reported not retried for ever (media) | 26 | 0 | 0 | 38 | 0 | 1,6 с |
+| videos that do not play get copies that do (media) | 26 | 0 | 0 | 65 | 3 | 3,0 с |
 | a map with two lines gives two boxes (ocr) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | sizes are multiples of 32 (ocr) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | affine order (ocr) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -252,13 +252,13 @@
 | ctc drops repeats and blanks (ocr) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | pixels are sampled from the line (ocr) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | words get their part of the line (ocr) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| scanned pages and pictures in documents are read with boxes on the page (ocr) | 26 | 0 | 0 | 0 | 0 | 0,6 с |
-| a broken model stops the run and keeps the pictures queued (ocr) | 26 | 0 | 0 | 0 | 0 | 0,5 с |
-| text in a video is read from its frames (ocr) | 26 | 0 | 0 | 0 | 0 | 1,0 с |
-| text on a picture is found searched and checked (ocr) | 26 | 0 | 0 | 0 | 0 | 0,8 с |
+| scanned pages and pictures in documents are read with boxes on the page (ocr) | 26 | 0 | 0 | 35 | 0 | 0,6 с |
+| a broken model stops the run and keeps the pictures queued (ocr) | 26 | 0 | 0 | 30 | 0 | 0,5 с |
+| text in a video is read from its frames (ocr) | 26 | 0 | 0 | 44 | 0 | 1,0 с |
+| text on a picture is found searched and checked (ocr) | 26 | 0 | 0 | 35 | 0 | 0,8 с |
 | finds like python (parse) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
 | secrets strong and weak (parse) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| camera and date (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
+| camera and date (parse) | 26 | 0 | 0 | 8 | 0 | менше 0,1 с |
 | camera settings (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | hsv wraps like python (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | rounding is pythons (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -271,29 +271,29 @@
 | html text and title (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | rtf codepage and unicode (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | unescape like python (parse) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| parsing matches python (parse) | 26 | 0 | 0 | 0 | 0 | 4,4 с |
-| a batch by name answers the question on those files (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| mark drop undrop and undo (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| names and links (review) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| rename hide and dates (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| runs every step and clears the ask (review) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| dates in words (review) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| dismissal (review) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| regroup writes proposals only (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| a dismissed same thing stays away (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| a group he named asks only for the files left (review) | 26 | 0 | 0 | 0 | 0 | 0,4 с |
-| a series is separate days he has not named (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| keys like python (review) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| labels and proposals (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| nothing is proposed before he has taught the graphs (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| short event names (review) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| forget and back (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| common names (review) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| merge into never makes a new label (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| merge pairs and kinds (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| competing groups do not steal (review) | 26 | 0 | 0 | 1 | 0 | менше 0,1 с |
-| hungarian small (review) | 26 | 0 | 0 | 1 | 0 | менше 0,1 с |
-| doubts grouped by what they are about (review) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
+| parsing matches python (parse) | 26 | 0 | 0 | 100 | 6 | 4,4 с |
+| a batch by name answers the question on those files (review) | 26 | 0 | 0 | 41 | 9 | 0,2 с |
+| mark drop undrop and undo (review) | 26 | 0 | 0 | 58 | 6 | 0,2 с |
+| names and links (review) | 26 | 0 | 0 | 18 | 3 | менше 0,1 с |
+| rename hide and dates (review) | 26 | 0 | 0 | 45 | 0 | 0,2 с |
+| runs every step and clears the ask (review) | 26 | 0 | 0 | 10 | 0 | 0,3 с |
+| dates in words (review) | 26 | 0 | 0 | 6 | 6 | менше 0,1 с |
+| dismissal (review) | 26 | 0 | 0 | 7 | 7 | менше 0,1 с |
+| regroup writes proposals only (review) | 26 | 0 | 0 | 4 | 0 | 0,2 с |
+| a dismissed same thing stays away (review) | 26 | 0 | 0 | 9 | 2 | 0,2 с |
+| a group he named asks only for the files left (review) | 26 | 0 | 0 | 48 | 3 | 0,4 с |
+| a series is separate days he has not named (review) | 26 | 0 | 0 | 43 | 8 | 0,2 с |
+| keys like python (review) | 26 | 0 | 0 | 2 | 2 | менше 0,1 с |
+| labels and proposals (review) | 26 | 0 | 0 | 41 | 1 | 0,2 с |
+| nothing is proposed before he has taught the graphs (review) | 26 | 0 | 0 | 13 | 6 | 0,2 с |
+| short event names (review) | 26 | 0 | 0 | 1 | 1 | 0,1 с |
+| forget and back (review) | 26 | 0 | 0 | 26 | 8 | 0,2 с |
+| common names (review) | 26 | 0 | 0 | 6 | 0 | менше 0,1 с |
+| merge into never makes a new label (review) | 26 | 0 | 0 | 46 | 1 | 0,2 с |
+| merge pairs and kinds (review) | 26 | 0 | 0 | 72 | 18 | 0,2 с |
+| competing groups do not steal (review) | 26 | 0 | 0 | 30 | 11 | менше 0,1 с |
+| hungarian small (review) | 26 | 0 | 0 | 20 | 1 | менше 0,1 с |
+| doubts grouped by what they are about (review) | 26 | 0 | 0 | 17 | 5 | 0,2 с |
 | every part has a plan here (setup) | 26 | 1 | 1 | 0 | 0 | 0,1 с |
 | members are matched by their end (setup) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | unpacks a zip and a tgz (setup) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
@@ -310,20 +310,20 @@
 | links are written quoted and read back (slices) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | no frontmatter crlf and bom (slices) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | round trip keeps order unknown fields and body (slices) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| a deleted slice comes back and a save can be taken back (slices) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a slice is renamed and its file follows (slices) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| aliases live in the label note (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| and or not (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| hand written notes (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| kind date place (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| labels are found by any word a part or a slip (slices) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| months and dates follow the order (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| people and places look in their branch and nothing is guessed (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| proposals count only when asked (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| slices are saved reopened and follow a rename (slices) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| words inside files and labels kept as typed (slices) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| a window stuck repeating is read again with a little chance (speech) | 26 | 0 | 0 | 0 | 0 | 1,4 с |
-| an unfinished phrase is read again from its start (speech) | 26 | 0 | 0 | 0 | 0 | 0,7 с |
+| a deleted slice comes back and a save can be taken back (slices) | 26 | 0 | 0 | 18 | 0 | 0,3 с |
+| a slice is renamed and its file follows (slices) | 26 | 0 | 0 | 12 | 0 | 0,3 с |
+| aliases live in the label note (slices) | 26 | 0 | 0 | 12 | 0 | 0,2 с |
+| and or not (slices) | 26 | 0 | 0 | 18 | 0 | 0,2 с |
+| hand written notes (slices) | 26 | 0 | 0 | 18 | 0 | 0,2 с |
+| kind date place (slices) | 26 | 0 | 0 | 10 | 0 | 0,2 с |
+| labels are found by any word a part or a slip (slices) | 26 | 0 | 0 | 15 | 0 | 0,3 с |
+| months and dates follow the order (slices) | 26 | 0 | 0 | 10 | 0 | 0,2 с |
+| people and places look in their branch and nothing is guessed (slices) | 26 | 0 | 0 | 18 | 0 | 0,2 с |
+| proposals count only when asked (slices) | 26 | 0 | 0 | 10 | 0 | 0,2 с |
+| slices are saved reopened and follow a rename (slices) | 26 | 0 | 0 | 21 | 0 | 0,3 с |
+| words inside files and labels kept as typed (slices) | 26 | 0 | 0 | 15 | 0 | 0,2 с |
+| a window stuck repeating is read again with a little chance (speech) | 26 | 0 | 0 | 1 | 0 | 1,4 с |
+| an unfinished phrase is read again from its start (speech) | 26 | 0 | 0 | 1 | 0 | 0,7 с |
 | paragraphs also end after a long one at a sentence (speech) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | phrases get times and a long pause starts a paragraph (speech) | 26 | 0 | 0 | 0 | 0 | 0,7 с |
 | silence is skipped and a given language is not looked for (speech) | 26 | 0 | 0 | 0 | 0 | 0,7 с |
@@ -347,26 +347,26 @@
 | two voices a moment and short phrases (speech) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
 | specials languages and text (speech) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | the model file and its settings (speech) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
-| voice and video sound become searchable text with times (speech) | 26 | 0 | 0 | 0 | 0 | 1,7 с |
-| a new archive has the schema and the tree (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| another schema version is refused and left alone (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| assign records source vote and confirmations like python (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| journal keeps old and new label references (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| kind and part of become links through the shared triggers (store) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| queue and results (store) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| search folds spelling and forgives one typo (store) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| shared uuid has independent names and private labels have independent ids (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| the archive never overwrites the users statement (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| uncertain mark carries its reason and can be cleared (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| writes outside a transaction are refused (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| python and rust share one archive (store) | 26 | 0 | 0 | 0 | 0 | 0,9 с |
-| other versions are refused (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| schema 8 is copied then upgraded once (store) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| schema 9 keeps every label of his in his own store (store) | 26 | 0 | 0 | 0 | 0 | 0,3 с |
-| a failed or panicking job rolls back and the writer goes on (store) | 26 | 0 | 0 | 0 | 0 | 0,2 с |
-| a user write succeeds quickly while background work runs (store) | 26 | 0 | 0 | 0 | 0 | 1,7 с |
-| readers do not wait for an open write (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
-| the users write runs before queued background work (store) | 26 | 0 | 0 | 0 | 0 | 0,1 с |
+| voice and video sound become searchable text with times (speech) | 26 | 0 | 0 | 47 | 0 | 1,7 с |
+| a new archive has the schema and the tree (store) | 26 | 0 | 0 | 15 | 0 | 0,1 с |
+| another schema version is refused and left alone (store) | 26 | 0 | 0 | 3 | 0 | 0,1 с |
+| assign records source vote and confirmations like python (store) | 26 | 0 | 0 | 13 | 1 | 0,1 с |
+| journal keeps old and new label references (store) | 26 | 0 | 0 | 19 | 5 | 0,1 с |
+| kind and part of become links through the shared triggers (store) | 26 | 0 | 0 | 16 | 1 | 0,2 с |
+| queue and results (store) | 26 | 0 | 0 | 6 | 0 | 0,2 с |
+| search folds spelling and forgives one typo (store) | 26 | 0 | 0 | 32 | 3 | 0,2 с |
+| shared uuid has independent names and private labels have independent ids (store) | 26 | 0 | 0 | 33 | 4 | 0,1 с |
+| the archive never overwrites the users statement (store) | 26 | 0 | 0 | 9 | 0 | 0,1 с |
+| uncertain mark carries its reason and can be cleared (store) | 26 | 0 | 0 | 14 | 1 | 0,1 с |
+| writes outside a transaction are refused (store) | 26 | 0 | 0 | 6 | 0 | 0,1 с |
+| python and rust share one archive (store) | 26 | 0 | 0 | 61 | 1 | 0,9 с |
+| other versions are refused (store) | 26 | 0 | 0 | 4 | 1 | 0,1 с |
+| schema 8 is copied then upgraded once (store) | 26 | 0 | 0 | 22 | 3 | 0,2 с |
+| schema 9 keeps every label of his in his own store (store) | 26 | 0 | 0 | 22 | 0 | 0,3 с |
+| a failed or panicking job rolls back and the writer goes on (store) | 26 | 0 | 0 | 6 | 1 | 0,2 с |
+| a user write succeeds quickly while background work runs (store) | 26 | 0 | 0 | 6 | 0 | 1,7 с |
+| readers do not wait for an open write (store) | 26 | 0 | 0 | 4 | 0 | 0,1 с |
+| the users write runs before queued background work (store) | 26 | 0 | 0 | 5 | 0 | 0,1 с |
 | his own words (story) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | keeps what means something (story) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
 | never adds or moves a word (story) | 26 | 0 | 0 | 0 | 0 | менше 0,1 с |
