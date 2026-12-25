@@ -1365,7 +1365,7 @@ that Скриня shows as the file itself, every place of the file marked equal
   stays where it lay. Every place of a linked file carries the same small arrow mark, the real one too: the places
   are equal in his eyes.
 - Removing a copy or a link from a folder removes only that place: a copy goes into the hidden bin folder on disk
-  (never emptied by itself), a link file is only a pointer. The real file stays.
+  (never emptied by itself; *since 2026-12-25 a copy leaves it as any file there does*), a link file is only a pointer. The real file stays.
 - Files added before this rule keep how they were shown («та сама, що в …»); only new additions ask.
 
 **Not decided yet (ask him before building):** links between spaces and devices. (Links when the real file goes to

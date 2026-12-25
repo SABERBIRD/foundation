@@ -589,7 +589,8 @@ fn the_open_space_empties_its_bin_by_itself() {
     };
     let looked = || {
         let con = s.core.reader().unwrap();
-        con.prepare("SELECT 1 FROM meta WHERE key='bin_clock'").unwrap().exists([]).unwrap()
+        let n: i64 = con.query_row("SELECT count(*) FROM meta WHERE key='bin_clock'", [], |r| r.get(0)).unwrap();
+        n == 1
     };
     let mut keeper = Keeper::start(Arc::clone(&s.core), s.home.clone(), || {});
     wait(&looked);
