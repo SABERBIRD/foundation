@@ -42,6 +42,9 @@ The playback-copy tests make their test videos with the `ffmpeg` found on PATH a
 ffmpeg the setup step puts in `інструменти` of the app's local data folder (or of the archive, for one that only the command line uses). `cargo test --all-features` also builds the ONNX engine;
 it needs no ONNX Runtime at build time (the library is loaded at run time from the same folder).
 
+At every push GitHub builds everything and runs these tests and the window scenarios (`ui-tests/run.sh`) on Windows,
+Mac and Linux, and keeps statistics of each test: [docs/checks.md](../docs/checks.md).
+
 ## Trying it on a test archive
 
 ```

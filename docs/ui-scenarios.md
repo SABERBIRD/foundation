@@ -2,7 +2,8 @@
 
 Each scenario: what he does → what must happen. "Archive" = a test
 archive with ≥ 40 files of mixed kinds (photo, video, audio, note, PDF, text), ≥ 2 labels, ≥ 1 identical pair.
-Automate each with tauri-driver/WebDriver (the window tests in CI or a script anyone can run); mark the ones that
+They run by themselves at every push on Linux and Windows ([checks.md](checks.md)), and by hand on Linux with
+`rust/ui-tests/run.sh`. Automate each with tauri-driver/WebDriver; mark the ones that
 can only be checked by eye.
 
 ## Files and viewer
