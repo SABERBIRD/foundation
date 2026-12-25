@@ -442,7 +442,12 @@ async fn add_space(app: &AppHandle, state: &App, path: PathBuf, create: bool) ->
         followed(app, state, &from.display().to_string(), &key)?;
     }
     let work = start_work(app, &core, &key, !work_ok(app, &key));
-    let keeper = Keeper::start(Arc::clone(&core), device.clone());
+    let (teller, k) = (app.clone(), key.clone());
+    let keeper = Keeper::start(Arc::clone(&core), device.clone(), move || {
+        // on a thread of its own: closing the window holds the list of spaces while it waits for the keeper
+        let (app, key) = (teller.clone(), k.clone());
+        std::thread::spawn(move || app.state::<App>().inner().spaces.lock().unwrap().woken(&key));
+    });
     let mover = Arc::new(AtomicBool::new(false));
     let opened = Some(Opened { core: Arc::clone(&core), work, keeper, mover: Arc::clone(&mover), moving: true });
     let mut s = state.spaces.lock().unwrap();
@@ -1655,14 +1660,22 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("the window starts")
-        .run(|app, event| {
-            // the window has closed: the copies of what he entered are brought up to date first
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // he came back to the window: he may have changed something in the folder meanwhile
+            tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(true), .. } => {
+                let s = app.state::<App>().inner().spaces.lock().unwrap();
+                for ch in s.list.iter().filter_map(|x| x.opened.as_ref()?.core.changes()) {
+                    ch.look_soon();
+                }
+            }
+            // the window has closed: the last changes are written down in the spaces' journals first
+            tauri::RunEvent::Exit => {
                 let mut s = app.state::<App>().inner().spaces.lock().unwrap();
                 for o in s.list.iter_mut().filter_map(|x| x.opened.as_mut()) {
                     o.mover.store(true, Ordering::Relaxed);
                     o.keeper.finish();
                 }
             }
+            _ => {}
         });
 }

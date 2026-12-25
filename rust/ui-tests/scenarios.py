@@ -1298,16 +1298,10 @@ def s65(w):
     os.remove(f"{tools}/ffmpeg")
 
 
-def saved_labels(folder, name):
-    """How many files have his label in the copy of what he entered, kept in the space's folder."""
-    import glob, sqlite3
-    for f in glob.glob(f"{folder}/.skrynia/saved/*.sqlite"):
-        try:
-            return sqlite3.connect(f"file:{f}?mode=ro", uri=True).execute(
-                "SELECT count(*) FROM user_labels u JOIN labels l ON l.id=u.label_id WHERE l.name=?", (name,)).fetchone()[0]
-        except sqlite3.Error:
-            pass
-    return 0
+def journal_whole(folder):
+    """Whether a journal kept in the space's folder has everything he entered (docs/journal.md)."""
+    import glob
+    return any('"on":"journal"' in open(f, encoding="utf-8").read() for f in glob.glob(f"{folder}/.skrynia/journal/*/own/*.jsonl"))
 
 
 def s66(w):
@@ -1315,8 +1309,9 @@ def s66(w):
     home_any(w)
     base = ARCHIVE["dir"]
     end = time.time() + 60
-    while time.time() < end and not saved_labels(base, "Море"):
+    while time.time() < end and not journal_whole(base):
         time.sleep(0.5)
+    time.sleep(1)
     copy = tempfile.mkdtemp(prefix="skrynia-copy-") + "/Копія"
     shutil.copytree(base, copy)
     sea = "invoke('filter_run',{query:{filter:{all:[{label:'Море'}]}},limit:100,offset:0,space:arguments[0]}).then(r=>d(r.total),(e)=>d(String(e)))"
@@ -1334,6 +1329,55 @@ def s66(w):
     call_async(w, "spaceEntered().then(()=>d(1),(e)=>d(String(e)))")
 
 
+def s67(w):
+    """What he does with files in the folder itself, Скриня notices: a renamed file keeps its labels, a new one shows,
+    one that is gone leaves the pages, and «Журнал змін» says so."""
+    home_any(w)
+    base = ARCHIVE["dir"]
+    end = time.time() + 60
+    while time.time() < end and not journal_whole(base):
+        time.sleep(0.5)
+    copy = tempfile.mkdtemp(prefix="skrynia-outside-") + "/Своя"
+    shutil.copytree(base, copy)
+    opened = "openArchive(arguments[0],{trust:true}).then(d,(e)=>d(String(e)))"
+    ask = "invoke('filter_run',{query:{filter:{all:%s}},limit:200,offset:0,space:arguments[0]}).then(async r=>d(await Promise.all(r.files.map(async f=>(await invoke('file',{id:f.id,space:arguments[0]})).path))),(e)=>d(String(e)))"
+    sea, everything = ask % "[{label:'Море'}]", ask % "[]"
+    check(call_async(w, opened, copy) is True, "тека не відкрилась")
+    w.js("document.querySelectorAll('dialog[open]').forEach(d=>d.querySelector('button.quiet')?.click())")
+    his = call_async(w, sea, copy)
+    check(isinstance(his, list) and len(his) > 0, f"файли з міткою «Море»: {his}")
+    # let the first look at the folder pass, then close the space
+    end = time.time() + 40
+    while time.time() < end and not journal_whole(copy):
+        time.sleep(0.5)
+    time.sleep(12)
+    call_async(w, "invoke('space_remove',{key:arguments[0]}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", copy)
+    was, folder = his[0], os.path.dirname(his[0])
+    ext = os.path.splitext(was)[1]
+    now = f"{folder}/перейменовано руками{ext}"
+    os.rename(was, now)
+    rest = [p for p in call_async(w, everything, base) if p.replace(base, copy) not in his]
+    lost = rest[0].replace(base, copy)
+    os.remove(lost)
+    new = f"{copy}/Оригінали/покладено руками.txt"
+    open(new, "w", encoding="utf-8").write("покладено в теку руками")
+    os.utime(new, (time.time() - 60, time.time() - 60))
+    check(call_async(w, opened, copy) is True, "тека не відкрилась удруге")
+    end, seen = time.time() + 40, []
+    while time.time() < end and not (now in seen and new in seen and lost not in seen):
+        time.sleep(0.5)
+        seen = call_async(w, everything, copy)
+    check(now in seen and was not in seen, "перейменований файл не під новою назвою")
+    check(new in seen, "нового файлу не видно")
+    check(lost not in seen, "видалений файл ще видно")
+    check(now in call_async(w, sea, copy), "мітка не лишилась на перейменованому файлі")
+    said = json.dumps(call_async(w, "invoke('page',{name:'journal',args:{},space:arguments[0]}).then(d,(e)=>d(String(e)))", copy), ensure_ascii=False)
+    for word in ("перенесено в теці", "нове в теці", "зникло з теки"):
+        check(word in said, f"«Журнал змін» не каже «{word}»")
+    call_async(w, "invoke('space_remove',{key:arguments[0]}).then(r=>{setSpaces(r);d(1)},(e)=>d(String(e)))", copy)
+    call_async(w, "spaceEntered().then(()=>d(1),(e)=>d(String(e)))")
+
+
 HOME, ARCHIVE = {}, {}
 
 SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
@@ -1341,7 +1385,7 @@ SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": 
              "S26": s26, "S19": s19, "S29": s29, "S30": s30, "S27": s27, "S28": s28,
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
              "S48": s48, "S49": s49, "S50": s50,
-             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S65": s65, "S62": s62, "S66": s66}
+             "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S65": s65, "S62": s62, "S66": s66, "S67": s67}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

@@ -118,6 +118,12 @@ fn action_ua(action: &str) -> &str {
         "add" => "додано",
         "copy-seen" => "та сама копія",
         "import-end" => "імпорт",
+        // changed in the folder outside Скриня (docs/journal.md)
+        "moved" => "перенесено в теці",
+        "changed" => "змінено в теці",
+        "missing" => "зникло з теки",
+        "returned" => "повернулось у теку",
+        "found" => "нове в теці",
         other => other,
     }
 }
@@ -157,7 +163,7 @@ fn what_of(con: &rusqlite::Connection, entity: &str, id: &str) -> String {
             .map(|rel| rel.rsplit('/').next().unwrap_or(&rel).to_owned())
             .unwrap_or_else(short),
         "label" => label_name(con, id).map(|n| format!("мітка «{n}»")).unwrap_or_else(short),
-        "batch" => format!("імпорт {id}"),
+        "batch" => "імпорт".into(),
         _ => short(),
     }
 }
@@ -215,6 +221,12 @@ pub fn journal(core: &Core) -> Res<Value> {
                     )
                 }
                 "add" => format!("лежить у {}", str_of(&d, &["to"])),
+                "moved" if d["from"].is_string() => {
+                    format!("{} → {}", str_of(&d, &["from"]), str_of(&d, &["to"]))
+                }
+                "changed" => format!("{}: інший вміст, мітки лишились", str_of(&d, &["path"])),
+                "missing" => format!("{}: мітки збережено, якщо файл повернеться", str_of(&d, &["path"])),
+                "returned" | "found" => str_of(&d, &["to"]).to_owned(),
                 "copy-seen" => format!("уже є в архіві, звідки: {}", str_of(&d, &["from"])),
                 "import-end" => format!(
                     "нових {}, уже були {}, помилок {}",
@@ -355,7 +367,8 @@ pub fn trash(core: &Core, args: &Value) -> Res<Value> {
     let auto = s(args, "source") == "auto";
     let con = core.reader()?;
     let sql = format!(
-        "SELECT id, extra FROM files WHERE trashed_at IS NOT NULL{} ORDER BY trashed_at DESC",
+        "SELECT id, extra FROM files WHERE trashed_at IS NOT NULL AND json_extract(extra,'$.gone') IS NULL{}
+         ORDER BY trashed_at DESC",
         if auto {
             " AND json_extract(extra,'$.dedupe') IS NOT NULL
               AND coalesce(json_extract(extra,'$.dedupe.чому'),'') <> 'ти обрав інший кадр'"
@@ -446,7 +459,8 @@ pub fn dups(core: &Core) -> Res<Value> {
         .prepare(
             "SELECT f.id, fl.value, f.trashed_at IS NOT NULL, f.extra, f.size, f.added_at,
                     (SELECT l.rel_path FROM locations l WHERE l.file_id=f.id ORDER BY l.volume_id LIMIT 1)
-             FROM applied_statements fl JOIN files f ON f.id=fl.file_id WHERE fl.label_id=?",
+             FROM applied_statements fl JOIN files f ON f.id=fl.file_id WHERE fl.label_id=?
+             AND json_extract(f.extra,'$.gone') IS NULL",
         )
         .map_err(err)?;
     struct Group {

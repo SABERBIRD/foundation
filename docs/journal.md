@@ -67,9 +67,13 @@ Checked 2026-12-24.
 | `seen` | How far this device had read the others' journals, written only when it grew. |
 | `on`, `id` / `ids` | The kind of thing and which one (or several that changed the same way). |
 | `set` | The fields that changed and their new values; `null` takes a field away. |
-| `del` | The thing is gone. `into`: it was merged into that one. |
+| `del` | The thing is gone. (A label merged into another is not gone: its field `into` names the other.) |
 | `x` | The start of the SHA-256 of the previous line's `x` and this line. |
 
+- `auto: true` marks what Скриня did by itself to join two journals, or to take his words along with a file that was
+  changed by hand. In `seen` devices are named by the eight characters of their folder's name.
+- The header's `from` is the `x` of the last entry of the part before, so parts are chained too; the first entry of a
+  journal follows its writer's id.
 - The chain of `x` shows a line that is cut off, damaged, missing or changed. It is also the place where a
   signature goes later: signing the last `x` signs everything before it, with no change to the format.
 - **A user is an id today and a key later.** The decision of 2026-12-16 is that a user is a key on the device. The id
@@ -87,8 +91,7 @@ device's changes wait until Скриня here is updated.
 
 | `on` | One of them is | Fields |
 |---|---|---|
-| `item` | a file in the space, by its lasting id | `path` in the space, `file` (SHA-256 of the content), `size`, `was` (the content before an edit), `as` (`copy`, or `link` for Скриня's own link), `batch`, `added`, `bin` (when it went to the bin), `lies` (where it lies in the bin), `gone` (when it was found missing from the folder) |
-| `batch` | one adding of files | what, from which folder, when |
+| `item` | a file in the space, by its lasting id | `path` in the space, `file` (SHA-256 of the content), `size`, `was` (the content before an edit), `as` (`copy`, `link` for Скриня's own link, or `loose` for a note or a recording, which is not in the archive), `batch`, `added`, `bin` (when it went to the bin), `lies` (where it lies in the bin), `gone` (when it was found missing from the folder) |
 | `space` | the space | the emoji |
 
 `own`:
@@ -99,8 +102,12 @@ device's changes wait until Скриня here is updated.
 | `mark` | a label on a file | `yes` (так / точно ні), how he said it, the faces it is about |
 | `link` | a link he drew between two labels | strength |
 | `fact` | what he said about a file | his date, «Чутливе», «лишити» |
-| `origin` | where a file was added from | folder, times |
-| `pair`, `distinct`, `not-dups`, `keep-all`, `not-event`, `no-finding`, `fits`, `whole`, `face-not`, `face-apart`, `not-project`, `series`, `adopted`, `example`, `asked` | one answer of his «Так / Ні» of that sort | the answer |
+| `origin` | where a file was added from | folder, times, the batch |
+| `batch` | one adding of files (its folder's path tells about him, so it is here) | what, from which folder, when |
+| `answer` | one answer of his «Так / Ні»: `<which question>/<about what>` (these are different labels, not an event, not duplicates, keep them all, this face is not that person, not a project, the label fits, the name of a series…) | the answer |
+| `adopted` | an event he took as his label | yes |
+| `example` | one pair of files he answered about, which duplicates are learned from | the pair, its signs, the answer |
+| `journal` | the journal itself | `whole`: everything of the archive is written down (section 7) |
 | `decision` | one decision with what was on the screen, which the archive learns from | the whole record |
 | `act` | one line of the «Журнал» page | the whole record |
 | `doc` | a small file of the service folder: a label's note, a slice, a story's answers | each field of its head and the text, each by itself |
@@ -131,7 +138,9 @@ changed. *(Until now nothing noticed such changes: a file renamed by hand turned
 
 - A file is called missing only when its folder can be read and it is still missing a few seconds later. When the
   folder of the originals is not there, or is suddenly empty (a disk that is not connected), nothing is concluded.
-- A file still being written (changed in the last seconds) waits for the next look.
+- A file still being written (changed in the last seconds) waits for the next look, and a missing file of the same size
+  waits with it: it may be the same one, moved.
+- A folder that takes long to walk is looked at less often (at most a fiftieth of the time).
 - Скриня changes nothing in the folder because of a look. A missing file is never brought back by Скриня (2.2 (4)).
 - With one device there is nothing to ask about a missing file. The question of 2.2 (4), "only here or everywhere",
   belongs to the step that carries files between devices, and so does a guard there against passing on a mass
@@ -147,13 +156,17 @@ changed. *(Until now nothing noticed such changes: a file renamed by hand turned
    a delete" (1.14) and "labels merge": a label put on a file on one device survives its removal on another that did
    not know of it.
 3. **Merged labels.** A label merged into another passes on what is still said about it: a file that got the old label
-   on a second device, apart from the merge, has the label it was merged into.
+   on a second device, apart from the merge, has the label it was merged into, and so do its other words (aliases).
+   A merge taken back gives them all up again. Labels merged both ways on two devices leave the one with the smaller
+   id. When "part of" said on two devices goes round in a circle, the oldest word in the circle gives way.
 
 Nothing here depends on the order in which journals arrive, nor on how often the same one is read.
 
 - **The same label typed on two devices.** One word typed twice on one device is one label, so it is one on two
   devices as well: the label written first stays, the other goes `into` it. This happens only for his own labels of
-  the same name and place; labels of different names are never joined without him.
+  the same name and place; labels of different names are never joined without him. When the same name came from
+  renaming two different labels, both stay, the later one as «Назва (2)», and joining them is offered like any two
+  labels.
 - **Labels the archive made** have another id on each device. The id in the journal wins; the device's own copy takes
   that id.
 - **Two edits of one file.** The `file` field takes the newer content; the older hash stays in the journal. Bringing
@@ -161,19 +174,26 @@ Nothing here depends on the order in which journals arrive, nor on how often the
 - *Open, to ask him when two devices really work:* for two edits made apart, "larger `c`" can be the one made earlier
   by the clock. Both numbers are in every entry, so the rule can become finer with no change of format.
 
-**What merging does on this device.** The database takes the new labels, answers, people and dates at once. The
-folder is not touched: a file renamed elsewhere keeps its place here until its bytes are carried. A file the
-journal knows and this device does not have waits with its labels, and is shown when it appears in the folder.
+**What merging does on this device.** The database takes the new labels, answers, people and dates at once;
+then all labels and answers are compared with the journal once more, and whatever still differs is brought to it. The
+folder is not touched: a file renamed elsewhere keeps its place here until its bytes are carried. A file the journal
+knows and this device does not have waits with its labels, and is shown when it appears in the folder. A folder that
+is behind the journal (it was copied before the last changes were carried) is taken as it is: a file lying where it
+lay before, or not yet in the bin, says nothing new and undoes nobody's change.
 
 ## 6. The database
 
-- In the space's database on the device, beside schema 10 and without changing it: `log_entries` (every entry read or
-  written), `log_state` (each thing with the number of each field's entry), `log_lanes` (whose journals, how far
-  read), `log_items` (what this device last saw in the folder), `log_meta`.
+- In the space's database on the device, beside schema 10 and without changing it: `log_own` (every line this device
+  wrote), `log_state` (each thing: for each field the last value of every device that wrote it, and what its
+  deletions had seen), `log_into` (labels that went into others), `log_lanes` (whose journals, how far read),
+  `log_items` (the places of files as this device has them), `log_disk` (sizes and times the last look saw),
+  `log_rows`, `log_meta`.
 - **Writing.** Triggers of the writing connection note which things a transaction touched. Before it commits,
   each is compared with `log_state`; the difference becomes entries, in the same transaction. So a change
   and its entry are saved together or not at all. The lines go to the files a moment later on a thread of their own:
   the window never waits for them. When Скриня starts, lines that did not get into the files are added.
+- **Batches** are numbered by the clock's milliseconds from now on, so two devices never give one number to two
+  batches.
 - **A check at every start** compares everything with the journal in the background, so a change made by the command
   line or an older version gets in too.
 - **A database made again.** A folder with journals and no database on the device (another computer, Windows
@@ -200,9 +220,22 @@ journal knows and this device does not have waits with its labels, and is shown 
 
 ## 8. Size and speed
 
-Filled in from the measurements in `rust/crates/skrynia-changes/tests/` (see section 9).
+Measured by the test `large_archive` in `rust/crates/skrynia-app-core/tests/changes.rs`:
+
+| 100 000 files, each with a label (2026-12-25, 4 cores, an SSD) | |
+|---|---|
+| The whole archive written down the first time and put into the files | 5 s |
+| The check at a start when nothing is new | 5 s |
+| Everything read back from the files and compared | 3 s |
+| A database made again from the journal | 6 s |
+| The journal's files | 45 MB |
+
+All of it runs in the background except making the database again from the journal, which happens once on a computer
+new to the space.
 
 ## 9. Checks
+
+In `rust/crates/skrynia-app-core/tests/changes.rs`, comparing the tables themselves and not the journal's own view:
 
 - Every entry of section 4 made through the real actions of the window, then the database made again from the
   journal and compared.

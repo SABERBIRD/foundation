@@ -351,6 +351,39 @@ fn date_error() -> Error {
     ))
 }
 
+/// Record the content of a file that lies in the space already, and queue its reading. Its place is the
+/// caller's to record.
+pub fn known_file(
+    con: &Connection,
+    fid: &str,
+    path: &Path,
+    size: u64,
+    batch: Option<i64>,
+    added: &str,
+) -> Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = names::splitext_ext(&name).to_lowercase();
+    let sniffed = sniff(path, &ext);
+    let kind = kind_of(&sniffed);
+    con.execute(
+        "INSERT INTO files(id, size, ext, sniffed, kind, owner_id, batch_id, added_at)
+         VALUES(?,?,?,?,?,1,?,?)",
+        params![fid, size as i64, ext, sniffed, kind, batch, added],
+    )?;
+    let space = labels::personal_space(con, 1)?;
+    labels::assign(con, fid, &space, "user", &Assign { model: "owner", ..Assign::default() })?;
+    // voice notes are read first (as `skrynia_parse::parse::VOICE_PRIORITY`): short, and awaited
+    let priority = if kind == "audio" { VOICE_PARSE_PRIORITY } else { 10 };
+    queue::enqueue(con, "parse", fid, None, priority)
+}
+
+/// The number of a new batch: by the clock, so that batches of two devices never have one number
+/// (docs/journal.md), and always past the last one.
+fn batch_id(con: &Connection) -> Result<i64> {
+    let last: i64 = con.query_row("SELECT coalesce(max(id),0) FROM batches", [], |r| r.get(0))?;
+    Ok(((now_ts() * 1000.0) as i64).max(last + 1))
+}
+
 /// The database part of storing one file; runs as one writer job.
 #[allow(clippy::too_many_arguments)]
 fn record(
@@ -365,11 +398,11 @@ fn record(
     origin: &OwnedOrigin,
 ) -> Result<bool> {
     let t = now();
-    let exists = con
-        .query_row("SELECT 1 FROM files WHERE id=?", [fid], |_| Ok(()))
-        .optional()?
-        .is_some();
-    let is_new = !exists;
+    // in the archive already, and whether it is missing from the folder (docs/journal.md)
+    let exists: Option<bool> = con
+        .query_row("SELECT json_extract(extra,'$.gone') IS NOT NULL FROM files WHERE id=?", [fid], |r| r.get(0))
+        .optional()?;
+    let is_new = exists != Some(false);
     if is_new {
         let ext = names::splitext_ext(&origin.name).to_lowercase();
         let (d, _source) = match date {
@@ -435,35 +468,22 @@ fn record(
             fs::rename(tmp, &target)?;
         }
         make_read_only(&target); // originals are read-only
-        let sniffed = sniff(&target, &ext);
-        let kind = kind_of(&sniffed);
-        con.execute(
-            "INSERT INTO files(id, size, ext, sniffed, kind, owner_id, batch_id, added_at)
-             VALUES(?,?,?,?,?,1,?,?)",
-            params![fid, size as i64, ext, sniffed, kind, origin.batch_id, t],
-        )?;
+        if exists.is_some() {
+            // it is here again, with everything he said about it
+            con.execute(
+                "UPDATE files SET trashed_at=NULL, batch_id=?, extra=json_remove(extra,'$.gone','$.became','$.trash_from')
+                 WHERE id=?",
+                params![origin.batch_id, fid],
+            )?;
+            con.execute("DELETE FROM locations WHERE file_id=?", [fid])?;
+            queue::enqueue(con, "parse", fid, None, 10)?;
+        } else {
+            known_file(con, fid, &target, size, Some(origin.batch_id), &t)?;
+        }
         con.execute(
             "INSERT INTO locations(file_id, volume_id, rel_path, verified_at) VALUES(?,?,?,?)",
             params![fid, vid, rel_path, t],
         )?;
-        let space = labels::personal_space(con, 1)?;
-        labels::assign(
-            con,
-            fid,
-            &space,
-            "user",
-            &Assign {
-                model: "owner",
-                ..Assign::default()
-            },
-        )?;
-        // voice notes are read first (as `skrynia_parse::parse::VOICE_PRIORITY`): short, and awaited
-        let priority = if kind == "audio" {
-            VOICE_PARSE_PRIORITY
-        } else {
-            10
-        };
-        queue::enqueue(con, "parse", fid, None, priority)?;
         let mut data = Map::new();
         data.insert("from".into(), origin.origin_path.clone().into());
         data.insert("to".into(), rel_path.into());
@@ -602,8 +622,9 @@ fn store_with_tmp(
         Source::Path(p) => p.to_path_buf(),
         Source::Bytes(_) => tmp.to_path_buf(),
     };
+    // a file he deleted from the folder by hand and adds again is added like a new one
     let known = reader
-        .query_row("SELECT 1 FROM files WHERE id=?", [&fid], |_| Ok(()))
+        .query_row("SELECT 1 FROM files WHERE id=? AND json_extract(extra,'$.gone') IS NULL", [&fid], |_| Ok(()))
         .optional()?
         .is_some();
     if ask && known {
@@ -939,11 +960,11 @@ fn import_sources(
     let root_text = root_text.to_string();
     let batch = writer
         .submit(Priority::Background, move |con| {
+            let batch = batch_id(con)?;
             con.execute(
-                "INSERT INTO batches(kind, root, user_id, started_at) VALUES('import', ?, 1, ?)",
-                params![root_text, now()],
+                "INSERT INTO batches(id, kind, root, user_id, started_at) VALUES(?, 'import', ?, 1, ?)",
+                params![batch, root_text, now()],
             )?;
-            let batch = con.last_insert_rowid();
             let mut data = Map::new();
             data.insert("root".into(), root_text.into());
             journal::log(
@@ -1120,7 +1141,7 @@ fn import_one(
     let known = reader
         .query_row(
             "SELECT 1 FROM origins o JOIN files f ON f.id=o.file_id
-             WHERE o.path=? AND o.mtime=? AND f.size=?",
+             WHERE o.path=? AND o.mtime=? AND f.size=? AND json_extract(f.extra,'$.gone') IS NULL",
             params![path_text, pytime::iso_ts(mtime), meta.len() as i64],
             |_| Ok(()),
         )

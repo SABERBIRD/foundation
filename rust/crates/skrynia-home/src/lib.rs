@@ -92,8 +92,32 @@ impl Home {
             return Ok(id.to_string());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        write_json(&p, &json!({ "id": id }))?;
+        let mut v = read_json(&p);
+        v["id"] = json!(id);
+        write_json(&p, &v)?;
         Ok(id)
+    }
+
+    /// The id of this device's user, made once: the author of what is done here (docs/journal.md).
+    pub fn user(&self) -> Res<String> {
+        let p = self.dir.join("device.json");
+        if let Some(u) = read_json(&p)["user"].as_str() {
+            return Ok(u.to_string());
+        }
+        let u = uuid::Uuid::new_v4().to_string();
+        self.know_user(&u)?;
+        Ok(u)
+    }
+
+    /// The user whose space opened here first is this device's user, when it has none yet.
+    pub fn know_user(&self, user: &str) -> Res<()> {
+        let p = self.dir.join("device.json");
+        let mut v = read_json(&p);
+        if v["user"].is_string() {
+            return Ok(());
+        }
+        v["user"] = json!(user);
+        write_json(&p, &v)
     }
 }
 
@@ -280,13 +304,29 @@ pub fn locate(space: &Path, home: &Home) -> Option<Layout> {
     })
 }
 
+/// Making a database from the journals kept in a space (`skrynia-changes`, which this crate does not know).
+pub trait Journals {
+    /// Whether the space has journals, and whether one of them is whole; `None`: none.
+    fn whole(&self, space: &Path) -> Option<bool>;
+    /// Make the database at `db` from them.
+    fn restore(&self, space: &Path, db: &Path) -> Res<()>;
+}
+
+/// [`settle_with`] for a space without journals.
+pub fn settle(space: &Path, home: &Home, progress: &mut dyn FnMut(u64, u64)) -> Res<Option<Layout>> {
+    settle_with(space, home, None, progress)
+}
+
 /// Bring a space to this device's layout and say where its data is; `None` when there is no archive here.
 /// `progress` gets the bytes of the database done and in all.
 ///
-/// Whatever stops the move of the database leaves it in the folder, whole, and the space opens from there.
-pub fn settle(
+/// A folder new to this device gets a database from its journals; from the copy of what the user entered
+/// (kept before there were journals) when no journal was finished. Whatever stops the move of the database
+/// leaves it in the folder, whole, and the space opens from there.
+pub fn settle_with(
     space: &Path,
     home: &Home,
+    journals: Option<&dyn Journals>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Res<Option<Layout>> {
     let mut id = read_id(space);
@@ -301,19 +341,23 @@ pub fn settle(
             }
         }
     }
-    let kept = saved::newest(space);
     let store_of = id.as_ref().filter(|_| !copy).map(|x| home.store(x));
+    // reading the journals takes a while: only when this device has no database of the space
+    let have = store_of.as_ref().is_some_and(|s| s.join(DB).is_file());
+    let journal = journals.filter(|_| !have).and_then(|j| Some((j, j.whole(space)?)));
+    let kept = saved::newest(space).filter(|_| !journal.as_ref().is_some_and(|j| j.1));
+    let nothing = kept.is_none() && journal.is_none();
     let inside = dbmove::is_inside(space)
         || dbmove::cut_off(space, store_of.as_deref())
-        || (kept.is_none() && dbmove::has_aside(space));
-    if id.is_none() && !inside && kept.is_none() {
+        || (nothing && dbmove::has_aside(space));
+    if id.is_none() && !inside && nothing {
         id = known_by_path(space, home);
         if let Some(x) = &id {
             write_id(space, x)?;
         }
     }
     if copy || id.is_none() {
-        if !inside && kept.is_none() {
+        if !inside && nothing {
             return Ok(None);
         }
         let new = uuid::Uuid::new_v4().to_string();
@@ -355,6 +399,9 @@ pub fn settle(
             }
         } else if let Some(file) = kept {
             saved::restore(&file, space, &store)?;
+            out.restored = true;
+        } else if let Some((j, _)) = journal {
+            j.restore(space, &store.join(DB))?;
             out.restored = true;
         } else {
             return Ok(None);

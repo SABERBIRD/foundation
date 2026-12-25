@@ -235,7 +235,7 @@ fn status(data: &Path) -> Res<()> {
         count(&con, "SELECT COUNT(*) FROM files"),
         count(
             &con,
-            "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"
+            "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL AND json_extract(extra,'$.gone') IS NULL"
         )
     );
     for (kind, n) in rows(
@@ -446,7 +446,7 @@ fn import_cmd(data: &Path, args: &Args) -> Res<()> {
     let path = db(data);
     let originals = data.join("Оригінали");
     if !path.exists() {
-        if skrynia_home::saved::newest(data).is_some() {
+        if skrynia_home::saved::newest(data).is_some() || !skrynia_changes::book::all(data).is_empty() {
             return Err("це сховище з іншого комп'ютера: спершу відкрий його у вікні Скрині".into());
         }
         std::fs::create_dir_all(data).map_err(err)?;

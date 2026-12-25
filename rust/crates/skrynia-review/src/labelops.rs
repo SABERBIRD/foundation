@@ -530,6 +530,7 @@ pub fn merge(
         params![keep.id, gone.id],
     )?;
     drop_label(con, &gone.id)?;
+    skrynia_store::hints::merged(con, &gone.id, &keep.id)?;
     set_name(con, &keep.id, &new_name, &keep.kind)?;
     log(
         con,

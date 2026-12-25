@@ -37,7 +37,7 @@ From the voice call of 2026-12-11 and the user's go-ahead on 2026-12-12 ("Тод
 | `skrynia-models` | Models through ONNX (`ort`): CLIP and others. | Later |
 | `skrynia-slices` | The label filter («і / або / без», kind, date, people, place), label notes with aliases, and saved filters (slices) as small files in the space's service folder. | Label filter |
 | `skrynia-home` | Where a space's database, previews, models and tools are on this device; moving them out of the space's folder; the copy of what the user entered that stays in the folder. | 2026-12-24 |
-| `skrynia-changes` | The journal of every change in a space ([journal.md](journal.md)): what a transaction changed, written with its author; merging the journals of several devices; the database made again from them; noticing changes made in the folder by hand. | 2026-12-24 |
+| `skrynia-changes` | The journal of every change in a space ([journal.md](journal.md)): what a transaction changed, written with its author; merging the journals of several devices; the database made again from them; noticing changes made in the folder by hand. | 2026-12-25 |
 | `skrynia-app-core` | What the window asks of the core: browsing and search, one file with all that is known of it, the face groups and naming, the background work with pause and progress, the dictation session with the microphone. Tested without a window. | Milestone 7 |
 | `skrynia-app` | The Tauri shell and its HTML interface. Talks only to `skrynia-app-core`. | Milestone 7 |
 
@@ -867,7 +867,7 @@ Built 2026-12-24 (see `decisions.md`, "The database, previews and models live on
 - `settle` finds or makes the place of a space and moves an older database; `locate` only looks. `Layout` says where
   things are; when the move is not possible now, `store` stays the space's folder and `stayed` says why.
 - `place::move_rest` (app core) moves models, tools, previews and video copies in the background; `place::Keeper`
-  keeps `.skrynia/saved/<device>.sqlite` in step with his changes.
+  keeps the space's journal ([journal.md](journal.md)); `.skrynia/saved/<device>.sqlite` only until the journal is whole.
 - The command line (`skrynia-rs --data FOLDER`) follows a space that the window has moved. For an archive that the
   window never opened it keeps everything inside the folder, as before, so test archives stay in one place.
 

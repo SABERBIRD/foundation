@@ -346,6 +346,11 @@ impl Model {
         changed
     }
 
+    /// Train again after examples were put in or taken out by hand (answers given on another device).
+    pub fn learn(&mut self) {
+        self.retrain();
+    }
+
     /// Logistic regression by gradient descent: each answer weighs as much as one pair, and the weights
     /// are pulled toward the defaults, so a few answers move them a little and many answers a lot.
     fn retrain(&mut self) {

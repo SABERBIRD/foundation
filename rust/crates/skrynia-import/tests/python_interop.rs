@@ -214,10 +214,13 @@ fn python_and_rust_import_and_find_duplicates_alike() {
     let imported = import_folder(&writer, rust_dir.path(), &src, |_| {}).unwrap();
     let mut rust_stats = imported.to_json();
     rust_stats.remove("seconds");
-    rust_stats.insert("batch".into(), json!(imported.batch));
+    // batches are numbered by the clock now (docs/journal.md), Python counts them from 1
+    rust_stats.insert("batch".into(), json!(1));
     writer.close();
     assert_eq!(Value::Object(rust_stats), py_stats, "import stats");
     let (py_dump, rust_dump) = (run(&py, &["dump", p]), run(&py, &["dump", r]));
+    let rust_dump: Value =
+        serde_json::from_str(&rust_dump.to_string().replace(&imported.batch.to_string(), "1")).unwrap();
     for key in [
         "files",
         "locations",

@@ -93,7 +93,7 @@ fn his_labels_go_with_the_folder() {
     let (space, home) = (d.path().join("Архів"), Home::at(d.path().join("home")));
     let id = old(&space);
     let core = open(&space, &home);
-    let mut keeper = Keeper::start(Arc::clone(&core), home.clone());
+    let mut keeper = Keeper::start(Arc::clone(&core), home.clone(), || {});
     pages::act(&core, "mark", &json!({"files": [id], "name": "Родина", "sign": 1})).unwrap();
     keeper.finish();
     assert!(!saved::behind(&core.place.layout, &home).unwrap());
@@ -114,4 +114,38 @@ fn his_labels_go_with_the_folder() {
         .query_row("SELECT count(*) FROM tasks WHERE kind='parse' AND state='queued'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(waiting, 1);
+}
+
+/// Once the journal has everything and reads back as it is, it stands for the copy of the labels: the copy
+/// goes, and the folder alone still has his words on another computer.
+#[test]
+fn the_journal_takes_the_place_of_the_copy() {
+    let d = tempfile::tempdir().unwrap();
+    let (space, home) = (d.path().join("Архів"), Home::at(d.path().join("home")));
+    let id = old(&space);
+    // the copy as the version before the journal left it
+    let core = open(&space, &home);
+    pages::act(&core, "mark", &json!({"files": [id], "name": "Родина", "sign": 1})).unwrap();
+    saved::write(&core.place.layout, &home).unwrap();
+    assert!(space.join(".skrynia/saved").is_dir());
+
+    let mut keeper = Keeper::start(Arc::clone(&core), home.clone(), || {});
+    let began = std::time::Instant::now();
+    while space.join(".skrynia/saved").exists() {
+        assert!(began.elapsed().as_secs() < 60, "the copy is still there");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(core.changes().unwrap().proven(&core.reader().unwrap()));
+    // a change made after that gets into the journal when the window closes
+    pages::act(&core, "mark", &json!({"files": [id], "name": "Листи", "sign": 1})).unwrap();
+    keeper.finish();
+    assert!(!space.join(".skrynia/saved").exists());
+    drop(core);
+
+    let there = d.path().join("інший комп'ютер");
+    fs::create_dir_all(&there).unwrap();
+    fs::rename(&space, there.join("Архів")).unwrap();
+    let other = open(&there.join("Архів"), &Home::at(there.join("home")));
+    let card = pages::page(&other, "file_card", &json!({"id": id})).unwrap().to_string();
+    assert!(card.contains("Родина") && card.contains("Листи"), "{card}");
 }

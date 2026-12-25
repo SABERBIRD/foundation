@@ -110,10 +110,18 @@ pub fn get(core: &Core, name: &str) -> Res<Value> {
     Ok(find(&core.data, name)?.to_json())
 }
 
+/// What Скриня wrote into a story is his change, not one made in the folder.
+fn his(s: note::Story) -> note::Story {
+    skrynia_store::hints::wrote(&s.path);
+    if let Some(a) = s.audio_path() {
+        skrynia_store::hints::wrote(&a);
+    }
+    s
+}
+
 /// A typed story about `batch` (the text cleaned like a spoken one).
 pub fn write(core: &Core, batch: Option<i64>, text: &str) -> Res<Value> {
-    let s = note::create(&core.data, batch, None, Some(&clean::tidy(text)))?;
-    Ok(s.to_json())
+    Ok(his(note::create(&core.data, batch, None, Some(&clean::tidy(text)))?).to_json())
 }
 
 /// A finished dictation becomes the story of `batch`: the recording as it was, the text cleaned. When
@@ -126,20 +134,19 @@ pub fn from_dictation(core: &Core, batch: Option<i64>, done: &Finished) -> Res<V
     let sound = dictate::wav(&done.sound, RATE);
     let text = done.text();
     let text = (!text.trim().is_empty()).then(|| clean::tidy(&text));
-    let s = note::create(&core.data, batch, Some(&sound), text.as_deref())?;
-    Ok(s.to_json())
+    Ok(his(note::create(&core.data, batch, Some(&sound), text.as_deref())?).to_json())
 }
 
 /// The user edited the story (the note's body; the link to the recording stays where he left it).
 pub fn edit(core: &Core, name: &str, body: &str) -> Res<Value> {
     let s = find(&core.data, name)?;
-    Ok(note::set_body(&s, body)?.to_json())
+    Ok(his(note::set_body(&s, body)?).to_json())
 }
 
 /// Tie a story to another batch.
 pub fn attach(core: &Core, name: &str, batch: i64) -> Res<Value> {
     let s = find(&core.data, name)?;
-    Ok(note::set_batch(&s, batch)?.to_json())
+    Ok(his(note::set_batch(&s, batch)?).to_json())
 }
 
 /// Read the oldest waiting story's recording with the speech model and put its cleaned text in the
@@ -171,7 +178,7 @@ pub fn read_waiting(
             }
         }
     };
-    note::set_text(&s, &clean::tidy(&text))?;
+    his(note::set_text(&s, &clean::tidy(&text))?);
     Ok(Some(s.name))
 }
 
@@ -702,7 +709,7 @@ pub fn accept(
             .wait()
             .map_err(err)?
     };
-    note::add_event(&story, &title)?;
+    his(note::add_event(&story, &title)?);
     for f in p.files.iter().filter(|f| !chosen.contains(f)) {
         note::decline(&core.data, &story, &left_out(&label, f))?;
     }

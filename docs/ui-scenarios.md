@@ -107,3 +107,6 @@ S63 In «Усі сховища», «Люди», «Знахідки», «Нота
 S64 An archive of the older layout (`skrynia.sqlite`, `кеш`, `моделі`, `інструменти` in its folder) opens as before: the same files, labels and pictures, also while the move goes on; afterwards none of the four is left in the folder.
 S65 «Параметри» → a model installed once is «Встановлено» in every space of the window, also in a new one.
 S66 A copy of a space's folder opened beside it is a space of its own with the same files and the labels he put; a label added in one does not appear in the other.
+
+## The journal and changes made in the folder (2026-12-24)
+S67 A file renamed in the space's folder by hand keeps its labels under the new name; a file put there shows in «Усі файли»; one deleted there leaves the pages and is not in «Кошик»; «Журнал змін» has a line for each.

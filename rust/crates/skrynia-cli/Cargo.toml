@@ -21,6 +21,7 @@ skrynia-faces = { path = "../skrynia-faces", features = ["onnx"] }
 skrynia-speech = { path = "../skrynia-speech", features = ["onnx"] }
 skrynia-setup = { path = "../skrynia-setup" }
 skrynia-home = { path = "../skrynia-home" }
+skrynia-changes = { path = "../skrynia-changes" }
 
 skrynia-device = { path = "../skrynia-device", features = ["onnx"] }
 rusqlite.workspace = true

@@ -57,6 +57,8 @@ pub struct Core {
     tools: RwLock<PathBuf>,
     /// Where the data was found when the space opened, and what moves still ([`place`]).
     pub place: place::Place,
+    /// The journal of every change in the space (docs/journal.md); none in the older layout and for tools.
+    changes: Option<skrynia_changes::Changes>,
     writer: Writer,
     /// Changes made outside the writer (label notes, slices, stories kept as files): see [`Core::touch`].
     touched: AtomicU64,
@@ -86,22 +88,32 @@ impl Core {
     /// first, a folder new to this device gets a database from the copy kept in it (docs/decisions.md, "The
     /// database, previews and models live on the device"). `progress` gets the bytes of a database moved.
     pub fn open_at(data: &Path, home: &Home, progress: &mut dyn FnMut(u64, u64)) -> Res<Core> {
-        match skrynia_home::settle(data, home, progress)? {
-            Some(l) => Self::open_layout(l),
+        match skrynia_home::settle_with(data, home, Some(&skrynia_changes::Journals(home)), progress)? {
+            Some(l) => Self::open_with_journal(l, home),
             None => Err(no_archive(data)),
         }
     }
 
     /// [`Core::open_at`], or a new empty space there: its files in the folder, its database on the device.
     pub fn open_or_create_at(data: &Path, home: &Home, progress: &mut dyn FnMut(u64, u64)) -> Res<Core> {
-        if let Some(l) = skrynia_home::settle(data, home, progress)? {
-            return Self::open_layout(l);
+        let journals = skrynia_changes::Journals(home);
+        if let Some(l) = skrynia_home::settle_with(data, home, Some(&journals), progress)? {
+            return Self::open_with_journal(l, home);
         }
         let l = skrynia_home::fresh(data, home)?;
         let mut archive = Archive::create(l.db()).map_err(err)?;
         archive.ensure_defaults(&data.join("Оригінали")).map_err(err)?;
         drop(archive);
-        Self::open_layout(l)
+        Self::open_with_journal(l, home)
+    }
+
+    /// Every change from here on is written down in the space's journal, when its data is on the device.
+    fn open_with_journal(layout: Layout, home: &Home) -> Res<Core> {
+        let mut core = Self::open_layout(layout)?;
+        if core.place.layout.id.is_some() {
+            core.changes = Some(skrynia_changes::Changes::start(&core.writer, &core.data, home)?);
+        }
+        Ok(core)
     }
 
     fn open_layout(layout: Layout) -> Res<Core> {
@@ -133,6 +145,7 @@ impl Core {
             store: layout.store.clone(),
             tools: RwLock::new(layout.tools.clone()),
             place: place::Place::new(layout),
+            changes: None,
             writer,
             touched: AtomicU64::new(0),
             kept: Mutex::new(HashMap::new()),
@@ -306,6 +319,11 @@ impl Core {
         }
         let done = skrynia_import::arrange::run(&self.writer, progress).map_err(err)?;
         Ok(done.to_json())
+    }
+
+    /// The journal of changes, when the space keeps one here.
+    pub fn changes(&self) -> Option<&skrynia_changes::Changes> {
+        self.changes.as_ref()
     }
 
     /// The single writer.

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use skrynia_speech::decode::Segment;
 use skrynia_speech::dictation::{self, Dictation, Engine, Event, Msg, Options};
 use skrynia_speech::tokens::Tokenizer;
+use skrynia_store::hints;
 
 use crate::{err, Res};
 
@@ -386,6 +387,7 @@ pub fn rewrite(folders: &[&Path], txt: &Path, text: &str) -> Res<()> {
     if !ok {
         return Err("цей текст не з нотаток цього архіву".into());
     }
+    hints::wrote(txt);
     std::fs::write(txt, text).map_err(err)
 }
 
@@ -405,6 +407,7 @@ pub fn save_note(folder: &Path, text: &str) -> Res<PathBuf> {
         path = folder.join(format!("Нотатка {stamp} ({n}).txt"));
         n += 1;
     }
+    hints::wrote(&path);
     std::fs::write(&path, text).map_err(err)?;
     Ok(path)
 }
@@ -425,10 +428,12 @@ pub fn put_note(folder: &Path, txt: &Path, text: &str) -> Res<bool> {
     }
     if text.trim().is_empty() {
         if txt.exists() {
+            hints::wrote(txt);
             std::fs::remove_file(txt).map_err(err)?;
         }
         return Ok(false);
     }
+    hints::wrote(txt);
     std::fs::write(txt, text).map_err(err)?;
     Ok(true)
 }
@@ -445,6 +450,8 @@ pub fn save(folder: &Path, sound: &[f32], text: &str) -> Res<(PathBuf, PathBuf)>
     }
     let wav_path = folder.join(format!("{name}.wav"));
     let txt_path = folder.join(format!("{name}.txt"));
+    hints::wrote(&wav_path);
+    hints::wrote(&txt_path);
     std::fs::write(&wav_path, wav(sound, RATE)).map_err(err)?;
     std::fs::write(&txt_path, text).map_err(err)?;
     Ok((wav_path, txt_path))

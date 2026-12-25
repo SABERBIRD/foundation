@@ -346,6 +346,7 @@ pub fn merge(con: &Connection, ids: &[String], wanted: Option<&str>) -> Result<S
             params![keep.id, gone.id],
         )?;
         drop_label(con, &gone.id)?;
+        skrynia_store::hints::merged(con, &gone.id, &keep.id)?;
     }
     let mut extra = row(con, &keep.id)?.extra;
     if !learn.is_empty() {

@@ -6,7 +6,9 @@
 //! put in place, by one device only, so any sync tool may copy it. A folder that comes to a device with no
 //! database for it gets one from the newest copy ([`restore`]); its files are then read again.
 //!
-//! It is a copy, not sync: the journal of changes (docs/spaces-and-devices.md 2.1) will replace it.
+//! The journal of changes (docs/journal.md) stands for it: once everything is written down there and read back
+//! as it is, this device's copy goes ([`forget`]). A copy left by a device that was not updated yet is still
+//! read, when no journal in the space is whole.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -23,6 +25,8 @@ use crate::{dbmove, err, files, Home, Layout, Res, DB, SERVICE};
 const AGAIN: [&str; 4] = ["results", "embeddings", "tasks", "label_suggestions"];
 /// `meta` rows worked out again (large, and changed by the background work alone).
 const META_AGAIN: &str = "key NOT IN ('face_groups','label_suggestion_reasons','label_checks')";
+/// Tables of the journal on the device: they are made from the journal's own files.
+const JOURNAL: &str = "log_";
 /// The `meta` row that says when and where a copy was made.
 const KEY: &str = "saved_copy";
 
@@ -87,6 +91,19 @@ pub fn behind(layout: &Layout, home: &Home) -> Res<bool> {
     Ok(last_mark(&layout.store) != Some(mark(&layout.db())?))
 }
 
+/// This device's copy is not needed any more: the journal has all of it. The copies of other devices are
+/// theirs to take away.
+pub fn forget(layout: &Layout, home: &Home) -> Res<()> {
+    let own = own(&layout.space, home)?;
+    if own.is_file() {
+        fs::remove_file(&own).map_err(err)?;
+    }
+    let _ = fs::remove_file(layout.store.join("saved.json"));
+    // the folder goes when nothing is left in it
+    let _ = fs::remove_dir(dir(&layout.space));
+    Ok(())
+}
+
 fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -135,7 +152,7 @@ fn build(db: &Path, space: &Path, made: &Path) -> Res<()> {
             })
         };
         for (kind, name, sql) in &all {
-            if kind != "table" || part_of_index(name) {
+            if kind != "table" || part_of_index(name) || name.starts_with(JOURNAL) {
                 continue;
             }
             con.execute_batch(sql)?;
@@ -148,8 +165,8 @@ fn build(db: &Path, space: &Path, made: &Path) -> Res<()> {
             "INSERT INTO label_names(rowid,name_key) SELECT rowid,name_key FROM labels;
              INSERT INTO personal_names_fts(rowid,name_key) SELECT rowid,name_key FROM personal_label_names;",
         )?;
-        for (kind, _, sql) in &all {
-            if kind != "table" {
+        for (kind, name, sql) in &all {
+            if kind != "table" && !name.starts_with(JOURNAL) {
                 con.execute_batch(sql)?;
             }
         }

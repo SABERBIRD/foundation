@@ -10,6 +10,9 @@ fn space(dir: &std::path::Path, name: &str, files: &[(&str, &str)]) -> Core {
     std::fs::create_dir_all(&src).unwrap();
     for (f, text) in files {
         std::fs::write(src.join(f), text).unwrap();
+        // one time for all: "newest first" must not hang on which second the test runs in
+        let file = std::fs::File::options().write(true).open(src.join(f)).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_750_000_000)).unwrap();
     }
     let core = Core::open_or_create(&dir.join(name)).unwrap();
     core.import(&src, |_, _| {}).unwrap();

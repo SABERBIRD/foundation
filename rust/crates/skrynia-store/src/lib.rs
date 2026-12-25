@@ -18,6 +18,7 @@
 
 mod archive;
 pub mod functions;
+pub mod hints;
 pub mod journal;
 pub mod labels;
 pub mod queue;
@@ -27,7 +28,7 @@ pub mod writer;
 
 pub use archive::{schema_version, Archive, SCHEMA_10_SQL, SCHEMA_SQL, SCHEMA_VERSION};
 pub use time::{dumps, now};
-pub use writer::{Pending, Priority, Writer};
+pub use writer::{BeforeCommit, Pending, Priority, Writer};
 
 use std::path::PathBuf;
 

@@ -49,7 +49,8 @@ pub fn overview(core: &Core) -> Res<Value> {
         "data": core.data.display().to_string(),
         "schema": skrynia_store::SCHEMA_VERSION,
         "files": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NULL"),
-        "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL"),
+        // a file missing from the folder is not in the bin
+        "trashed": count(&con, "SELECT COUNT(*) FROM files WHERE trashed_at IS NOT NULL AND json_extract(extra,'$.gone') IS NULL"),
         "kinds": kinds,
         "waiting": waiting(&con),
         "suggestions": count(&con, "SELECT COUNT(*) FROM label_suggestions"),

@@ -13,7 +13,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use rusqlite::Connection;
@@ -32,6 +32,9 @@ pub enum Priority {
 
 type Job = Box<dyn FnOnce(&Connection) + Send>;
 
+/// Runs at the end of every write, inside its transaction ([`Writer::before_commit`]).
+pub type BeforeCommit = Box<dyn Fn(&Connection) + Send + Sync>;
+
 #[derive(Default)]
 struct Queues {
     user: VecDeque<Job>,
@@ -45,6 +48,8 @@ struct Shared {
     /// Goes up by one after every job that changed the archive, before its caller hears the result, so a
     /// read made after a write never takes an answer kept from before it ([`Writer::generation`]).
     generation: Arc<AtomicU64>,
+    /// See [`Writer::before_commit`].
+    last: Arc<OnceLock<BeforeCommit>>,
 }
 
 /// The result of a submitted write, delivered when its transaction has committed or rolled back.
@@ -81,6 +86,7 @@ impl Writer {
             queues: Mutex::new(Queues::default()),
             ready: Condvar::new(),
             generation: Arc::new(AtomicU64::new(0)),
+            last: Arc::new(OnceLock::new()),
         });
         let worker = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -99,6 +105,13 @@ impl Writer {
         &self.path
     }
 
+    /// Have `f` run at the end of every write from now on, in the same transaction as the write (the journal of
+    /// changes writes its entries there). Whatever goes wrong in it is its own to undo: the write commits.
+    /// Only the first call counts.
+    pub fn before_commit(&self, f: BeforeCommit) {
+        let _ = self.shared.last.set(f);
+    }
+
     /// Queue a write. `job` runs in one `BEGIN IMMEDIATE` transaction on the writer thread; it commits when
     /// the job returns `Ok` and rolls back otherwise (also if the job panics).
     pub fn submit<T, F>(&self, priority: Priority, job: F) -> Pending<T>
@@ -106,10 +119,35 @@ impl Writer {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
+        self.queue(priority, true, job)
+    }
+
+    /// [`Writer::submit`] for a write that changes nothing the window shows: [`Writer::generation`] stays.
+    pub fn submit_quietly<T, F>(&self, priority: Priority, job: F) -> Pending<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        self.queue(priority, false, job)
+    }
+
+    fn queue<T, F>(&self, priority: Priority, shown: bool, job: F) -> Pending<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
         let (send, receive) = mpsc::channel();
         let generation = Arc::clone(&self.shared.generation);
+        let last = Arc::clone(&self.shared.last);
         let wrapped: Job = Box::new(move |con| {
             let before = con.total_changes();
+            let job = |con: &Connection| {
+                let value = job(con)?;
+                if let Some(f) = last.get() {
+                    f(con);
+                }
+                Ok(value)
+            };
             let outcome = catch_unwind(AssertUnwindSafe(|| in_transaction(con, job)));
             let result = outcome.unwrap_or_else(|_| {
                 if !con.is_autocommit() {
@@ -117,7 +155,7 @@ impl Writer {
                 }
                 Err(Error::JobPanicked)
             });
-            if con.total_changes() != before {
+            if shown && con.total_changes() != before {
                 generation.fetch_add(1, Ordering::SeqCst);
             }
             let _ = send.send(result);

@@ -3872,6 +3872,7 @@ dependencies = [
  "indexmap 2.14.2",
  "rusqlite",
  "serde_json",
+ "skrynia-changes",
  "skrynia-describe",
  "skrynia-device",
  "skrynia-faces",
@@ -3892,11 +3893,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "skrynia-changes"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "indexmap 2.14.2",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.10.9",
+ "skrynia-device",
+ "skrynia-home",
+ "skrynia-import",
+ "skrynia-labels",
+ "skrynia-slices",
+ "skrynia-store",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "skrynia-cli"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
  "serde_json",
+ "skrynia-changes",
  "skrynia-device",
  "skrynia-faces",
  "skrynia-graphs",
