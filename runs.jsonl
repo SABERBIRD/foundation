@@ -32,3 +32,6 @@
 {"branch": "claude/project-thread-w2rc8e", "failed": 0, "seconds": 344.5, "sha": "5d7184cb2cd362167669b755bacc25d7993fd5a9", "system": "linux", "tests": 479, "when": "2026-12-25T12:46:05Z"}
 {"branch": "claude/project-thread-w2rc8e", "failed": 0, "seconds": 604.1, "sha": "2686b4e9aeeec9b9ac99498182a2df0341dea9e8", "system": "windows", "tests": 499, "when": "2026-12-25T13:01:52Z"}
 {"branch": "claude/project-thread-w2rc8e", "failed": 0, "seconds": 388.4, "sha": "2686b4e9aeeec9b9ac99498182a2df0341dea9e8", "system": "linux", "tests": 504, "when": "2026-12-25T13:01:52Z"}
+{"branch": "docs/initial-design", "failed": 0, "seconds": 597.1, "sha": "f9529115d53fae9576d211a93b47783a30c0df47", "system": "windows", "tests": 474, "when": "2026-12-25T13:07:33Z"}
+{"branch": "docs/initial-design", "failed": 0, "seconds": 145.6, "sha": "f9529115d53fae9576d211a93b47783a30c0df47", "system": "mac", "tests": 423, "when": "2026-12-25T13:07:33Z"}
+{"branch": "docs/initial-design", "failed": 0, "seconds": 364.8, "sha": "f9529115d53fae9576d211a93b47783a30c0df47", "system": "linux", "tests": 479, "when": "2026-12-25T13:07:33Z"}
