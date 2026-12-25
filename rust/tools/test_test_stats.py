@@ -130,6 +130,10 @@ class Stats(unittest.TestCase):
         self.assertIn("change\\\\ 0", text)
         self.assertIn("change\\\\ 2", text)
 
+    def test_equal_changes_in_one_function_stay_apart(self):
+        got = ts.names_of([{"name": f"f.rs:{line}:1: replace + with - in go"} for line in (3, 9)])
+        self.assertEqual(list(got.values()), ["f.rs: replace + with - in go", "f.rs: replace + with - in go #2"])
+
 
 if __name__ == "__main__":
     unittest.main()

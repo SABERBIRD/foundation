@@ -117,7 +117,7 @@ jobs:
           cargo install -q cargo-mutants --version "$MUTANTS_VERSION" --locked
           code=0
           # what is not reached in three hours stays for the next time
-          timeout -s INT 170m cargo mutants --in-place --workspace --test-workspace=true --test-tool nextest \
+          timeout -s INT 170m cargo mutants --in-place --workspace --test-workspace=true --test-tool nextest --timeout 300 \
             --config "../plan/$JOB.toml" --output .. --no-shuffle --colors never -- --profile broken || code=$?
           # 2 and 3: some breakages went unnoticed or hung, which is what we came to learn; 124: out of time
           case "$code" in 0|2|3|124|130) ;; *) exit "$code" ;; esac

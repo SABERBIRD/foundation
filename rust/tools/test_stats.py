@@ -210,17 +210,23 @@ def verdict(case, said):
 
 # ------------------------------------------------------------------ breaking the code on purpose
 
-def name_of(mutant):
-    """The same breakage has the same name after lines above it have moved."""
-    return re.sub(r":\d+:\d+: ", ": ", mutant["name"], count=1)
+def names_of(every):
+    """{name with its line: a name that stays the same after lines above it have moved}. The second of two equal changes
+    in one function gets #2."""
+    out, seen = {}, collections.Counter()
+    for m in every:
+        plain = re.sub(r":\d+:\d+: ", ": ", m["name"], count=1)
+        seen[plain] += 1
+        out[m["name"]] = plain if seen[plain] == 1 else f"{plain} #{seen[plain]}"
+    return out
 
 
 def plan(args):
     """Choose what to break: the crates that can lose files first, then what was not tried or was tried longest ago."""
     data, every = pathlib.Path(args.data), json.loads(pathlib.Path(args.list).read_text("utf-8"))
     tried = {b["name"]: b["when"] for b in read_lines(data / "broken.jsonl")}
-    rnd = random.Random(args.seed)
-    order = sorted(every, key=lambda m: (tried.get(name_of(m), ""), m["package"] not in FIRST, rnd.random()))
+    names, rnd = names_of(every), random.Random(args.seed)
+    order = sorted(every, key=lambda m: (tried.get(names[m["name"]], ""), m["package"] not in FIRST, rnd.random()))
     chosen = order[: args.jobs * args.per_job]
     # neighbours together: less to build again
     chosen.sort(key=lambda m: (m["package"], m["file"], m["name"]))
@@ -232,6 +238,7 @@ def plan(args):
         (out / f"{i}.toml").write_text("examine_re = " + json.dumps(exact, ensure_ascii=False) + "\n", "utf-8")
     count = collections.Counter(m["package"] for m in every)
     (out / "possible.json").write_text(json.dumps(count), "utf-8")
+    (out / "names.json").write_text(json.dumps({m["name"]: names[m["name"]] for m in chosen}, ensure_ascii=False), "utf-8")
     print(json.dumps(list(range(len(jobs)))))
 
 
@@ -242,18 +249,22 @@ def broken(args):
     data = pathlib.Path(args.data)
     rows, when = read_lines(data / "broken.jsonl"), args.when or now()
     known = {(b["name"], b["sha"]) for b in rows}
+    names = {}
+    for file in pathlib.Path(args.results).glob("**/names.json"):
+        names.update(json.loads(file.read_text("utf-8")))
     for file in sorted(pathlib.Path(args.results).glob("**/outcomes.json")):
         for o in json.loads(file.read_text("utf-8"))["outcomes"]:
             if not isinstance(o["scenario"], dict):
                 continue
             m = o["scenario"]["Mutant"]
             result = {"CaughtMutant": "noticed", "MissedMutant": "missed", "Timeout": "timeout"}.get(o["summary"])
-            if result is None or (name_of(m), args.sha) in known:
+            name = names.get(m["name"]) or names_of([m])[m["name"]]
+            if result is None or (name, args.sha) in known:
                 continue  # it did not compile: says nothing about the tests
             log = file.parent / (o.get("log_path") or "")
             text = log.read_text("utf-8", "replace") if log.is_file() else ""
             who = sorted({f"{a} {b}" for a, b in NOTICED.findall(text)})
-            rows.append({"when": when, "sha": args.sha, "crate": m["package"], "file": m["file"], "name": name_of(m),
+            rows.append({"when": when, "sha": args.sha, "crate": m["package"], "file": m["file"], "name": name,
                          "result": result, "noticed": who})
     write_lines(data / "broken.jsonl", rows)
     for file in list(pathlib.Path(args.results).glob("**/possible.json"))[:1]:

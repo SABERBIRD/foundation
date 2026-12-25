@@ -2299,3 +2299,19 @@ separate step after this one. The build is described in [journal.md](journal.md)
 - A file changed by hand or by another program keeps his labels, date and answers (open in 2.2 (2)).
 - Labels of a file deleted by hand are kept with no time limit and come back with the file (open in 2.2 (1)).
 - The same label typed on two devices is one label, as when it is typed twice on one.
+
+## The code is checked on three systems at every update (the user, 2026-12-24 21:47, typed)
+
+His words: «Так, увімкни», to the proposal to build Скриня and run its tests on Windows, Mac and Linux on GitHub at every
+update of the code, so that a mistake on Windows shows before he updates; and «І додай статистику на тести, аби можна
+було з часом видалити тести, які не ловлять баги». How it works: [checks.md](checks.md).
+
+- **This replaces the rule of 2026-12-16** (said in the chat: no checks on GitHub for now, later on his own machines),
+  whose reason was that the free minutes ran out fast in a private project. This repository is public, and for public
+  repositories GitHub's standard machines are free with no limit on minutes. Should the repository become private, the old
+  reason is back and he decides again.
+- **Statistics for every test:** how often it failed, whether that was a real bug, how long it takes.
+- **Tests that never failed are judged by breaking the code on purpose** from time to time and seeing which tests notice:
+  a test that has never failed may be the only one that protects files from being lost.
+- **Candidates for deletion are a list; he decides.** Nothing deletes a test by itself.
+- A failing test is not switched off to get a green check without telling him.
