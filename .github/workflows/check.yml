@@ -61,10 +61,11 @@ jobs:
         with:
           workspaces: rust
           cache-on-failure: true
+          prefix-key: v1
       - name: The test runner
         run: |
           case "$RUNNER_OS" in
-            Windows) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/windows-tar" | tar zxf - -C "$USERPROFILE/.cargo/bin" ;;
+            Windows) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/windows-tar" | tar zxf - -C ~/.cargo/bin ;;
             macOS) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/mac" | tar zxf - -C ~/.cargo/bin ;;
             Linux) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C ~/.cargo/bin ;;
           esac
