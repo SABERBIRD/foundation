@@ -32,7 +32,7 @@ jobs:
           - { name: Mac, os: macos-latest, key: mac }
           - { name: Linux, os: ubuntu-latest, key: linux }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev ffmpeg
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev ffmpeg webkit2gtk-driver xvfb
       - name: ffmpeg (Mac)
         if: runner.os == 'macOS'
         run: brew install -q ffmpeg
@@ -64,13 +64,22 @@ jobs:
           prefix-key: v1
       - name: The test runner
         run: |
+          mkdir -p ~/.cargo/bin
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
           case "$RUNNER_OS" in
             Windows) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/windows-tar" | tar zxf - -C ~/.cargo/bin ;;
             macOS) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/mac" | tar zxf - -C ~/.cargo/bin ;;
             Linux) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C ~/.cargo/bin ;;
           esac
           cargo nextest --version
-          python -c "import onnxruntime, pathlib; [print(p) for p in (pathlib.Path(onnxruntime.__file__).parent/'capi').iterdir()]"
+          # a real model runtime for the speed test, from Python's package
+          python - >> "$GITHUB_ENV" <<'END'
+          import onnxruntime, pathlib
+          found = [p for p in (pathlib.Path(onnxruntime.__file__).parent / "capi").iterdir()
+                   if p.name == "onnxruntime.dll" or p.name.startswith("libonnxruntime.")]
+          print(f"SKRYNIA_ONNXRUNTIME={found[0].as_posix()}")
+          END
       - name: Build
         run: cargo build --workspace --all-targets --locked
       - name: Tests
@@ -78,13 +87,59 @@ jobs:
           # nothing is skipped quietly for want of a tool
           SKRYNIA_REQUIRE_PYTHON: 1
           SKRYNIA_REQUIRE_FFMPEG: 1
+          SKRYNIA_REQUIRE_ONNXRUNTIME: 1
           SKRYNIA_PYTHON: python
         run: cargo nextest run --workspace --locked --profile ci
+      - name: The window, as a person uses it
+        # Mac has no way to drive the window from outside
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        env:
+          PYTHON: python
+          PYTHONUTF8: 1
+          JUNIT: target/nextest/ci/window.xml
+          UI_DEBUG: ""
+        run: |
+          mkdir -p target/nextest/ci
+          cargo install -q tauri-driver --version 2.2.0 --locked
+          ui-tests/run.sh
+      - name: Pictures of the window scenarios that failed
+        if: ${{ failure() && runner.os != 'macOS' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-${{ matrix.key }}
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/Temp/skrynia-ui-*/shots/*.png' || '/tmp/skrynia-ui-*/shots/*.png' }}
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Keep the results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results-${{ matrix.key }}
-          path: rust/target/nextest/ci/junit.xml
+          path: rust/target/nextest/ci/*.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  statistics:
+    name: Статистика тестів
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # only to add to the branch test-stats
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # what changed between a failure and the pass after it
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: results
+          pattern: results-*
+      - name: The statistics count what they say
+        run: python3 rust/tools/test_test_stats.py
+      - name: Count
+        if: ${{ !cancelled() }}
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          rust/tools/save_stats.sh record --results "$PWD/results" --sha "$GITHUB_SHA" --branch "$BRANCH"

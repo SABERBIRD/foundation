@@ -31,7 +31,7 @@ fn python() -> Option<String> {
     );
     for candidate in candidates {
         let ok = Command::new(&candidate)
-            .args(["-I", "-c", &check])
+            .args(["-I", "-X", "utf8", "-c", &check])
             .status()
             .is_ok_and(|s| s.success());
         if ok {
@@ -46,7 +46,7 @@ fn python() -> Option<String> {
 
 fn run(python: &str, args: &[&str]) -> Value {
     let out = Command::new(python)
-        .arg("-I")
+        .args(["-I", "-X", "utf8"])
         .arg(tool())
         .args(args)
         .output()

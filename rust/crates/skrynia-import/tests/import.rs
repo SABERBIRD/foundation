@@ -71,11 +71,14 @@ fn exact_copy_is_stored_once_with_both_origins() {
     // the copy is recorded in the journal and queues reading again (new name and path signals)
     let actions = rows(&con, "SELECT action FROM journal ORDER BY id");
     let actions: Vec<&str> = actions.iter().map(|r| r[0].as_str()).collect();
-    // files go in path order: Camera/, WhatsApp Images/, then notes.txt (upper case sorts first)
-    assert_eq!(
-        actions,
+    // files go in path order, as the system orders names (`path_key`): Camera/, WhatsApp Images/, then notes.txt
+    // (upper case sorts first); on Windows case does not count, so notes.txt comes before WhatsApp Images/
+    let order = if cfg!(windows) {
+        ["import-start", "add", "add", "copy-seen", "import-end"]
+    } else {
         ["import-start", "add", "copy-seen", "add", "import-end"]
-    );
+    };
+    assert_eq!(actions, order);
     assert_eq!(
         rows(
             &con,

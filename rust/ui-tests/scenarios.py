@@ -1391,25 +1391,49 @@ BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масшта�
           "S41 (сторінка мітки лишається на місці)"]
 
 
+def write_junit(path, results):
+    """The results in the form the test statistics read (rust/tools/test_stats.py)."""
+    import xml.etree.ElementTree as ET
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(root, "testsuite", name="window")
+    for name, seconds, why in results:
+        case = ET.SubElement(suite, "testcase", name=name, time=f"{seconds:.3f}")
+        if why is not None:
+            ET.SubElement(case, "failure", message=why)
+    ET.ElementTree(root).write(path, encoding="utf-8")
+
+
 def main():
     app, archive = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     only = sys.argv[3:] or list(SCENARIOS)
     ARCHIVE["dir"] = archive
     shots = os.environ.get("SHOTS")
     procs = []
-    if not os.environ.get("DISPLAY"):
+    windows = os.name == "nt"
+    if not windows and not os.environ.get("DISPLAY"):
         procs.append(subprocess.Popen(["Xvfb", ":98", "-screen", "0", "1280x820x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         os.environ["DISPLAY"] = ":98"
         time.sleep(1)
     conf = tempfile.mkdtemp(prefix="skrynia-ui-")
-    os.makedirs(f"{conf}/ua.skrynia.app")
-    json.dump({"data": archive, "work_ok": [archive], "recent": [archive]}, open(f"{conf}/ua.skrynia.app/settings.json", "w"))
-    # the device's own data folder: the archive's database, previews and models move there on opening
-    HOME["dir"] = f"{conf}/data/ua.skrynia.app"
+    driver = ["tauri-driver", "--port", str(PORT)]
+    if windows:
+        # Windows gives a program no other settings folder, so there only a machine made for the check will do
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            sys.exit("On Windows the scenarios use the real settings folder of Скриня: run them only in the check on GitHub.")
+        config, HOME["dir"] = os.path.join(os.environ["APPDATA"], "ua.skrynia.app"), os.path.join(os.environ["LOCALAPPDATA"], "ua.skrynia.app")
+        driver += ["--native-driver", os.path.join(os.environ["EDGEWEBDRIVER"], "msedgedriver.exe")]
+    else:
+        config = f"{conf}/ua.skrynia.app"
+        # the device's own data folder: the archive's database, previews and models move there on opening
+        HOME["dir"] = f"{conf}/data/ua.skrynia.app"
+    os.makedirs(config, exist_ok=True)
+    json.dump({"data": archive, "work_ok": [archive], "recent": [archive]}, open(f"{config}/settings.json", "w", encoding="utf-8"))
     env = dict(os.environ, XDG_CONFIG_HOME=conf, XDG_DATA_HOME=f"{conf}/data", WEBKIT_DISABLE_COMPOSITING_MODE="1")
-    procs.append(subprocess.Popen(["tauri-driver", "--port", str(PORT)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    loud = None if os.environ.get("UI_DEBUG") else subprocess.DEVNULL
+    procs.append(subprocess.Popen(driver, env=env, stdout=loud, stderr=loud))
     time.sleep(1.5)
     failed = 0
+    results = []  # (scenario, seconds, what went wrong)
     w = None
     try:
         w = Window(app)
@@ -1419,13 +1443,16 @@ def main():
             pictures(w, os.environ["PICTURES"])
             only = []
         for name in only:
+            began = time.time()
             try:
                 SCENARIOS[name](w)
-                print(f"PASS {name}")
+                print(f"PASS {name}", flush=True)
+                results.append((name, time.time() - began, None))
             except Exception as e:
                 failed += 1
                 why = str(e) if isinstance(e, Fail) else traceback.format_exc(limit=2).strip().splitlines()[-1]
-                print(f"FAIL {name}: {why}")
+                print(f"FAIL {name}: {why}", flush=True)
+                results.append((name, time.time() - began, why))
                 if shots:
                     try:
                         w.shot(f"{shots}/{name}.png")
@@ -1438,6 +1465,8 @@ def main():
         for p in procs:
             p.terminate()
         shutil.rmtree(conf, ignore_errors=True)
+        if os.environ.get("JUNIT"):
+            write_junit(os.environ["JUNIT"], results)
     print(f"{len(only) - failed} of {len(only)} passed")
     sys.exit(failed)
 

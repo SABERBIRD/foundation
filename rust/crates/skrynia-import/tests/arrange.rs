@@ -283,6 +283,8 @@ fn an_archive_moved_to_another_folder_finds_its_originals() {
     let done = run(&writer, |_, _| {}).unwrap();
     assert_eq!(done.moved, 4);
     all_at_top(&con);
+    // Windows moves no folder while a file in it is open
+    drop(con);
     drop(writer);
     fs::rename(&moved, dir.path()).unwrap();
 }
