@@ -21,9 +21,9 @@ env:
   MUTANTS_VERSION: 27.1.0
   NEXTEST_VERSION: 0.9.154
   DAYS_BETWEEN: 7
-  JOBS: 10
+  JOBS: 2
   # about as many as fit in three hours; what does not fit goes first the next time
-  PER_JOB: 180
+  PER_JOB: 5
 
 jobs:
   plan:
