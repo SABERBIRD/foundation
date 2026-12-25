@@ -1,6 +1,6 @@
 # Архітектура
 
-> **Status (2026-12-09):** written 2026-12-07, before the core existed. Superseded in many places — no Docker yet, SHA-256 ids, no label types (one kind of label with links), no aliases, user statements are weighed, not absolute. The current decisions are in `docs/decisions.md` (end of file).
+> **Status (2026-12-09):** written 2026-12-07, before the core existed. Superseded in many places — no Docker yet, SHA-256 ids, no label types (one kind of label with links), no aliases, what the user says is the base and automatic work is built on it ([layers.md](layers.md)). The current decisions are in `docs/decisions.md` (end of file).
 
 ## Принципи
 
