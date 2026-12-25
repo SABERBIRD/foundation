@@ -88,14 +88,16 @@ def read_results(path):
 
 
 def first_line(node, case):
-    """The line that says what went wrong, short, with no folder of the machine in it."""
-    text = "\n".join(filter(None, [node.get("message") if node is not None else "", node.text if node is not None else "",
-                                   case.findtext("system-err"), case.findtext("system-out")]))
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    at = next((i for i, l in enumerate(lines) if "panicked at" in l), None)
-    said = " ".join(lines[at:at + 4]) if at is not None else (lines[0] if lines else "")
-    said = re.sub(r"^thread '.*?' (\(\d+\) )?panicked at ", "", said)
-    return re.sub(r"([A-Za-z]:)?[/\\][^\s\"']*[/\\](?=[^\s/\\\"']+)", "", said)[:240]
+    """What went wrong, short, with no folder of the machine in it."""
+    said = [case.findtext("system-err"), node.text, node.get("message"), case.findtext("system-out")]
+    said = next((t for t in said if t and " panicked at " in t), node.get("message") or node.text or "")
+    lines = [l.strip() for l in said.splitlines() if l.strip()]
+    at = next((i for i, l in enumerate(lines) if " panicked at " in l), None)
+    if at is not None:
+        lines = [lines[at].split(" panicked at ", 1)[1], *lines[at + 1:at + 4]]
+        lines = lines[: next((i for i, l in enumerate(lines) if l.startswith("note: run with")), len(lines))]
+    # a full path keeps only its last name
+    return re.sub(r"(?<![\w.])(?:[A-Za-z]:)?[/\\\\](?:[^\s\"'/\\\\]+[/\\\\]+)+", "", " ".join(lines))[:240]
 
 
 def record(args):
