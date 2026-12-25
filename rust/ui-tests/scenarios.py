@@ -893,6 +893,16 @@ def s35(w):
     check(top_names(w) == before, "після Esc у папці щось змінилось")
 
 
+def toast(w):
+    """What the message at the bottom says now."""
+    return w.js("return document.getElementById('toast')?.innerText||''")
+
+
+def css(value):
+    """A value for [attribute="…"]: a Windows path has backslashes."""
+    return value.replace("\\", "\\\\")
+
+
 def s36(w):
     """Delete on a file with a link asks «Пропустити цей файл / У кошик разом з посиланнями»; the other goes at once."""
     home(w)
@@ -911,7 +921,10 @@ def s36(w):
     check(sh["buttons"] == ["Пропустити цей файл", "У кошик разом з посиланнями"], f"кнопки: {sh['buttons']}")
     press(w, "Пропустити цей файл")
     names = lambda: [x[0] for x in top_names(w)]
-    check("план (2).txt" not in names(), f"файл без посилань не пішов у кошик: {names()}")
+    end = time.time() + 10
+    while "план (2).txt" in names() and time.time() < end:
+        time.sleep(0.3)
+    check("план (2).txt" not in names(), f"файл без посилань не пішов у кошик: {names()}, повідомлення: {toast(w)}")
     check("план.txt" in names() and links(), f"після «Пропустити» щось зникло: {top_names(w)}")
     w.js("openFolder('')")
     w.wait(has, "папка не показала файл з посиланням", 15, "план.txt", sel)
@@ -1172,13 +1185,13 @@ def s58(w):
     field, its root marked in «Папки»."""
     home_any(w)
     old = w.js("return spaces.list.find(x=>x.key!==arguments[0]).key", SPACE2["data"])
-    w.click(w.find(f'#space-bar .space-btn[data-space="{old}"]'))
+    w.click(w.find(f'#space-bar .space-btn[data-space="{css(old)}"]'))
     w.wait("return spaces.now===arguments[0]", "клік не перевів у старе сховище", 10, old)
     w.wait("return document.querySelectorAll('#hits .hit').length>3", "сітка не показала файли старого сховища", 20)
     check(not any(n and n.startswith("робота-") for n in all_names(w)), "у старому сховищі видно файли нового")
     check(w.js("return !!document.querySelector('#ff .ff-icon.ff-space img')"), "поле пошуку не показує емодзі сховища")
     w.tab("folders-root")
-    w.wait("return !!document.querySelector('#panel2 .tree-item.space-root.here[data-space=\"'+arguments[0]+'\"]')", "у дереві не позначено корінь сховища", 10, old)
+    w.wait("return !!document.querySelector('#panel2 .tree-item.space-root.here[data-space=\"'+arguments[0]+'\"]')", "у дереві не позначено корінь сховища", 10, css(old))
     # two fingers to the left over the sidebar: the next space (the new one)
     w.js("document.getElementById('tree').dispatchEvent(new WheelEvent('wheel',{deltaX:120,deltaY:0,bubbles:true,cancelable:true}))")
     w.wait("return spaces.now===arguments[0]", "свайп не перевів у наступне сховище", 10, SPACE2["data"])
@@ -1385,6 +1398,7 @@ def s67(w):
     os.rename(was, now)
     rest = [p.replace(one_way(base), one_way(copy)) for p in paths(everything, base)]
     lost = next(p for p in rest if p not in his)
+    os.chmod(lost, 0o666)  # Скриня keeps his files from being changed; Windows would not delete such a file
     os.remove(lost)
     new = one_way(f"{copy}/Оригінали/покладено руками.txt")
     open(new, "w", encoding="utf-8").write("покладено в теку руками")
