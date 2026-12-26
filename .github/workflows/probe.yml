@@ -1,0 +1,94 @@
+# For a while only: why S47 failed once on Windows. Runs on this branch alone and saves nothing.
+name: Чому впав S47
+
+on:
+  push:
+    branches: ["claude/project-thread-y1cqsp"]
+    paths: [".github/workflows/probe.yml"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q pillow numpy
+      - name: Build
+        run: cargo build --locked -p skrynia-app -p skrynia-cli
+      - name: What drives the window (Windows)
+        # the driver has to be of the same version as the system's web view; the web view opens a port for it
+        shell: pwsh
+        run: |
+          $view = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v skrynia.exe /t REG_SZ /d '--remote-debugging-port=9222' /f
+          Write-Host "Web view $view; driver on the machine: $(& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version)"
+          if (-not (& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version).Contains($view)) {
+            Invoke-WebRequest "https://msedgedriver.microsoft.com/$view/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\driver.zip"
+            Expand-Archive "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"
+            "EDGEWEBDRIVER=$env:RUNNER_TEMP\driver" >> $env:GITHUB_ENV
+          }
+      - name: S47 again and again, after the scenarios before it
+        env:
+          PYTHON: python
+          PYTHONUTF8: 1
+        run: |
+          cat > "$RUNNER_TEMP/probe.py" <<'END'
+          import sys, time, os
+          sys.path.insert(0, os.path.join(os.getcwd(), "ui-tests"))
+          import scenarios as S
+          HOOK = """window.__log=[];const o=Element.prototype.replaceChildren;Element.prototype.replaceChildren=function(...a){
+           if(this.classList&&this.classList.contains('selbar')||this.id==='hits')window.__log.push([Math.round(performance.now()),this.id||'selbar',!!this.querySelector('.picking'),(new Error().stack||'').split('\\n').slice(2,7).map(x=>x.trim().replace(/http[^ ]*\\//,'')).join(' < ')]);
+           return o.apply(this,a)};"""
+          names = "return [...document.querySelectorAll('#hits .hit')].slice(0,12).map((h,i)=>i+' '+h._hit.name+' '+(h._hit.when||'')+' '+h._hit.id.slice(0,6))"
+          call = S.Window.call
+          def patched(self, method, path, body=None, sid=True):
+              r = call(self, method, path, body, sid)
+              if path == "/refresh":
+                  self.wait("return typeof runFilter==='function'", "no page", 20)
+                  self.js(HOOK)
+              return r
+          S.Window.call = patched
+          old = S.s47
+          def s47(w):
+              S.home(w)
+              print("  before", w.js(names), w.js("return JSON.stringify(toks)"), flush=True)
+              try:
+                  old(w)
+              except Exception as e:
+                  print("  bar:", repr(w.js("return document.querySelector('#search .selbar')?.innerText")), "field:", w.js("return document.querySelector('#search .selbar input')?.value"), "active:", w.js("return document.activeElement?.outerHTML.slice(0,200)"), flush=True)
+                  print("  asked again:", S.call_async(w, "invoke('label_suggest',{text:'plus',limit:8}).then(d,(e)=>d('ERR '+e))"), flush=True)
+                  print("  labels:", S.call_async(w, "invoke('page',{name:'selection_labels',args:{files:selectedIn(document.querySelector('#hits'))}}).then(r=>d(r.labels),(e)=>d('ERR '+e))"), flush=True)
+                  for l in w.js("return window.__log||[]"): print("  ", l, flush=True)
+                  raise
+              finally:
+                  print("  after ", w.js(names), flush=True)
+          S.SCENARIOS["S47"] = s47
+          S.main()
+          END
+          for n in 1 2 3 4 5 6 7 8; do
+            work=$(cygpath -m -l "$(mktemp -d)")
+            python ui-tests/make_archive.py "$work/src"
+            ./target/debug/skrynia-rs --data "$work/arch" import "$work/src" >/dev/null
+            ./target/debug/skrynia-rs --data "$work/arch" parse >/dev/null 2>&1 || true
+            ./target/debug/skrynia-rs --data "$work/arch" duplicates >/dev/null
+            python ui-tests/twins.py "$work/arch"
+            echo "== round $n"
+            python "$RUNNER_TEMP/probe.py" ./target/debug/skrynia.exe "$work/arch" S31 S32 S33 S35 S36 S37 S39 S40 S47 S47 | grep -v "By eye" || true
+          done
