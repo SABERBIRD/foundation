@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "updated": "2026-12-13",
+  "about": "Models that see pictures, in GGUF for llama.cpp, each with its picture part (mmproj). Sizes are the download sizes in MB as Hugging Face lists them. quality and ukrainian are rough marks from 1 to 5 for describing family photos in Ukrainian; params is the size in billions of parameters. Edit this file to add or retire models: the program reads it, the code does not list models.",
+  "models": [
+    {
+      "id": "qwen3-vl-2b",
+      "name": "Qwen3-VL 2B",
+      "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+      "model": "Qwen3VL-2B-Instruct-Q4_K_M.gguf", "model_mb": 1110,
+      "mmproj": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf", "mmproj_mb": 445,
+      "params": 2, "quality": 2, "ukrainian": 1,
+      "note": "Найлегша. Описує коротко, українською часто з помилками."
+    },
+    {
+      "id": "gemma-3-4b",
+      "name": "Gemma 3 4B",
+      "repo": "ggml-org/gemma-3-4b-it-GGUF",
+      "model": "gemma-3-4b-it-Q4_K_M.gguf", "model_mb": 2490,
+      "mmproj": "mmproj-model-f16.gguf", "mmproj_mb": 851,
+      "params": 4, "quality": 3, "ukrainian": 4,
+      "note": "Добре пише українською, деталі бачить слабше."
+    },
+    {
+      "id": "qwen3-vl-4b",
+      "name": "Qwen3-VL 4B",
+      "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+      "model": "Qwen3VL-4B-Instruct-Q4_K_M.gguf", "model_mb": 2500,
+      "mmproj": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf", "mmproj_mb": 454,
+      "params": 4, "quality": 3, "ukrainian": 2,
+      "note": "Добре бачить деталі й текст на фото, українська середня."
+    },
+    {
+      "id": "qwen2.5-vl-7b",
+      "name": "Qwen2.5-VL 7B",
+      "repo": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
+      "model": "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "model_mb": 4680,
+      "mmproj": "mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf", "mmproj_mb": 853,
+      "params": 7, "quality": 4, "ukrainian": 2,
+      "note": "Та, що вже описувала фото в старій Скрині. Інколи збивається на російську."
+    },
+    {
+      "id": "qwen3-vl-8b",
+      "name": "Qwen3-VL 8B",
+      "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+      "model": "Qwen3VL-8B-Instruct-Q4_K_M.gguf", "model_mb": 5030,
+      "mmproj": "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf", "mmproj_mb": 752,
+      "params": 8, "quality": 5, "ukrainian": 3,
+      "note": "Найточніша з тих, що вміщаються у 8 ГБ відеокарти."
+    },
+    {
+      "id": "gemma-3-12b",
+      "name": "Gemma 3 12B",
+      "repo": "ggml-org/gemma-3-12b-it-GGUF",
+      "model": "gemma-3-12b-it-Q4_K_M.gguf", "model_mb": 7300,
+      "mmproj": "mmproj-model-f16.gguf", "mmproj_mb": 854,
+      "params": 12, "quality": 5, "ukrainian": 5,
+      "note": "Найкраща українська, але потребує відеокарти на 12 ГБ і більше."
+    }
+  ]
+}

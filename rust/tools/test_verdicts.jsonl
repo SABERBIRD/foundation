@@ -1,0 +1,13 @@
+{"test": "skrynia-app-core describe::tests::a_fresh_archive_lists_models_and_offers_one", "failed": "cdf3779", "verdict": "bug", "why": "on a Mac the program did not see the memory, so no model fitted"}
+{"test": "skrynia-setup fetch::tests::every_part_has_a_plan_here", "failed": "cdf3779", "verdict": "bug", "why": "the same: no memory seen on a Mac, no model offered"}
+{"test": "skrynia-app-core::place an_old_archive_moves_while_it_is_open", "failed": "cdf3779", "verdict": "bug", "why": "previews not moved yet were not found when the way to the device's folder goes through a link"}
+{"test": "skrynia-device::onnx the_tiny_model_runs_on_the_processor_and_other_places_say_why_not", "failed": "cdf3779", "verdict": "test", "why": "the test expected CUDA to be tried on a Mac, where it does not exist"}
+{"test": "skrynia-graphs::python_reference rust_and_python_agree_on_graphs_events_things_suggestions_and_series", "failed": "cdf3779", "verdict": "test", "why": "the old Python code adds up in another order on a Mac; the core gave the right numbers"}
+{"test": "window S58", "failed": "ee62414", "verdict": "test", "why": "the scenario looked for a Windows path without escaping its backslashes"}
+{"test": "window S67", "failed": "ee62414", "verdict": "test", "why": "the scenario deleted a write-protected file, which Windows does not allow at once"}
+{"test": "window S36", "failed": "ee62414", "verdict": "test", "why": "the click landed on the message that covered the file for a few seconds"}
+{"test": "window S11", "failed": "7c06ff1", "verdict": "test", "why": "the scenario looked at the labels in the bar before they came"}
+{"test": "window S68", "failed": "26a1166", "verdict": "test", "why": "the scenario read the list of a folder the window still kept from before the file was added"}
+{"test": "window S57", "failed": "26a1166", "verdict": "bug", "why": "after files were added the window could draw the grid from what it had kept before them, so the new files did not show"}
+{"test": "window S11", "failed": "5d7184c", "verdict": "test", "why": "the scenario knew the bar only without labels: it failed when a file still had one from the scenario before"}
+{"test": "skrynia-app-core::emptying every_space_empties_its_own_bin", "failed": "687b43a", "verdict": "test", "why": "the test counted the days from a moment before the bin was looked at, so on a slow machine three days were a second short"}

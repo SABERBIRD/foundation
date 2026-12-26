@@ -1,0 +1,18 @@
+[package]
+name = "skrynia-graphs"
+version = "0.1.0"
+description = "Graphs between files of the Скриня archive: events, series, same-thing links and label suggestions."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-store.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+regex.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

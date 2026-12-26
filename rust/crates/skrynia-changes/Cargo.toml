@@ -1,0 +1,24 @@
+[package]
+name = "skrynia-changes"
+version = "0.1.0"
+description = "The journal of every change in a space: what changed in its files and in what the user entered, by whom and on which device; merging the journals of several devices; making a database again from them; noticing what was changed in the folder by hand."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+skrynia-labels.workspace = true
+skrynia-store.workspace = true
+skrynia-import = { path = "../skrynia-import" }
+skrynia-slices = { path = "../skrynia-slices" }
+skrynia-home = { path = "../skrynia-home" }
+skrynia-device = { path = "../skrynia-device" }
+rusqlite.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+indexmap.workspace = true
+caseless.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

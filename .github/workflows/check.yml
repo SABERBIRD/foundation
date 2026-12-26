@@ -1,0 +1,185 @@
+# Builds Скриня and runs every test on Windows, Mac and Linux at each update of the code (docs/checks.md).
+# The repository is public: what is printed or saved here can be read by anyone.
+name: Перевірка Скрині
+
+on:
+  push:
+    branches: [docs/initial-design, main, "claude/**"]
+    paths: ["rust/**", "skrynia/**", ".github/workflows/check.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  # on a working branch only the newest code matters; on the main line every update is checked and counted
+  group: check-${{ startsWith(github.ref, 'refs/heads/claude/') && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  NEXTEST_VERSION: 0.9.154
+
+jobs:
+  tests:
+    name: Тести (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, key: windows }
+          - { name: Mac, os: macos-latest, key: mac }
+          - { name: Linux, os: ubuntu-latest, key: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: What the window needs to build, and ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev ffmpeg webkitgtk-webdriver xvfb
+      - name: ffmpeg (Mac)
+        if: runner.os == 'macOS'
+        run: brew install -q ffmpeg
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: What the comparison with the old Python code needs
+        run: python -m pip install -q pillow numpy onnxruntime
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          cache-on-failure: true
+          prefix-key: v1
+      - name: The test runner
+        run: |
+          mkdir -p ~/.cargo/bin
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          case "$RUNNER_OS" in
+            Windows) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/windows-tar" | tar zxf - -C ~/.cargo/bin ;;
+            macOS) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/mac" | tar zxf - -C ~/.cargo/bin ;;
+            Linux) curl -LsSf --retry 3 "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C ~/.cargo/bin ;;
+          esac
+          cargo nextest --version
+          # a real model runtime for the speed test, from Python's package
+          python - >> "$GITHUB_ENV" <<'END'
+          import onnxruntime, pathlib
+          found = [p for p in (pathlib.Path(onnxruntime.__file__).parent / "capi").iterdir()
+                   if p.name == "onnxruntime.dll" or p.name.startswith("libonnxruntime.")]
+          print(f"SKRYNIA_ONNXRUNTIME={found[0].as_posix()}")
+          END
+      - name: Build
+        id: build
+        run: cargo build --workspace --all-targets --locked
+      - name: Tests
+        env:
+          # nothing is skipped quietly for want of a tool
+          SKRYNIA_REQUIRE_PYTHON: 1
+          SKRYNIA_REQUIRE_FFMPEG: 1
+          SKRYNIA_REQUIRE_ONNXRUNTIME: 1
+          SKRYNIA_PYTHON: python
+        run: cargo nextest run --workspace --locked --profile ci
+      - name: What drives the window (Windows)
+        # the driver has to be of the same version as the system's web view; the web view opens a port for it
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $view = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v skrynia.exe /t REG_SZ /d '--remote-debugging-port=9222' /f
+          Write-Host "Web view $view; driver on the machine: $(& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version)"
+          if (-not (& "$env:EDGEWEBDRIVER\msedgedriver.exe" --version).Contains($view)) {
+            Invoke-WebRequest "https://msedgedriver.microsoft.com/$view/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\driver.zip"
+            Expand-Archive "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"
+            "EDGEWEBDRIVER=$env:RUNNER_TEMP\driver" >> $env:GITHUB_ENV
+          }
+      - name: The window, as a person uses it
+        # Mac has no way to drive the window from outside
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
+        env:
+          PYTHON: python
+          PYTHONUTF8: 1
+          JUNIT: target/nextest/ci/window.xml
+        run: |
+          mkdir -p target/nextest/ci
+          if [ "$RUNNER_OS" = Linux ]; then cargo install -q tauri-driver --version 2.2.0 --locked; fi
+          ui-tests/run.sh
+      - name: Pictures of the window scenarios that failed
+        if: ${{ failure() && runner.os != 'macOS' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-${{ matrix.key }}
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/Temp/skrynia-ui-*/shots/*.png' || '/tmp/skrynia-ui-*/shots/*.png' }}
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.key }}
+          path: rust/target/nextest/ci/*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  program:
+    name: Програма (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: Mac, os: macos-latest }
+          - { name: Linux, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the window needs to build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - name: Build it as it is given to a person
+        working-directory: rust
+        run: cargo build --release --locked -p skrynia-app
+
+  statistics:
+    name: Статистика тестів
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # only to add to the branch test-stats
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # what changed between a failure and the pass after it
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: results
+          pattern: results-*
+      - name: The statistics count what they say
+        run: python3 rust/tools/test_test_stats.py
+      - name: Count
+        if: ${{ !cancelled() }}
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          rust/tools/save_stats.sh record --results "$PWD/results" --sha "$GITHUB_SHA" --branch "$BRANCH"
