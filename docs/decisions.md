@@ -2506,3 +2506,24 @@ He was told, as a detail of the dictionary, that saved text is not rewritten whe
 - **Found in the code, to be fixed** (rust-core.md, "The voice story of an import batch"): a story he typed loses words and
   line breaks when it is saved, because it is tidied like a spoken one; and the text of a story that waited for
   recognition takes the place of what was added to its note in another program meanwhile.
+
+## Adding a device: the code is an ordinary QR (the user, 2026-12-26 05:39, in the chat)
+
+He liked the cloud of specks Apple shows when it pairs two devices, and asked whether Скриня can have that, or a QR code hidden
+in something else that is beautiful. A mockup showed both: a cloud of specks that gathers into an ordinary QR code, and a hidden
+code that stays a cloud. To «Який записати в документацію Скрині?» he answered: «Буде КР, але анімацію потім іншу пошукаємо».
+**Decided, not built** (adding a device is not built yet).
+
+- **The code is an ordinary QR**, which an ordinary phone camera reads, also where Скриня is not installed yet. A hidden code that only
+  Скриня itself could read is not taken.
+- **What was agreed about adding a device stands** ([spaces-and-devices.md](spaces-and-devices.md), 1.7): a few words beside the
+  code for a device without a camera, and a code or words from a device that is already in count as approval at once.
+- **Open: the animation around the code.** The cloud of specks from the mockup is not accepted: he wants to look for another
+  one later. Nothing is built from it before he has chosen.
+- **Only in the mockup, chosen by the assistant and not decided by him:** the light card under the code in the dark look too
+  (some cameras do not read a light code on a dark ground), the phone's screens with the button «У мене вже є Скриня», and
+  the group «Твої пристрої» in «Параметри» after «Сховища».
+- **Worth knowing for any animation:** the still code made of round dots was read from pictures of the mockup, light and dark, by
+  three readers (ZXing, OpenCV, jsQR). With very round corner frames (a radius of about two of the code's squares) OpenCV lost
+  it almost always and jsQR once in twelve pictures; with a radius of 0.8 of a square all three read every picture. A real
+  phone's camera has not been tried.

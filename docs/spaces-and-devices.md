@@ -109,7 +109,8 @@ the rest through Скриня. In code the traveller may be called a thin client
   QR code or words.
 
 - Adding a device is as easy as in Telegram or Obsidian. Both ways are allowed:
-  1. from a device that is already in: "Add device" shows a few words and a QR code;
+  1. from a device that is already in: "Add device" shows a few words and a QR code *(2026-12-26: an ordinary QR that an
+     ordinary phone camera reads; the animation around it is open, see decisions.md, "Adding a device: the code is an ordinary QR")*;
   2. by logging in on the new device.
 - The QR code or the words from a device that is already in count as approval at once.
 - A login on a new device must be approved on a device that is already in ("Yes, it's me"). Until then the new
