@@ -12,15 +12,15 @@
 
 | Система | Тестів | Впало | Час тестів | Коли |
 |---|---|---|---|---|
-| Windows | 492 | 1 | 11,5 хв | 2026-12-26 |
-| Mac | 439 | жоден | 2,1 хв | 2026-12-26 |
-| Linux | 496 | жоден | 6,0 хв | 2026-12-26 |
+| Windows | 492 | жоден | 10,3 хв | 2026-12-26 |
+| Mac | 439 | жоден | 2,4 хв | 2026-12-26 |
+| Linux | 496 | жоден | 7,0 хв | 2026-12-26 |
 
 ## Коли тести падали
 
 | Тест | Де | Коли | Що це було |
 |---|---|---|---|
-| сценарій вікна S47 | Windows | 2026-12-26 | ще не виправлено |
+| сценарій вікна S47 | Windows | 2026-12-26 | помилка в самому тесті |
 | every space empties its own bin (app-core) | Windows | 2026-12-25 | помилка в самому тесті |
 | сценарій вікна S11 | Windows | 2026-12-25 | помилка в самому тесті |
 | сценарій вікна S11 | Windows | 2026-12-25 | помилка в самому тесті |
@@ -64,14 +64,14 @@
 | Тест | Час |
 |---|---|
 | сценарій вікна S67 | 17,2 с |
-| a paused start writes nothing and progress never floods the window (app-core) | 15,8 с |
-| random work on three devices ends the same (app-core) | 15,6 с |
-| a missing file is never one he deleted (app-core) | 14,8 с |
+| a paused start writes nothing and progress never floods the window (app-core) | 15,9 с |
+| random work on three devices ends the same (app-core) | 15,8 с |
+| a missing file is never one he deleted (app-core) | 15,1 с |
 | сценарій вікна S20 | 12,5 с |
 | сценарій вікна S28 | 12,5 с |
 | сценарій вікна S43 | 9,8 с |
 | сценарій вікна S47 | 8,5 с |
 | сценарій вікна S71 | 7,3 с |
-| what he does in the folder is seen and his labels go along (app-core) | 7,1 с |
+| what he does in the folder is seen and his labels go along (app-core) | 7,2 с |
 
 Усі тести: [all-tests.md](all-tests.md).
