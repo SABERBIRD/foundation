@@ -208,14 +208,121 @@ pub fn create(
     read(&path)
 }
 
-/// Put the story's text in (the tidy text when it comes from the recording, or what the user wrote). The
-/// recording's link line stays on top; the rest of the note's head is kept.
-pub fn set_text(story: &Story, text: &str) -> Res<Story> {
-    let mut doc = front::read(&story.path)?;
+/// Put the text heard in the recording into the note that waits for it. The note is an ordinary file, and the user may
+/// have written in it with another program while the recording was read: everything in the file stays as it is, letter for
+/// letter, and the text goes under the recording's link. `None`, with nothing written, when the note does not wait any
+/// more or is gone (renamed, deleted).
+pub fn set_text(story: &Story, text: &str) -> Res<Option<Story>> {
+    set_text_while(story, text, || {})
+}
+
+/// How many times a note that changes under our hands is read again before the text is left for later.
+const TRIES: usize = 20;
+
+/// [`set_text`], with something that happens between reading the note and writing it (for the tests).
+fn set_text_while(story: &Story, text: &str, mut meanwhile: impl FnMut()) -> Res<Option<Story>> {
+    for _ in 0..TRIES {
+        let raw = match std::fs::read_to_string(&story.path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(err(e)),
+        };
+        let Some(new) = with_text(&raw, text) else {
+            return Ok(None);
+        };
+        meanwhile();
+        if front::swap(&story.path, &raw, &new)? {
+            return read(&story.path).map(Some);
+        }
+    }
+    Err("файл весь час міняється".into())
+}
+
+/// The note `raw` with the text heard in its recording; `None` when it does not wait for one.
+fn with_text(raw: &str, text: &str) -> Option<String> {
+    let mut doc = front::parse(raw).ok()?;
+    if doc.head.get("text").and_then(Value::as_str) != Some("waiting") {
+        return None;
+    }
+    let (head, body) = raw.split_at(raw.len() - doc.body.len());
+    let eol = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let audio = doc
+        .head
+        .get("audio")
+        .and_then(Value::as_str)
+        .map(skrynia_slices::unlink);
+    let body = beside(body, audio.as_deref(), text, eol);
+    // only the word changes in the head: his own fields, their order and his remarks stay as he wrote them
+    let mut done = false;
+    let ready: String = head
+        .split_inclusive('\n')
+        .map(|l| {
+            let key = l.split(':').next().unwrap_or("").trim_end();
+            if !done && ["text", "\"text\"", "'text'"].contains(&key) {
+                done = true;
+                return l.replacen("waiting", "ready", 1);
+            }
+            l.to_string()
+        })
+        .collect();
     doc.head.insert("text".into(), json!("ready"));
-    doc.body = body_with(story.audio.as_deref(), text);
-    front::write(&story.path, &doc)?;
-    read(&story.path)
+    let new = format!("{ready}{body}");
+    if front::parse(&new).is_ok_and(|d| d.head == doc.head) {
+        return Some(new);
+    }
+    // a head written in an unusual way: its values are kept, its look is not
+    doc.body = body;
+    Some(front::render(&doc))
+}
+
+/// `body` with `text` under the recording's link (at the end when he took the link out); not a letter of `body` goes.
+fn beside(body: &str, audio: Option<&str>, text: &str, eol: &str) -> String {
+    fn lines(s: &str) -> Vec<&str> {
+        s.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
+    }
+    let heard = lines(text);
+    // nothing was heard, or the same lines are there already
+    if heard.is_empty() || lines(body).windows(heard.len()).any(|w| w == heard) {
+        return body.to_string();
+    }
+    let text = text.trim().replace("\r\n", "\n").replace('\n', eol);
+    let mut at = 0;
+    let link = audio.and_then(|a| {
+        let link = format!("![[{a}");
+        body.split_inclusive('\n').find_map(|l| {
+            at += l.len();
+            l.split(&link)
+                .skip(1)
+                .any(|rest| rest.starts_with(['|', '#', ']']))
+                .then_some(at)
+        })
+    });
+    let (before, after) = body.split_at(link.unwrap_or(body.len()));
+    // the empty lines he has after the link stay between it and the text
+    let gap: usize = after
+        .split_inclusive('\n')
+        .take_while(|l| l.trim().is_empty())
+        .map(str::len)
+        .sum();
+    let (gap, rest) = after.split_at(gap);
+    let mut out = before.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push_str(eol);
+    }
+    out.push_str(gap);
+    if !gap.is_empty() && !gap.ends_with('\n') {
+        out.push_str(eol);
+    }
+    if gap.is_empty() && !out.trim().is_empty() {
+        out.push_str(eol);
+    }
+    out.push_str(&text);
+    out.push_str(eol);
+    if !rest.is_empty() {
+        out.push_str(eol);
+        out.push_str(rest);
+    }
+    out
 }
 
 /// Save the note's body as the user edited it (the link line is his to keep or move).
@@ -321,8 +428,10 @@ mod tests {
         assert_eq!(s.text(), "");
         assert_eq!(waiting(data).len(), 1);
         // the text comes: the link stays on top, the note is ready
-        let s = set_text(&s, "Ми були в Карпатах.").unwrap();
+        let s = set_text(&s, "Ми були в Карпатах.").unwrap().unwrap();
         assert!(!s.waiting);
+        let raw = std::fs::read_to_string(&s.path).unwrap();
+        assert!(raw.ends_with(".wav]]\n\nМи були в Карпатах.\n"), "{raw}");
         assert_eq!(s.text(), "Ми були в Карпатах.");
         assert!(waiting(data).is_empty());
         // the recording is untouched
@@ -339,6 +448,195 @@ mod tests {
         let raw = std::fs::read_to_string(&s.path).unwrap();
         assert!(raw.contains("skrynia: story"));
         assert!(raw.contains("[[Карпати 2026]]"));
+    }
+
+    /// A story that waits for its text, and its note as it lies on the disk.
+    fn waits(data: &Path) -> (Story, String) {
+        let s = create(data, None, Some(b"RIFF....WAVE"), None).unwrap();
+        let raw = std::fs::read_to_string(&s.path).unwrap();
+        (s, raw)
+    }
+
+    #[test]
+    fn what_he_wrote_while_the_story_waited_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, raw) = waits(tmp.path());
+        // the note open in another program: a line under the recording, and a remark in the head
+        let his = raw.replace("format: 1\n", "format: 1 # моє\nмоє: так\n")
+            + "це було в Карпатах\n\n- намет\n- казан\n";
+        std::fs::write(&s.path, &his).unwrap();
+        let s = set_text(&s, "Ми йшли три дні.\n\nБув дощ.")
+            .unwrap()
+            .unwrap();
+        assert!(!s.waiting);
+        assert_eq!(
+            s.text(),
+            "Ми йшли три дні.\n\nБув дощ.\n\nце було в Карпатах\n\n- намет\n- казан"
+        );
+        // not a letter of his is gone or moved: without the heard text the file is the one he saved
+        let now = std::fs::read_to_string(&s.path).unwrap();
+        assert_eq!(
+            now.replace("Ми йшли три дні.\n\nБув дощ.\n\n", "")
+                .replace("text: ready", "text: waiting"),
+            his
+        );
+    }
+
+    #[test]
+    fn the_text_goes_under_the_recording_wherever_he_left_it() {
+        let b = |body: &str, eol: &str| beside(body, Some("запис.wav"), "Почуте.\n\nДалі.", eol);
+        let n = "\n";
+        assert_eq!(
+            b("![[запис.wav]]\n\n", n),
+            "![[запис.wav]]\n\nПочуте.\n\nДалі.\n"
+        );
+        assert_eq!(
+            b("![[запис.wav]]", n),
+            "![[запис.wav]]\n\nПочуте.\n\nДалі.\n"
+        );
+        assert_eq!(
+            b("![[запис.wav]]\nмоє\n", n),
+            "![[запис.wav]]\n\nПочуте.\n\nДалі.\n\nмоє\n"
+        );
+        assert_eq!(
+            b("моє\n\n![[запис.wav|звук]] ось\n\n\nще моє", n),
+            "моє\n\n![[запис.wav|звук]] ось\n\n\nПочуте.\n\nДалі.\n\nще моє"
+        );
+        // he took the link out, or it is another recording's: the text goes to the end
+        assert_eq!(b("моє", n), "моє\n\nПочуте.\n\nДалі.\n");
+        assert_eq!(
+            b("![[запис.wav2]]\nмоє\n", n),
+            "![[запис.wav2]]\nмоє\n\nПочуте.\n\nДалі.\n"
+        );
+        assert_eq!(b("", n), "Почуте.\n\nДалі.\n");
+        // line ends as the file has them
+        assert_eq!(
+            b("![[запис.wav]]\r\n\r\nмоє\r\n", "\r\n"),
+            "![[запис.wav]]\r\n\r\nПочуте.\r\n\r\nДалі.\r\n\r\nмоє\r\n"
+        );
+        // the same lines are there already: not twice. A word of his that only looks alike is no reason to drop the text
+        let twice = "![[запис.wav]]\n\nПочуте.\n\nДалі.\n\nмоє\n";
+        assert_eq!(b(twice, n), twice);
+        assert_eq!(
+            beside("Такі справи\n", None, "Так", n),
+            "Такі справи\n\nТак\n"
+        );
+        // nothing was heard
+        assert_eq!(beside("моє", Some("запис.wav"), " ", n), "моє");
+    }
+
+    #[test]
+    fn a_note_saved_by_another_program_in_its_own_way() {
+        // a mark at the start of the file and Windows line ends stay
+        let raw = "\u{feff}---\r\nskrynia: story\r\naudio: з.wav\r\n\"text\": waiting\r\n---\r\n![[з.wav]]\r\n\r\nмоє\r\n";
+        assert_eq!(
+            with_text(raw, "Почуте.").unwrap(),
+            "\u{feff}---\r\nskrynia: story\r\naudio: з.wav\r\n\"text\": ready\r\n---\r\n![[з.wav]]\r\n\r\nПочуте.\r\n\r\nмоє\r\n"
+        );
+        // a head whose line cannot be changed in place keeps its values
+        let odd = "---\n{skrynia: story, audio: з.wav, text: waiting, моє: 1}\n---\nмоє\n";
+        let doc = front::parse(&with_text(odd, "Почуте.").unwrap()).unwrap();
+        assert_eq!(
+            (&doc.head["text"], &doc.head["моє"]),
+            (&json!("ready"), &json!(1))
+        );
+        assert_eq!(doc.body, "моє\n\nПочуте.\n");
+        // it does not wait, or its head is being typed right now: left alone
+        assert_eq!(with_text(&raw.replace("waiting", "ready"), "Почуте."), None);
+        assert_eq!(with_text("---\ntext: waiting\nмоє", "Почуте."), None);
+        assert_eq!(with_text("просто текст\n", "Почуте."), None);
+    }
+
+    #[test]
+    fn a_note_that_changes_at_that_very_moment_is_read_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, raw) = waits(tmp.path());
+        let mut n = 0;
+        let s = set_text_while(&s, "Почуте.", || {
+            n += 1;
+            if n <= 2 {
+                std::fs::write(&s.path, format!("{raw}моє {n}\n")).unwrap();
+            }
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!((n, s.text().as_str()), (3, "Почуте.\n\nмоє 2"));
+
+        // it never stops changing: his last version stays, the story goes on waiting
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, raw) = waits(tmp.path());
+        let mut n = 0;
+        let e = set_text_while(&s, "Почуте.", || {
+            n += 1;
+            std::fs::write(&s.path, format!("{raw}моє {n}\n")).unwrap();
+        });
+        assert!(e.is_err());
+        assert_eq!(
+            std::fs::read_to_string(&s.path).unwrap(),
+            format!("{raw}моє {n}\n")
+        );
+        assert!(read(&s.path).unwrap().waiting);
+        assert_eq!(
+            std::fs::read_dir(dir(tmp.path())).unwrap().count(),
+            2,
+            "no temporary file is left"
+        );
+
+        // renamed or deleted at that moment: nothing is written under the old name
+        let to = s.path.with_file_name("Карпати.md");
+        let gone = set_text_while(&s, "Почуте.", || {
+            std::fs::rename(&s.path, &to).unwrap()
+        });
+        assert_eq!(gone, Ok(None));
+        assert!(!s.path.exists());
+        let s = waiting(tmp.path()).remove(0);
+        assert_eq!(s.name, "Карпати");
+        assert_eq!(
+            set_text(&s, "Почуте.").unwrap().unwrap().text(),
+            format!("Почуте.\n\nмоє {n}")
+        );
+    }
+
+    #[test]
+    fn an_older_copy_saved_over_the_text_waits_for_it_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        // an editor opened the note while it waited and still shows that version
+        let (s, open) = waits(tmp.path());
+        let s = set_text(&s, "Почуте.").unwrap().unwrap();
+        assert!(waiting(tmp.path()).is_empty());
+        std::fs::write(&s.path, format!("{open}дописане\n")).unwrap();
+        // the head it saved says that the story waits, so the text comes once more, beside his words
+        let s = waiting(tmp.path()).remove(0);
+        assert_eq!(
+            set_text(&s, "Почуте.").unwrap().unwrap().text(),
+            "Почуте.\n\nдописане"
+        );
+    }
+
+    /// Some programs let nobody replace a file while they have it open.
+    #[cfg(windows)]
+    #[test]
+    fn a_note_held_by_another_program_waits() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, raw) = waits(tmp.path());
+        let (read_only, all_but_delete) = (1, 1 | 2);
+        for share in [0, read_only, all_but_delete] {
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(share)
+                .open(&s.path)
+                .unwrap();
+            assert!(set_text(&s, "Почуте.").is_err(), "{share}");
+            drop(held);
+            assert_eq!(std::fs::read_to_string(&s.path).unwrap(), raw);
+        }
+        assert_eq!(
+            std::fs::read_dir(dir(tmp.path())).unwrap().count(),
+            2,
+            "no temporary file is left"
+        );
+        assert!(set_text(&s, "Почуте.").unwrap().is_some());
     }
 
     #[test]

@@ -618,8 +618,12 @@ listen("work", ({ payload: w }) => {
   document.querySelector('nav.pages button[data-tab="setup"]').dataset.tip = busy ? `Параметри · ${line}` : "Параметри";
   showWork();
   if (w.idle) countsTimer = later(loadSideCounts, 500, countsTimer);
-  // a story's text is ready: show it and its cards
-  if (w.step === "story" && story.name) openStory(story.name);
+  // a story's text is ready: show it and its cards. The note is a file beside the archive, so what the window kept of the
+  // stories is old. Not over a story he is editing: what he typed is not saved yet
+  if (w.step === "story") {
+    for (const k of [...kept.keys()]) if (k.startsWith("story_")) kept.delete(k);
+    if (story.name && !$("story-note").querySelector("textarea")) openStory(story.name);
+  }
 });
 let countsTimer = null;
 

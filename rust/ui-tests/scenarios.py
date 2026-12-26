@@ -1537,6 +1537,48 @@ def s70(w):
     call_async(w, "act('emptying',{days:30,gb:0}).then(()=>d(1),(e)=>d(String(e)))")
 
 
+def s71(w):
+    """«Розповіді»: words added to a story's file in another program are shown with its text; a text that comes while a
+    story is being edited does not take away what he typed."""
+    home_any(w)
+    w.tab("story")
+    w.click(w.wait("return document.querySelector('#batch-list .batch-card')", "немає карток імпортів", 20))
+    w.wait("return !document.getElementById('story-open').hidden", "клік не відкрив картку")
+    # the files of the card push the field down when they come
+    w.wait("return document.querySelectorAll('#story-strip .hit').length===batches.find(b=>b.id===story.batch).files", "у картці не всі файли", 15)
+    if w.js("return !document.querySelector('#story-tell details').open"):
+        w.click(w.find("#story-tell summary"))  # «Або написати текстом»
+    w.click(w.find("#story-typed"))
+    w.keys("pohid na goverlu")
+    w.click(w.find("#story-save-typed"))
+    said = "return (document.querySelector('#story-note .story-text')||{}).textContent"
+    w.wait(f"{said}==='Pohid na goverlu.'", "розповідь не збереглась")
+    note = w.js("return story.name")
+    path = os.path.join(ARCHIVE["dir"], "Розповіді", f"{note}.md")
+    # what the background work says when a story's text is ready
+    ready = "window.__TAURI__.event.emit('work',{...lastWork,step:'story',idle:false}).then(()=>d(1),(e)=>d(String(e)))"
+
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\nце було в Карпатах\n")
+    check(call_async(w, ready) == 1, "подія не надіслалась")
+    w.wait(f"{said}.includes('це було в Карпатах')", "дописаного в іншій програмі не видно")
+
+    w.click(w.js("return [...document.querySelectorAll('#story-note button')].find(b=>b.textContent==='Редагувати')||null"))
+    w.click(w.find("#story-note textarea"))
+    w.js("const a=document.querySelector('#story-note textarea');a.setSelectionRange(a.value.length,a.value.length)")
+    w.keys("udvoh")
+    check(call_async(w, ready) == 1, "подія не надіслалась")
+    time.sleep(1.5)
+    typed = w.js("return (document.querySelector('#story-note textarea')||{}).value")
+    check(typed and typed.endswith("udvoh"), f"надруковане зникло: {typed!r}")
+    w.click(w.js("return [...document.querySelectorAll('#story-note button')].find(b=>b.textContent==='Зберегти')||null"))
+    w.wait(f"{said}.endsWith('udvoh')", "правка не збереглась")
+    with open(path, encoding="utf-8") as f:
+        kept = f.read()
+    check("Pohid na goverlu." in kept and "це було в Карпатах" in kept and "udvoh" in kept, f"у файлі: {kept!r}")
+    w.click(w.find("#story-back"))
+
+
 HOME, ARCHIVE = {}, {}
 
 SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": s42, "S1": s1, "S2": s2, "S3": s3, "S5": s5, "S6": s6, "S8": s8, "S9": s9, "S10": s10, "S11": s11,
@@ -1545,7 +1587,7 @@ SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": 
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
              "S48": s48, "S49": s49, "S50": s50,
              "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S65": s65, "S62": s62, "S66": s66, "S67": s67,
-             "S68": s68, "S69": s69, "S70": s70}
+             "S68": s68, "S69": s69, "S70": s70, "S71": s71}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

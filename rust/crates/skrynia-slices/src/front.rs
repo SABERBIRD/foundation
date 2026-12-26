@@ -137,14 +137,30 @@ pub fn read(path: &Path) -> Res<Doc> {
 
 /// Write a file whole or not at all: a temporary file beside it, then a rename.
 pub fn write(path: &Path, doc: &Doc) -> Res<()> {
+    put(path, &render(doc), || true).map(|_| ())
+}
+
+/// Put `new` in place of `old` in a file another program may be writing too. The file is read once more just before
+/// the rename: when it does not hold `old` any more (or is gone), nothing changes and the answer is `false`.
+pub fn swap(path: &Path, old: &str, new: &str) -> Res<bool> {
+    put(path, new, || {
+        std::fs::read(path).is_ok_and(|now| now == old.as_bytes())
+    })
+}
+
+fn put(path: &Path, text: &str, still: impl FnOnce() -> bool) -> Res<bool> {
     let dir = path.parent().ok_or("у файла немає папки")?;
     std::fs::create_dir_all(dir).map_err(err)?;
     let tmp = dir.join(format!(
         ".{}.tmp",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("note")
     ));
-    std::fs::write(&tmp, render(doc)).map_err(err)?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    std::fs::write(&tmp, text).map_err(err)?;
+    if !still() {
+        let _ = std::fs::remove_file(&tmp);
+        return Ok(false);
+    }
+    std::fs::rename(&tmp, path).map(|()| true).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         err(e)
     })

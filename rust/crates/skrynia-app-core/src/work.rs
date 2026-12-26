@@ -316,6 +316,8 @@ struct Worker {
     text: Slot<ocr_onnx::OnnxEngine>,
     faces: Slot<face_onnx::OnnxFaces>,
     speech: Slot<SpeechModels>,
+    /// What was heard in the stories' recordings.
+    heard: story::Heard,
     /// The model describing photos, running while photos wait; stopped when none wait, on pause and on
     /// battery, so the card and the memory are free again.
     describe: Slot<Server>,
@@ -348,6 +350,7 @@ impl Worker {
             text: Slot::Empty,
             faces: Slot::Empty,
             speech: Slot::Empty,
+            heard: story::Heard::default(),
             describe: Slot::Empty,
             probe: None,
             device,
@@ -416,6 +419,7 @@ impl Worker {
                 self.text = Slot::Empty;
                 self.faces = Slot::Empty;
                 self.speech = Slot::Empty;
+                self.heard = story::Heard::default();
                 self.describe = Slot::Empty;
                 // queued again once the work runs (never while paused: then nothing is written)
                 self.queued = false;
@@ -731,6 +735,7 @@ impl Worker {
             }
             "story" => {
                 if !light_pending(&core.data, &reader).0 {
+                    self.notes.remove("story");
                     return Ok(0);
                 }
                 speech_onnx::Models::locate(data).map_err(|e| {
@@ -741,8 +746,15 @@ impl Worker {
                 let m = self
                     .speech
                     .get(|| load_speech(data, tools, &mut voice_note))?;
-                match story::read_waiting(&core.data, &mut m.engine, &m.tk, stop) {
-                    Ok(read) => Ok(usize::from(read.is_some())),
+                match story::read_waiting(&core.data, &mut m.engine, &m.tk, stop, &mut self.heard) {
+                    Ok(story::Outcome::Done(_)) => {
+                        // the note is a file, which the writer does not see
+                        core.touch();
+                        Ok(1)
+                    }
+                    Ok(story::Outcome::Nothing) => Ok(0),
+                    // the model is fine, only the note could not be written: tried again at the next look
+                    Ok(story::Outcome::Later(why)) => Err(why),
                     Err(e) => {
                         self.speech = Slot::Broken(e.clone());
                         Err(e)

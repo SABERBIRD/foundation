@@ -872,7 +872,8 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
   of rules, not a model: sounds of thinking («е», «мм») and «ну» go, a word said as a pause between commas
   goes, a word or two said again at once is kept once, words cut off half-way go; punctuation and capitals
   are set right. No word is replaced or moved, no paragraph is joined or split. The tests check that the
-  tidy text keeps the same words in the same order, only fewer of the dropped kinds.
+  tidy text keeps the same words in the same order, only fewer of the dropped kinds. A story he typed is tidied the
+  same way when it is saved, line breaks and the hyphens of a list included (his word, 2026-12-26: «так і повинно бути»).
 - **Cues** (`cues`, `dates`): dates («у суботу», «12 грудня», «позавчора», relative to when the story was
   recorded), names of known events, people and places and their aliases, and the words left over as a
   suggested name for a new event.
@@ -889,12 +890,23 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
   the batches with their stories, a big microphone button with the drafts and phrases as they are said,
   a field to type the story instead, the note, and the cards. Speaking uses the dictation core; with no
   speech model the recording is saved and the note waits for its text.
-- **To fix: two places against the base rule** ([architecture.md](architecture.md)), both tried on 2026-12-25 on a made-up story:
-  - *A story he typed is tidied like a spoken one* (`story::write`): «ну», words said twice, line breaks and the hyphens of a list
-    are gone after saving. What he typed has to be saved letter for letter; the tidy pass is for recognised speech only.
-  - *The text of a waiting story takes the place of everything in its note* (`note::set_text`). The window does not let him
-    edit a story that waits for its text, but the note is an ordinary file: words added to it meanwhile in another
-    program are lost when the text comes. They have to stay, with the text put in beside them.
+- **The text comes beside his words, never in their place** (built 2026-12-26, `note::set_text`; the base rule in
+  [architecture.md](architecture.md)). A note that waits for its text is an ordinary file, and he may write in it with
+  another program.
+  - *Where it goes:* under the recording's link, wherever he left it; at the end when he took the link out. Everything else
+    in the file stays letter for letter, the head and the line ends too; in the head only `waiting` becomes `ready`.
+  - *How it is written:* the file is read just before the writing, the new version is made from it in a temporary file, the
+    note is read once more, and only when it is still the same does the new version take its place in one step. If it changed, all
+    of this is done again. A note renamed or deleted meanwhile is not made anew; one that does not wait any more is left alone.
+  - *Another program holds the file* (some let nobody replace a file they have open): the story goes on waiting, the other
+    stories do not wait for it, and the text goes in at a later look. What was heard is remembered while the space is open
+    (`story::Heard`), so the sound is not read again.
+  - *A program that opened the note before the text came, and saves its older copy over it:* that copy still says that the
+    story waits, so at the next look of the background work (within a minute when it is idle) the text goes in again,
+    beside what he wrote there. What such a copy does take away is a correction made to the text in Скриня in between:
+    two programs changing one file at once stay his responsibility (2026-12-15).
+  - *In the window:* a story left open shows its text as soon as it is there (it went on saying «Розшифровую запис…», because the
+    window kept what it had read before); a text that comes while he edits a story does not redraw it, so what he is typing stays.
 - **Voice notes go first** (his words: «нотатки легкі … нафіга користувачу чекати, поки пройде там ціле
   відео»). The background work runs the light steps before every heavy one: stories waiting for their text,
   then voice notes in the parse and speech queues. Audio files are queued at priority 5 (other files 10 for

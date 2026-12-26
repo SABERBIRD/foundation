@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use rusqlite::params;
 use serde_json::{json, Value};
+use skrynia_app_core::story::{Heard, Outcome};
 use skrynia_app_core::{dictate, story, work, Core};
 use skrynia_speech::stand_in::{tokenizer_json, tone, ts, Said, Scripted};
 use skrynia_speech::tokens::Tokenizer;
@@ -236,8 +237,16 @@ fn a_waiting_story_is_read_and_voice_notes_go_first() {
 
     let tk = Tokenizer::from_json(&tokenizer_json()).unwrap();
     let mut engine = Scripted::new((0..5).map(|_| says(&[ts(0.0), 0, 1, 2, ts(1.5)])).collect());
-    let read = story::read_waiting(&core.data, &mut engine, &tk, &AtomicBool::new(false)).unwrap();
-    assert_eq!(read.as_deref(), Some(s.name.as_str()));
+    let mut heard = Heard::default();
+    let read = story::read_waiting(
+        &core.data,
+        &mut engine,
+        &tk,
+        &AtomicBool::new(false),
+        &mut heard,
+    )
+    .unwrap();
+    assert_eq!(read, Outcome::Done(s.name.clone()));
     let s = story::get(&core, &s.name).unwrap();
     assert_eq!(s["waiting"], false, "{s}");
     assert_eq!(s["text"], "Привіт світ.", "{s}");
@@ -250,9 +259,70 @@ fn a_waiting_story_is_read_and_voice_notes_go_first() {
     assert!(body.contains("![["), "the recording stays linked: {body}");
     assert_eq!(work::light_pending(&core.data, &con).0, false);
     // nothing waits: nothing read
-    let none = story::read_waiting(&core.data, &mut engine, &tk, &AtomicBool::new(false)).unwrap();
-    assert_eq!(none, None);
+    let none = story::read_waiting(
+        &core.data,
+        &mut engine,
+        &tk,
+        &AtomicBool::new(false),
+        &mut heard,
+    )
+    .unwrap();
+    assert_eq!(none, Outcome::Nothing);
     let _: Value = story::list(&core);
+}
+
+#[test]
+fn the_text_of_a_story_never_takes_the_place_of_his_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, batch, _) = archive(dir.path());
+    let sound = dictate::wav(&tone(300.0, 2.0), dictate::RATE);
+    let one = note::create(&core.data, Some(batch), Some(&sound), None).unwrap();
+    let two = note::create(&core.data, Some(batch), Some(&sound), None).unwrap();
+    let opened = std::fs::read_to_string(&one.path).unwrap();
+    std::fs::write(&one.path, format!("{opened}це було в Карпатах\n")).unwrap();
+
+    let tk = Tokenizer::from_json(&tokenizer_json()).unwrap();
+    let mut engine = Scripted::new((0..5).map(|_| says(&[ts(0.0), 0, 1, 2, ts(1.5)])).collect());
+    let mut heard = Heard::default();
+    let mut read = || {
+        let got = story::read_waiting(
+            &core.data,
+            &mut engine,
+            &tk,
+            &AtomicBool::new(false),
+            &mut heard,
+        )
+        .unwrap();
+        (got, engine.encoded)
+    };
+
+    // the first note cannot be written (a folder lies where its new version is put together): the second does not wait for it
+    let blocked = one.path.with_file_name(format!(".{}.md.tmp", one.name));
+    std::fs::create_dir(&blocked).unwrap();
+    assert_eq!(read(), (Outcome::Done(two.name.clone()), 2));
+    let (later, _) = read();
+    assert!(
+        matches!(&later, Outcome::Later(why) if why.contains(&one.name)),
+        "{later:?}"
+    );
+    assert!(note::read(&one.path).unwrap().waiting);
+
+    // free again: the text goes in beside his words, and the sound is not read a second time
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(read(), (Outcome::Done(one.name.clone()), 2));
+    assert_eq!(
+        note::read(&one.path).unwrap().text(),
+        "Привіт світ.\n\nце було в Карпатах"
+    );
+
+    // a program that still had the first version open saves it over the text: the text comes back by itself
+    std::fs::write(&one.path, format!("{opened}це було в Карпатах влітку\n")).unwrap();
+    assert_eq!(read(), (Outcome::Done(one.name.clone()), 2));
+    assert_eq!(
+        note::read(&one.path).unwrap().text(),
+        "Привіт світ.\n\nце було в Карпатах влітку"
+    );
+    assert_eq!(read(), (Outcome::Nothing, 2));
 }
 
 #[test]

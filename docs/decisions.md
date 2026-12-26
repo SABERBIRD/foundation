@@ -696,7 +696,8 @@ Build: [rust-core.md](rust-core.md), "The voice story of an import batch".
   words said twice go. Meaning, words, word order and paragraphs never change, and there is no rewriting for
   style («нам не треба стилістично текст прикрашати»). It is done by fixed rules, and tests check that the
   words stay in their order. *(Spelling of his own names, a step of its own before the tidying: planned
-  2026-12-25, see "Voice recognition learns his own words".)*
+  2026-12-25, see "Voice recognition learns his own words".)* A story he typed is tidied the same way when it is saved
+  (2026-12-26, asked about it: «так і повинно бути»).
 - **What was said only proposes.** Dates, places, people, events and aliases heard in the story make cards
   ("these photos are one event", "these fit event X"); nothing is joined until the user says yes, and only the
   photos he ticks. A no and the unticked photos are remembered.
@@ -2503,9 +2504,13 @@ He was told, as a detail of the dictionary, that saved text is not rewritten whe
   answer, and JPEG files are not repacked without his word (processing.md, storage-growth.md); a phone's wrong clock leads to a
   proposal and not to corrected dates (processing.md); "sure merges, splits and removals by itself, later" is withdrawn
   (items 8 and 10 of the review of 2026-12-09).
-- **Found in the code, to be fixed** (rust-core.md, "The voice story of an import batch"): a story he typed loses words and
-  line breaks when it is saved, because it is tidied like a spoken one; and the text of a story that waited for
-  recognition takes the place of what was added to its note in another program meanwhile.
+- **Two places in the code were put to him** (2026-12-26; rust-core.md, "The voice story of an import batch"):
+  - *A story he typed is tidied on saving like a spoken one* («ну», repeats, line breaks, the hyphens of a list go): «так і
+    повинно бути». It stays, as an exception he chose.
+  - *The text of a story that waited for recognition took the place of what was added to its note in another program.* He asked:
+    «Навіть якшо випрафлю файл іншою програмою - незай розшифровка "атомарно" записується і тоді все ж норм буде?» Writing in
+    one step was there already and is not enough: the new version was made without his words. To reading the file again
+    just before, keeping all of his, and writing in one step he answered «Так, зроби». **Built.**
 
 ## Adding a device: the code is an ordinary QR (the user, 2026-12-26 05:39, in the chat)
 

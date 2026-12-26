@@ -116,3 +116,6 @@ S67 A file renamed in the space's folder by hand keeps its labels under the new 
 S68 «Параметри» → «Кошик»: «Стирати файли через» is «30 діб» and «Найбільший розмір» is «Без ліміту» at first, with all of his choices; the note says how much lies in the trash now. «Кошик» says at the top that files go after 30 days, with a link to the setting, and each tile how many days it has left.
 S69 A file that has been in the trash for 10 days and one put there now: choosing «3 дні» asks first, naming 1 file; «Скасувати» leaves «30 діб» and both files; choosing it again and «Стерти» erases the first from the disk, the second stays and says «ще 3 доби». «Журнал змін» has a line «кошик очищено».
 S70 A page «Кошик» left open while a file on it was erased: «Відновити» says the file is erased already, and the file leaves the page.
+
+## The text of a story beside his words (2026-12-26)
+S71 «Розповіді»: words added to a story's file in another program show with its text; while a story is being edited, a text that becomes ready does not take away what he typed, and «Зберегти» keeps all of it.
