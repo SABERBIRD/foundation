@@ -1130,8 +1130,13 @@ def s47(w):
         check(w.js("return !!document.querySelector('#ff-list .it.search.hl')"), f"після «{typed}» перший рядок «Шукати…» не підсвічений")
     w.key(KEY["esc"])
     w.js("const i=document.getElementById('ff-input'); i.value=''; i.dispatchEvent(new Event('input')); i.blur()")
-    # «Додати мітку…» in the selection bar
-    w.click(w.js("return document.querySelectorAll('#hits .hit')[3]"), mods=[KEY["ctrl"]])
+    # «Додати мітку…» in the selection bar, on a file without the label: one that has it is rightly not offered it, and
+    # which files come first depends on the second each was made in
+    have = call_async(w, "invoke('filter_run',{query:{filter:{all:[{label:'Crystal Plus Hester'}]},sort:'newest'},limit:200,offset:0}).then(r=>d(r.files.map(f=>f.id)),(e)=>d(String(e)))")
+    check(isinstance(have, list) and set(ids) <= set(have), f"мітка не на тих файлах, на які її поставлено: {have}")
+    free = w.js("return [...document.querySelectorAll('#hits .hit')].find(h=>!arguments[0].includes(h._hit.id))||null", have)
+    check(free, "немає файлу без мітки")
+    w.click(free, mods=[KEY["ctrl"]])
     w.click(w.find("#search .selbar .selbar-pick > button", 5))
     w.wait("return document.activeElement && document.activeElement.matches('#search .selbar input')", "поле мітки не отримало курсор")
     w.keys("plus")
