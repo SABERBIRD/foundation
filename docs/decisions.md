@@ -1952,8 +1952,10 @@ The assistant asked whether the journal should record the author of every change
 - **Each journal entry records who made the change: the user and the device.** Who added a file, who set a label,
   who removed one, and so on. While there is one user it is always him; when his parents join, nothing is redone
   and his old files never turn into «nobody's». This is what lets «сам приніс — сам забрав» work later.
-- **A user is a key on the device, not an account with us.** No password and no registration on our side. His
-  second device is added by QR code or words (`docs/spaces-and-devices.md` 1.7) and becomes "him" (his key);
+- **A user is a key on the device, not an account with us.** No password and no registration on our side
+  *(2026-12-28: a password of his own space, checked by its keeper, is another thing; see "Each space has its own sign-in,
+  run by its keepers")*. His second device is added by QR code or words (`docs/spaces-and-devices.md` 1.7) and becomes
+  "him" (his key);
   another person is invited into a space and comes with their own key. The optional account of 1.7 (with the paid
   services) does not change this.
 
@@ -2524,10 +2526,10 @@ He was asked which code goes into the docs, an ordinary QR or a hidden one that 
   code for a device without a camera, and a code or words from a device that is already in count as approval at once.
 - **Open: the animation around the code.** He wants to look for one later. Nothing is built from it before he has chosen.
 
-## Each space has its own sign-in, run by its keepers (the user, 2026-12-28, voice call)
+## Each space has its own sign-in, run by its keepers (the user, 2026-12-28, voice call and chat)
 
 To «Тобто це варіант, і можна записати в скриню, правильно?» he added «Такий підхід на майбутнє. Окей, записуй».
-**A direction for later, not built.** His words are quoted from speech recognition, so small slips are possible.
+**A direction for later, not built.** His words from the call are quoted from speech recognition, so small slips are possible.
 
 - **No central server for the whole program, only one for each space:** «центрального не буде в сенсі центрального
   сервера на всю програму, а буде умовно центральний сервер тільки на окремі сховища».
@@ -2538,12 +2540,14 @@ To «Тобто це варіант, і можна записати в скри�
 - **Sign-in and files come together or not at all.** «Ми не будемо покладатися на Google, і ми зможемо
   аутентифікуватися і скачати дані, або не зможемо ні того, ні іншого». A keeper is on the network: both work. No keeper is on
   the network: neither does. Signing in through Google with no keeper on the network would let him in and give him no files.
+- **With no other device at hand, an ordinary password** *(the same day, 17:03, in the chat)*. The old phone is gone, the PC at
+  home is on: the new phone proves that it is his by a password, and the keeper itself checks it. To this proposal he
+  answered: «Пароль норм».
 - **What it changes** ([spaces-and-devices.md](spaces-and-devices.md), 1.7 and 2.6): signing in on a new device leaned
   on our server and the paid services; for a space of his own a keeper now takes that place. Adding a device by a QR
   code or words from a device that is already in stays.
 - **The assistant's remark, not discussed with him:** the list of devices with their public keys can lie in the shared
   folder, secret keys cannot.
 - **Open, he has not decided:**
-  1. How a new phone proves to a keeper that it is his when nothing is at hand to approve it (the old phone is gone,
-     the PC at home is on). A password is one idea (2.6, item 3). Of a recovery key he said that it confuses him.
+  1. What happens when the password is forgotten. Nothing is agreed; of a recovery key he said that it confuses him.
   2. How a new device finds a keeper on the network.
