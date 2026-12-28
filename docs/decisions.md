@@ -568,6 +568,8 @@ places where this meets older entries: section 4, items 7, 9, 10.
   history".)*
 - **Google sign-in is not part of Скриня itself.** It needs our own server, so it comes only together with the
   paid services (cloud keeper, relay), not before. Скриня itself pairs devices by QR code or words.
+  *(2026-12-28, a direction: a space's own keepers run its sign-in, with no Google. See "Each space has its own
+  sign-in, run by its keepers".)*
 
 ## Recognition, subscription, voice and settings (2026-12-11, evening)
 
@@ -2521,3 +2523,27 @@ He was asked which code goes into the docs, an ordinary QR or a hidden one that 
 - **What was agreed about adding a device stands** ([spaces-and-devices.md](spaces-and-devices.md), 1.7): a few words beside the
   code for a device without a camera, and a code or words from a device that is already in count as approval at once.
 - **Open: the animation around the code.** He wants to look for one later. Nothing is built from it before he has chosen.
+
+## Each space has its own sign-in, run by its keepers (the user, 2026-12-28, voice call)
+
+To «Тобто це варіант, і можна записати в скриню, правильно?» he added «Такий підхід на майбутнє. Окей, записуй».
+**A direction for later, not built.** His words are quoted from speech recognition, so small slips are possible.
+
+- **No central server for the whole program, only one for each space:** «центрального не буде в сенсі центрального
+  сервера на всю програму, а буде умовно центральний сервер тільки на окремі сховища».
+- **Keepers do it.** He wants to build into keepers a system that lets in the users or devices of that space. It is
+  not written from scratch: something ready is taken. Which one is not chosen.
+- **What signing in needs is kept in the space itself**, which is already an ordinary folder: «воно ж вже є текою
+  звичайною, тобто це вже місце для зберігання даних».
+- **Sign-in and files come together or not at all.** «Ми не будемо покладатися на Google, і ми зможемо
+  аутентифікуватися і скачати дані, або не зможемо ні того, ні іншого». A keeper is on the network: both work. No keeper is on
+  the network: neither does. Signing in through Google with no keeper on the network would let him in and give him no files.
+- **What it changes** ([spaces-and-devices.md](spaces-and-devices.md), 1.7 and 2.6): signing in on a new device leaned
+  on our server and the paid services; for a space of his own a keeper now takes that place. Adding a device by a QR
+  code or words from a device that is already in stays.
+- **The assistant's remark, not discussed with him:** the list of devices with their public keys can lie in the shared
+  folder, secret keys cannot.
+- **Open, he has not decided:**
+  1. How a new phone proves to a keeper that it is his when nothing is at hand to approve it (the old phone is gone,
+     the PC at home is on). A password is one idea (2.6, item 3). Of a recovery key he said that it confuses him.
+  2. How a new device finds a keeper on the network.

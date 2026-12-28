@@ -7,6 +7,7 @@ changes how Скриня keeps a space on several devices.
 Sections 1.10–1.20, 2.10–2.11 and the changes to 1.4, 1.6, 1.7 and 1.8 were added after the evening call of
 2026-12-11. Sections 1.21–1.23 come from the calls of 2026-12-12. Sections 1.24–1.25 come from the chat and call of 2026-12-15. Section 1.26 comes from the chat of 2026-12-16.
 Section 1.27 and the open question 2.12 come from the voice call of 2026-12-19; 1.27 changes 1.14 and 2.2 (3).
+A direction for signing in through the keepers of a space (1.7, 2.6) comes from the voice call of 2026-12-28.
 
 - **Section 1** is what the user agreed to or said himself. The short entries are in
   [decisions.md](decisions.md) under "Spaces and devices (2026-12-11)".
@@ -107,6 +108,13 @@ the rest through Скриня. In code the traveller may be called a thin client
 - *(Evening call, 2026-12-11.)* **Google sign-in is not part of Скриня itself.** It needs our own server, so it
   comes only together with the paid services (cloud keeper, relay), not before. Скриня itself pairs devices by a
   QR code or words.
+- *(Voice call, 2026-12-28. A **direction** for later, not built.)* **A space has its own sign-in, and its keepers
+  run it.** For a space of his own, the part of the server in signing in is played by a keeper, so neither a server
+  for the whole program nor Google is needed for it. A keeper on the network gives both the sign-in and the files; with
+  no keeper on the network there is neither. What signing in needs is kept in the space itself. Adding a device by a
+  QR code or words from a device that is already in stays as it is. How a new device proves who it is when no other
+  device is at hand, and how it finds a keeper, are open: 2.6. Whole entry: decisions.md, "Each space has its own
+  sign-in, run by its keepers".
 
 - Adding a device is as easy as in Telegram or Obsidian. Both ways are allowed:
   1. from a device that is already in: "Add device" shows a few words and a QR code *(2026-12-26: an ordinary QR that an
@@ -542,10 +550,20 @@ keeper until keepers are named. Open: is the spread-out mode without keepers sti
    password unlocks on the new device (the OPAQUE protocol, encryption from libsodium). The home device must be
    on for the new one to get the spaces. A forgotten password cannot be restored by the server, so a recovery
    phrase of 12 words, as in crypto wallets.
+   *(2026-12-28, a direction: for a space of his own the server in this item is a keeper of that space, 1.7. The
+   recovery phrase is not agreed: he said that talk of recovery keys confuses him.)*
 4. Words for adding a device: the Magic Wormhole approach.
 5. An unapproved device is dropped after some time, for example a day. The user did not object, did not confirm.
 6. A setting where a login on a new device only sends a notice instead of waiting for "Yes, it's me". The user
    raised it himself and noted it is less safe (an owner who is offline sees nothing).
+7. *(2026-12-28.)* **Open: how a new phone proves to a keeper that it is his** when nothing is at hand to approve
+   it, for example the old phone is gone and the PC at home is on. The password of item 3, checked by the keeper itself,
+   is one idea. Not decided.
+8. *(2026-12-28.)* **Open: how a new device finds a keeper on the network** (2.7 has the ways devices reach each
+   other). Not decided.
+9. *(2026-12-28, the assistant's remark, not discussed with him.)* The list of the space's devices with their public
+   keys can lie in the shared folder. Secret keys cannot: everyone who has the folder could read them, and files at
+   rest are not encrypted (1.9).
 
 ### 2.7 Transfer and relays
 
