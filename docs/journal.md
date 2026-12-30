@@ -152,7 +152,7 @@ changed. *(Until now nothing noticed such changes: a file renamed by hand turned
 - Скриня changes nothing in the folder because of a look. A missing file is never brought back by Скриня (2.2 (4)).
 - With one device there is nothing to ask about a missing file. The question of 2.2 (4), "only here or everywhere",
   belongs to the step that carries files between devices, and so does a guard there against passing on a mass
-  disappearance.
+  disappearance. How that guard should work: [decisions.md](decisions.md), "A brake on mass changes" (2026-12-30, planned).
 
 ## 5. How two journals become one picture
 

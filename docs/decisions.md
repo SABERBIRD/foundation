@@ -2020,6 +2020,8 @@ The assistant asked whether the journal should record the author of every change
 - Changes go field by field; when two edits meet, the newest wins and the old value stays in the history.
   (For a whole file the same holds: see "Switching spaces, the all-spaces view, and file versions as history".)
 - A delete that comes from elsewhere moves the file to the trash, never erases it.
+- A mass change or disappearance is not passed on without his word (2026-12-30, planned: "A brake on mass changes", at the
+  end of this file).
 - Data that leaves the device is encrypted in transit (rule of 2026-12-12).
 
 **Risk**
@@ -2560,3 +2562,22 @@ To «Тобто це варіант, і можна записати в скри�
 - **Open, he has not decided:**
   1. What happens when the password is forgotten. Nothing is agreed; of a recovery key he said that it confuses him.
   2. How a new device finds a keeper on the network.
+
+## A brake on mass changes, and ready parts for clouds (the user, 2026-12-30, chat)
+
+To two proposals of the assistant he answered «Запиши обидві ідеї тоді, так?». **Both are for later, nothing is built.**
+
+- **A brake on mass changes.** When a large part of a space's files changes or disappears at once, the connector that carries
+  files between devices does not pass this on by itself. It stops these changes and asks first; other changes go on as usual.
+  - *What for:* a program that rewrites or erases everything, a folder deleted by mistake, a disk that fails. Without the
+    brake the same would come to every other device.
+  - *When it stops (a starting proposal, not decided):* more than 20 files and also more than half of the files on this
+    device. Whether these numbers fit a large archive has to be checked when it is built: half of tens of
+    thousands of photos is a lot to lose before the first question.
+  - *What stays as agreed:* a missing or suddenly empty folder is no deletion at all ([journal.md](journal.md), section 4), and a
+    delete that comes from another device goes to the trash.
+  - It holds for every connector that syncs, ours included.
+- **Clouds through ready parts.** If a connector to cloud storage is made one day, the talking to each service is not written
+  by us: a ready, proven library that already knows many services is taken. This makes the rule of 2026-12-19 ("the heavy part
+  comes from ready, proven libraries") definite for clouds. Open: which one, and whether it can run inside Скриня on phones too,
+  because a separate program beside Скриня is not allowed.
