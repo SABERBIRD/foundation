@@ -326,6 +326,70 @@ fn the_text_of_a_story_never_takes_the_place_of_his_words() {
 }
 
 #[test]
+fn his_correction_comes_back_after_a_restart_and_with_no_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, batch, _) = archive(dir.path());
+    let sound = dictate::wav(&tone(300.0, 2.0), dictate::RATE);
+    let s = note::create(&core.data, Some(batch), Some(&sound), None).unwrap();
+    let opened = std::fs::read_to_string(&s.path).unwrap();
+    let tk = Tokenizer::from_json(&tokenizer_json()).unwrap();
+    let mut engine = Scripted::new((0..5).map(|_| says(&[ts(0.0), 0, 1, 2, ts(1.5)])).collect());
+    let mut read = |heard: &mut Heard| {
+        let got = story::read_waiting(&core.data, &mut engine, &tk, &AtomicBool::new(false), heard)
+            .unwrap();
+        (got, engine.encoded)
+    };
+    assert_eq!(
+        read(&mut Heard::default()),
+        (Outcome::Done(s.name.clone()), 1)
+    );
+    let body = story::get(&core, &s.name).unwrap()["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    story::edit(
+        &core,
+        &s.name,
+        &body.replace("Привіт світ", "Привіт, світе"),
+    )
+    .unwrap();
+    assert_eq!(story::put_back(&core.data), Outcome::Nothing);
+
+    // the older copy is saved over it; nothing is known of what was heard, as after a restart
+    let right = "Привіт, світе.\n\nдописане";
+    std::fs::write(&s.path, format!("{opened}дописане\n")).unwrap();
+    assert_eq!(story::waiting(&core), 1);
+    assert!(!story::unheard(&core.data));
+    assert_eq!(story::put_back(&core.data), Outcome::Done(s.name.clone()));
+    assert_eq!(story::get(&core, &s.name).unwrap()["text"], right);
+    assert_eq!(story::waiting(&core), 0);
+    // the work that reads recordings does the same, and the sound is not read again
+    std::fs::write(&s.path, format!("{opened}дописане\n")).unwrap();
+    assert_eq!(
+        read(&mut Heard::default()),
+        (Outcome::Done(s.name.clone()), 1)
+    );
+    assert_eq!(story::get(&core, &s.name).unwrap()["text"], right);
+
+    // held by another program: it waits, and another story is read meanwhile
+    let two = note::create(&core.data, Some(batch), Some(&sound), None).unwrap();
+    std::fs::write(&s.path, &opened).unwrap();
+    let blocked = s.path.with_file_name(format!(".{}.md.tmp", s.name));
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(matches!(story::put_back(&core.data), Outcome::Later(why) if why.contains(&s.name)));
+    assert!(story::unheard(&core.data));
+    let mut heard = Heard::default();
+    assert_eq!(read(&mut heard), (Outcome::Done(two.name.clone()), 2));
+    assert!(matches!(read(&mut heard), (Outcome::Later(_), 2)));
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(story::put_back(&core.data), Outcome::Done(s.name.clone()));
+    assert_eq!(
+        story::get(&core, &s.name).unwrap()["text"],
+        "Привіт, світе."
+    );
+}
+
+#[test]
 fn an_imported_voice_note_is_read_before_other_files() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("файли");

@@ -903,10 +903,30 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
     (`story::Heard`), so the sound is not read again.
   - *A program that opened the note before the text came, and saves its older copy over it:* that copy still says that the
     story waits, so at the next look of the background work (within a minute when it is idle) the text goes in again,
-    beside what he wrote there. What such a copy does take away is a correction made to the text in Скриня in between:
-    two programs changing one file at once stay his responsibility (2026-12-15).
+    beside what he wrote there, **with the corrections he made to it in Скриня** (his word, 2026-12-30: «Повертай мою правку»;
+    built the same day, `note::put_back`, below).
   - *In the window:* a story left open shows its text as soon as it is there (it went on saying «Розшифровую запис…», because the
     window kept what it had read before); a text that comes while he edits a story does not redraw it, so what he is typing stays.
+- **His correction comes back, not the text first heard** (built 2026-12-30).
+  - *What is remembered:* the note's body as Скриня saved it last (the text put in, or his edit in the window), and the body as it
+    was while the story waited. It lies in `.skrynia/stories/text/<recording>.json`, so it outlives a restart. It is not in the
+    journal, it is only for this, and the story itself is its note.
+  - *When it is used:* only when the note on the disk says again that it waits, though its text was there. An edit in Скриня, or
+    of the newest version in another program, is saved as before and nothing is put back.
+  - *What comes back:* every line that was saved since the story waited, in its order, under the recording's link. The lines the
+    note had while it waited are his own, and the copy decides about them, so they are not put in a second time. What he
+    added in that copy stays, letter for letter. A text he took out in Скриня stays out.
+  - *Mixed text:* a line of his own that he changed or moved in Скриня may be there twice, as the copy has it and as he left it. No line
+    disappears.
+  - *Whose text:* it goes by the recording, its size and the moment the story was told, so a renamed note finds its text,
+    and a copy of the note or a later recording under the same name does not get another's. When he deletes a story with its
+    recording, what is remembered of it is deleted at the next saving of any story.
+  - *No model is needed*, and no sound: the text comes back also where neither is there any more.
+  - *What it does not catch:* a program that opened the note after the text came and saves that older version. Its head says
+    that the text is there, so the file looks like any edit of his, and it stands. The same for a correction made in
+    another program and not in Скриня: it is not remembered.
+  - *Not solved, seen in the code:* «Зберегти» in the window puts the whole text of the field in place of the note's body, without
+    looking whether the file changed since «Редагувати» was pressed. What another program saved in between is lost.
 - **Voice notes go first** (his words: «нотатки легкі … нафіга користувачу чекати, поки пройде там ціле
   відео»). The background work runs the light steps before every heavy one: stories waiting for their text,
   then voice notes in the parse and speech queues. Audio files are queued at priority 5 (other files 10 for

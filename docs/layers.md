@@ -45,6 +45,7 @@ about, his answer stands whatever that number is.
 | What duplicates learned from | `user_answers` (`dups_example`) | the learned weights, `meta.dups_weights` |
 | Record of decisions | `decisions` (with what was on the screen) | `decision_proposals` |
 | Notes, dictation, stories, slices, the text of a label | files in the space | nothing is written into them after they are made |
+| The last text of a story, for when an older copy is saved over it (`.skrynia/stories/text`) | his corrections, as he saved them | the text as it was heard, until he edits it |
 | Text in pictures and speech, descriptions, looks, previews, copies found, groups | — | `results`, `embeddings`, `search`, the cache |
 | Settings of the device | files of the device; rows of `meta` (work on battery, the bin) | what the device check measured, in files of its own |
 

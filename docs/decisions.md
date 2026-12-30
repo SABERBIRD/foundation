@@ -2515,6 +2515,11 @@ He was told, as a detail of the dictionary, that saved text is not rewritten whe
     «Навіть якшо випрафлю файл іншою програмою - незай розшифровка "атомарно" записується і тоді все ж норм буде?» Writing in
     one step was there already and is not enough: the new version was made without his words. To reading the file again
     just before, keeping all of his, and writing in one step he answered «Так, зроби». **Built.**
+- **An older copy saved over a story by another program does not cost him his correction** (2026-12-30, in the chat; rust-core.md, the
+  same section). Until then the text first heard came back and his correction of it was lost. His words: «Повертай мою правку»;
+  and before the work: «тіки це нічого в інших випадках не поламає?» He was told, and the tests check: it works only when such a copy wiped a
+  text that was there; ordinary edits stay as they are; a text he took out in Скриня does not come back; what he added in
+  the other program stays; when his words and the text were mixed, some lines may repeat, but nothing disappears. **Built.**
 
 ## Adding a device: the code is an ordinary QR (the user, 2026-12-26 05:39, in the chat)
 

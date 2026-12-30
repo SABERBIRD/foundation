@@ -24,9 +24,13 @@
 //!
 //! The answers to proposals live in the service folder, `.skrynia/stories/<name>.json` (which proposals
 //! he said «ні» to), so a «ні» is not asked again.
+//!
+//! The text of a story as Скриня saved it last is remembered in `.skrynia/stories/text/<recording>.json`
+//! ([`Kept`]): another program may still show the note from before the text and save that older copy over it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::{json, Map, Value};
 use skrynia_slices::front::{self, Doc};
@@ -213,25 +217,56 @@ pub fn create(
 /// letter, and the text goes under the recording's link. `None`, with nothing written, when the note does not wait any
 /// more or is gone (renamed, deleted).
 pub fn set_text(story: &Story, text: &str) -> Res<Option<Story>> {
-    set_text_while(story, text, || {})
+    let _one = one_at_a_time();
+    set_text_while(story, |_| text.to_string(), || {})
+}
+
+/// Another program saved a copy of the note from before its text over it, so the note waits again though its text was
+/// there: put back what that copy took away, with his corrections, beside all that the copy holds (as [`set_text`]
+/// does). `None` when nothing is remembered for this note, or it does not wait any more.
+pub fn put_back(story: &Story) -> Res<Option<Story>> {
+    let _one = one_at_a_time();
+    let Some(kept) = Kept::of(story) else {
+        return Ok(None);
+    };
+    set_text_while(story, |now| kept.lost_in(now), || {})
+}
+
+/// Whether [`put_back`] has the text of this story, so that its recording need not be read.
+pub fn remembered(story: &Story) -> bool {
+    Kept::of(story).is_some()
+}
+
+/// The note and what is remembered of it change together: an edit in the window and the background work take turns.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How many times a note that changes under our hands is read again before the text is left for later.
 const TRIES: usize = 20;
 
-/// [`set_text`], with something that happens between reading the note and writing it (for the tests).
-fn set_text_while(story: &Story, text: &str, mut meanwhile: impl FnMut()) -> Res<Option<Story>> {
+/// Put `text` (made from the note's body as it is now) into the note that waits for it, with something that happens
+/// between reading the note and writing it (for the tests).
+fn set_text_while(
+    story: &Story,
+    text: impl Fn(&str) -> String,
+    mut meanwhile: impl FnMut(),
+) -> Res<Option<Story>> {
     for _ in 0..TRIES {
         let raw = match std::fs::read_to_string(&story.path) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(err(e)),
         };
-        let Some(new) = with_text(&raw, text) else {
+        let before = front::parse(&raw).map(|d| d.body).unwrap_or_default();
+        let Some(new) = with_text(&raw, &text(&before)) else {
             return Ok(None);
         };
         meanwhile();
         if front::swap(&story.path, &raw, &new)? {
+            let body = front::parse(&new).map(|d| d.body).unwrap_or_default();
+            Kept::remember(story, Some(before), body);
             return read(&story.path).map(Some);
         }
     }
@@ -275,6 +310,13 @@ fn with_text(raw: &str, text: &str) -> Option<String> {
     Some(front::render(&doc))
 }
 
+/// Whether the line has the link to the recording `audio`.
+fn links_to(line: &str, audio: &str) -> bool {
+    line.split(&format!("![[{audio}"))
+        .skip(1)
+        .any(|rest| rest.starts_with(['|', '#', ']']))
+}
+
 /// `body` with `text` under the recording's link (at the end when he took the link out); not a letter of `body` goes.
 fn beside(body: &str, audio: Option<&str>, text: &str, eol: &str) -> String {
     fn lines(s: &str) -> Vec<&str> {
@@ -288,13 +330,9 @@ fn beside(body: &str, audio: Option<&str>, text: &str, eol: &str) -> String {
     let text = text.trim().replace("\r\n", "\n").replace('\n', eol);
     let mut at = 0;
     let link = audio.and_then(|a| {
-        let link = format!("![[{a}");
         body.split_inclusive('\n').find_map(|l| {
             at += l.len();
-            l.split(&link)
-                .skip(1)
-                .any(|rest| rest.starts_with(['|', '#', ']']))
-                .then_some(at)
+            links_to(l, a).then_some(at)
         })
     });
     let (before, after) = body.split_at(link.unwrap_or(body.len()));
@@ -327,6 +365,7 @@ fn beside(body: &str, audio: Option<&str>, text: &str, eol: &str) -> String {
 
 /// Save the note's body as the user edited it (the link line is his to keep or move).
 pub fn set_body(story: &Story, body: &str) -> Res<Story> {
+    let _one = one_at_a_time();
     let mut doc = front::read(&story.path)?;
     if !body.trim().is_empty() {
         doc.head.insert("text".into(), json!("ready"));
@@ -337,7 +376,195 @@ pub fn set_body(story: &Story, body: &str) -> Res<Story> {
         format!("{body}\n")
     };
     front::write(&story.path, &doc)?;
+    if doc.head.get("text").and_then(Value::as_str) != Some("waiting") {
+        let before = Kept::of(story).and_then(|k| k.before);
+        Kept::remember(story, before, doc.body);
+    }
     read(&story.path)
+}
+
+/// The text of a story as Скриня saved it last: when it was heard, or when he edited it in the window. It is only for
+/// [`put_back`]; the story is its note.
+struct Kept {
+    /// The note's name, the story's `recorded` and the size of the recording: a recording made later under the same
+    /// name is another story.
+    note: String,
+    recorded: String,
+    size: Option<u64>,
+    /// The note's body as it was while it waited: what an older copy of it still has. `None` when nobody saw it (the
+    /// text came before this was kept).
+    before: Option<String>,
+    /// The body as Скриня saved it last.
+    body: String,
+    /// The recording's name.
+    audio: String,
+}
+
+impl Kept {
+    fn folder(story: &Story) -> Option<PathBuf> {
+        Some(service(story.path.parent()?.parent()?).join("text"))
+    }
+
+    /// By the recording and not by the note, which he may rename.
+    fn file(story: &Story) -> Option<PathBuf> {
+        let audio = story.audio.as_deref()?;
+        // the head is his to write: a name and nothing that leads elsewhere
+        let plain = !audio.contains(['/', '\\', ':']) && !audio.starts_with('.');
+        plain.then_some(Self::folder(story)?.join(format!("{audio}.json")))
+    }
+
+    fn read(path: &Path, audio: &str) -> Option<Kept> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        let s = |k: &str| v[k].as_str().map(str::to_string);
+        Some(Kept {
+            note: s("note")?,
+            recorded: s("recorded")?,
+            size: v["size"].as_u64(),
+            before: s("before"),
+            body: s("body")?,
+            audio: audio.to_string(),
+        })
+    }
+
+    /// Whether these are the words of another note about the same recording (he made a copy of the note).
+    fn of_another(&self, story: &Story) -> bool {
+        self.note != story.name
+            && story
+                .path
+                .with_file_name(format!("{}.md", self.note))
+                .exists()
+    }
+
+    /// What is remembered of this very story.
+    fn of(story: &Story) -> Option<Kept> {
+        let kept = Self::read(&Self::file(story)?, story.audio.as_deref()?)?;
+        let size = size_of(story);
+        let same = kept.recorded == story.recorded
+            && (size.is_none() || kept.size.is_none() || size == kept.size)
+            && !kept.of_another(story);
+        same.then_some(kept)
+    }
+
+    /// Remember the story as it was just saved. When that fails nothing is remembered: the note itself is whole, and an
+    /// older text must not come back in place of this one.
+    fn remember(story: &Story, before: Option<String>, body: String) {
+        let (Some(path), Some(audio)) = (Self::file(story), story.audio.as_deref()) else {
+            return;
+        };
+        let old = Self::read(&path, audio).filter(|k| k.recorded == story.recorded);
+        if old.as_ref().is_some_and(|k| k.of_another(story)) {
+            return;
+        }
+        let text = json!({
+            "format": 1, "note": story.name, "recorded": story.recorded,
+            "size": size_of(story).or(old.and_then(|k| k.size)), "before": before, "body": body,
+        });
+        let tmp = path.with_extension("json.tmp");
+        let written = std::fs::create_dir_all(path.parent().unwrap())
+            .and_then(|()| std::fs::write(&tmp, serde_json::to_string_pretty(&text).unwrap()))
+            .and_then(|()| std::fs::rename(&tmp, &path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&path);
+        }
+        Self::forget_deleted(story);
+    }
+
+    /// The words of a story he deleted do not stay behind: neither its recording nor a note about it is there.
+    fn forget_deleted(story: &Story) {
+        let (Some(folder), Some(stories)) = (Self::folder(story), story.path.parent()) else {
+            return;
+        };
+        let mut named: Option<BTreeSet<String>> = None;
+        for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let Some(audio) = file.strip_suffix(".json") else {
+                continue;
+            };
+            if stories.join(audio).exists() {
+                continue;
+            }
+            let named = named.get_or_insert_with(|| {
+                let notes = front::markdown_files(stories);
+                notes
+                    .iter()
+                    // a note that cannot be read now may be the one
+                    .map(|p| read(p).map(|s| s.audio))
+                    .flat_map(|a| a.unwrap_or(Some(String::new())))
+                    .collect()
+            });
+            if !named.contains(audio) && !named.contains("") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// What an older copy of the note took away: every line saved since the story waited, his corrections among them.
+    /// The lines it had while it waited are his own, and what he did with them in that copy stands; the recording's link
+    /// is one of them wherever he moved it.
+    fn lost_in(&self, now: &str) -> String {
+        fn words(s: &str) -> Vec<&str> {
+            s.lines().map(str::trim_end).collect()
+        }
+        let player = |l: &str| {
+            let l = l.trim();
+            l.starts_with("![[")
+                && l.ends_with("]]")
+                && l.matches("]]").count() == 1
+                && links_to(l, &self.audio)
+        };
+        let mut old = words(self.before.as_deref().unwrap_or(now));
+        old.retain(|l| !player(l));
+        let body = words(&self.body);
+        let own = common(&old, &body);
+        let mut out: Vec<&str> = Vec::new();
+        let mut skipped = false;
+        for (line, own) in body.iter().zip(own) {
+            if own || player(line) {
+                skipped = true;
+            } else if !(line.trim().is_empty() && skipped) {
+                // the empty lines after a line that is left out go with it
+                skipped = false;
+                out.push(line);
+            }
+        }
+        out.join("\n").trim().to_string()
+    }
+}
+
+fn size_of(story: &Story) -> Option<u64> {
+    std::fs::metadata(story.audio_path()?).ok().map(|m| m.len())
+}
+
+/// Which lines of `new` were in `old` already, in the same order (the longest common run of lines; empty lines do not
+/// count).
+fn common(old: &[&str], new: &[&str]) -> Vec<bool> {
+    let full =
+        |v: &[&str]| -> Vec<usize> { (0..v.len()).filter(|&i| !v[i].trim().is_empty()).collect() };
+    let (a, b) = (full(old), full(new));
+    let mut len = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for (i, &x) in a.iter().enumerate() {
+        for (j, &y) in b.iter().enumerate() {
+            len[i + 1][j + 1] = if old[x] == new[y] {
+                len[i][j] + 1
+            } else {
+                len[i][j + 1].max(len[i + 1][j])
+            };
+        }
+    }
+    let mut out = vec![false; new.len()];
+    let (mut i, mut j) = (a.len(), b.len());
+    while i > 0 && j > 0 {
+        if old[a[i - 1]] == new[b[j - 1]] {
+            out[b[j - 1]] = true;
+            (i, j) = (i - 1, j - 1);
+        } else if len[i - 1][j] >= len[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    out
 }
 
 /// Tie the story to a batch (a story told before or after the import).
@@ -399,11 +626,12 @@ pub fn decline(data: &Path, story: &Story, key: &str) -> Res<()> {
     std::fs::rename(&tmp, &p).map_err(err)
 }
 
-/// Stories whose recording waits for its text, oldest first (the background work takes them first).
+/// Stories that wait for their text and can have it, from the recording or from what is remembered, oldest first (the
+/// background work takes them first).
 pub fn waiting(data: &Path) -> Vec<Story> {
     let mut v: Vec<Story> = list(data)
         .into_iter()
-        .filter(|s| s.waiting && s.audio_path().is_some_and(|p| p.is_file()))
+        .filter(|s| s.waiting && (s.audio_path().is_some_and(|p| p.is_file()) || remembered(s)))
         .collect();
     v.reverse();
     v
@@ -552,12 +780,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (s, raw) = waits(tmp.path());
         let mut n = 0;
-        let s = set_text_while(&s, "Почуте.", || {
-            n += 1;
-            if n <= 2 {
-                std::fs::write(&s.path, format!("{raw}моє {n}\n")).unwrap();
-            }
-        })
+        let s = set_text_while(
+            &s,
+            |_| "Почуте.".into(),
+            || {
+                n += 1;
+                if n <= 2 {
+                    std::fs::write(&s.path, format!("{raw}моє {n}\n")).unwrap();
+                }
+            },
+        )
         .unwrap()
         .unwrap();
         assert_eq!((n, s.text().as_str()), (3, "Почуте.\n\nмоє 2"));
@@ -566,10 +798,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (s, raw) = waits(tmp.path());
         let mut n = 0;
-        let e = set_text_while(&s, "Почуте.", || {
-            n += 1;
-            std::fs::write(&s.path, format!("{raw}моє {n}\n")).unwrap();
-        });
+        let e = set_text_while(
+            &s,
+            |_| "Почуте.".into(),
+            || {
+                n += 1;
+                std::fs::write(&s.path, format!("{raw}моє {n}\n")).unwrap();
+            },
+        );
         assert!(e.is_err());
         assert_eq!(
             std::fs::read_to_string(&s.path).unwrap(),
@@ -584,9 +820,11 @@ mod tests {
 
         // renamed or deleted at that moment: nothing is written under the old name
         let to = s.path.with_file_name("Карпати.md");
-        let gone = set_text_while(&s, "Почуте.", || {
-            std::fs::rename(&s.path, &to).unwrap()
-        });
+        let gone = set_text_while(
+            &s,
+            |_| "Почуте.".into(),
+            || std::fs::rename(&s.path, &to).unwrap(),
+        );
         assert_eq!(gone, Ok(None));
         assert!(!s.path.exists());
         let s = waiting(tmp.path()).remove(0);
@@ -611,6 +849,277 @@ mod tests {
             set_text(&s, "Почуте.").unwrap().unwrap().text(),
             "Почуте.\n\nдописане"
         );
+    }
+
+    /// A story with its text in, his own line written while it waited, and the copy that another program still shows.
+    fn heard(data: &Path) -> (Story, String) {
+        let (s, raw) = waits(data);
+        let open = raw + "моє\n";
+        std::fs::write(&s.path, &open).unwrap();
+        let s = set_text(&s, "Ми йшли три дні.\n\nБув дощь.")
+            .unwrap()
+            .unwrap();
+        (s, open)
+    }
+
+    /// He edits the story in the window: `from` becomes `to`.
+    fn edits(s: &Story, from: &str, to: &str) -> Story {
+        let now = read(&s.path).unwrap();
+        assert!(now.body.contains(from), "{}", now.body);
+        set_body(&now, &now.body.replace(from, to)).unwrap()
+    }
+
+    /// Another program saves `copy` over the note, and the next look of the background work comes.
+    fn saved_over(s: &Story, copy: &str) -> String {
+        std::fs::write(&s.path, copy).unwrap();
+        let back = put_back(&read(&s.path).unwrap()).unwrap().unwrap();
+        assert!(!back.waiting);
+        back.text()
+    }
+
+    #[test]
+    fn his_correction_comes_back_and_not_the_text_first_heard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        edits(&s, "дощь", "дощ");
+        let more = format!("{open}дописане\n");
+        let right = "Ми йшли три дні.\n\nБув дощ.\n\nмоє\nдописане";
+        assert_eq!(saved_over(&s, &more), right);
+        // the program saves again and again, also after another correction
+        assert_eq!(saved_over(&s, &more), right);
+        edits(&s, "три дні", "чотири дні");
+        assert_eq!(
+            saved_over(&s, &format!("{more}ще\n")),
+            "Ми йшли чотири дні.\n\nБув дощ.\n\nмоє\nдописане\nще"
+        );
+        // not a letter of what that program saved is gone
+        let now = std::fs::read_to_string(&s.path).unwrap();
+        assert_eq!(
+            now.replace("Ми йшли чотири дні.\n\nБув дощ.\n\n", "")
+                .replace("text: ready", "text: waiting"),
+            format!("{more}ще\n")
+        );
+        // with no correction it is the text that was heard, and the recording is not needed
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        std::fs::remove_file(s.audio_path().unwrap()).unwrap();
+        std::fs::write(&s.path, &open).unwrap();
+        assert_eq!(waiting(tmp.path()).len(), 1);
+        assert_eq!(
+            saved_over(&s, &open),
+            "Ми йшли три дні.\n\nБув дощь.\n\nмоє"
+        );
+    }
+
+    #[test]
+    fn only_a_copy_without_the_text_brings_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, _) = heard(tmp.path());
+        let s = edits(&s, "дощь", "дощ");
+        // he changes the newest version in another program, takes the text out there too: his file as he saved it
+        let raw = std::fs::read_to_string(&s.path).unwrap();
+        for his in [
+            raw.replace("дощ", "сніг"),
+            raw.replace("Ми йшли три дні.\n\nБув дощ.\n\n", ""),
+        ] {
+            assert_ne!(his, raw);
+            std::fs::write(&s.path, &his).unwrap();
+            assert!(waiting(tmp.path()).is_empty());
+            assert_eq!(put_back(&read(&s.path).unwrap()), Ok(None));
+            assert_eq!(std::fs::read_to_string(&s.path).unwrap(), his);
+        }
+        // and the next edit in the window starts from what he did there
+        std::fs::write(&s.path, raw.replace("дощ", "сніг")).unwrap();
+        let s = edits(&s, "три", "чотири");
+        assert_eq!(s.text(), "Ми йшли чотири дні.\n\nБув сніг.\n\nмоє");
+    }
+
+    #[test]
+    fn a_text_he_took_out_stays_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        edits(&s, "Ми йшли три дні.\n\nБув дощь.\n\n", "");
+        assert_eq!(
+            saved_over(&s, &format!("{open}дописане\n")),
+            "моє\nдописане"
+        );
+        assert!(waiting(tmp.path()).is_empty());
+        // a part of it, or everything there was
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        let s = edits(&s, "Ми йшли три дні.\n\n", "");
+        assert_eq!(saved_over(&s, &open), "Був дощь.\n\nмоє");
+        set_body(&s, "").unwrap();
+        assert_eq!(saved_over(&s, &open), "моє");
+    }
+
+    #[test]
+    fn nothing_he_wrote_in_the_window_is_lost_when_his_words_and_the_text_are_mixed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        let link = open.lines().find(|l| l.starts_with("![[")).unwrap();
+        // his line joined to the text, a new one between, the text turned round
+        let mixed =
+            format!("вступ\n{link}\n\nБув дощ, моє.\nнове\n\n- раз\n- два\n\nМи йшли три дні.\n");
+        set_body(&s, &mixed).unwrap();
+        let now = saved_over(&s, &format!("{open}дописане\n"));
+        assert_eq!(
+            now,
+            "вступ\nБув дощ, моє.\nнове\n\n- раз\n- два\n\nМи йшли три дні.\n\nмоє\nдописане"
+        );
+        // one player, not two
+        let raw = std::fs::read_to_string(&s.path).unwrap();
+        assert_eq!(raw.matches("![[").count(), 1, "{raw}");
+        // his own line that he did not touch is not doubled, wherever it stands
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        let around = format!("моє\n\n{link}\n\nБув дощ.\n\nкінець\n");
+        set_body(&s, &around).unwrap();
+        assert_eq!(saved_over(&s, &open), "Був дощ.\n\nкінець\n\nмоє");
+    }
+
+    #[test]
+    fn whatever_he_did_no_line_disappears() {
+        let mut seed = 7u32;
+        let mut pick = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % n
+        };
+        let mut some = |of: &[&str], n: usize| -> Vec<String> {
+            (0..n).map(|_| of[pick(of.len())].to_string()).collect()
+        };
+        for round in 0..3000 {
+            let n = round % 7;
+            let before = some(&["а", "б", "", "![[з.wav]]"], n);
+            let body = some(
+                &["а", "б", "в", "г", "", "![[з.wav]]", "![[фото.jpg]]"],
+                1 + round % 11,
+            );
+            let copy = [before.clone(), some(&["а", "д", ""], round % 3)]
+                .concat()
+                .join("\n");
+            let kept = Kept {
+                note: String::new(),
+                recorded: String::new(),
+                size: None,
+                before: (round % 5 != 0).then(|| before.join("\n")),
+                body: body.join("\n"),
+                audio: "з.wav".into(),
+            };
+            let now = beside(&copy, Some("з.wav"), &kept.lost_in(&copy), "\n");
+            let has = |l: &str| now.lines().any(|x| x == l);
+            for l in body.iter().filter(|l| *l != "![[з.wav]]") {
+                assert!(
+                    l.is_empty() || has(l),
+                    "{l:?} of {body:?} is not in {now:?}"
+                );
+            }
+            // the copy stands as it was saved, with one piece put in at one place
+            let old: Vec<&str> = copy.lines().filter(|l| !l.is_empty()).collect();
+            let new: Vec<&str> = now.lines().filter(|l| !l.is_empty()).collect();
+            let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+            let end = old
+                .iter()
+                .rev()
+                .zip(new.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            assert!(start + end >= old.len(), "{copy:?} became {now:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_from_before_this_was_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        let forget = || std::fs::remove_dir_all(service(tmp.path()).join("text")).unwrap();
+        // nothing is remembered: the recording is read again, as before
+        forget();
+        std::fs::write(&s.path, &open).unwrap();
+        assert!(!remembered(&s));
+        assert_eq!(put_back(&s), Ok(None));
+        // the first edit is enough, though nobody saw how the note was while it waited
+        let s = set_text(&s, "Був дощь.").unwrap().unwrap();
+        forget();
+        edits(&s, "дощь", "дощ");
+        assert_eq!(
+            saved_over(&s, &format!("{open}дописане\n")),
+            "Був дощ.\n\nмоє\nдописане"
+        );
+        // what does not read is as good as nothing
+        std::fs::write(Kept::file(&s).unwrap(), "{").unwrap();
+        assert!(!remembered(&s));
+    }
+
+    #[test]
+    fn no_story_gets_the_text_of_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        let s = edits(&s, "дощь", "дощ");
+        // renamed: it is the same story, also when it is edited under the new name
+        let renamed = s.path.with_file_name("Карпати.md");
+        std::fs::rename(&s.path, &renamed).unwrap();
+        let k = read(&renamed).unwrap();
+        assert_eq!(saved_over(&k, &open), "Ми йшли три дні.\n\nБув дощ.\n\nмоє");
+        edits(&k, "три", "чотири");
+        assert_eq!(
+            saved_over(&k, &open),
+            "Ми йшли чотири дні.\n\nБув дощ.\n\nмоє"
+        );
+        // the older copy comes back under the old name, beside the renamed note: a second note about the recording
+        std::fs::write(&s.path, &open).unwrap();
+        assert!(!remembered(&s));
+        let copy = set_text(&s, "Почуте.").unwrap().unwrap();
+        edits(&copy, "Почуте", "Копія");
+        assert!(saved_over(&k, &open).starts_with("Ми йшли чотири дні."));
+
+        // another story has nothing of this one, and a recording made later under the same name neither
+        let (other, _) = waits(tmp.path());
+        assert!(!remembered(&other));
+        let later = Story {
+            recorded: "2030-01-01T00:00:00".into(),
+            ..k.clone()
+        };
+        assert!(remembered(&k) && !remembered(&later));
+        std::fs::write(k.audio_path().unwrap(), b"another recording").unwrap();
+        assert!(!remembered(&k));
+        // a head that names a file elsewhere leads nowhere
+        for audio in ["../../x.wav", "..\\x.wav", "C:x.wav", ".x.wav"] {
+            assert_eq!(
+                Kept::file(&Story {
+                    audio: Some(audio.into()),
+                    ..k.clone()
+                }),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_deleted_story_do_not_stay_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (gone, _) = heard(tmp.path());
+        let (stays, open) = heard(tmp.path());
+        std::fs::remove_file(gone.audio_path().unwrap()).unwrap();
+        // its note is still there
+        edits(&stays, "дощь", "дощ");
+        assert!(Kept::file(&gone).unwrap().exists());
+        std::fs::remove_file(&gone.path).unwrap();
+        edits(&stays, "дощ", "сніг");
+        assert!(!Kept::file(&gone).unwrap().exists());
+        assert!(saved_over(&stays, &open).contains("Був сніг."));
+    }
+
+    #[test]
+    fn a_story_whose_words_cannot_be_remembered_is_saved_all_the_same() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        // a folder lies where the new version is put together: an older text must not come back later
+        let file = Kept::file(&s).unwrap();
+        std::fs::create_dir(file.with_extension("json.tmp")).unwrap();
+        assert!(edits(&s, "дощь", "дощ").text().contains("Був дощ."));
+        std::fs::write(&s.path, &open).unwrap();
+        assert!(!remembered(&s));
     }
 
     /// Some programs let nobody replace a file while they have it open.

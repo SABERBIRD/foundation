@@ -150,8 +150,8 @@ pub fn attach(core: &Core, name: &str, batch: i64) -> Res<Value> {
 }
 
 /// What was heard in the recordings read since the space opened, by recording: how long the file is and its cleaned
-/// text. A text that could not be written, or was lost under an older copy of the note, goes in without reading the
-/// sound again.
+/// text. A text that could not be written goes in later without reading the sound again. (A text that was in its note
+/// already is remembered with the user's corrections: [`note::put_back`].)
 #[derive(Debug, Default)]
 pub struct Heard(HashMap<PathBuf, (u64, String)>);
 
@@ -167,9 +167,36 @@ pub enum Outcome {
     Later(String),
 }
 
+fn later(s: &note::Story) -> Outcome {
+    Outcome::Later(format!(
+        "текст для «{}» готовий, але її файл зайнятий іншою програмою: запишу, щойно він звільниться",
+        s.name
+    ))
+}
+
+/// Give a story that lost its text under an older copy of the note that text back, as the user left it in Скриня
+/// ([`note::put_back`]). No model and no sound are needed.
+pub fn put_back(data: &Path) -> Outcome {
+    let mut out = Outcome::Nothing;
+    for s in note::waiting(data) {
+        match note::put_back(&s) {
+            Ok(Some(s)) => return Outcome::Done(his(s).name),
+            Ok(None) => {}
+            Err(_) => out = later(&s),
+        }
+    }
+    out
+}
+
+/// Whether a story waits whose recording has to be read.
+pub fn unheard(data: &Path) -> bool {
+    note::waiting(data).iter().any(|s| !note::remembered(s))
+}
+
 /// Read the oldest waiting story's recording with the speech model and put its cleaned text in the
 /// note, beside whatever the user wrote there ([`note::set_text`]). Stories are light: the background work
-/// takes them before everything else. An error is the model's or the recording's, never the note's.
+/// takes them before everything else, and first of all those that only need [`put_back`]. An error is the
+/// model's or the recording's, never the note's.
 pub fn read_waiting(
     data: &Path,
     engine: &mut dyn SpeechEngine,
@@ -177,12 +204,15 @@ pub fn read_waiting(
     stop: &AtomicBool,
     heard: &mut Heard,
 ) -> Res<Outcome> {
-    let mut later = Outcome::Nothing;
+    let mut out = match put_back(data) {
+        done @ Outcome::Done(_) => return Ok(done),
+        other => other,
+    };
     let mut tried = HashSet::new();
     // a note that is renamed or stops waiting meanwhile is no reason to leave the others
     while let Some(s) = note::waiting(data)
         .into_iter()
-        .find(|s| !tried.contains(&s.path))
+        .find(|s| !tried.contains(&s.path) && !note::remembered(s))
     {
         tried.insert(s.path.clone());
         let Some(audio) = s.audio_path() else {
@@ -222,15 +252,10 @@ pub fn read_waiting(
         match note::set_text(&s, &text) {
             Ok(Some(s)) => return Ok(Outcome::Done(his(s).name)),
             Ok(None) => {}
-            Err(_) => {
-                later = Outcome::Later(format!(
-                    "текст для «{}» готовий, але її файл зайнятий іншою програмою: запишу, щойно він звільниться",
-                    s.name
-                ))
-            }
+            Err(_) => out = later(&s),
         }
     }
-    Ok(later)
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------------------------------

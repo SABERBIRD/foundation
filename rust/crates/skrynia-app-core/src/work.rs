@@ -738,6 +738,20 @@ impl Worker {
                     self.notes.remove("story");
                     return Ok(0);
                 }
+                // a text lost under an older copy of its note needs no model
+                match story::put_back(&core.data) {
+                    story::Outcome::Done(_) => {
+                        core.touch();
+                        return Ok(1);
+                    }
+                    left if !story::unheard(&core.data) => {
+                        return match left {
+                            story::Outcome::Later(why) => Err(why),
+                            _ => Ok(0),
+                        }
+                    }
+                    _ => {}
+                }
                 speech_onnx::Models::locate(data).map_err(|e| {
                     format!("розповідь чекає на модель мовлення (встанови її на вкладці «Налаштування»), бракує: {}", e.join(", "))
                 })?;
