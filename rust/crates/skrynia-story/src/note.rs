@@ -34,7 +34,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::{json, Map, Value};
 use skrynia_slices::front::{self, Doc};
-use skrynia_slices::{link, service_dir};
+use skrynia_slices::{both, link, service_dir};
 
 use crate::{err, Res};
 
@@ -363,22 +363,39 @@ fn beside(body: &str, audio: Option<&str>, text: &str, eol: &str) -> String {
     out
 }
 
-/// Save the note's body as the user edited it (the link line is his to keep or move).
-pub fn set_body(story: &Story, body: &str) -> Res<Story> {
+/// Save the note's body as the user edited it (the link line is his to keep or move). `was`: the body the editing
+/// started from. What another program wrote into the file since then stays beside his edit ([`both::keep_both`]), and
+/// so does the head of the file.
+pub fn set_body(story: &Story, was: &str, body: &str) -> Res<Story> {
     let _one = one_at_a_time();
-    let mut doc = front::read(&story.path)?;
-    if !body.trim().is_empty() {
-        doc.head.insert("text".into(), json!("ready"));
-    }
-    doc.body = if body.ends_with('\n') {
-        body.to_string()
-    } else {
-        format!("{body}\n")
-    };
-    front::write(&story.path, &doc)?;
-    if doc.head.get("text").and_then(Value::as_str) != Some("waiting") {
-        let before = Kept::of(story).and_then(|k| k.before);
-        Kept::remember(story, before, doc.body);
+    let kept = Kept::of(story);
+    let mut saved = (None, String::new(), false);
+    both::change(&story.path, |raw| {
+        let now = front::parse(raw)?;
+        let mut before = kept.as_ref().and_then(|k| k.before.clone());
+        let mut file = raw.to_string();
+        if now.head.get("text").and_then(Value::as_str) == Some("waiting") {
+            // an older copy was saved over the story while it was being edited: the text that the window showed comes
+            // back first, or it would look as if he had taken it out in the other program
+            let lost = Kept::new(story, before.take(), was.to_string()).lost_in(&now.body);
+            if !lost.is_empty() || !body.trim().is_empty() {
+                file = with_text(raw, &lost).unwrap_or(file);
+            }
+            before = Some(now.body);
+        }
+        let old = front::parse(&file)?;
+        let mut new = both::keep_both(was, body, &old.body);
+        if !new.ends_with('\n') {
+            new.push_str(if raw.contains("\r\n") { "\r\n" } else { "\n" });
+        }
+        let waits = old.head.get("text").and_then(Value::as_str) == Some("waiting");
+        let file = format!("{}{new}", &file[..file.len() - old.body.len()]);
+        saved = (before, new, waits);
+        Ok(file)
+    })?;
+    let (before, body, waits) = saved;
+    if !waits {
+        Kept::remember(story, before, body);
     }
     read(&story.path)
 }
@@ -401,6 +418,17 @@ struct Kept {
 }
 
 impl Kept {
+    fn new(story: &Story, before: Option<String>, body: String) -> Kept {
+        Kept {
+            note: story.name.clone(),
+            recorded: story.recorded.clone(),
+            size: None,
+            before,
+            body,
+            audio: story.audio.clone().unwrap_or_default(),
+        }
+    }
+
     fn folder(story: &Story) -> Option<PathBuf> {
         Some(service(story.path.parent()?.parent()?).join("text"))
     }
@@ -516,7 +544,7 @@ impl Kept {
         let mut old = words(self.before.as_deref().unwrap_or(now));
         old.retain(|l| !player(l));
         let body = words(&self.body);
-        let own = common(&old, &body);
+        let own = both::known(&old, &body);
         let mut out: Vec<&str> = Vec::new();
         let mut skipped = false;
         for (line, own) in body.iter().zip(own) {
@@ -534,37 +562,6 @@ impl Kept {
 
 fn size_of(story: &Story) -> Option<u64> {
     std::fs::metadata(story.audio_path()?).ok().map(|m| m.len())
-}
-
-/// Which lines of `new` were in `old` already, in the same order (the longest common run of lines; empty lines do not
-/// count).
-fn common(old: &[&str], new: &[&str]) -> Vec<bool> {
-    let full =
-        |v: &[&str]| -> Vec<usize> { (0..v.len()).filter(|&i| !v[i].trim().is_empty()).collect() };
-    let (a, b) = (full(old), full(new));
-    let mut len = vec![vec![0u32; b.len() + 1]; a.len() + 1];
-    for (i, &x) in a.iter().enumerate() {
-        for (j, &y) in b.iter().enumerate() {
-            len[i + 1][j + 1] = if old[x] == new[y] {
-                len[i][j] + 1
-            } else {
-                len[i][j + 1].max(len[i + 1][j])
-            };
-        }
-    }
-    let mut out = vec![false; new.len()];
-    let (mut i, mut j) = (a.len(), b.len());
-    while i > 0 && j > 0 {
-        if old[a[i - 1]] == new[b[j - 1]] {
-            out[b[j - 1]] = true;
-            (i, j) = (i - 1, j - 1);
-        } else if len[i - 1][j] >= len[i][j - 1] {
-            i -= 1;
-        } else {
-            j -= 1;
-        }
-    }
-    out
 }
 
 /// Tie the story to a batch (a story told before or after the import).
@@ -665,7 +662,7 @@ mod tests {
         // the recording is untouched
         assert_eq!(std::fs::read(&audio).unwrap(), b"RIFF....WAVE");
         // the user edits the note; an event is added; a «ні» is remembered
-        let s = set_body(&s, "![[x.wav]]\n\nМи були в Карпатах з Андрієм.").unwrap();
+        let s = set_body(&s, &s.body, "![[x.wav]]\n\nМи були в Карпатах з Андрієм.").unwrap();
         assert_eq!(s.text(), "Ми були в Карпатах з Андрієм.");
         let s = add_event(&s, "Карпати 2026").unwrap();
         let s = add_event(&s, "Карпати 2026").unwrap();
@@ -866,7 +863,7 @@ mod tests {
     fn edits(s: &Story, from: &str, to: &str) -> Story {
         let now = read(&s.path).unwrap();
         assert!(now.body.contains(from), "{}", now.body);
-        set_body(&now, &now.body.replace(from, to)).unwrap()
+        set_body(&now, &now.body, &now.body.replace(from, to)).unwrap()
     }
 
     /// Another program saves `copy` over the note, and the next look of the background work comes.
@@ -949,7 +946,7 @@ mod tests {
         let (s, open) = heard(tmp.path());
         let s = edits(&s, "Ми йшли три дні.\n\n", "");
         assert_eq!(saved_over(&s, &open), "Був дощь.\n\nмоє");
-        set_body(&s, "").unwrap();
+        set_body(&s, &read(&s.path).unwrap().body, "").unwrap();
         assert_eq!(saved_over(&s, &open), "моє");
     }
 
@@ -961,7 +958,7 @@ mod tests {
         // his line joined to the text, a new one between, the text turned round
         let mixed =
             format!("вступ\n{link}\n\nБув дощ, моє.\nнове\n\n- раз\n- два\n\nМи йшли три дні.\n");
-        set_body(&s, &mixed).unwrap();
+        set_body(&s, &s.body, &mixed).unwrap();
         let now = saved_over(&s, &format!("{open}дописане\n"));
         assert_eq!(
             now,
@@ -974,7 +971,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (s, open) = heard(tmp.path());
         let around = format!("моє\n\n{link}\n\nБув дощ.\n\nкінець\n");
-        set_body(&s, &around).unwrap();
+        set_body(&s, &s.body, &around).unwrap();
         assert_eq!(saved_over(&s, &open), "Був дощ.\n\nкінець\n\nмоє");
     }
 
@@ -1026,6 +1023,54 @@ mod tests {
                 .count();
             assert!(start + end >= old.len(), "{copy:?} became {now:?}");
         }
+    }
+
+    #[test]
+    fn what_another_program_wrote_while_he_edited_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (s, open) = heard(tmp.path());
+        let raw = |s: &Story| std::fs::read_to_string(&s.path).unwrap();
+        // «Редагувати» is pressed; another program writes into the newest version; «Зберегти»
+        let ready = raw(&s);
+        let his = ready.replace("format: 1\n", "format: 1 # моє\n") + "дописане\n";
+        std::fs::write(&s.path, &his).unwrap();
+        let right = s.body.replace("дощь", "дощ");
+        set_body(&s, &s.body, &right).unwrap();
+        assert_eq!(raw(&s), his.replace("дощь", "дощ"));
+        // the same line changed on both sides is there twice
+        let s = read(&s.path).unwrap();
+        std::fs::write(&s.path, raw(&s).replace("три дні", "3 дні")).unwrap();
+        let now = set_body(&s, &s.body, &s.body.replace("три дні", "чотири дні")).unwrap();
+        assert!(
+            now.text()
+                .starts_with("Ми йшли чотири дні.\n\nМи йшли 3 дні.\n\nБув дощ."),
+            "{}",
+            now.body
+        );
+        // «Зберегти» with nothing changed leaves the file as it is
+        std::fs::write(&s.path, &ready).unwrap();
+        set_body(&s, &s.body, &s.body).unwrap();
+        assert_eq!(raw(&s), ready);
+
+        // an older copy without the text, before the text had time to come back: his edit, the rest of the text and
+        // what was written there
+        let s = read(&s.path).unwrap();
+        std::fs::write(&s.path, format!("{open}ще\n")).unwrap();
+        let now = set_body(&s, &s.body, &s.body.replace("дощь", "сніг")).unwrap();
+        assert!(!now.waiting);
+        assert_eq!(now.text(), "Ми йшли три дні.\n\nБув сніг.\n\nмоє\nще");
+        assert_eq!(saved_over(&s, &format!("{open}ще\n")), now.text());
+        // the text taken out in the window stays out, and what was written there stays
+        let s = read(&s.path).unwrap();
+        std::fs::write(&s.path, format!("{open}ще\nі ще\n")).unwrap();
+        let link = s.body.lines().next().unwrap();
+        let now = set_body(&s, &s.body, &format!("{link}\n")).unwrap();
+        assert!(!now.waiting);
+        assert_eq!(now.text(), "і ще");
+        // renamed meanwhile: said so, nothing is made under the old name
+        std::fs::rename(&s.path, s.path.with_file_name("Карпати.md")).unwrap();
+        assert!(set_body(&s, &s.body, "x").is_err());
+        assert!(!s.path.exists());
     }
 
     #[test]

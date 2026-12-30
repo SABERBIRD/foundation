@@ -3578,6 +3578,11 @@ function dictationText() {
 // made with its first words and removed as soon as it is left empty; a voice note's text is written
 // over its recording's text once the recording is saved.
 let noteMode = false;
+// The text of the file as the editing started from it, or as this window saved it last: what another program writes
+// into the file after that is kept beside his text. And the same text as the field showed it: while the field still
+// shows that, there is nothing to save.
+let was = "";
+let shown = null;
 let keepTimer = null;
 let keeping = Promise.resolve();
 
@@ -3595,6 +3600,8 @@ function keep() {
 
 async function keepNow() {
   const text = dictationText();
+  if (text === shown) return;
+  const kept = savedTxt;
   try {
     if (noteMode) {
       if (!savedTxt) {
@@ -3602,13 +3609,15 @@ async function keepNow() {
         savedTxt = await invoke("note_save", { text });
         $("saved").textContent = "Збережено";
       } else {
-        const there = await invoke("note_put", { txt: savedTxt, text });
+        const there = await invoke("note_put", { txt: savedTxt, was, text });
         $("saved").textContent = there ? "Збережено" : "";
       }
     } else if (savedTxt) {
-      await invoke("dictate_rewrite", { txt: savedTxt, text });
+      await invoke("dictate_rewrite", { txt: savedTxt, was, text });
       $("saved").textContent = "Збережено";
     }
+    // another note may be open by now
+    if (savedTxt && (!kept || savedTxt === kept)) was = shown = text;
     notesSoon();
   } catch (e) {
     $("saved").textContent = plain(e, "Не вдалося зберегти нотатку.");
@@ -3696,6 +3705,8 @@ async function openOwnNote(h) {
   savedTxt = h.note_path;
   // a dictated note is kept by writing over its text; a typed one the usual way
   noteMode = !/[\\/]Диктування[\\/]/.test(h.note_path || "");
+  was = h.text || "";
+  shown = dictationText();
   $("phrases").scrollIntoView({ block: "nearest" });
   p.focus();
   const range = document.createRange();
@@ -3718,6 +3729,8 @@ function clearNote() {
   tail = null;
   taken = null;
   savedTxt = null;
+  was = "";
+  shown = null;
   $("saved").textContent = "";
 }
 
@@ -3743,6 +3756,8 @@ async function stopVoice() {
   $("dictate-line").textContent = `Записано ${clock(r.seconds)}${r.full ? " (це межа: година)" : ""}`;
   if (r.wav) {
     savedTxt = r.txt;
+    was = r.text;
+    shown = null;
     $("saved").textContent = "Збережено";
     // the last phrase's event may come just after: then keep the user's edits in the saved text
     setTimeout(() => { if ($("phrases").querySelector(".seg.mine")) keep(); }, 500);
@@ -4013,7 +4028,7 @@ function storyView(s, editing) {
       el("div", { class: "row" },
         el("button", { text: "Зберегти", onclick: async () => {
           try {
-            await invoke("story_edit", { name: s.name, body: area.value });
+            await invoke("story_edit", { name: s.name, was: s.body, body: area.value });
             openStory(s.name);
           } catch (e) {
             storyError(e);

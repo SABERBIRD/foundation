@@ -350,6 +350,7 @@ fn his_correction_comes_back_after_a_restart_and_with_no_model() {
     story::edit(
         &core,
         &s.name,
+        &body,
         &body.replace("Привіт світ", "Привіт, світе"),
     )
     .unwrap();

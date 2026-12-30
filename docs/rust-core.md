@@ -925,8 +925,27 @@ Nothing is applied by itself: every hint is a card the user says yes or no to.
   - *What it does not catch:* a program that opened the note after the text came and saves that older version. Its head says
     that the text is there, so the file looks like any edit of his, and it stands. The same for a correction made in
     another program and not in Скриня: it is not remembered.
-  - *Not solved, seen in the code:* «Зберегти» in the window puts the whole text of the field in place of the note's body, without
-    looking whether the file changed since «Редагувати» was pressed. What another program saved in between is lost.
+- **Saving in the window does not wipe what another program wrote meanwhile** (his «Так, виправ», 2026-12-30; built the same day,
+  `skrynia-slices::both`). One code for every text the window edits: a story, a typed note, the text of a dictation.
+  - *What was wrong:* the window put the whole text of the field in place of the file. In a story that was between «Редагувати» and
+    «Зберегти». A typed note and a dictation save themselves as he types, and a typed note was also written again when he
+    only opened and left it.
+  - *How it is now:* the window tells what text its editing started from (or was saved last). The file is read just before
+    the writing. All of the window's text is saved as it is, and every line that came into the file since then is put at its
+    place in it. The lines are compared with a ready library (`similar`). It is written in one step, only over the very text it was
+    made from; if the file changed at that moment, all of this is done again.
+  - *One line changed on both sides* is there twice, his from the window first. So is a line that he changed only in the
+    other program while the window still shows the old one: from the file alone it cannot be told from an older copy, and what he sees in
+    the window when he saves must not go. He takes out the extra one himself.
+  - *A line taken out in the other program* comes back when the window still shows it and he changed something there. With nothing changed
+    in the window the file is not written at all.
+  - *An older copy without the text, saved while he edits the story:* the text comes back together with his edit (above).
+  - *A note deleted in the other program* does not come back by itself; what he types after that is saved. A note he empties in the
+    window is deleted only when nothing from outside is left in it.
+  - *A file that is no longer in readable letters* (saved in an old encoding) is not written over; the window says that it was not saved.
+  - *While he types*, the field does not change under his hands: what came from outside shows when the note is opened again.
+  - *«Скасувати» after a slice is saved* had the same fault for the text below its head; now it puts back only the head, which is all
+    that a save changes. Aliases of a label and a slice's new name are read and written in one go, with nothing open in between.
 - **Voice notes go first** (his words: «нотатки легкі … нафіга користувачу чекати, поки пройде там ціле
   відео»). The background work runs the light steps before every heavy one: stories waiting for their text,
   then voice notes in the parse and speech queues. Audio files are queued at priority 5 (other files 10 for

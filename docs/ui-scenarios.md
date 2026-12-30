@@ -118,4 +118,5 @@ S69 A file that has been in the trash for 10 days and one put there now: choosin
 S70 A page «Кошик» left open while a file on it was erased: «Відновити» says the file is erased already, and the file leaves the page.
 
 ## The text of a story beside his words (2026-12-26)
-S71 «Розповіді»: words added to a story's file in another program show with its text; while a story is being edited, a text that becomes ready does not take away what he typed, and «Зберегти» keeps all of it.
+S71 «Розповіді»: words added to a story's file in another program show with its text; while a story is being edited, a text that becomes ready does not take away what he typed, and «Зберегти» keeps all of it, also what another program saved into the file since «Редагувати» was pressed.
+S72 «Нотатки»: what another program writes into the file of a note that is open in the window stays there while he goes on typing, once however many times it is saved; a note he opened and left with nothing changed is not written.

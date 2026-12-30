@@ -559,8 +559,14 @@ fn a_deleted_slice_comes_back_and_a_save_can_be_taken_back() {
     f.sort = Sort::Oldest;
     slices::save(w.space(), "Гори", &f, Some(&s.file)).unwrap();
     assert_ne!(slices::text(w.space(), &s.file).unwrap(), before);
+    // what another program wrote into the file since then stays
+    let path = slices::dir(w.space()).join(format!("{}.md", s.file));
+    let now = slices::text(w.space(), &s.file).unwrap();
+    std::fs::write(&path, format!("{now}Для сайту\n")).unwrap();
     slices::put_back(w.space(), &s.file, &before).unwrap();
-    assert_eq!(slices::open(w.space(), &s.file).unwrap().doc.head.get("sort"), Some(&json!("newest")));
+    let back = slices::open(w.space(), &s.file).unwrap();
+    assert_eq!(back.doc.head.get("sort"), Some(&json!("newest")));
+    assert_eq!(back.description(), "Для сайту");
     // deleted: gone from the list, kept aside, and back with «Скасувати»
     let kept = slices::delete(w.space(), &s.file).unwrap();
     assert!(slices::list(w.space()).is_empty());

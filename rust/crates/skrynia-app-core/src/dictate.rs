@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use skrynia_speech::decode::Segment;
 use skrynia_speech::dictation::{self, Dictation, Engine, Event, Msg, Options};
 use skrynia_speech::tokens::Tokenizer;
+use skrynia_slices::both;
 use skrynia_store::hints;
 
 use crate::{err, Res};
@@ -375,9 +376,10 @@ impl Feeder {
 }
 
 /// Write the user's own text (his edits of what was recognised, or of a note he typed) over a saved
-/// note's text. Only a `.txt` saved in one of `folders` (dictation's and typed notes') is written; a
-/// recording stays as it was.
-pub fn rewrite(folders: &[&Path], txt: &Path, text: &str) -> Res<()> {
+/// note's text. `was`: the text his editing started from, or that was saved last; what another program wrote
+/// into the file since then stays too ([`both::keep_both`]). Only a `.txt` saved in one of `folders`
+/// (dictation's and typed notes') is written; a recording stays as it was.
+pub fn rewrite(folders: &[&Path], txt: &Path, was: &str, text: &str) -> Res<()> {
     let inside = |p: &Path| p.canonicalize().ok();
     let parent = txt.parent().and_then(inside);
     let ok = txt.extension().is_some_and(|e| e == "txt")
@@ -387,8 +389,10 @@ pub fn rewrite(folders: &[&Path], txt: &Path, text: &str) -> Res<()> {
     if !ok {
         return Err("цей текст не з нотаток цього архіву".into());
     }
-    hints::wrote(txt);
-    std::fs::write(txt, text).map_err(err)
+    if both::save(txt, was, text)? {
+        hints::wrote(txt);
+    }
+    Ok(())
 }
 
 /// Where typed notes go (`<data>/Нотатки`).
@@ -414,9 +418,10 @@ pub fn save_note(folder: &Path, text: &str) -> Res<PathBuf> {
 
 /// Keep a typed note as the user leaves it, like a notes app: its text is written, and a note left
 /// empty is removed at once, so no empty «Нотатка …» file stays behind. Only a `Нотатка ….txt` in
-/// `folder` is touched (written again under the same name if it was removed while empty). Returns
-/// whether the file is there now.
-pub fn put_note(folder: &Path, txt: &Path, text: &str) -> Res<bool> {
+/// `folder` is touched (written again under the same name if it was removed while empty). `was`: the text
+/// his editing started from, or that was saved last; what another program wrote into the file since then
+/// stays too ([`both::keep_both`]), also when he leaves the note empty. Returns whether the file is there now.
+pub fn put_note(folder: &Path, txt: &Path, was: &str, text: &str) -> Res<bool> {
     let named = txt.extension().is_some_and(|e| e == "txt")
         && txt
             .file_name()
@@ -426,11 +431,21 @@ pub fn put_note(folder: &Path, txt: &Path, text: &str) -> Res<bool> {
     if !named || parent.is_none() || parent != inside(folder) {
         return Err("цей текст не з нотаток цього архіву".into());
     }
-    if text.trim().is_empty() {
-        if txt.exists() {
+    if txt.exists() {
+        if both::save(txt, was, text)? {
+            hints::wrote(txt);
+        }
+        // empty now, with nothing from outside in it
+        let left = std::fs::read_to_string(txt).map_err(err)?;
+        if left.trim_start_matches('\u{feff}').trim().is_empty() {
             hints::wrote(txt);
             std::fs::remove_file(txt).map_err(err)?;
+            return Ok(false);
         }
+        return Ok(true);
+    }
+    // removed in another program, and he typed nothing since: it does not come back by itself
+    if text.trim().is_empty() || text == was {
         return Ok(false);
     }
     hints::wrote(txt);

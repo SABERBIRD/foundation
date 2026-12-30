@@ -1067,12 +1067,12 @@ async fn dictate_stop(state: State<'_, App>, space: Option<String>) -> Res<Value
 /// Save the user's edits of a dictation's text over the text it was saved with.
 #[tauri::command]
 async fn dictate_rewrite(state: State<'_, App>,
-    space: Option<String>, txt: String, text: String) -> Res<()> {
+    space: Option<String>, txt: String, was: String, text: String) -> Res<()> {
     let core = state.core_in(&space)?;
     off(move || {
         let voice = core.data.join(dictate::FOLDER);
         let notes = core.data.join(dictate::NOTES);
-        dictate::rewrite(&[&voice, &notes], Path::new(&txt), &text)
+        dictate::rewrite(&[&voice, &notes], Path::new(&txt), &was, &text)
     })
     .await
 }
@@ -1094,9 +1094,9 @@ async fn note_save(state: State<'_, App>,
 /// file is there.
 #[tauri::command]
 async fn note_put(state: State<'_, App>,
-    space: Option<String>, txt: String, text: String) -> Res<bool> {
+    space: Option<String>, txt: String, was: String, text: String) -> Res<bool> {
     let core = state.core_in(&space)?;
-    off(move || touched(&core, dictate::put_note(&core.data.join(dictate::NOTES), Path::new(&txt), &text))).await
+    off(move || touched(&core, dictate::put_note(&core.data.join(dictate::NOTES), Path::new(&txt), &was, &text))).await
 }
 
 // ---- the review pages (the old app's menu): one command reads a page, one makes a change
@@ -1290,9 +1290,9 @@ async fn story_stop(state: State<'_, App>,
 
 #[tauri::command]
 async fn story_edit(state: State<'_, App>,
-    space: Option<String>, name: String, body: String) -> Res<Value> {
+    space: Option<String>, name: String, was: String, body: String) -> Res<Value> {
     let core = state.core_in(&space)?;
-    off(move || touched(&core, story::edit(&core, &name, &body))).await
+    off(move || touched(&core, story::edit(&core, &name, &was, &body))).await
 }
 
 #[tauri::command]

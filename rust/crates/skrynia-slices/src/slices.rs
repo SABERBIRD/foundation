@@ -266,10 +266,14 @@ pub fn text(space: &Path, file: &str) -> Res<String> {
     std::fs::read_to_string(&p).map_err(|e| e.to_string())
 }
 
-/// Put back a slice's file as it was before a save (the text from [`text`]); it must still read as a slice.
+/// Put back a slice's file as it was before a save (the text from [`text`]); it must still read as a slice. A save
+/// changes only the head, so only the head goes back: what another program wrote below it since then stays.
 pub fn put_back(space: &Path, file: &str, text: &str) -> Res<Slice> {
     let p = path_of(space, file)?;
-    let doc = front::parse(text)?;
+    let mut doc = front::parse(text)?;
+    if let Ok(now) = front::read(&p) {
+        doc.body = now.body;
+    }
     front::write(&p, &doc)?;
     Ok(Slice::from_doc(&p, doc))
 }

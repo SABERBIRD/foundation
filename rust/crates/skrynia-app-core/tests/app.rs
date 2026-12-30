@@ -310,15 +310,15 @@ fn dictation_text_rewrite_only_in_its_own_folder() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join(dictate::FOLDER);
     let (wav, txt) = dictate::save(&folder, &[0.0; 1600], "привіт світ").unwrap();
-    dictate::rewrite(&[&folder], &txt, "Привіт, світе!").unwrap();
+    dictate::rewrite(&[&folder], &txt, "привіт світ", "Привіт, світе!").unwrap();
     assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Привіт, світе!");
     assert!(wav.is_file(), "the recording stays");
     // not a dictation's text: refused
     let other = dir.path().join("інше.txt");
     std::fs::write(&other, "x").unwrap();
-    assert!(dictate::rewrite(&[&folder], &other, "y").is_err());
+    assert!(dictate::rewrite(&[&folder], &other, "x", "y").is_err());
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "x");
-    assert!(dictate::rewrite(&[&folder], &wav, "y").is_err());
+    assert!(dictate::rewrite(&[&folder], &wav, "x", "y").is_err());
 }
 
 /// Files and folders picked together become one import batch: each folder whole, each file by itself.
@@ -481,32 +481,79 @@ fn typed_note_saved_and_rewritten() {
         .unwrap()
         .to_string_lossy()
         .starts_with("Нотатка "));
-    dictate::rewrite(&[&voice, &notes], &txt, "Купити шкіру й нитки").unwrap();
+    dictate::rewrite(
+        &[&voice, &notes],
+        &txt,
+        "Купити шкіру",
+        "Купити шкіру й нитки",
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read_to_string(&txt).unwrap(),
         "Купити шкіру й нитки"
     );
     // a note's folder that is not named is refused
-    assert!(dictate::rewrite(&[&voice], &txt, "x").is_err());
+    assert!(dictate::rewrite(&[&voice], &txt, "", "x").is_err());
 
     // left empty, the note is removed at once; typed into again, it comes back under its name
-    assert!(dictate::put_note(&notes, &txt, "Купити нитки").unwrap());
+    assert!(dictate::put_note(&notes, &txt, "Купити шкіру й нитки", "Купити нитки").unwrap());
     assert_eq!(std::fs::read_to_string(&txt).unwrap(), "Купити нитки");
-    assert!(!dictate::put_note(&notes, &txt, " \n ").unwrap());
+    assert!(!dictate::put_note(&notes, &txt, "Купити нитки", " \n ").unwrap());
     assert!(!txt.exists());
     assert!(std::fs::read_dir(&notes).unwrap().next().is_none());
-    assert!(dictate::put_note(&notes, &txt, "Знову").unwrap());
+    assert!(dictate::put_note(&notes, &txt, "", "Знову").unwrap());
     assert!(txt.exists());
     // nothing outside the notes folder, and no other file there, is written or removed
     std::fs::create_dir_all(&voice).unwrap();
     let other = voice.join("Нотатка x.txt");
     std::fs::write(&other, "a").unwrap();
-    assert!(dictate::put_note(&notes, &other, "").is_err());
+    assert!(dictate::put_note(&notes, &other, "a", "").is_err());
     assert!(other.exists());
     let plain = notes.join("список.txt");
     std::fs::write(&plain, "a").unwrap();
-    assert!(dictate::put_note(&notes, &plain, "").is_err());
+    assert!(dictate::put_note(&notes, &plain, "a", "").is_err());
     assert!(plain.exists());
+}
+
+/// A note open in the window and in another program at once: both write, and both texts stay, however many
+/// times the window saves while he types.
+#[test]
+fn a_note_written_in_two_programs_keeps_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join(dictate::NOTES);
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+    let txt = dictate::save_note(&notes, "молоко\nхліб").unwrap();
+    std::fs::write(&txt, "молоко\r\nхліб\r\nсіль\r\n").unwrap();
+    let mut was = "молоко\nхліб".to_string();
+    for text in ["молоко\nхліб ж", "молоко\nхліб житній", "молоко 2 л\nхліб житній"] {
+        assert!(dictate::put_note(&notes, &txt, &was, text).unwrap());
+        was = text.to_string();
+    }
+    assert_eq!(read(&txt), "молоко 2 л\r\nхліб житній\r\nсіль\r\n");
+    // he empties it in the window: what the other program wrote is not his to lose
+    assert!(dictate::put_note(&notes, &txt, &was, "").unwrap());
+    assert_eq!(read(&txt).trim(), "сіль");
+    assert!(dictate::put_note(&notes, &txt, "", "сіль і цукор").unwrap());
+    assert_eq!(read(&txt).lines().collect::<Vec<_>>(), ["сіль і цукор", "сіль"]);
+
+    // deleted in the other program: it does not come back by itself, but what he types is saved
+    std::fs::remove_file(&txt).unwrap();
+    assert!(!dictate::put_note(&notes, &txt, "сіль і цукор", "сіль і цукор").unwrap());
+    assert!(!txt.exists());
+    assert!(dictate::put_note(&notes, &txt, "сіль і цукор", "сіль, цукор").unwrap());
+    assert_eq!(read(&txt), "сіль, цукор");
+    // a file whose letters do not read is not written over
+    std::fs::write(&txt, [0xd1, 0x20, 0xff]).unwrap();
+    assert!(dictate::put_note(&notes, &txt, "сіль, цукор", "сіль").is_err());
+    assert_eq!(std::fs::read(&txt).unwrap(), [0xd1, 0x20, 0xff]);
+
+    // the text of a dictation goes the same way
+    let voice = dir.path().join(dictate::FOLDER);
+    let (_, txt) = dictate::save(&voice, &[0.0; 1600], "привіт світ\n").unwrap();
+    std::fs::write(&txt, "привіт світ\nчуже\n").unwrap();
+    dictate::rewrite(&[&voice], &txt, "привіт світ\n", "Привіт, світе").unwrap();
+    dictate::rewrite(&[&voice], &txt, "Привіт, світе", "Привіт, світе!").unwrap();
+    assert_eq!(read(&txt), "Привіт, світе!\nчуже\n");
 }
 
 /// A file put in the bin moves into the hidden `.trash` folder of the space, which the tree never shows;

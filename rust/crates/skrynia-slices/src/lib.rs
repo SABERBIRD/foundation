@@ -13,12 +13,14 @@
 //!   needed, together with the file's kind, its date, people, places and a distance from a point.
 //! - [`slices`]: a filter saved under a name (`.skrynia/slices/<name>.md`), like a base in Obsidian. The
 //!   file keeps a format version, and fields this version does not know are kept when it is saved again.
+//! - [`both`]: saving a text of the window over a file another program changed meanwhile, so that both stay.
 //!
 //! Square brackets are written only into files (`[[Шрайк]]`, so a note links to the label's note); the
 //! user types plain words. Nothing here changes a label or a membership: the rule of 2026-12-12 holds.
 
 use std::path::{Path, PathBuf};
 
+pub mod both;
 pub mod filter;
 pub mod find;
 pub mod front;

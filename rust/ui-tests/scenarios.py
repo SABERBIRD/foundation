@@ -1576,12 +1576,58 @@ def s71(w):
     time.sleep(1.5)
     typed = w.js("return (document.querySelector('#story-note textarea')||{}).value")
     check(typed and typed.endswith("udvoh"), f"надруковане зникло: {typed!r}")
+    # another program saves the file while he is still editing it
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write("\nі ще рядок з Блокнота\n")
     w.click(w.js("return [...document.querySelectorAll('#story-note button')].find(b=>b.textContent==='Зберегти')||null"))
-    w.wait(f"{said}.endsWith('udvoh')", "правка не збереглась")
+    w.wait(f"{said}?.includes('udvoh')", "правка не збереглась")
+    check("і ще рядок з Блокнота" in w.js(said), "у вікні немає того, що записала інша програма")
     with open(path, encoding="utf-8") as f:
         kept = f.read()
-    check("Pohid na goverlu." in kept and "це було в Карпатах" in kept and "udvoh" in kept, f"у файлі: {kept!r}")
+    check("Pohid na goverlu." in kept and "це було в Карпатах" in kept and "udvoh" in kept and "і ще рядок з Блокнота" in kept, f"у файлі: {kept!r}")
     w.click(w.find("#story-back"))
+
+
+def s72(w):
+    """«Нотатки»: a note open in the window keeps what another program writes into its file, and leaving a note that he
+    did not change leaves the file alone."""
+    home_any(w)
+    w.tab("dictate")
+    call_async(w, "newTextNote().then(()=>d(1),(e)=>d(String(e)))")
+    w.click(w.find("#phrases .seg"))
+    w.keys("moloko")
+    path = w.wait("return savedTxt", "нотатка не збереглась")
+    w.wait("return shown==='moloko'", "нотатка не дозбереглась")
+
+    def held():
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+
+    def until(what, why):
+        for _ in range(40):
+            if held() == what:
+                return
+            time.sleep(0.25)
+        check(False, f"{why}: {held()!r}")
+
+    until("moloko", "у файлі не те")
+    with open(path, "a", encoding="utf-8", newline="") as f:
+        f.write("\r\nсіль\r\n")
+    w.keys(" i hlib")
+    until("moloko i hlib\r\nсіль\r\n", "після набору у файлі")
+    w.keys(" ta syr")
+    until("moloko i hlib ta syr\r\nсіль\r\n", "після другого набору у файлі")
+
+    # opened again it shows both; left with nothing changed, the file stays as the other program saved it
+    open_it = "invoke('page',{name:'notes'}).then(r=>openOwnNote(r.files.find(h=>h.note_path===%s))).then(()=>d(1),(e)=>d(String(e)))"
+    check(call_async(w, open_it % json.dumps(path)) == 1, "нотатка не відкрилась")
+    check("сіль" in w.js("return $('phrases').textContent"), "у вікні немає того, що записала інша програма")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("зовсім інше\r\n")
+    call_async(w, "newTextNote().then(()=>d(1),(e)=>d(String(e)))")
+    time.sleep(1.5)
+    check(held() == "зовсім інше\r\n", f"нотатку змінено без нього: {held()!r}")
+    os.remove(path)
 
 
 HOME, ARCHIVE = {}, {}
@@ -1592,7 +1638,7 @@ SCENARIOS = {"S64": s64, "S43": s43, "S44": s44, "S45": s45, "S46": s46, "S42": 
              "S31": s31, "S32": s32, "S33": s33, "S35": s35, "S36": s36, "S37": s37, "S39": s39, "S40": s40, "S47": s47,
              "S48": s48, "S49": s49, "S50": s50,
              "S57": s57, "S58": s58, "S59": s59, "S60": s60, "S61": s61, "S63": s63, "S65": s65, "S62": s62, "S66": s66, "S67": s67,
-             "S68": s68, "S69": s69, "S70": s70, "S71": s71}
+             "S68": s68, "S69": s69, "S70": s70, "S71": s71, "S72": s72}
 BY_EYE = ["S4 (рамка мишею)", "S7 (коліщатко й масштаб)", "S12 (× у панелі вибраних)", "S18 (зберегти зріз)",
           "S21 (бічні кнопки миші й жести)", "S22 (стовпчик років)", "S24 (відновлення з кошика)", "S34 («Замінити» → Кошик: перевірено тестом ядра)",
           "S41 (сторінка мітки лишається на місці)"]

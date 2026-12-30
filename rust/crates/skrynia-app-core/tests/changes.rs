@@ -438,7 +438,7 @@ fn everything(d: &Device, f: &BTreeMap<&str, String>) {
     let batch: i64 =
         d.core.reader().unwrap().query_row("SELECT max(id) FROM batches", [], |r| r.get(0)).unwrap();
     let s = story::write(&d.core, Some(batch), "Ранок біля моря. Потім робота.").unwrap();
-    story::edit(&d.core, s["name"].as_str().unwrap(), "Ранок біля моря.").unwrap();
+    story::edit(&d.core, s["name"].as_str().unwrap(), s["body"].as_str().unwrap(), "Ранок біля моря.").unwrap();
     slices::save(&d.core, "Морське", &json!({"filter": {"all": [{"label": "Море"}]}}), None).unwrap();
     dictate::save_note(&d.space.join("Нотатки"), "не забути ключі").unwrap();
     let two = [(f["лист.txt"].clone(), f["список.txt"].clone(), [0.1, 0.2, 0.0, 1.0, 0.0, 0.5])];

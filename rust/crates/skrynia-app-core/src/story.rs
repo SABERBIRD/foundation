@@ -137,10 +137,11 @@ pub fn from_dictation(core: &Core, batch: Option<i64>, done: &Finished) -> Res<V
     Ok(his(note::create(&core.data, batch, Some(&sound), text.as_deref())?).to_json())
 }
 
-/// The user edited the story (the note's body; the link to the recording stays where he left it).
-pub fn edit(core: &Core, name: &str, body: &str) -> Res<Value> {
+/// The user edited the story (the note's body; the link to the recording stays where he left it). `was`: the body his
+/// editing started from; what another program wrote since then stays too.
+pub fn edit(core: &Core, name: &str, was: &str, body: &str) -> Res<Value> {
     let s = find(&core.data, name)?;
-    Ok(his(note::set_body(&s, body)?).to_json())
+    Ok(his(note::set_body(&s, was, body)?).to_json())
 }
 
 /// Tie a story to another batch.

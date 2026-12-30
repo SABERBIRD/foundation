@@ -2520,6 +2520,10 @@ He was told, as a detail of the dictionary, that saved text is not rewritten whe
   and before the work: «тіки це нічого в інших випадках не поламає?» He was told, and the tests check: it works only when such a copy wiped a
   text that was there; ordinary edits stay as they are; a text he took out in Скриня does not come back; what he added in
   the other program stays; when his words and the text were mixed, some lines may repeat, but nothing disappears. **Built.**
+- **«Зберегти» does not wipe what another program wrote meanwhile** (2026-12-30 14:28, in the chat). He was told that a story saved in
+  Скриня wiped what Notepad had saved while he edited it, and asked whether to mend it so that nothing is wiped. His words: «Так, виправ».
+  **Built** for stories, typed notes, the text of a dictation, and «Скасувати» of a slice, with one code (rust-core.md, the same
+  section). Where both sides changed one line, both versions stay.
 
 ## Adding a device: the code is an ordinary QR (the user, 2026-12-26 05:39, in the chat)
 
