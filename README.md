@@ -12,9 +12,9 @@
 
 | Система | Тестів | Впало | Час тестів | Коли |
 |---|---|---|---|---|
-| Windows | 502 | жоден | 9,6 хв | 2026-12-30 |
+| Windows | 510 | жоден | 9,5 хв | 2026-12-30 |
 | Mac | 449 | жоден | 2,6 хв | 2026-12-30 |
-| Linux | 506 | жоден | 6,6 хв | 2026-12-30 |
+| Linux | 513 | жоден | 7,1 хв | 2026-12-30 |
 
 ## Коли тести падали
 
@@ -64,9 +64,9 @@
 | Тест | Час |
 |---|---|
 | сценарій вікна S67 | 17,2 с |
-| random work on three devices ends the same (app-core) | 15,8 с |
-| a paused start writes nothing and progress never floods the window (app-core) | 15,8 с |
-| a missing file is never one he deleted (app-core) | 14,9 с |
+| a paused start writes nothing and progress never floods the window (app-core) | 16,0 с |
+| random work on three devices ends the same (app-core) | 16,0 с |
+| a missing file is never one he deleted (app-core) | 15,2 с |
 | сценарій вікна S20 | 12,5 с |
 | сценарій вікна S28 | 12,5 с |
 | сценарій вікна S43 | 9,8 с |
